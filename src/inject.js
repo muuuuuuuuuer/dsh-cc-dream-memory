@@ -96,7 +96,7 @@ export function buildInjectionText(input = {}) {
   // Wiki pages lead the index; they are Dream's synthesis, not the main session's to write.
   if (/\]\(wiki_[^)\s]*\.md\)/u.test(typeof index.text === 'string' ? index.text : '')) {
     lines.push(
-      'Entries named wiki_* lead the index: wiki pages that Dream wrote from several notes and sessions, linked with [[file-name]]. The index lists only a few; wiki_index.md lists every page by topic. Read one before a task on its topic; you cannot write or edit them, so save a correction as a note.',
+      'Entries named wiki_* lead the index: wiki pages that Dream wrote from several notes and sessions, linked with [[file-name]]. The index lists only a few; wiki_index.md lists every page by topic. Use pages for cross-session workflows and tradeoffs. Look up exact commands or current decisions in their direct notes. Save corrections as notes.',
     );
   }
   // The long behaviour manual that used to sit here cost context on every first
@@ -177,10 +177,10 @@ export function registerInjection(ctx, runtime) {
   const agentsService = () => ctx.get('agents');
 
   /** The injected index head; an over-budget index keeps its most used entries (reads + recalls) first. */
-  const injectedHead = async ({ store, paths }) => {
+  const injectedHead = async ({ store, paths, state }) => {
     const { entries } = await readMetrics(paths);
     const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
-    return store.injectedIndex('project', { usage });
+    return store.injectedIndex('project', { usage, wikiCorrections: state?.snapshot?.().wikiCorrections });
   };
 
   /** Build one agent's injected text from the current store contents. */

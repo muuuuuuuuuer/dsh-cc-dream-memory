@@ -1,8 +1,9 @@
-// Pure helpers for the Wiki tab. No imports on purpose: normalize.js calls
-// `normalizeWiki`, so this file must not import back from it.
+// Pure Wiki helpers. normalize.js calls normalizeWiki.
+
+import { parseWikiCitation } from '../src/wiki-citations.js';
 
 export const WIKI_INDEX_FILE = 'wiki_index.md';
-export const WIKI_HEALTH_KINDS = ['orphan', 'stale', 'unverified', 'unused'];
+export const WIKI_HEALTH_KINDS = ['needs-review', 'broken-link', 'orphan', 'stale', 'unverified', 'unused'];
 const DAY_MS = 86400000;
 const DEFAULT_VERIFY_DAYS = 30;
 
@@ -126,10 +127,10 @@ export function healthByFile(wiki) {
   return map;
 }
 
-/** `{orphan, stale, unverified, unused}`: how many of these pages carry each signal. */
+/** How many of these pages carry each health signal. */
 export function wikiHealthCounts(wiki, pages) {
   const files = new Set((Array.isArray(pages) ? pages : []).map((page) => page.file));
-  const counts = { orphan: 0, stale: 0, unverified: 0, unused: 0 };
+  const counts = Object.fromEntries(WIKI_HEALTH_KINDS.map((kind) => [kind, 0]));
   for (const [file, items] of healthByFile(wiki)) {
     if (!files.has(file)) continue;
     for (const kind of new Set(items.map((item) => item.kind))) counts[kind] += 1;
@@ -213,10 +214,5 @@ export function resolveWikiLink(entries, slug, indexExists = false) {
 
 /** One `cited` item: `session:<id>`, `agent:<preset>/<file>` or a note file name. */
 export function parseCited(item) {
-  const value = String(item === undefined || item === null ? '' : item).trim();
-  const session = /^session:(.+)$/.exec(value);
-  if (session) return { kind: 'session', id: session[1], value };
-  const agent = /^agent:(.+)$/.exec(value);
-  if (agent) return { kind: 'agent', name: agent[1], value };
-  return { kind: 'note', file: value, value };
+  return parseWikiCitation(item);
 }

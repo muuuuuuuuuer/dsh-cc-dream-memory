@@ -7,14 +7,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parseCited, wikiHealthCounts } from '../web/wiki-model.js';
 import { resolveConfig } from '../src/config.js';
 import { checkCitation } from '../src/citation.js';
+import { attachRecall } from '../src/recall.js';
+import { buildFocus } from '../src/dream-focus.js';
 import { recordRead } from '../src/metrics.js';
 import { WIKI_INDEX_FILE, WIKI_INDEX_PAGES, isWikiFile } from '../src/store.js';
 import {
   WIKI_VERIFY_DAYS, wikiHealth, wikiLinkGraph, wikiOverview, wikiSizeProblem, wikiSuspects, wikiUsage, wikiUsageLine,
 } from '../src/wiki.js';
-import { importExportModule, makeEnv, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { importExportModule, makeEnv, mountDreamFixture, streamOf, toolsEnv } from './v10-helpers.mjs';
 
 const USER = 'The release command is pnpm release for production.';
 const TESTING = 'Integration tests always hit the real database.';
@@ -68,7 +71,7 @@ async function dreamSetup(t, config = {}) {
   return {
     ...env, parent, prompts,
     child: (fn) => { play = fn; },
-    run: () => env.runtime.dream({ pctx: env.pctx, agent: env.parent ?? parent }),
+    run: (options = {}) => env.runtime.dream({ pctx: env.pctx, agent: env.parent ?? parent, ...options }),
     pending: () => env.pctx.state.snapshot().shadowPending,
   };
 }
@@ -272,7 +275,7 @@ test('the host sets verified and cited on a Dream write; what the model sends fo
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
   const { frontmatter } = await env.pctx.store.readEntry('wiki_release.md');
   assert.equal(frontmatter.verified, today);
-  assert.deepEqual(frontmatter.cited, ['session:s1', 'feedback_testing.md']);
+  assert.deepEqual(frontmatter.cited, ['session:s1#0', 'feedback_testing.md']);
 });
 
 test('cited merges new sources ahead of the old ones, unique and at most 20; add and edit set them too', async (t) => {
@@ -293,7 +296,7 @@ test('cited merges new sources ahead of the old ones, unique and at most 20; add
   const { frontmatter, body } = await env.pctx.store.readEntry('wiki_release.md');
   assert.match(body, /^Verify with the smoke suite\./u);
   assert.equal(frontmatter.cited.length, 20);
-  assert.deepEqual(frontmatter.cited.slice(0, 3), ['feedback_testing.md', 'session:s1', 'session:old-0'], 'newest first, no duplicate of session:s1');
+  assert.deepEqual(frontmatter.cited.slice(0, 3), ['feedback_testing.md', 'session:s1#0', 'session:old-0'], 'newest first, no duplicate of session:s1');
   assert.equal(new Set(frontmatter.cited).size, 20);
   assert.equal(frontmatter.verified, new Date().toISOString().slice(0, 10));
 });
@@ -328,7 +331,7 @@ test('health reports orphan, unverified, stale and unused pages', () => {
   assert.deepEqual(kinds('wiki_old.md'), ['stale']);
   assert.deepEqual(kinds('wiki_blank.md'), ['orphan', 'unverified']);
   assert.deepEqual(kinds('wiki_idle.md'), ['unused']);
-  assert.match(health.find(({ kind }) => kind === 'stale').detail, /^verified 35 days ago$/u);
+  assert.match(health.find(({ kind }) => kind === 'stale').detail, /^last cited update 35 days ago$/u);
   // Unverified is the oldest, then the oldest date; the unused-only page comes last.
   assert.deepEqual(wikiSuspects(health, pages).map(({ file }) => file), ['wiki_blank.md', 'wiki_old.md', 'wiki_idle.md']);
   assert.equal(wikiSuspects(health, pages, 2).length, 2);
@@ -344,10 +347,10 @@ test('the Dream prompt lists at most eight suspect wiki pages', async (t) => {
   await env.run();
   const block = /Suspect wiki pages\.[^\n]*\n((?:- [^\n]*\n?)+)/u.exec(env.prompts[0]);
   assert.ok(block, env.prompts[0].slice(0, 400));
-  assert.match(env.prompts[0], /Re-check each against the sessions/u);
+  assert.match(env.prompts[0], /High age, no inbound links or low use are hints/u);
   const items = block[1].trim().split('\n');
   assert.equal(items.length, 8);
-  assert.match(items[0], /^- wiki_s\d\d\.md: no other page links to it; never verified against a session/u);
+  assert.match(items[0], /^- wiki_s\d\d\.md: no other page links to it; no cited update recorded/u);
 });
 
 // --- status payload -----------------------------------------------------------------
@@ -391,4 +394,174 @@ test('status: wiki entries carry category, hub, verified and cited, and the wiki
   // wikiOverview's own view of the same pages.
   const overview = await wikiOverview({ store, metrics: { entries: {} }, config: env.runtime.config, now: Date.UTC(2026, 11, 30) });
   assert.deepEqual(overview.health.map(({ file, kind }) => `${file}:${kind}`), ['wiki_alpha.md:stale', 'wiki_beta.md:stale']);
+});
+
+test('ordinary deletion and merge protect wiki links before changing the store', async (t) => {
+  const env = await dreamSetup(t);
+  const service = env.mods.status.createStatusService(env.runtime);
+  await writePage(env.pctx.store, 'release', { body: 'See [[project_release]].' });
+  const index = await env.pctx.store.indexText();
+  await assert.rejects(service.deleteFile(env.pctx, 'project_release.md', 'project'), /wiki_release[.]md/u);
+  const reply = await env.definitions.get('memory_update').execute(
+    { file: 'project_release.md', delete: true }, { agent: { id: 'agent-1' }, sessionId: 'sess-1' },
+  );
+  assert.equal(reply.error, 'WIKI_LINKS');
+  assert.match(reply.message, /wiki_release[.]md/u);
+  await assert.rejects(service.mergeFiles(env.pctx, {
+    files: ['project_release.md', 'feedback_testing.md'], name: 'Combined', type: 'project',
+  }), /wiki_release[.]md/u);
+  assert.equal(await env.pctx.store.indexText(), index);
+  assert.deepEqual((await env.pctx.store.listEntries()).map(({ file }) => file), [
+    'feedback_testing.md', 'project_release.md', 'wiki_release.md',
+  ]);
+});
+
+test('an existing broken link shows in wiki health with its target', async (t) => {
+  const env = await dreamSetup(t);
+  await writePage(env.pctx.store, 'release', { body: 'See [[project_missing]].' });
+  const { health, pages } = await wikiOverview({ store: env.pctx.store, metrics: {}, config: env.runtime.config });
+  assert.match(health.find(({ kind }) => kind === 'broken-link')?.detail ?? '', /project_missing/u);
+  assert.equal(wikiHealthCounts({ health }, pages)['broken-link'], 1);
+});
+
+test('the Wiki reader understands old and new session citations', () => {
+  assert.deepEqual(parseCited('session:s1#0'), { kind: 'session', id: 's1', seq: 0, value: 'session:s1#0' });
+  assert.deepEqual(parseCited('session:s1'), { kind: 'session', id: 's1', value: 'session:s1' });
+});
+
+test('a confirmed note correction holds its Wiki until a cited revision is adopted', async (t) => {
+  const env = await dreamSetup(t, { recallMode: 'model' });
+  const store = env.pctx.store;
+  const service = env.mods.status.createStatusService(env.runtime);
+  await writePage(store, 'release', {
+    body: 'The release command is make release for production.',
+    cited: ['project_release.md'],
+  });
+  await store.writeRawEntry('project_release.md', { type: 'project', body: 'Production currently uses make release.' });
+  // The only transcript has already been reviewed. The correction must create its own maintenance work.
+  await env.pctx.state.clearSessions(['s1'], { reads: [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }] });
+  const correct = async (content) => service.writeFile(env.pctx, {
+    file: 'project_release.md', content,
+    expectedHash: (await service.file(env.pctx, 'project_release.md', 'project')).expectedHash,
+  });
+  await correct(USER);
+  assert.ok((await buildFocus(env.pctx)).files.some(({ file }) => file === 'wiki_release.md'));
+  assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: env.pctx.state.snapshot().wikiCorrections })).text, /wiki_release[.]md/u);
+  assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind }) => file === 'wiki_release.md' && kind === 'needs-review'));
+
+  const selectors = [];
+  env.host.services.llm = {
+    stream(options) {
+      selectors.push(options.messages.flatMap(({ content }) => content).map(({ text }) => text).join('\n'));
+      return streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: ['wiki_release.md'] }) },
+        { type: 'finish', reason: { kind: 'stop' } }]);
+    },
+  };
+  let onStep;
+  const agentCtx = { on(_event, handler) { onStep = handler; return () => {}; } };
+  env.runtime.forAgent = async () => env.pctx;
+  attachRecall({ agent: { id: 's' }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
+  const ask = async (id) => {
+    const messages = [{ role: 'user', id, content: [{ type: 'text', text: 'What is the production release command?' }], source: { kind: 'user' } }];
+    return onStep({ messages }, async () => ({ kind: 'enter', messages }));
+  };
+  assert.equal((await ask('q1')).messages.length, 1);
+  assert.doesNotMatch(selectors.at(-1), /wiki_release[.]md/u);
+
+  let reply;
+  let updatedText = USER;
+  env.child(async (invoke) => {
+    const { version, cited } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
+    assert.ok(cited.some((source) => source.startsWith('project_release.md')));
+    await invoke('dream_read_note', { file: 'project_release.md' });
+    reply = await submit(invoke, [page({ op: 'edit', version, old_text: 'The release command is make release for production.',
+      body: updatedText, citations: [noteCite('project_release.md', updatedText)] })]);
+  });
+  const focus = await buildFocus(env.pctx);
+  const first = await env.run({ trigger: 'auto', noSessions: true, focus: focus.text, maintenance: focus.maintenance });
+  assert.equal(first.ready, true, first.error ?? reply);
+  assert.match(env.prompts.at(-1), /wiki_release[.]md:.*project_release[.]md/u);
+  assert.match(reply, /^WROTE wiki_release[.]md/u);
+  // A second confirmed correction after preview invalidates the old approval.
+  updatedText = 'The release command is npm run ship for production.';
+  await correct(updatedText);
+  const stale = await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId });
+  assert.equal(stale.error, 'conflict');
+  await env.runtime.discardDream({ pctx: env.pctx, runId: first.runId });
+
+  const next = await env.run();
+  assert.equal(next.ready, true, next.error ?? reply);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: next.runId })).ok, true);
+  const recalled = (await ask('q2')).messages[1].content[0].text;
+  assert.match(recalled, /npm run ship/u);
+  assert.doesNotMatch(recalled, /make release/u);
+  assert.equal((await service.status(env.pctx)).wiki.health.some(({ kind }) => kind === 'needs-review'), false);
+  assert.match((await store.injectedIndex('project', { wikiCorrections: env.pctx.state.snapshot().wikiCorrections })).text, /wiki_release[.]md/u);
+  assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
+  assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind }) => file === 'wiki_release.md' && kind === 'needs-review'));
+});
+
+test('memory_search offers a Wiki-only filter and excludes a page until its source correction is reviewed', async (t) => {
+  const env = await dreamSetup(t);
+  const store = env.pctx.store;
+  const service = env.mods.status.createStatusService(env.runtime);
+  await writePage(store, 'release', { body: 'Release command is make release.', cited: ['project_release.md'] });
+  const search = env.definitions.get('memory_search');
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
+  assert.ok(search.parameters.properties.type.enum.includes('wiki'));
+  assert.deepEqual((await search.execute({ query: 'release', type: 'wiki' }, exec)).items.map(({ file }) => file), ['wiki_release.md']);
+  await service.writeFile(env.pctx, {
+    file: 'project_release.md', content: 'Release command is npm run ship.',
+    expectedHash: (await service.file(env.pctx, 'project_release.md', 'project')).expectedHash,
+  });
+  assert.deepEqual((await search.execute({ query: 'release', type: 'wiki' }, exec)).items, []);
+  const read = await env.definitions.get('memory_read').execute({ file: 'wiki_release.md' }, exec);
+  assert.equal(read.wikiNeedsReview, true);
+});
+
+test('renaming a source note preserves its Wiki citations and correction hold', async (t) => {
+  const env = await dreamSetup(t);
+  const { store } = env.pctx;
+  const service = env.mods.status.createStatusService(env.runtime);
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
+  const update = (args) => env.definitions.get('memory_update').execute(args, exec);
+  await store.writeRawEntry('project_release.md', { name: 'Release', type: 'project', body: 'Production uses make release.' });
+  await writePage(store, 'release', { body: 'Run make release. See [[project_release.md|command]].', cited: ['project_release.md'] });
+
+  await env.definitions.get('memory_read').execute({ file: 'project_release.md' }, exec);
+  const fixed = await update({ file: 'project_release.md', name: 'Shipping', content: USER, citations: [{ seq: 0, quote: USER }] });
+  assert.equal(fixed.ok, true, JSON.stringify(fixed));
+  assert.equal(fixed.file, 'project_shipping.md');
+  const first = await store.readEntry('wiki_release.md');
+  assert.deepEqual(first.frontmatter.cited, ['project_shipping.md']);
+  assert.ok(first.body.includes('[[project_shipping.md|command]]'));
+  const held = async () => (await service.status(env.pctx)).wiki.health.find(({ file, kind }) => file === 'wiki_release.md' && kind === 'needs-review');
+  assert.match((await held())?.detail ?? '', /project_shipping/u);
+
+  await env.definitions.get('memory_read').execute({ file: 'project_shipping.md' }, exec);
+  const renamed = await update({ file: 'project_shipping.md', name: 'Production shipping' });
+  assert.equal(renamed.ok, true, JSON.stringify(renamed));
+  assert.match((await held())?.detail ?? '', /project_production_shipping/u);
+  assert.match((await buildFocus(env.pctx)).text, /wiki_release[.]md:.*project_production_shipping[.]md/u);
+});
+
+test('manual Dream can retry a held Wiki that an automatic review left unresolved', async (t) => {
+  const env = await dreamSetup(t);
+  const { store } = env.pctx;
+  await writePage(store, 'release', { cited: ['project_release.md'] });
+  await env.pctx.state.clearSessions(['s1'], { reads: [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }] });
+  await env.pctx.state.noteCorrected('project_release.md', { confirmed: true });
+  env.child(async (invoke) => {
+    await invoke('dream_read_note', { file: 'wiki_release.md' });
+    await invoke('dream_read_note', { file: 'project_release.md' });
+    await submit(invoke, []);
+  });
+  const focus = await buildFocus(env.pctx);
+  const first = await env.run({ trigger: 'auto', noSessions: true, focus: focus.text, maintenance: focus.maintenance });
+  assert.equal(first.skipReason, 'nothing-new');
+  assert.ok(!(await buildFocus(env.pctx)).files.some(({ file }) => file === 'wiki_release.md'));
+  const count = env.prompts.length;
+  await env.run();
+  assert.equal(env.prompts.length, count + 1);
+  assert.match(env.prompts.at(-1), /wiki_release[.]md:.*project_release[.]md/u);
 });

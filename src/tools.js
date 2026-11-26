@@ -27,6 +27,8 @@ import { currentBody, memoryStatusOf, statusHidingMessage, statusHidingPage } fr
 import { recordRead, recordSearch, recordWrite } from './metrics.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
+import { assertWikiDeletes } from './wiki.js';
+import { wikiCorrectionSources } from './wiki-citations.js';
 import { brokenNote, checkSources, normalizeSources } from './sources.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
@@ -635,7 +637,10 @@ export function registerTools(ctx, runtime) {
           };
         }
         if (input.delete === true) {
-          await projectContext.store.trashEntry(input.file, { scope, reason: 'memory_update delete', expectedHash: memoryHash(existing.raw) });
+          await projectContext.store.withWriteTransaction(async () => {
+            await assertWikiDeletes(projectContext.store, [existing.file]);
+            await projectContext.store.trashEntry(existing.file, { scope, reason: 'memory_update delete', expectedHash: memoryHash(existing.raw) });
+          });
           invalidate(runtime, resolved.agent);
           if (exec?.internal !== true) runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now());
           return { ok: true, deleted: true, file: input.file, scope: label };
@@ -704,7 +709,9 @@ export function registerTools(ctx, runtime) {
             content: writeContent,
             description: input.description,
             sources,
+            beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
           });
+          if (renameResult.oldFile) runtime.invalidateAllInjections?.('memory-rename');
           result = renameResult;
         } else {
           result = await projectContext.store.updateEntry(input.file, {
@@ -736,7 +743,8 @@ export function registerTools(ctx, runtime) {
         if (label === 'project' && typeof result?.file === 'string' && result.file !== '' && !isDelegated(exec?.agent)
           && typeof writeContent === 'string' && currentBody(writeContent) !== currentBody(existing.body)) {
           try {
-            await projectContext.state?.noteCorrected?.(result.file);
+            await projectContext.state?.noteCorrected?.(result.file, { confirmed: cited.userHeld });
+            if (cited.userHeld) runtime.invalidateAllInjections?.('memory-correction');
           } catch (error) {
             warn('noteCorrected', error);
           }
@@ -874,6 +882,7 @@ export function registerTools(ctx, runtime) {
         // `raw` is the whole file, History included; returning it would hand the
         // model the superseded values that `body` leaves out.
         const { raw, ...visible } = entry;
+        const corrected = wikiCorrectionSources(entry.frontmatter.cited, layer.state?.snapshot?.().wikiCorrections);
         const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources);
         return {
           ok: true,
@@ -884,6 +893,7 @@ export function registerTools(ctx, runtime) {
           // A read answers "what holds now". Old values stay in the file, the
           // changelog and `/memory history` rather than coming back as current.
           body: currentBody(entry.body),
+          ...(corrected.length ? { wikiNeedsReview: true, wikiCorrectedSources: corrected } : {}),
           status: memoryStatusOf(entry.body),
           ...ageOf(entry),
         };
@@ -905,7 +915,7 @@ export function registerTools(ctx, runtime) {
         limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum hits (default 20).' },
         type: {
           type: 'string',
-          enum: ['user', 'feedback', 'project', 'reference'],
+          enum: ['user', 'feedback', 'project', 'reference', 'wiki'],
           description: 'Only this type.',
         },
       },
@@ -925,7 +935,9 @@ export function registerTools(ctx, runtime) {
         const user = await userLayer(runtime, resolved.projectContext);
         const hits = [];
         for (const [scope, layer] of [['project', resolved.projectContext], ...(user ? [['user', user]] : [])]) {
-          const found = await layer.store.search(input.query, { limit: input.limit, type: input.type, currentOnly: true });
+          const found = await layer.store.search(input.query, {
+            limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections,
+          });
           await recordSearch(layer.paths, found.length);
           hits.push(...found.map((hit) => ({ ...hit, scope })));
         }
@@ -946,7 +958,7 @@ export function registerTools(ctx, runtime) {
           query: input.query,
           count: items.length,
           items,
-          hint: 'Read a file with memory_read when you need its full body; prefer memory_update for something already covered.',
+          hint: 'Use memory_read for details and sources. Wiki pages combine evidence across sessions; use direct notes for precise current facts.',
         };
       } catch (error) {
         return toolError(error);

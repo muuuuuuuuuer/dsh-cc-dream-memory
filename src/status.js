@@ -27,7 +27,7 @@ import { bodyLineChanges } from './dream-evidence.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { NEVER_READ_LIMIT, metricsSummary, metricsTrend, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
-import { emptyWikiSummary, wikiOverview } from './wiki.js';
+import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
 import {
   SECRET_DETECTED,
   scanSecrets,
@@ -116,6 +116,7 @@ export const TOGGLE_FIELDS = Object.freeze([
 export const BAD_REQUEST_CODES = Object.freeze([
   'invalid-kind',
   'wiki-readonly',
+  'WIKI_LINKS',
   'invalid-id',
   'invalid-file',
   'invalid-files',
@@ -645,6 +646,9 @@ export function createStatusService(runtime) {
       expectedHash,
     });
     const entry = await store.readEntry(result.file, scope);
+    if (currentBody(entry.body) !== currentBody(existing.body)) {
+      await pctx.state?.noteCorrected?.(result.file, { confirmed: true });
+    }
     const verification = await recordUserConfirmedSave({
       store,
       paths: pctx?.paths,
@@ -698,6 +702,7 @@ export function createStatusService(runtime) {
           throw coded('not-found', 'memory file not found: ' + file);
         }
       }
+      await assertWikiDeletes(store, sources.map(({ file }) => file));
       const sections = [];
       const history = [];
       for (const entry of sources) {
@@ -951,7 +956,8 @@ export function createStatusService(runtime) {
       readinessFor(pctx, config),
       memoryHealthFor(pctx, config),
     ]);
-    const stateView = pick(pctx?.state?.snapshot() ?? {}, STATE_FIELDS);
+    const snapshot = pctx?.state?.snapshot() ?? {};
+    const stateView = pick(snapshot, STATE_FIELDS);
     const healthValue = health && typeof health === 'object' ? { ...health } : health;
     if (healthValue && memoryHealth) healthValue.memoryHealth = memoryHealth;
     const metricsView = {
@@ -959,7 +965,7 @@ export function createStatusService(runtime) {
       trend: metricsTrend(rawMetrics, { days: DEFAULT_TREND_DAYS }),
     };
     const archive = archiveCandidates(entries, rawMetrics, config.archiveHintDays);
-    const wiki = (await wikiOverview({ store, entries, metrics: rawMetrics, config }).catch(() => null))?.summary ?? emptyWikiSummary(config);
+    const wiki = (await wikiOverview({ store, entries, metrics: rawMetrics, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
 
     return {
@@ -1193,9 +1199,10 @@ export function createStatusService(runtime) {
     if (configOf().dreamAllowDelete !== true) {
       throw coded('delete-disabled', 'set dreamAllowDelete: true to delete memories (moves them to trash)');
     }
-    const result = await store.trashEntry(file.trim(), {
-      scope: normalizeScope(scope),
-      reason: 'delete',
+    const result = await store.withWriteTransaction(async () => {
+      const entry = await store.readEntry(file.trim(), normalizeScope(scope));
+      await assertWikiDeletes(store, [entry.file]);
+      return store.trashEntry(entry.file, { scope: normalizeScope(scope), reason: 'delete' });
     });
     invalidate(pctx, 'delete');
     invalidateAll('delete');

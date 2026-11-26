@@ -14,9 +14,10 @@
 import { DEFAULTS } from './config.js';
 import { archiveCandidates } from './dream-focus.js';
 import { currentBody, isCurrentPage, memoryBodyLines } from './memory-body.js';
+import { wikiCorrectionSources } from './wiki-citations.js';
 import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile, mapNoteFiles, wikiCategoryGroups } from './store.js';
 
-/** A page verified longer ago than this many days is `stale`. */
+/** Days after the last cited update before a page is marked `stale`. */
 export const WIKI_VERIFY_DAYS = 30;
 /** Suspect pages Dream's prompt lists. */
 export const WIKI_SUSPECT_PAGES = 8;
@@ -118,12 +119,15 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
     }
   }
   if (deleted.size > 0) {
-    const { bodies } = await wikiUsage(store, before);
+    const bodies = await mapNoteFiles([...before].filter(isWikiFile), async (file) => {
+      const entry = await store.readEntry(file, 'project');
+      return [file, entry.body];
+    });
     // A page the call rewrites in full is checked above; every other page keeps its old text.
     const rewritten = new Set(changes.filter(({ op }) => op === 'write').map(({ file }) => file));
     const linkers = new Map();
     for (const [page, text] of bodies) {
-      if (deleted.has(page) || rewritten.has(page)) continue;
+      if (deleted.has(page) || rewritten.has(page) || !isCurrentPage(text)) continue;
       for (const target of wikiLinks(text)) {
         const file = resolveWikiLink(target, before);
         if (!deleted.has(file)) continue;
@@ -138,6 +142,19 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
   return problems;
 }
 
+/** Check ordinary deletes while the caller holds the store write lock. */
+export async function assertWikiDeletes(store, names) {
+  const files = new Set((await store.listEntries('project')).map(({ file }) => file));
+  const caseInsensitiveNames = process.platform === 'win32' ? new Map([...files].map((file) => [file.toLowerCase(), file])) : null;
+  const changes = names.map((file) => ({
+    file: files.has(file) ? file : caseInsensitiveNames?.get(file.toLowerCase()) ?? file,
+    op: 'delete',
+  }));
+  if (!affectsWikiLinks(files, changes)) return;
+  const problems = await wikiBatchProblems({ store, files, changes });
+  if (problems.length > 0) throw Object.assign(new Error(problems.join('\n')), { code: 'WIKI_LINKS' });
+}
+
 /**
  * Who links whom: one key per page and per file a page links, each with the
  * files it links (`out`, pages only) and the pages that link it (`in`). Links to
@@ -147,14 +164,19 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
  * @param {Set<string>} files every note and page that exists
  * @returns {Record<string, {out:string[], in:string[]}>}
  */
-export function wikiLinkGraph(bodies, files) {
+export function wikiLinkGraph(bodies, files, broken = new Map()) {
   const graph = {};
   const node = (file) => (graph[file] ??= { out: [], in: [] });
   for (const [page, body] of bodies) {
     node(page);
     for (const target of wikiLinks(body)) {
       const file = resolveWikiLink(target, files);
-      if (file === '' || file === WIKI_INDEX_FILE || file === page || graph[page].out.includes(file)) continue;
+      if (file === '') {
+        if (!broken.has(page)) broken.set(page, []);
+        broken.get(page).push(target);
+        continue;
+      }
+      if (file === WIKI_INDEX_FILE || file === page || graph[page].out.includes(file)) continue;
       graph[page].out.push(file);
       node(file).in.push(page);
     }
@@ -171,17 +193,21 @@ export function wikiLinkGraph(bodies, files) {
  * to judge: no inbound link, never verified, verified too long ago, not read or
  * recalled for a long time.
  * @param {{pages:Array<object>, links:object, metrics:object, archiveDays:number, now?:number}} input
- * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'unused', detail:string}>}
+ * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'unused'|'broken-link'|'needs-review', detail:string}>}
  */
-export function wikiHealth({ pages, links, metrics, archiveDays, now = Date.now() }) {
+export function wikiHealth({ pages, links, broken = new Map(), corrections, metrics, archiveDays, now = Date.now() }) {
   const idle = new Map(archiveCandidates(pages, metrics, archiveDays, now).map(({ file, idleDays }) => [file, idleDays]));
   const health = [];
   for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
     const add = (kind, detail) => health.push({ file: page.file, kind, detail });
+    const corrected = wikiCorrectionSources(page.cited, corrections);
+    if (corrected.length) add('needs-review', 'User corrected ' + corrected.join(', ') + '.');
+    const missing = broken.get(page.file);
+    if (missing?.length) add('broken-link', 'Missing targets: ' + missing.map((target) => `[[${target}]]`).join(', '));
     if (links[page.file]?.in.length === 0 && page.hub !== true) add('orphan', 'no other page links to it');
     const verified = Date.parse(`${page.wikiVerified ?? ''}T00:00:00Z`);
-    if (!page.wikiVerified || !Number.isFinite(verified)) add('unverified', 'never verified against a session');
-    else if (now - verified > WIKI_VERIFY_DAYS * DAY_MS) add('stale', `verified ${Math.floor((now - verified) / DAY_MS)} days ago`);
+    if (!page.wikiVerified || !Number.isFinite(verified)) add('unverified', 'no cited update recorded');
+    else if (now - verified > WIKI_VERIFY_DAYS * DAY_MS) add('stale', `last cited update ${Math.floor((now - verified) / DAY_MS)} days ago`);
     if (idle.has(page.file)) add('unused', `not read or recalled for ${idle.get(page.file)} days`);
   }
   return health;
@@ -199,9 +225,10 @@ export function wikiSuspects(health, pages, limit = WIKI_SUSPECT_PAGES) {
     if (!byFile.has(file)) byFile.set(file, []);
     byFile.get(file).push({ kind, detail });
   }
-  const urgent = (items) => items.some(({ kind }) => kind !== 'unused');
+  const priority = (items) => items.some(({ kind }) => kind === 'broken-link') ? 2
+    : Number(items.some(({ kind }) => kind !== 'unused'));
   return [...byFile]
-    .sort(([a, left], [b, right]) => Number(urgent(right)) - Number(urgent(left))
+    .sort(([a, left], [b, right]) => priority(right) - priority(left)
       // An empty date sorts first: never verified is the oldest.
       || verified.get(a).localeCompare(verified.get(b)) || a.localeCompare(b))
     .slice(0, limit)
@@ -217,17 +244,18 @@ const LINKED_FILE_RE = /\]\(([^()\s]+\.md)\)/u;
  * @param {{store:import('./store.js').MemoryStore, entries?:object[], metrics:object, config:object, now?:number}} input
  *   `entries` is the listing the caller already has.
  */
-export async function wikiOverview({ store, entries: known, metrics, config, now = Date.now() }) {
+export async function wikiOverview({ store, entries: known, metrics, config, corrections, now = Date.now() }) {
   const entries = known ?? await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
   const usage = await wikiUsage(store, files);
   const pages = entries.filter(({ file }) => isWikiFile(file) && isCurrentPage(usage.bodies.get(file) ?? ''));
   const bodies = new Map(pages.map(({ file }) => [file, usage.bodies.get(file)]));
-  const links = wikiLinkGraph(bodies, files);
+  const broken = new Map();
+  const links = wikiLinkGraph(bodies, files, broken);
   const { page: pageMaxChars, total: totalMaxChars } = wikiLimits(config);
   const listed = (await store.indexText('project')).split('\n')
     .map((line) => LINKED_FILE_RE.exec(line)?.[1] ?? '').filter((file) => isWikiFile(file));
-  const health = wikiHealth({ pages, links, metrics, archiveDays: config?.archiveHintDays, now });
+  const health = wikiHealth({ pages, links, broken, corrections, metrics, archiveDays: config?.archiveHintDays, now });
   return {
     usage,
     pages,

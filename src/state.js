@@ -63,6 +63,8 @@ function emptyState() {
     // the last Dream switch; the automatic Dream's focus list.
     correctedFiles: [],
     correctionVersions: {},
+    // Latest explicit correction of each source, kept after ordinary Dream settlement.
+    wikiCorrections: {},
     // Input fingerprint of the last completed automatic no-op review per note.
     dreamMaintenance: {},
     // v0.24: why the last automatic Dream did not start ('no-focus', ...).
@@ -133,6 +135,8 @@ function normalize(raw) {
     const version = raw.correctionVersions?.[file];
     return typeof version === 'string' && version !== '' ? [[file, version]] : [];
   }));
+  state.wikiCorrections = Object.fromEntries(Object.entries(raw.wikiCorrections ?? {})
+    .filter(([file, version]) => file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version)));
   state.dreamMaintenance = Object.fromEntries(Object.entries(raw.dreamMaintenance ?? {})
     .filter(([file, key]) => file.endsWith('.md') && typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key))
     .slice(-MAX_MAINTENANCE));
@@ -575,14 +579,25 @@ export class ProjectState {
   }
 
   /** Remember that the user corrected this note in a live session. */
-  async noteCorrected(file) {
+  async noteCorrected(file, { confirmed = false } = {}) {
     if (typeof file !== 'string' || file === '') return;
     await this._mutate((state) => {
       state.correctedFiles = [...state.correctedFiles.filter((item) => item !== file), file].slice(-MAX_CORRECTED);
-      state.correctionVersions = { ...state.correctionVersions, [file]: randomUUID() };
+      const version = randomUUID();
+      state.correctionVersions = { ...state.correctionVersions, [file]: version };
+      if (confirmed) state.wikiCorrections = { ...state.wikiCorrections, [file]: version };
       for (const key of Object.keys(state.correctionVersions)) {
         if (!state.correctedFiles.includes(key)) delete state.correctionVersions[key];
       }
+    });
+  }
+
+  /** Carry a source's correction to its new file name before relinking Wiki citations. */
+  async carryWikiCorrection(oldFile, newFile) {
+    if (!this.state.wikiCorrections[oldFile]) return;
+    await this._mutate((state) => {
+      const version = state.wikiCorrections[oldFile];
+      if (version) state.wikiCorrections = { ...state.wikiCorrections, [newFile]: version };
     });
   }
 

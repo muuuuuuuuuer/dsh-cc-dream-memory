@@ -29,6 +29,7 @@ import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, currentFactLines, isCurrentPage } from './memory-body.js';
 import { tokenize } from './policy.js';
 import { readMetrics } from './metrics.js';
+import { parseWikiCitation, wikiCorrectionSources } from './wiki-citations.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -1128,7 +1129,16 @@ export class MemoryStore {
       Number.isFinite(maxLinesValue) && maxLinesValue > 0 ? Math.trunc(maxLinesValue) : fallbackLines;
     const maxBytes =
       Number.isFinite(maxBytesValue) && maxBytesValue > 0 ? Math.trunc(maxBytesValue) : fallbackBytes;
-    const text = await this.indexText(normalized);
+    let text = await this.indexText(normalized);
+    if (Object.keys(limits.wikiCorrections ?? {}).length > 0) {
+      const lines = splitLines(text);
+      const files = [...new Set(lines.map(referencedFile).filter((file) => isWikiFile(file) && MEMORY_FILE_RE.test(file)))];
+      const held = new Set(await mapNoteFiles(files, async (file) => {
+        const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
+        return wikiCorrectionSources(entry?.cited, limits.wikiCorrections).length ? file : undefined;
+      }));
+      if (held.size > 0) text = lines.filter((line) => !held.has(referencedFile(line))).join('\n') + '\n';
+    }
     return buildIndexHead(text, maxLines, maxBytes, limits.usage);
   }
 
@@ -1622,6 +1632,7 @@ export class MemoryStore {
         source: options.source,
         sources: options.sources,
       });
+      if (!sameFile) await options.beforeRelink?.(oldFile, newFile);
       await this._recordHistory(oldFile, raw);
       await this._atomicWrite(newTarget, next);
       if (!sameFile) {
@@ -1668,7 +1679,7 @@ export class MemoryStore {
   }
 
   /**
-   * Rewrite `[[oldSlug]]` to `[[newSlug]]` in every page of one scope.
+   * Rewrite links and Wiki citations to a note that changed its file name.
    * Called while the store write lock is held; returns the changed file names.
    * @param {'project'} scope
    * @param {string} oldSlug file name without `.md`
@@ -1685,7 +1696,10 @@ export class MemoryStore {
       if (isMissing(error)) return [];
       throw error;
     }
-    const token = new RegExp(`\\[\\[${oldSlug.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\]\\]`, 'gu');
+    const escaped = oldSlug.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const token = new RegExp(`\\[\\[${escaped}(\\.md)?(\\|[^\\]\\n]*)?\\]\\]`, 'gu');
+    const oldFile = `${oldSlug}.md`;
+    const newFile = `${newSlug}.md`;
     const changed = [];
     for (const name of names.sort()) {
       if (!MEMORY_FILE_RE.test(name) || RESERVED_FILES.has(name)) continue;
@@ -1697,9 +1711,22 @@ export class MemoryStore {
         if (isMissing(error)) continue;
         throw error;
       }
-      if (raw === undefined || !token.test(raw)) continue;
-      token.lastIndex = 0;
-      await this._atomicWrite(target, raw.replace(token, `[[${newSlug}]]`));
+      if (raw === undefined) continue;
+      let next = raw.replace(token, (_match, ext = '', alias = '') => `[[${newSlug}${ext}${alias}]]`);
+      if (isWikiFile(name) && next.includes(oldFile)) {
+        const parsed = parseFrontmatter(next);
+        const cited = parsed.data.cited?.map((value) => {
+          const source = parseWikiCitation(value);
+          return source.kind === 'note' && source.file === oldFile
+            ? `${newFile}${source.correction ? `#${source.correction}` : ''}`
+            : value;
+        });
+        if (cited?.some((value, i) => value !== parsed.data.cited[i])) {
+          next = stringifyFrontmatter({ ...parsed.data, cited: [...new Set(cited)] }, parsed.body);
+        }
+      }
+      if (next === raw) continue;
+      await this._atomicWrite(target, next);
       changed.push(name);
     }
     return changed;
@@ -2064,7 +2091,8 @@ export class MemoryStore {
     const catalog = currentOnly || (typeFilter !== '' && typeFilter !== WIKI_TYPE)
       ? undefined : await this._loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
     const all = catalog ? [...entries, catalog] : entries;
-    const candidates = typeFilter === '' ? all : all.filter(({ type }) => type === typeFilter);
+    const candidates = all.filter(({ type, cited }) => (typeFilter === '' || type === typeFilter)
+      && wikiCorrectionSources(cited, options.wikiCorrections).length === 0);
     const hits = await mapNoteFiles(candidates, async (meta) => {
       let raw;
       try {

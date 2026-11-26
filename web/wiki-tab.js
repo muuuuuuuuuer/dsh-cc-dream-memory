@@ -5,7 +5,7 @@ import { errorText, formatNumber, typeStyle } from './model.js';
 import { renderMarkdown } from './markdown.js';
 import { rowKeyDown } from './memories-tab.js';
 
-const HEALTH_TONES = { orphan: 'warn', stale: 'warn', unverified: '', unused: '' };
+const HEALTH_TONES = { 'needs-review': 'warn', 'broken-link': 'warn', orphan: 'warn', stale: 'warn', unverified: '', unused: '' };
 
 function HealthPill(props) {
   const { kind, detail, t } = props;
@@ -294,7 +294,10 @@ export function WikiTab(props) {
                       sources.map((item) => {
                         const cite = parseCited(item);
                         if (cite.kind === 'session') {
-                          return h('li', { key: item, title: cite.id }, t('wiki.session', { id: cite.id.slice(0, 8) }));
+                          return h('li', { key: item, title: cite.value },
+                            t('wiki.session', { id: cite.id.slice(0, 8) }),
+                            cite.seq === undefined ? null : ` #${cite.seq}`,
+                          );
                         }
                         if (cite.kind === 'agent') return h('li', { key: item, title: cite.name }, t('wiki.agentNote', { name: cite.name }));
                         return h(

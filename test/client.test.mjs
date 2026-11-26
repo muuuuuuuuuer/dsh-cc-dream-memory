@@ -1433,9 +1433,9 @@ test('client 0.28 wiki: groups put hubs first and Other last; search and health 
   assert.equal(search('', 'nonsense').length, 4, 'an unknown health kind does not filter');
 
   const counts = internals.wikiHealthCounts(wiki.wiki, all);
-  assert.deepEqual({ ...counts }, { orphan: 1, stale: 0, unverified: 1, unused: 1 });
+  assert.deepEqual({ ...counts }, { 'needs-review': 0, 'broken-link': 0, orphan: 1, stale: 0, unverified: 1, unused: 1 });
   // Filtering by a search leaves the counts to the caller; a narrowed page set narrows them.
-  assert.deepEqual({ ...internals.wikiHealthCounts(wiki.wiki, all.filter((entry) => entry.file === 'wiki_deploy.md')) }, { orphan: 0, stale: 0, unverified: 0, unused: 1 });
+  assert.deepEqual({ ...internals.wikiHealthCounts(wiki.wiki, all.filter((entry) => entry.file === 'wiki_deploy.md')) }, { 'needs-review': 0, 'broken-link': 0, orphan: 0, stale: 0, unverified: 0, unused: 1 });
 });
 
 test('client 0.28 wiki: backlinks, link resolution, sources and staleness', async () => {
