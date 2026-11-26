@@ -52,9 +52,9 @@ export const DEFAULTS = Object.freeze({
   dreamMaxFileChars: 100_000,
   /** Most tasks one Dream worker processes per run; the rest wait for the next run. */
   dreamMaxTasks: 10,
-  /** Wiki pages (Dream only): most characters in one page, and in all pages together. */
+  /** Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit). */
   wikiPageMaxChars: 8_000,
-  wikiTotalMaxChars: 40_000,
+  wikiTotalMaxChars: 0,
   /** true: a subagent Dream waits until no user subagent is running, then runs to the end. */
   dreamYieldToSubagents: false,
   tools: true,
@@ -82,6 +82,11 @@ function integer(value, fallback, { min = 1, max = Number.MAX_SAFE_INTEGER } = {
   if (i < min) return min;
   if (i > max) return max;
   return i;
+}
+
+function wikiTotal(value) {
+  const n = integer(value, DEFAULTS.wikiTotalMaxChars, { min: 0, max: 1_000_000 });
+  return n > 0 ? Math.max(500, n) : 0;
 }
 
 function text(value, fallback) {
@@ -153,7 +158,8 @@ export function resolveConfig(raw, { env } = {}) {
     dreamMaxTasks: integer(input.dreamMaxTasks, DEFAULTS.dreamMaxTasks, { min: 1, max: 20 }),
     dreamYieldToSubagents: bool(input.dreamYieldToSubagents, DEFAULTS.dreamYieldToSubagents),
     wikiPageMaxChars: integer(input.wikiPageMaxChars, DEFAULTS.wikiPageMaxChars, { min: 500, max: 100_000 }),
-    wikiTotalMaxChars: integer(input.wikiTotalMaxChars, DEFAULTS.wikiTotalMaxChars, { min: 500, max: 1_000_000 }),
+    // 0 means no total limit; a limit below one useful page is raised to 500.
+    wikiTotalMaxChars: wikiTotal(input.wikiTotalMaxChars),
     recallMode,
     recallProvider: recallPair ? recallProvider : '',
     recallModel: recallPair ? recallModel : '',

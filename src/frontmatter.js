@@ -89,8 +89,8 @@ function decodeScalar(raw) {
   return value;
 }
 
-/** The one list-valued field: repo-relative anchors a note depends on. */
-const LIST_FIELD = 'sources';
+/** List-valued fields: repo-relative anchors a note depends on, and the sources a wiki page was built from. */
+const LIST_FIELDS = new Set(['sources', 'cited']);
 
 /** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {
@@ -107,7 +107,7 @@ function decodeList(raw) {
 
 /**
  * Parse the `key: value` lines of a frontmatter block.
- * `sources` may be a flow list or a block list of `- item` lines. Other
+ * `sources` and `cited` may be a flow list or a block list of `- item` lines. Other
  * unsupported lines (nested mappings, lists, block scalars, comments) are
  * ignored on purpose: this plugin never writes them.
  * @param {string} block frontmatter text without the `---` fences.
@@ -128,9 +128,9 @@ function parseFields(block) {
     list = null;
     const match = KEY_VALUE.exec(line);
     if (match === null) continue;
-    if (match[1] === LIST_FIELD) {
-      data[LIST_FIELD] = match[2].trim() === '' ? [] : decodeList(match[2]);
-      if (match[2].trim() === '') list = data[LIST_FIELD];
+    if (LIST_FIELDS.has(match[1])) {
+      data[match[1]] = match[2].trim() === '' ? [] : decodeList(match[2]);
+      if (match[2].trim() === '') list = data[match[1]];
       continue;
     }
     data[match[1]] = decodeScalar(match[2]);

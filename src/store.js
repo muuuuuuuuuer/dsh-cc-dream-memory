@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, currentFactLines, isCurrentPage } from './memory-body.js';
 import { tokenize } from './policy.js';
+import { readMetrics } from './metrics.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -94,8 +95,21 @@ export const NOTE_TYPES = Object.freeze(['user', 'feedback', 'project', 'referen
 export const WIKI_TYPE = 'wiki';
 export const WIKI_PREFIX = 'wiki_';
 export const MEMORY_TYPES = Object.freeze([...NOTE_TYPES, WIKI_TYPE]);
-/** True for a wiki page file name. */
+/**
+ * The host-generated catalog of wiki pages by category. It is not a page: no
+ * model writes it, and it is left out of size, recall, archive, status and export.
+ */
+export const WIKI_INDEX_FILE = 'wiki_index.md';
+/** Wiki pages MEMORY.md lists; the rest are reached through `wiki_index.md`. */
+export const WIKI_INDEX_PAGES = 10;
+/** Longest wiki `category`, in characters. */
+export const WIKI_CATEGORY_MAX = 40;
+/** True for a wiki page file name (the generated index is not a page). */
 export function isWikiFile(file) {
+  return typeof file === 'string' && file.startsWith(WIKI_PREFIX) && file !== WIKI_INDEX_FILE;
+}
+/** True for anything under the wiki name space, the generated index included: no one else may write it. */
+export function isWikiName(file) {
   return typeof file === 'string' && file.startsWith(WIKI_PREFIX);
 }
 const DEFAULT_TYPE = 'user';
@@ -252,6 +266,17 @@ function sourcesOf(data) {
   return Array.isArray(data?.sources) ? data.sources.filter((item) => typeof item === 'string' && item !== '') : [];
 }
 
+/** The wiki-only frontmatter of one parsed bag: category, hub flag, last verified day and cited sources. */
+function wikiFieldsOf(data) {
+  const verified = cleanInline(data?.verified);
+  return {
+    category: cleanInline(data?.category).slice(0, WIKI_CATEGORY_MAX),
+    hub: cleanInline(data?.hub) === 'true',
+    verified: /^\d{4}-\d{2}-\d{2}$/u.test(verified) ? verified : '',
+    cited: Array.isArray(data?.cited) ? data.cited.filter((item) => typeof item === 'string' && item !== '') : [],
+  };
+}
+
 /** Strip a trailing `.md` extension. */
 function stripExtension(file) {
   return file.replace(/\.md$/i, '');
@@ -340,14 +365,46 @@ function referencedFile(line) {
   return match[1].trim();
 }
 
-/** True for the index line of a wiki page. */
+/** True for the index line of a wiki page or of the wiki index. */
 function isWikiLine(line) {
-  return isWikiFile(referencedFile(line));
+  return isWikiName(referencedFile(line));
 }
 
-/** Wiki lines first, each group in its own order: the wiki section leads the index. */
-function wikiFirst(lines) {
-  return [...lines.filter(isWikiLine), ...lines.filter((line) => !isWikiLine(line))];
+/**
+ * Wiki pages by category for `wiki_index.md`: named categories A-Z, then the
+ * pages without one under `''` (shown as "Other"). Pages keep file order.
+ * @param {Array<{file:string, category?:string}>} pages
+ * @returns {Array<{name:string, pages:object[]}>}
+ */
+export function wikiCategoryGroups(pages) {
+  const groups = new Map();
+  for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
+    const name = typeof page.category === 'string' ? page.category : '';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(page);
+  }
+  const named = [...groups].filter(([name]) => name !== '').sort(([a], [b]) => a.localeCompare(b));
+  return [...named, ...(groups.has('') ? [['', groups.get('')]] : [])].map(([name, list]) => ({ name, pages: list }));
+}
+
+/** The text of `wiki_index.md` (without frontmatter): one section per category. */
+function wikiIndexBody(pages) {
+  const sections = wikiCategoryGroups(pages).map(({ name, pages: list }) =>
+    [`## ${name === '' ? 'Other' : name}`, ...list.map(indexLine)].join('\n'));
+  return ['# Wiki index', ...sections].join('\n\n');
+}
+
+/**
+ * The pages MEMORY.md lists: hubs first, then the most used (reads + recalls),
+ * at most `WIKI_INDEX_PAGES`. Equal use keeps file order.
+ * @param {Array<{file:string, hub?:boolean}>} pages
+ * @param {Record<string, number>} usage
+ */
+export function wikiListedPages(pages, usage = {}) {
+  const used = (page) => Number(usage[page.file]) || 0;
+  return [...pages]
+    .sort((a, b) => Number(b.hub === true) - Number(a.hub === true) || used(b) - used(a) || a.file.localeCompare(b.file))
+    .slice(0, WIKI_INDEX_PAGES);
 }
 
 /** True when one link target is a plain memory topic file name. */
@@ -914,8 +971,70 @@ export class MemoryStore {
     return this._budget(text, scope);
   }
 
+  /** Reads + recalls per file: the use that ranks wiki pages in MEMORY.md. Best effort. */
+  async _usageByFile() {
+    try {
+      const { entries } = await readMetrics(this._paths);
+      return Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, (row.reads ?? 0) + (row.recalls ?? 0)]));
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Regenerate `wiki_index.md` from the current pages on disk, or remove it when
+   * there are none, and return the MEMORY.md lines of the wiki: the listed pages,
+   * then the index line. The caller holds the write lock.
+   * @returns {Promise<string[]>}
+   */
+  async _syncWikiIndexFile() {
+    const pages = [];
+    for (const meta of (await this.listEntries('project')).filter(({ file }) => isWikiFile(file))) {
+      // A retired page is neither indexed nor advertised, like a retired note.
+      const body = await this.readEntry(meta.file, 'project').then((entry) => entry.body, () => null);
+      if (body !== null && isCurrentPage(body)) pages.push(meta);
+    }
+    const target = path.join(this._paths.memoryDir, WIKI_INDEX_FILE);
+    if (pages.length === 0) {
+      await fs.rm(target, { force: true });
+      return [];
+    }
+    const body = wikiIndexBody(pages);
+    const existing = await this._readText(target);
+    // Same text keeps the file, and its `modified`, as it is.
+    if (existing === undefined || parseFrontmatter(existing).body !== body) {
+      await this._atomicWrite(target, stringifyFrontmatter({
+        name: 'Wiki index',
+        description: 'Wiki pages by category. Generated by the host; read it, then open the page.',
+        type: WIKI_TYPE,
+        modified: new Date().toISOString(),
+      }, body));
+    }
+    const listed = wikiListedPages(pages, await this._usageByFile());
+    return [...listed.map(indexLine), `- [Wiki index](${WIKI_INDEX_FILE}) — ${pages.length} pages by topic`];
+  }
+
+  /** Rewrite `wiki_index.md` and the wiki lines of MEMORY.md; every other line stays where it is. */
+  async _syncWiki(scope) {
+    const wikiLines = await this._syncWikiIndexFile();
+    const rest = splitLines((await this._readText(this._indexFile(scope))) ?? '')
+      .filter((line) => MOVED_TO_RE.test(line) || !isWikiName(referencedFile(line)));
+    const lines = [...wikiLines, ...rest];
+    return this._writeIndexLocked(scope, lines.length > 0 ? `${lines.join('\n')}\n` : '');
+  }
+
+  /**
+   * Bring `wiki_index.md` in line with the pages on disk without touching MEMORY.md
+   * (a switch that rolled back restores MEMORY.md byte for byte).
+   */
+  syncWikiIndexFile() {
+    return this._run(async () => { await this._syncWikiIndexFile(); });
+  }
+
   /** Insert or replace the index line of one entry (caller holds the lock). */
   async _upsertIndexLine(scope, meta) {
+    // Wiki lines are host-managed: MEMORY.md lists a few pages, not every one.
+    if (isWikiFile(meta.file)) return this._syncWiki(scope);
     const indexFile = this._indexFile(scope);
     const existing = (await this._readText(indexFile)) ?? '';
     const lines = splitLines(existing);
@@ -934,18 +1053,14 @@ export class MemoryStore {
       }
       next.push(candidate);
     }
-    if (!replaced && isWikiFile(meta.file)) {
-      const last = next.findLastIndex(isWikiLine);
-      next.splice(last + 1, 0, line);
-    } else if (!replaced) {
-      next.push(line);
-    }
+    if (!replaced) next.push(line);
     const text = next.length > 0 ? `${next.join('\n')}\n` : '';
     return this._writeIndexLocked(scope, text);
   }
 
   /** Remove the index line of one entry (caller holds the lock). */
   async _removeIndexLine(scope, file) {
+    if (isWikiFile(file)) return this._syncWiki(scope);
     const indexFile = this._indexFile(scope);
     const existing = (await this._readText(indexFile)) ?? '';
     const lines = splitLines(existing).filter((line) => referencedFile(line) !== file);
@@ -1038,7 +1153,7 @@ export class MemoryStore {
       throw error;
     }
     const indexName = this._indexName();
-    const noteNames = names.filter((name) => MEMORY_FILE_RE.test(name) && name !== indexName && !RESERVED_FILES.has(name)).sort();
+    const noteNames = names.filter((name) => MEMORY_FILE_RE.test(name) && name !== indexName && name !== WIKI_INDEX_FILE && !RESERVED_FILES.has(name)).sort();
     const present = new Set(noteNames);
     // Each remaining entry is checked against its own file revision below.
     for (const name of this._metaCache.keys()) {
@@ -1056,15 +1171,19 @@ export class MemoryStore {
   /** Build one `EntryMeta` from a parsed file. */
   _entryMeta(file, parsed, raw) {
     const data = parsed.data;
+    const type = MEMORY_TYPES.includes(cleanInline(data.type)) ? cleanInline(data.type) : typeFromFile(file);
+    // `wikiVerified`, not `verified`: the status payload already uses that name for the user-confirmed ledger.
+    const wiki = type === WIKI_TYPE ? wikiFieldsOf(data) : undefined;
     return {
       file,
       name: normalizeName(data.name) || stripExtension(file),
       description: normalizeDescription(data.description),
-      type: MEMORY_TYPES.includes(cleanInline(data.type)) ? cleanInline(data.type) : typeFromFile(file),
+      type,
       modified: cleanInline(data.modified),
       created: cleanInline(data.created),
       sourceSession: cleanInline(data.source_session),
       via: cleanInline(data.via),
+      ...(wiki ? { category: wiki.category, hub: wiki.hub, wikiVerified: wiki.verified, cited: wiki.cited } : {}),
       ...(sourcesOf(data).length > 0 ? { sources: sourcesOf(data) } : {}),
       bytes: byteLength(raw),
       lines: countLines(raw),
@@ -1098,6 +1217,7 @@ export class MemoryStore {
         source_session: meta.sourceSession,
         via: meta.via,
         ...(meta.sources ? { sources: meta.sources } : {}),
+        ...(meta.type === WIKI_TYPE ? { ...wikiFieldsOf(parsed.data) } : {}),
       },
       body: parsed.body,
       raw,
@@ -1136,7 +1256,7 @@ export class MemoryStore {
    *   preserveCreatedAbsence?:boolean}} input
    * @returns {string} memory file text
    */
-  _composeFrontmatter({ name, description, type, modified, body, existing, source, sources, preserveCreatedAbsence = false }) {
+  _composeFrontmatter({ name, description, type, modified, body, existing, source, sources, wiki, preserveCreatedAbsence = false }) {
     const src = normalizeSource(source);
     const prior = existing && typeof existing === 'object' ? existing : {};
     const hadProvenance =
@@ -1148,6 +1268,15 @@ export class MemoryStore {
     // `sources` survives edits that do not name it; an empty list clears it.
     const keptSources = sources === undefined ? sourcesOf(prior) : sources;
     if (keptSources.length > 0) fields.sources = keptSources;
+    if (type === WIKI_TYPE) {
+      // A page keeps its category, hub flag and provenance across rewrites; `wiki` replaces what it names.
+      const kept = { ...wikiFieldsOf(prior), ...(wiki ?? {}) };
+      const category = cleanInline(kept.category).slice(0, WIKI_CATEGORY_MAX);
+      if (category !== '') fields.category = category;
+      if (kept.hub === true) fields.hub = 'true';
+      if (kept.verified) fields.verified = kept.verified;
+      if (Array.isArray(kept.cited) && kept.cited.length > 0) fields.cited = kept.cited;
+    }
     if (wantsProvenance) {
       // `created` is the first-write timestamp: a creation gets one, an update
       // keeps the existing one, and (only on the raw editor path) a legacy file
@@ -1593,6 +1722,7 @@ export class MemoryStore {
       if (RESERVED_FILES.has(fileName)) {
         throw memoryError('INVALID_NAME', `reserved memory file: ${fileName}`);
       }
+      if (fileName === WIKI_INDEX_FILE) throw wikiReadonlyError();
       const existingRaw = await this._readText(target);
       // Editor baselines: compare under the store's write lock so a page changed
       // in another window fails here instead of being overwritten.
@@ -1627,6 +1757,7 @@ export class MemoryStore {
         existing: existingData,
         source: input.source,
         sources: input.sources,
+        wiki: input.wiki,
         preserveCreatedAbsence: true,
       });
       if (preview) return { file: fileName, raw, body, frontmatter: { name, type, description } };
@@ -1682,6 +1813,7 @@ export class MemoryStore {
       if (RESERVED_FILES.has(name)) {
         throw memoryError('INVALID_NAME', `refusing to trash reserved memory file: ${name}`);
       }
+      if (name === WIKI_INDEX_FILE) throw wikiReadonlyError();
       await this._assertReadableFile(target, name);
       if (options.expectedHash !== undefined) assertExpectedHash(await this._readText(target), options.expectedHash, name);
       const trashDir = path.join(this.trashRoot, trashStamp());
@@ -1746,7 +1878,7 @@ export class MemoryStore {
     const dangling = [];
     for (const line of lines) {
       const reference = referencedFile(line);
-      if (!isIndexEntryReference(reference)) continue;
+      if (!isIndexEntryReference(reference) || reference === WIKI_INDEX_FILE) continue;
       if (!disk.has(reference)) {
         if (!dangling.includes(reference)) dangling.push(reference);
         continue;
@@ -1755,7 +1887,8 @@ export class MemoryStore {
     }
     const missing = [];
     for (const entry of listed) {
-      if (referenced.has(entry.file)) continue;
+      // MEMORY.md lists some wiki pages; the others are in wiki_index.md, not missing.
+      if (referenced.has(entry.file) || isWikiFile(entry.file)) continue;
       missing.push({
         file: entry.file,
         name: entry.name,
@@ -1791,6 +1924,8 @@ export class MemoryStore {
       const kept = [];
       const removed = [];
       let pruned = 0;
+      // The host owns the wiki lines: a few pages and the index line, rebuilt every time.
+      const wikiLines = await this._syncWikiIndexFile();
       for (const line of lines) {
         // A `MOVED TO` stub points at a file that is gone on purpose.
         if (MOVED_TO_RE.test(line)) {
@@ -1798,6 +1933,7 @@ export class MemoryStore {
           continue;
         }
         const reference = referencedFile(line);
+        if (isWikiName(reference)) continue;
         if (!isIndexEntryReference(reference) || !disk.has(reference)) {
           if (isIndexEntryReference(reference) && !disk.has(reference) && !removed.includes(reference)) {
             removed.push(reference);
@@ -1829,7 +1965,7 @@ export class MemoryStore {
         kept.push(line.length > INDEX_LINE_MAX_CHARS ? indexLine(meta) : line);
       }
       // The wiki section leads, so the caps below drop notes before pages.
-      kept.splice(0, kept.length, ...wikiFirst(kept));
+      kept.splice(0, kept.length, ...wikiLines, ...kept);
       // Hard line cap: extra entry lines are dropped from the head, not written
       // into the prompt. The topic files remain on disk and searchable.
       const isEntryLine = (line) => isIndexEntryReference(referencedFile(line));
@@ -1848,7 +1984,7 @@ export class MemoryStore {
         return byTime !== 0 ? byTime : left.file.localeCompare(right.file);
       });
       const appended = [];
-      for (const meta of [...missing.filter((item) => isWikiFile(item.file)), ...missing.filter((item) => !isWikiFile(item.file))]) {
+      for (const meta of missing) {
         if (entryLines >= maxLines) break;
         // `audit.missing` is computed before the prune above, so a page whose
         // line was just dropped would be appended back on the next refresh,
@@ -1864,7 +2000,6 @@ export class MemoryStore {
         appended.push(meta.file);
         entryLines += 1;
       }
-      kept.splice(0, kept.length, ...wikiFirst(kept));
       // Byte cap: the prompt reads `indexMaxBytes` too. A 200-line index whose
       // hooks are long enough can silently hide entries past the byte budget,
       // so prune over-budget entry lines here rather than only warning later.
@@ -1925,7 +2060,11 @@ export class MemoryStore {
     const recencyWindowMs = 30 * 24 * 60 * 60 * 1000;
     const dir = this._scopeDir(scope);
     const entries = await this.listEntries(scope);
-    const candidates = typeFilter === '' ? entries : entries.filter(({ type }) => type === typeFilter);
+    // The wiki index is not a page, but a search may find it (automatic recall never does).
+    const catalog = currentOnly || (typeFilter !== '' && typeFilter !== WIKI_TYPE)
+      ? undefined : await this._loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
+    const all = catalog ? [...entries, catalog] : entries;
+    const candidates = typeFilter === '' ? all : all.filter(({ type }) => type === typeFilter);
     const hits = await mapNoteFiles(candidates, async (meta) => {
       let raw;
       try {

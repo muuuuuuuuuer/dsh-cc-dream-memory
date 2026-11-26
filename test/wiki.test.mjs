@@ -69,8 +69,8 @@ test('Dream writes a cited wiki page; the index leads with it; switch and undo c
   });
   const result = await env.run();
   assert.equal(result.ready, true, result.error);
-  assert.match(replies[0], /^WROTE wiki_release\.md\n.*Wiki: 1 page\(s\), \d+ of 40000 chars used; one page holds at most 8000 chars\./su);
-  assert.match(env.prompts[0], /^Wiki: 0 page\(s\), 0 of 40000 chars used/mu);
+  assert.match(replies[0], /^WROTE wiki_release\.md\n.*Wiki: 1 page\(s\) hold \d+ chars; the notes hold \d+ chars\. One page holds at most 8000 chars\./su);
+  assert.match(env.prompts[0], /^Wiki: 0 page\(s\) hold 0 chars; the notes hold \d+ chars\. One page holds at most 8000 chars\. A page synthesizes and links/mu);
   const pending = env.pending();
   assert.deepEqual(pending.files, [{ file: 'wiki_release.md', action: 'added' }]);
   assert.deepEqual(pending.wiki.pages, [0, 1]);
@@ -84,12 +84,14 @@ test('Dream writes a cited wiki page; the index leads with it; switch and undo c
   assert.equal(written.frontmatter.description, 'How releases are cut and verified');
   const lines = (await env.pctx.store.indexText()).trim().split('\n');
   assert.match(lines[0], /^- \[Release workflow\]\(wiki_release\.md\) — How releases/u, 'the wiki section comes first');
-  assert.equal(lines.length, 3);
+  assert.match(lines[1], /^- \[Wiki index\]\(wiki_index\.md\) — 1 pages by topic$/u, 'the index line follows the pages');
+  assert.equal(lines.length, 4);
   assert.equal((await env.pctx.store.listEntries('project', { currentOnly: true })).some((entry) => entry.file === 'wiki_release.md'), true);
 
   assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
   await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
-  assert.doesNotMatch(await env.pctx.store.indexText(), /wiki_release/u);
+  assert.doesNotMatch(await env.pctx.store.indexText(), /wiki_release|wiki_index/u);
+  await assert.rejects(env.live('wiki_index.md'), { code: 'NOT_FOUND' });
 });
 
 test('a broken [[link]] rejects the whole call with the list; links to files written in the same call hold', async (t) => {
@@ -147,7 +149,7 @@ test('an edit that drops a link unblocks deleting the note in a later call', asy
       file: 'wiki_ops.md', op: 'edit', version,
       old_text: 'Release facts live in [[project_release]].',
       body: 'Release facts live in the ops runbook.',
-      citations: [noteCite('wiki_ops.md', 'Release facts live in [[project_release]].')],
+      citations: [cite(0, USER)],
     }], { done: false }));
     replies.push(await submit(invoke, [
       { file: 'project_release.md', op: 'delete', citations: [noteCite('project_release.md', 'pnpm release for production')] },
@@ -172,7 +174,7 @@ test('an edit that drops a link and the delete it unblocks apply in one call', a
         file: 'wiki_ops.md', op: 'edit', version,
         old_text: 'Release facts live in [[project_release]].',
         body: 'Release facts live in the ops runbook.',
-        citations: [noteCite('wiki_ops.md', 'Release facts live in [[project_release]].')],
+        citations: [cite(0, USER)],
       },
       { file: 'project_release.md', op: 'delete', citations: [noteCite('project_release.md', 'pnpm release for production')] },
     ]));
@@ -286,10 +288,10 @@ test('wiki page and total sizes are capped and the usage comes back with every s
   const result = await env.run();
   assert.equal(result.ready, true, result.error);
   assert.match(replies[0], /ERROR: wiki_release\.md: this page is 6\d\d chars; a page holds at most 500\./u);
-  assert.match(replies[0], /Wiki: 0 page\(s\), 0 of 700 chars used; one page holds at most 500 chars\./u);
-  assert.match(replies[1], /^WROTE wiki_release\.md\nWiki: 1 page\(s\), 414 of 700 chars used/u);
+  assert.match(replies[0], /Wiki: 0 page\(s\) hold 0 chars; the notes hold \d+ chars\. One page holds at most 500 chars, and all pages together at most 700\./u);
+  assert.match(replies[1], /^WROTE wiki_release\.md\nWiki: 1 page\(s\) hold 414 chars; the notes hold/u);
   assert.match(replies[2], /ERROR: wiki_deploy\.md: the wiki would hold 828 chars; the budget is 700 \(now 414\)/u);
-  assert.match(replies[3], /^WROTE wiki_deploy\.md\nWiki: 2 page\(s\), 628 of 700 chars used/u);
+  assert.match(replies[3], /^WROTE wiki_deploy\.md\nWiki: 2 page\(s\) hold 628 chars/u);
   assert.deepEqual(env.pending().wiki.pages, [0, 2]);
 });
 
@@ -389,15 +391,15 @@ test('the index lists wiki lines first and keeps them first on reconcile and whe
   await store.saveEntry({ name: 'beta', type: 'project', description: 'Beta note', content: 'beta' });
   await store.writeRawEntry('wiki_two.md', { description: 'Page two', body: 'two' });
   const files = async () => (await store.indexText()).trim().split('\n').map((line) => /\(([^)]+)\)/u.exec(line)[1]);
-  assert.deepEqual(await files(), ['wiki_one.md', 'wiki_two.md', 'project_alpha.md', 'project_beta.md']);
+  assert.deepEqual(await files(), ['wiki_one.md', 'wiki_two.md', 'wiki_index.md', 'project_alpha.md', 'project_beta.md']);
   // A hand-written index with the pages last is put right by a refresh.
   await store.writeIndex('- [Alpha](project_alpha.md) — a\n- [Page two](wiki_two.md) — b\n- [Beta](project_beta.md) — c\n- [Page one](wiki_one.md) — d\n');
   await store.refreshIndex();
-  assert.deepEqual(await files(), ['wiki_two.md', 'wiki_one.md', 'project_alpha.md', 'project_beta.md']);
+  assert.deepEqual(await files(), ['wiki_one.md', 'wiki_two.md', 'wiki_index.md', 'project_alpha.md', 'project_beta.md']);
   // Over budget, the most used note cannot push a page out of the head.
   const head = await store.injectedIndex('project', { maxLines: 3, usage: { 'project_beta.md': 9, 'wiki_one.md': 0 } });
   assert.equal(head.overflow, true);
-  assert.deepEqual(head.text.trim().split('\n').slice(0, 2).map((line) => /\(([^)]+)\)/u.exec(line)[1]), ['wiki_two.md', 'wiki_one.md']);
+  assert.deepEqual(head.text.trim().split('\n').slice(0, 2).map((line) => /\(([^)]+)\)/u.exec(line)[1]), ['wiki_one.md', 'wiki_two.md']);
   // A byte cap drops notes before pages.
   const small = await store.injectedIndex('project', { maxLines: 200, maxBytes: Buffer.byteLength(await store.indexText()) - 1 });
   assert.match(small.text, /wiki_two\.md/u);
@@ -458,7 +460,8 @@ test('link helpers: file names with or without .md, and a bare slug for a wiki p
 
 test('wiki limits have defaults and clamp', () => {
   assert.equal(resolveConfig({}).wikiPageMaxChars, 8000);
-  assert.equal(resolveConfig({}).wikiTotalMaxChars, 40000);
+  assert.equal(resolveConfig({}).wikiTotalMaxChars, 0, 'no total limit by default');
+  assert.equal(resolveConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500);
   assert.equal(resolveConfig({ wikiPageMaxChars: 10 }).wikiPageMaxChars, 500);
   assert.equal(resolveConfig({ wikiTotalMaxChars: '12000' }).wikiTotalMaxChars, 12000);
 });

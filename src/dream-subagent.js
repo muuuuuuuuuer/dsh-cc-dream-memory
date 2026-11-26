@@ -23,7 +23,7 @@ const citation = {
   properties: {
     session_id: { type: 'string', description: 'The session of a cited event. Use with seq.' },
     seq: { type: 'integer', description: 'The seq shown in dream_read_session or dream_read_event for the cited event.' },
-    memory_file: { type: 'string', description: 'A note filename, to cite a note instead of a session event.' },
+    memory_file: { type: 'string', description: 'A note filename (never a wiki page), to cite a note instead of a session event.' },
     quote: { type: 'string', description: 'Text copied verbatim from that event or note. The host checks that it is there and records who said it.' },
   },
   required: ['quote'],
@@ -46,6 +46,8 @@ const submitSchema = {
           name: { type: 'string' },
           type: { type: 'string', enum: ['project', 'feedback', 'reference', 'user', 'wiki'], description: 'wiki only for files named wiki_<slug>.md.' },
           description: { type: 'string' },
+          category: { type: 'string', maxLength: 40, description: 'Wiki pages only: the topic group the page is listed under in wiki_index.md. Keep one name per topic.' },
+          hub: { type: 'boolean', description: 'Wiki pages only: true for an entry page that is always listed in MEMORY.md and counts as linked.' },
           body: { type: 'string', description: 'Required for add (new fact only), edit (replacement passage), and write (complete page).' },
           old_text: { type: 'string', description: 'For edit, the exact unique passage to replace.' },
           version: { type: 'string', description: 'The version dream_read_note returned, required for add, edit and replacing an existing note.' },

@@ -13,7 +13,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { MemoryStore, isWikiFile, mapNoteFiles } from './store.js';
+import { MemoryStore, WIKI_INDEX_FILE, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
@@ -85,6 +85,9 @@ export async function prepareShadow({ store, paths, config }) {
   const failed = snapshots.find(({ error }) => error);
   if (failed) throw failed.error;
   const base = Object.fromEntries(snapshots.map(({ file, hash }) => [file, hash]));
+  // Not a page, so not in the list above: Dream reads it like the live one.
+  const catalog = await store.readEntry(WIKI_INDEX_FILE, 'project').catch(() => null);
+  if (catalog) await fs.writeFile(path.join(shadowPaths.memoryDir, WIKI_INDEX_FILE), catalog.raw, 'utf8');
   const indexText = await store.indexText('project');
   if (typeof indexText === 'string' && indexText !== '') {
     await fs.writeFile(shadowPaths.indexFile, indexText, 'utf8');
@@ -338,6 +341,8 @@ export async function switchShadow({ store, shadowStore, paths, base, stamp = ''
         // The write lock covers the whole switch. Restore its exact snapshot,
         // including the order of removed entries and surrounding prose.
         await store.writeIndex(index, 'project');
+        // The restored pages decide what the wiki index says.
+        await store.syncWikiIndexFile();
       } catch (rollbackError) {
         rollbackFailed.push({ file: 'MEMORY.md', error: String(rollbackError?.message ?? rollbackError) });
       }

@@ -27,6 +27,7 @@ import { bodyLineChanges } from './dream-evidence.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { NEVER_READ_LIMIT, metricsSummary, metricsTrend, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
+import { emptyWikiSummary, wikiOverview } from './wiki.js';
 import {
   SECRET_DETECTED,
   scanSecrets,
@@ -34,7 +35,7 @@ import {
   secretScanMode,
   secretWarnings,
 } from './secrets.js';
-import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, MemoryStore, entryVersion, mapNoteFiles, normalizeScope } from './store.js';
+import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, isWikiName, MemoryStore, entryVersion, mapNoteFiles, normalizeScope } from './store.js';
 import { memoryHash } from './write-review.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { matchesRecord, readLedger, recordVerifiedEntry } from './verification-ledger.js';
@@ -244,6 +245,16 @@ export async function recordUserConfirmedSave({ store, paths, scope = 'project',
     /* a note that is written but not recorded is still saved */
     return 'pending';
   }
+}
+
+/**
+ * A wiki page's own fields for the panel. `verified` is the day Dream last
+ * checked the page, a string; the ledger's `verified` object belongs to notes.
+ */
+function withWikiFields(entry) {
+  if (!isWikiFile(entry.file)) return entry;
+  const { wikiVerified, ...rest } = entry;
+  return { ...rest, category: entry.category ?? '', hub: entry.hub === true, verified: wikiVerified ?? '', cited: entry.cited ?? [] };
 }
 
 /**
@@ -671,7 +682,7 @@ export function createStatusService(runtime) {
       typeof input.name === 'string' && input.name.trim() !== ''
         ? input.name.trim()
         : files.map((file) => file.replace(/\.md$/i, '')).join(' + ').slice(0, 200);
-    if (files.some(isWikiFile)) throw coded('wiki-readonly', WIKI_READONLY_MESSAGE);
+    if (files.some(isWikiName)) throw coded('wiki-readonly', WIKI_READONLY_MESSAGE);
     const type = NOTE_TYPES.includes(input.type) ? input.type : 'user';
     const description =
       typeof input.description === 'string' && input.description !== ''
@@ -948,6 +959,7 @@ export function createStatusService(runtime) {
       trend: metricsTrend(rawMetrics, { days: DEFAULT_TREND_DAYS }),
     };
     const archive = archiveCandidates(entries, rawMetrics, config.archiveHintDays);
+    const wiki = (await wikiOverview({ store, entries, metrics: rawMetrics, config }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
 
     return {
@@ -981,7 +993,8 @@ export function createStatusService(runtime) {
         autoExtract: config.autoExtract === true,
         subagentMemory: config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
       },
-      entries: trustedEntries,
+      entries: trustedEntries.map(withWikiFields),
+      wiki,
       userMemory: {
         mode: config.userMemory === 'project' ? 'project' : 'global',
         memoryDir: user ? String(user.paths.memoryDir) : '',

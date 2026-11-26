@@ -10,6 +10,7 @@
 import { normalizeForMatch } from './dream-evidence.js';
 import { contentToText, isMemoryToolName, looksPasted, toolCallIdOf } from './dream-session-text.js';
 import { scanSecrets } from './secrets.js';
+import { isWikiName } from './store.js';
 
 const MAX_QUOTE = 500;
 /** Shorter quotes match too easily to count as a check; CJK text is denser. */
@@ -100,6 +101,8 @@ export async function checkCitation(citation, { session, note, requireSeq = fals
   if (quote.length < minimum || wanted === '') return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
   const memoryFile = textOf(citation?.memory_file ?? citation?.memoryFile);
   if (memoryFile !== '') {
+    // A page is a synthesis, not a source: citing it would let errors compound across pages.
+    if (isWikiName(memoryFile)) return { problem: `${memoryFile}: wiki pages cannot be cited as evidence; cite the session, tool result or note the page drew on` };
     if (!note) return { problem: 'a citation can only quote the conversation' };
     if (!normalizeForMatch(await note(memoryFile)).includes(wanted)) return { problem: `${memoryFile} does not contain the quote` };
     // A subagent's note is that subagent's claim: the quote exists, but nobody confirmed it.

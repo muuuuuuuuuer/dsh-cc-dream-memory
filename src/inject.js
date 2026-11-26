@@ -96,7 +96,7 @@ export function buildInjectionText(input = {}) {
   // Wiki pages lead the index; they are Dream's synthesis, not the main session's to write.
   if (/\]\(wiki_[^)\s]*\.md\)/u.test(typeof index.text === 'string' ? index.text : '')) {
     lines.push(
-      'Entries named wiki_* lead the index: wiki pages that Dream wrote from several notes and sessions, linked with [[file-name]]. Read one before a task on its topic; you cannot write or edit them, so save a correction as a note.',
+      'Entries named wiki_* lead the index: wiki pages that Dream wrote from several notes and sessions, linked with [[file-name]]. The index lists only a few; wiki_index.md lists every page by topic. Read one before a task on its topic; you cannot write or edit them, so save a correction as a note.',
     );
   }
   // The long behaviour manual that used to sit here cost context on every first
