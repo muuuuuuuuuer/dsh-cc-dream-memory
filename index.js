@@ -59,20 +59,6 @@ export function createMemoryPlugin(ctx, rawConfig) {
     mount('web api', () => registerHttpApi(ctx, runtime));
     mount('subagent tracker', () => runtime.subagents.attach(ctx));
 
-    // Prewarm contexts for agents that already exist when this plugin loads
-    // through HMR (their `agent/created` event already fired). Tracked so
-    // dispose() can wait for the resulting writes.
-    try {
-      const agents = typeof ctx.get === 'function' ? ctx.get('agents') : undefined;
-      if (agents && typeof agents.list === 'function') {
-        for (const agent of agents.list()) {
-          runtime.track(runtime.forAgent(agent));
-        }
-      }
-    } catch (error) {
-      warn('prewarm', error);
-    }
-
     // eslint-disable-next-line no-console
     console.info(`[cc-memory] dsh-cc-dream-memory v${VERSION} loaded`);
   } catch (error) {

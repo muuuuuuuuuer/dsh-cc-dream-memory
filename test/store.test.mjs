@@ -430,22 +430,6 @@ test('writeChangelog() appends to .dream-log.md', async (t) => {
   assert.ok(log.indexOf('trigger: auto') < log.indexOf('trigger: manual'), 'entries are appended in order');
 });
 
-test('listBackups() reports dream backup directories', async (t) => {
-  const { store, paths } = await newStore(t);
-  assert.deepEqual(await store.listBackups(), []);
-
-  const backupDir = path.join(paths.dreamsDir, '2026-11-06T23-10-00');
-  await mkdir(backupDir, { recursive: true });
-  await writeFile(path.join(backupDir, 'MEMORY.md'), '', 'utf8');
-  await writeFile(path.join(backupDir, 'user_role.md'), '', 'utf8');
-
-  const backups = await store.listBackups();
-  assert.equal(backups.length, 1);
-  assert.equal(backups[0].name, '2026-11-06T23-10-00');
-  assert.equal(backups[0].files, 2);
-  assert.equal(typeof backups[0].at, 'number');
-});
-
 test('paths/config getters expose the constructor inputs', async (t) => {
   const { store, paths, config } = await newStore(t);
   assert.deepEqual(store.paths, paths);

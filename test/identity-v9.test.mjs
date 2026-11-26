@@ -220,20 +220,3 @@ test('v9 identity: the project index owns the only budget; the user scope is gon
   const status = await service.status(pctx);
   assert.equal('userScope' in status, false, 'status must not expose a user scope');
 });
-
-test('v9 identity: a non-git workspace without a marker raises a sharing warning', async (t) => {
-  const tree = await makeTree(t, { name: 'no-git-ws' });
-  const config = configFor(tree);
-  const runtime = new tree.mods.runtime.MemoryRuntime(fakeHost({ workspaceDir: tree.workspaceDir }), config);
-  const pctx = await runtime.storeFor(tree.workspaceDir);
-  assert.equal(pctx.identity?.source, 'workspace');
-
-  const service = tree.mods.status.createStatusService(runtime);
-  const status = await service.status(pctx);
-  const healthText = JSON.stringify(status.health ?? {});
-  assert.match(
-    healthText,
-    /non-git|非 ?git|marker|共享|shared/i,
-    `health must warn about the shared workspace identity: ${healthText.slice(0, 500)}`,
-  );
-});

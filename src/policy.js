@@ -117,8 +117,10 @@ const STOPWORDS = new Set([
   'need',
 ]);
 
-const CJK_RUN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/gu;
-const LATIN_WORD = /[a-z0-9_]+/g;
+// Han, kana and Hangul are written without spaces, so they are split into bigrams.
+const CJK_CHARS = '\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff';
+const CJK_RUN = new RegExp(`[${CJK_CHARS}]+`, 'gu');
+const LATIN_WORD = new RegExp(`(?:(?![${CJK_CHARS}])[\\p{L}\\p{N}_])+`, 'gu');
 // Keep command/file identifiers intact: legacy-deploy.sh and release-staging
 // must not become the same subject merely because both contain "deploy".
 const LATIN_ENTITY = /[a-z0-9_]+(?:[.-][a-z0-9_]+)*/g;
@@ -350,6 +352,56 @@ export function detectConflict(candidate, entries) {
   return null;
 }
 
+/** Entries with a file name, each scored against the candidate, best first. */
+function scoreEntries(candidate, rawEntries) {
+  const entries = (Array.isArray(rawEntries) ? rawEntries : []).filter(
+    (entry) => entry && typeof entry === 'object' && typeof entry.file === 'string' && entry.file !== '',
+  );
+  const scored = entries
+    .map((entry) => ({ entry, similarity: entrySimilarity(candidate, entry) }))
+    .sort((left, right) => right.similarity - left.similarity || left.entry.file.localeCompare(right.entry.file));
+  return { entries, scored };
+}
+
+/** An almost identical memory already exists. */
+function duplicateOf(scored, threshold) {
+  const best = scored[0];
+  if (!best || best.similarity < threshold) return null;
+  return { action: 'duplicate', advisory: false, existingFile: best.entry.file, similarity: round3(best.similarity) };
+}
+
+function nearCandidates(scored, threshold) {
+  return scored
+    .filter((item) => item.similarity >= threshold)
+    .slice(0, 3)
+    .map((item) => ({
+      file: item.entry.file,
+      similarity: round3(item.similarity),
+      name: typeof item.entry.name === 'string' ? item.entry.name : '',
+      description: typeof item.entry.description === 'string' ? item.entry.description : '',
+    }));
+}
+
+/**
+ * Name/description similarity only: no bodies, no conflict scan. The model
+ * tools use this for their write advisory.
+ *
+ * @param {{candidate:object, entries?:object[], config?:object}} input
+ * @returns {{action:'allow'|'duplicate'|'possible-duplicate', advisory:boolean, candidates?:object[]}}
+ */
+export function similarEntries(input = {}) {
+  const config = input.config && typeof input.config === 'object' ? input.config : {};
+  const duplicateThreshold = clamp01(config.policyDuplicateThreshold, POLICY_DEFAULTS.duplicateThreshold);
+  const suggestThreshold = clamp01(config.policySuggestThreshold, POLICY_DEFAULTS.suggestThreshold);
+  const { scored } = scoreEntries(normalizeCandidate(input.candidate), input.entries);
+  const duplicate = duplicateOf(scored, duplicateThreshold);
+  if (duplicate) return duplicate;
+  const candidates = nearCandidates(scored, suggestThreshold);
+  return candidates.length > 0
+    ? { action: 'possible-duplicate', advisory: true, candidates }
+    : { action: 'allow', advisory: false };
+}
+
 /**
  * Evaluate one candidate write against the existing memory (v11 advisory
  * policy).
@@ -375,23 +427,9 @@ export function evaluateWrite(input = {}) {
   const duplicateThreshold = clamp01(config.policyDuplicateThreshold, POLICY_DEFAULTS.duplicateThreshold);
   const suggestThreshold = clamp01(config.policySuggestThreshold, POLICY_DEFAULTS.suggestThreshold);
   const candidate = normalizeCandidate(input.candidate);
-  const entries = (Array.isArray(input.entries) ? input.entries : []).filter(
-    (entry) => entry && typeof entry === 'object' && typeof entry.file === 'string' && entry.file !== '',
-  );
-
-  // An almost identical memory already exists.
-  const scored = entries
-    .map((entry) => ({ entry, similarity: entrySimilarity(candidate, entry) }))
-    .sort((left, right) => right.similarity - left.similarity || left.entry.file.localeCompare(right.entry.file));
-  const best = scored[0];
-  if (best && best.similarity >= duplicateThreshold) {
-    return {
-      action: 'duplicate',
-      advisory: false,
-      existingFile: best.entry.file,
-      similarity: round3(best.similarity),
-    };
-  }
+  const { entries, scored } = scoreEntries(candidate, input.entries);
+  const duplicate = duplicateOf(scored, duplicateThreshold);
+  if (duplicate) return duplicate;
 
   // v11 advisory layer: report every same-topic contradictory entry and the
   // near-duplicate candidates, then let the caller write anyway.
@@ -403,15 +441,7 @@ export function evaluateWrite(input = {}) {
       if (conflicts.length >= 3) break;
     }
   }
-  const candidates = scored
-    .filter((item) => item.similarity >= suggestThreshold)
-    .slice(0, 3)
-    .map((item) => ({
-      file: item.entry.file,
-      similarity: round3(item.similarity),
-      name: typeof item.entry.name === 'string' ? item.entry.name : '',
-      description: typeof item.entry.description === 'string' ? item.entry.description : '',
-    }));
+  const candidates = nearCandidates(scored, suggestThreshold);
 
   if (conflicts.length > 0 || candidates.length > 0) {
     const primary = conflicts[0] ?? null;

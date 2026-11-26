@@ -25,7 +25,7 @@
  */
 import { currentBody, memoryStatusOf, statusHidingMessage, statusHidingPage } from './memory-body.js';
 import { recordRead, recordSearch, recordWrite } from './metrics.js';
-import { evaluateWrite, textSimilarity } from './policy.js';
+import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
@@ -271,11 +271,10 @@ function carriedHistory(existingBody, content) {
 }
 
 /**
- * Signals for a write that proceeds anyway: a near-duplicate, or a same-topic
- * page that says the opposite. The model decides whether to merge; nothing here
- * blocks the write.
- * @param {object|null} decision `evaluateWrite()` result
- * @returns {{advisory?:boolean, conflicts?:object[], candidates?:object[], hint?:string}}
+ * Signals for a write that proceeds anyway: a near-duplicate. The model decides
+ * whether to merge; nothing here blocks the write.
+ * @param {object|null} decision `similarEntries()` result
+ * @returns {{advisory?:boolean, candidates?:object[], hint?:string}}
  */
 function advisoryOf(decision) {
   if (decision?.action === 'duplicate') {
@@ -286,20 +285,22 @@ function advisoryOf(decision) {
     };
   }
   if (!decision || typeof decision !== 'object' || decision.advisory !== true) return {};
-  const conflicts = Array.isArray(decision.conflicts) ? decision.conflicts : [];
   const candidates = Array.isArray(decision.candidates) ? decision.candidates : [];
   const result = { advisory: true };
-  if (conflicts.length > 0) {
-    result.conflicts = conflicts;
-    result.hint = `Written, but it may contradict ${conflicts[0].file}. Review that memory and use memory_update to fix or extend it instead of keeping both.`;
-  }
   if (candidates.length > 0) {
     result.candidates = candidates;
-    if (!result.hint) {
-      result.hint = `Written. Similar memories exist (${candidates[0].file}); prefer memory_update next time instead of creating near-duplicates.`;
-    }
+    result.hint = `Written. Similar memories exist (${candidates[0].file}); prefer memory_update next time instead of creating near-duplicates.`;
   }
   return result;
+}
+
+/**
+ * The advisory for one write, from the entry list's names and descriptions
+ * alone: no note body is read.
+ */
+async function writeAdvisory(store, scope, candidate, config, excludeFile = '') {
+  const entries = (await store.listEntries(scope)).filter((entry) => entry.file !== excludeFile);
+  return advisoryOf(similarEntries({ candidate, entries, config }));
 }
 
 /** Render a JSON tool value as one text content block. */
@@ -525,10 +526,8 @@ export function registerTools(ctx, runtime) {
           }
         }
         const cited = await citedBy(runtime, exec, input.citations);
-        const entries = await loadPolicyEntries(projectContext.store, scope, '', candidate);
-        // A near-duplicate or an opposite fact is reported, not refused: the
-        // model decides whether to merge.
-        const advisory = advisoryOf(evaluateWrite({ candidate, entries, config }));
+        // A near-duplicate is reported, not refused: the model decides whether to merge.
+        const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value.
         const writeContent = cited.userHeld ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
@@ -671,7 +670,6 @@ export function registerTools(ctx, runtime) {
             input.description === undefined ? existing?.frontmatter?.description : input.description,
           content: newBody === undefined ? existing?.body : newBody,
         });
-        const entries = await loadPolicyEntries(projectContext.store, scope, existing.file, candidate);
         const cited = await citedBy(runtime, exec, input.citations);
         // v21: a whole-body replace on the user's own words keeps the previous
         // current value as one `Superseded: ... (until ...)` history line.
@@ -687,7 +685,7 @@ export function registerTools(ctx, runtime) {
             : composed;
         const hiding = typeof writeContent !== 'string' ? '' : statusHidingPage(existing.body, writeContent);
         if (hiding) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
-        const advisory = advisoryOf(evaluateWrite({ candidate, entries, config }));
+        const advisory = await writeAdvisory(projectContext.store, scope, candidate, config, existing.file);
         // A cited new summary or name changes the page fingerprint without
         // restating the body: keep the page's record only if it already had one.
         const keepsVerification = cited.userHeld && typeof input.content !== 'string'

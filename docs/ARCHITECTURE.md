@@ -89,11 +89,11 @@
 | `src/frontmatter.js` | 无第三方 YAML 的 frontmatter 解析/序列化（v7 支持可选 provenance 字段） | `parseFrontmatter`, `stringifyFrontmatter` |
 | `src/status.js` | **共用服务层**：HTTP 与 commands 的唯一状态来源；status/file/rules/toggle/dream/delete/backups/trash/restore/metrics/merge/import/export | `createStatusService` |
 | `src/secrets.js` | **v7 机密扫描**：8 类规则 + 高熵 base64；warn/deny/off | `scanSecrets`, `secretScanMode`, `secretWarnings` |
-| `src/metrics.js` | **v8 效果指标**：`.metrics.json`（注入/读写/search/dream 接受率/成本，跨进程合并） | `readMetrics`, `record*`, `metricsSummary` |
-| `src/policy.js` | **写入信号**：相似度、同主题极性冲突（allow/duplicate/possible-duplicate/conflict）；模型工具只在回执里报告，不拦写入（`/remember` 对人仍会停下） | `textSimilarity`, `detectConflict`, `evaluateWrite` |
+| `src/metrics.js` | **v8 效果指标**：`.metrics.json`（注入/读写/search/召回/dream 接受率，跨进程合并，锁用 `lock.js`） | `readMetrics`, `record*`, `metricsSummary` |
+| `src/policy.js` | **写入信号**：名称/简介相似度（`similarEntries`，不读正文），模型工具只在回执里报告近似重复，不拦写入；`/remember` 用 `evaluateWrite`（读正文、同主题极性冲突）对人仍会停下；`tokenize` 是召回、`dream_list_notes` 和 `memory_search` 共用的分词（拉丁词 + 汉字/假名/韩文 bigram） | `textSimilarity`, `similarEntries`, `evaluateWrite`, `tokenize` |
 | `src/pending-writes.js` | **已删除（v24）**：模型写入直接落盘，没有待审队列（与 Claude Code auto memory 一致） | — |
 | `src/identity.js` | **v9 项目身份**：config.projectId > workspace 标记 > git root > workspace | `resolveIdentity` |
-| `src/readiness.js` | 自动 Dream 的准入与阻塞原因，供调度器、执行器和状态服务共用；另提供记忆健康度 | `dreamReadiness`, `memoryHealth` |
+| `src/readiness.js` | 自动 Dream 的准入与阻塞原因，供调度器和执行器共用 | `dreamReadiness` |
 | `src/lock.js` | **v10 跨进程写锁**：`withFileLock`/`readLock`（wx + pid/ts、TTL 接管、失败降级） | `withFileLock`, `readLock` |
 | `src/import-export.js` | **v10 Claude Code 互通**：导入 CC memory 目录、导出同款 layout + `.claude/rules` | `importClaudeMemory`, `exportClaudeMemory` |
 
@@ -122,12 +122,12 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     ├── memory-rules.md                   # 可选：项目级注入规则覆盖
     ├── .memory-rules.log                 # rules 变更审计（scope/source/bytes/sha256）
     ├── .state.json                       # dream 节奏/待切换副本/成本摘要
-    ├── .metrics.json                     # v8 效果指标（注入/读写/search/dream/成本，跨进程合并）
+    ├── .metrics.json                     # 效果指标（注入/读写/search/召回/dream，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
     ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
-    ├── .dreams/<ts>/                     # 切换前的完整备份 + meta.json（撤销用）
+    ├── .dreams/<ts>/                     # 切换前的完整备份 + meta.json（撤销用；切换后只留最近 30 份，运行目录同样最多 30 个）
     ├── .dreams/shadow/                   # Dream 写出的记忆副本（等你切换或丢弃）
-    └── .trash/<ts>/                      # 软删除（含 .reason.txt）与回滚移出的文件
+    └── .trash/<ts>/                      # 软删除（含 .reason.txt）与回滚移出的文件；每次移入时删除 30 天前的批次
 ```
 
 ### topic 文件格式
@@ -492,7 +492,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 - 备份/回收站（v7）：`GET /backups`、`GET /trash` → `{ok,items:[{id,at,files}]}`；`POST /restore {kind,id,file?}` → `{ok,restored,reconciled}`（只允许 `.dreams`/`.trash` 下单段路径，写入 changelog + reconcile）。
 - Dream 通过 `POST /dream` 操作。`estimate` 返回粗略的输入 token 估算。`start` 启动后台任务，`run` 等待结果，两者都支持 `focus` 和 `noSessions`。`status`、`cancel` 和 `resume` 按 `runId` 操作。只有仍然有效的检查点可以续跑，检查点冲突后需重新启动。`switch` 接受 `reject`、`defer`、`confirm` 进行逐页审阅，也可 `discard` 丢弃副本或 `undo` 撤销上次切换。
 - 召回“不相关”（v0.24）：`POST /recall-dismiss` 与 `/memory recall dismiss` 共用 `status.dismissRecall`。该会话此后不再附加该文件，`metrics.recalls.dismissed` 和该文件的 `dismissals` 加一。`/status?sessionId=` 另带 `session:{id,use,learn}`、`userMemory:{mode,memoryDir,entries}`、`archive:{days,candidates}`。
-- 指标（v8）：`GET /metrics` → `{ok,metrics}`（canonical summary：inject/reads/writes/searches/dreams/costs，另带 `injections` 别名）；`/status` 自带 `metrics`。
+- 指标（v8）：`GET /metrics` → `{ok,metrics}`（canonical summary：inject/reads/writes/searches/recalls/dreams，另带 `injections` 别名）；`/status` 自带 `metrics`。
 
 | 方法 | 路径 | 入参 | 返回 |
 |---|---|---|
@@ -530,7 +530,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 - 数据访问：统一 `fetch` + `x-cc-memory-token`；数据层（`normalize*`、`createBackend`）与 UI 分离；错误进 toast 或卡片文本，不炸 slot（外层还有 ViewBoundary）。
 - 服务不可用或 token 已失效（401）时显示提示和刷新入口。插件或自动记忆关闭时，可从提示中开启。
 - locale：`dsh-cc-dream-memory` 命名空间；客户端内联字典 en/zh 与 `locale/*.json` 一一对应（另有 `meta`）；测试会检查源码里每个字面量 `t('…')` 键在两种语言里都存在（键数随功能增长，写在这里的数字必然过时，故不再记录）。
-- 测试钩子 `window.__CC_MEMORY_INTERNALS__`：数据层 normalize 函数 + UI 纯函数（`filterEntries`、`countByType`、`opKind`、`projectLabel`、`attentionCount`、`viaLabel`、`readinessText`）。
+- 测试钩子 `window.__CC_MEMORY_INTERNALS__`：数据层 normalize 函数 + UI 纯函数（`filterEntries`、`countByType`、`opKind`、`projectLabel`、`attentionCount`、`viaLabel`）。
 
 ---
 
@@ -656,7 +656,7 @@ Dream 只使用 `dreamAnalyzerProvider` / `dreamAnalyzerModel` 这一对；两�
 - **已知限制**：
   1. 会话中的新写入在下个会话创建快照时可见。可用 `/memory refresh` 刷新当前快照。
   2. 非 git 工作区（如 default-workspace）按工作区聚合记忆，无关会话会混用同一份项目记忆（项目身份路线图）。
-  3. 指标是“使用量/接受率”而非“回答质量价值”，仍需 A/B 或人工评估；neverRead 只反映当前索引文件的读计数。
+  3. 指标是“使用量/接受率”而非“回答质量价值”，仍需 A/B 或人工评估。
   4. 自动召回由模型选取，结果可能漏掉相关笔记。证据检查核对引用是否存在，仍需审阅推断。
   5. 子代理不继承主会话记忆（`subagentMemory` 默认 `off`；`shared` 才注入），fork 子会话按父会话项目解析。
   6. 跨平台：Windows 路径/rename 重试专门处理过；v7 起 CI 覆盖 Windows+Ubuntu（Node 22/24），但仍无真实宿主 E2E 与浏览器 E2E。

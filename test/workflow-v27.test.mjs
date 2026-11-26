@@ -46,7 +46,10 @@ test('a body change through memory_update is recorded as a correction; a subagen
   assert.equal((await update('STATUS: current\nThe dev server uses port 5000.', exec)).ok, true);
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [saved.file]);
 
-  await env.pctx.state.clearCorrected();
+  await env.pctx.state._mutate((draft) => {
+    draft.correctedFiles = [];
+    draft.correctionVersions = {};
+  });
   await read(exec);
   await env.definitions.get('memory_update').execute({ file: saved.file, description: 'dev server port' }, exec);
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [], 'a description-only edit is not a body correction');

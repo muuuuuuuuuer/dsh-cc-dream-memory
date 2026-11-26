@@ -154,8 +154,6 @@ export function projectLayout(projectDir) {
     projectDir,
     memoryDir,
     indexFile: path.join(memoryDir, 'MEMORY.md'),
-    // Dream v2 run artifacts: one folder per pass, with analysis JSON and manifests.
-    runsDir: path.join(projectDir, 'runs'),
     stateFile: path.join(projectDir, '.state.json'),
     lockFile: path.join(projectDir, '.consolidate-lock'),
     writeLockFile: path.join(projectDir, '.write.lock'),

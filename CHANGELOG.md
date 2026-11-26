@@ -11,6 +11,17 @@ The wiki can grow. This release follows Anthropic's "The components of agent mem
 - Provenance on the page. When Dream changes a page, the plugin sets `verified` to that day (UTC) and `cited` to the change's valid sources ahead of the earlier ones (`session:<id>`, note files, `agent:` notes; at most 20). Values the model sends for these are ignored.
 - The status payload has a `wiki` object (pages, sizes, which pages `MEMORY.md` lists, categories, link graph, health signals), and wiki entries carry `category`, `hub`, `verified` and `cited`.
 - A **Wiki** tab in the Memory panel, shown when the project has pages: sizes of the wiki and the notes, health filters, search, pages grouped by category with hubs pinned, a marker on pages `MEMORY.md` lists, link counts and last-checked date per page. A page opens with clickable `[[links]]`, **Links to**, **Linked from**, its sources and a read-only notice; `wiki_index.md` opens from the toolbar. Wiki pages leave the Memories list, and a `[[link]]` to a page from a note opens it in the Wiki tab. The Dream review groups wiki changes above notes.
+- A correction you confirm to a note that a wiki page cites holds that page out of automatic recall until Dream proposes a revision citing the updated note and you accept it.
+
+Cleanup:
+
+- Retention. After a switch the plugin keeps the newest 30 Dream backups and the newest 30 run folders under `.dreams/` (never a running or paused run, never the pending copy); trashing a file deletes trash batches older than 30 days. Before this, both grew without limit.
+- A switch no longer copies the applied result to `.dreams/<stamp>/output/`; nothing read it, and it was the same as live memory. The backup taken before the switch stays.
+- Opening the Memory panel reads each note once instead of three to four times. The unrendered health score and readiness blocks left the status payload, with their synchronous file reads.
+- `.metrics.json` keeps only what the panel or the plugin's own logic reads (injections, reads, writes, searches, recalls, Dream counts, per-file use). Daily buckets, adoptions, Dream quality, never-read lists and cost fields are gone; old files with those keys still load. `GET /metrics` no longer returns `trend` or `quality`. Metrics use the shared file lock.
+- `memory_save` and `memory_update` no longer read up to 12 note bodies or scan for contradicting statements before a write; the near-duplicate advisory now compares names and descriptions. `/remember` still stops on a duplicate or a contradiction.
+- `memory_search` and recall share one tokenizer. Japanese kana and Korean are split into two-character terms like Chinese, and accented or Cyrillic words are matched.
+- Removed code with no production caller (`MemoryStore.listBackups`, `runsDir`, six state methods, a second startup loop over agents).
 
 ## 0.27.0 (2026-11-26)
 

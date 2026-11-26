@@ -898,7 +898,6 @@ test('client: __CC_MEMORY_INTERNALS__ exposes normalizeMetrics with safe default
   assert.equal(metricNumber(empty.reads.total), 0);
   // vm-realm arrays: compare by length/spread, not strict deepEqual.
   assert.equal(empty.reads.top.length, 0);
-  assert.equal(empty.reads.neverRead.length, 0);
   assert.equal(metricNumber((empty.writes ?? {}).total), 0);
   assert.ok(empty.searches && typeof empty.searches === 'object');
   assert.equal(metricNumber(empty.searches.count), 0);
@@ -906,8 +905,6 @@ test('client: __CC_MEMORY_INTERNALS__ exposes normalizeMetrics with safe default
   assert.ok(empty.dreams && typeof empty.dreams === 'object');
   assert.equal(metricNumber(empty.dreams.acceptanceRate), 0);
   assert.equal(metricNumber(empty.dreams.appliedOps), 0);
-  assert.ok(empty.costs && typeof empty.costs === 'object');
-  assert.equal(metricNumber(empty.costs.lastDurationMs), 0);
   assert.equal(metricNumber(empty.updatedAt), 0);
 
   // Dirty values are sanitized (numbers stay finite, arrays filtered); the
@@ -918,12 +915,10 @@ test('client: __CC_MEMORY_INTERNALS__ exposes normalizeMetrics with safe default
     reads: {
       total: 'bad',
       top: [null, 'bad', { file: 'a.md', reads: '2' }, { file: 7, reads: 1 }],
-      neverRead: [7, 'b.md', null],
     },
     writes: { total: 'lots' },
     searches: { count: 'x', hits: 'y' },
     dreams: { applied: '2', rejected: 1, acceptanceRate: 'x', appliedOps: 'z' },
-    costs: { lastDurationMs: 'x', lastInputChars: 'y', lastOutputChars: 'z', lastUsage: { totalTokens: 'x' } },
     updatedAt: 'nope',
   });
   const dirtyInject = dirty.inject ?? dirty.injections;
@@ -932,24 +927,20 @@ test('client: __CC_MEMORY_INTERNALS__ exposes normalizeMetrics with safe default
   assert.equal(Number.isFinite(dirty.reads.total), true);
   assert.equal(dirty.reads.top.every((item) => item && typeof item.file === 'string'), true, 'top entries are filtered');
   assert.equal(dirty.reads.top.length, 1, 'only the well-formed top entry survives');
-  assert.equal(dirty.reads.neverRead.every((file) => typeof file === 'string'), true, 'neverRead entries are filtered');
-  assert.deepEqual([...dirty.reads.neverRead], ['b.md']);
   assert.equal(Number.isFinite((dirty.writes ?? {}).total), true);
   assert.equal(Number.isFinite(dirty.searches.count), true);
   assert.equal(Number.isFinite(dirty.searches.hits), true);
   assert.equal(metricNumber(dirty.dreams.acceptanceRate) >= 0, true);
   assert.equal(metricNumber(dirty.dreams.acceptanceRate) <= 1, true);
   assert.equal(Number.isFinite(dirty.dreams.appliedOps), true);
-  assert.equal(metricNumber(dirty.costs.lastDurationMs), 0);
-  assert.equal(metricNumber(dirty.costs.lastOutputChars), 0);
   assert.equal(metricNumber(dirty.updatedAt), 0);
 });
 
 // ---------------------------------------------------------------------------
-// v9: pending writes / readiness / health / live-session surfaces
+// v9: pending writes surface
 // ---------------------------------------------------------------------------
 
-test('client: normalizeStatus carries the v9 status blocks when present', async (t) => {
+test('client: normalizeStatus carries the pending writes block and drops what the panel never shows', async (t) => {
   const client = await loadClient();
   const internals = internalsOrSkip(t, client);
   if (!internals) return;
@@ -960,39 +951,33 @@ test('client: normalizeStatus carries the v9 status blocks when present', async 
     entries: [],
     userScope: { enabled: false, entries: [] },
     state: {},
-    metrics: { injections: { count: 0, lastAt: 0 }, reads: { total: 0, top: [], neverRead: [] }, dreams: {} },
+    metrics: { injections: { count: 0, lastAt: 0 }, reads: { total: 0, top: [] }, dreams: {} },
     pendingWrites: {
       count: 1,
       items: [{ id: 'p1', createdAt: 1, candidate: { name: 'queued note', type: 'user', description: 'd' }, reasons: ['write-mode-confirm'], source: 'tool:memory_save' }],
     },
-    readiness: {
-      eligible: false,
-      nextEligibleAt: 123,
-      reasons: [{ code: 'min-hours', message: 'wait for the time gate' }],
-      gates: {},
-    },
+    readiness: { eligible: false, nextEligibleAt: 123, reasons: [], gates: {} },
     session: { live: true },
-    health: { ok: true, warnings: [], memoryHealth: { score: 80, dimensions: {}, suggestions: [] } },
+    health: { ok: true, warnings: [] },
+    dreamHistory: { items: [{ ts: '2026-11-07T00-00-00' }] },
   };
   const normalized = internals.normalizeStatus(raw);
   if (!('pendingWrites' in normalized)) {
-    t.skip('[waiting] normalizeStatus does not carry pendingWrites/readiness/session yet (v9 ui-commands)');
+    t.skip('[waiting] normalizeStatus does not carry pendingWrites yet (v9 ui-commands)');
     return;
   }
   assert.equal(normalized.pendingWrites.count, 1);
   assert.equal(normalized.pendingWrites.items[0].candidate.name, 'queued note');
-  assert.equal(normalized.readiness.eligible, false);
-  assert.equal(normalized.readiness.nextEligibleAt, 123);
-  assert.equal(normalized.readiness.reasons[0].code, 'min-hours');
-  assert.equal(normalized.session.live, true);
-  assert.equal(normalized.health.memoryHealth.score, 80);
+  for (const unrendered of ['readiness', 'health', 'session', 'dreamHistory']) {
+    assert.equal(unrendered in normalized, false, `${unrendered} is not part of the normalized status`);
+  }
 });
 
 // ---------------------------------------------------------------------------
 // v10 P1: dream history/undo, edit/merge/history, search, trend, import/export
 // ---------------------------------------------------------------------------
 
-test('client: normalizeStatus carries the v10 status blocks when present', async (t) => {
+test('client: normalizeStatus carries the subagent policy and leaves Dream history to its own request', async (t) => {
   const client = await loadClient();
   const internals = internalsOrSkip(t, client);
   if (!internals) return;
@@ -1004,16 +989,10 @@ test('client: normalizeStatus carries the v10 status blocks when present', async
     userScope: { enabled: false, entries: [] },
     state: {},
     metrics: {},
-    dreamHistory: { items: [{ ts: '2026-11-07T00-00-00', kind: 'apply', undoable: true, hasMeta: true }] },
     subagentPolicy: { mode: 'shared' },
     search: { query: '', items: [] },
   });
-  if (!('dreamHistory' in normalized)) {
-    t.skip('[waiting] normalizeStatus does not carry dreamHistory/subagentPolicy yet (v10 ui-commands)');
-    return;
-  }
-  assert.equal(normalized.dreamHistory.items.length, 1);
-  assert.equal(normalized.dreamHistory.items[0].undoable, true);
+  assert.equal('dreamHistory' in normalized, false);
   assert.equal(normalized.subagentPolicy.mode, 'shared');
 });
 
@@ -1023,7 +1002,7 @@ test('client: normalizeStatus carries the v10 status blocks when present', async
 
 function v4Internals(client) {
   const internals = client.windowObject.__CC_MEMORY_INTERNALS__;
-  for (const name of ['filterEntries', 'countByType', 'opKind', 'projectLabel', 'attentionCount', 'viaLabel', 'readinessText']) {
+  for (const name of ['filterEntries', 'countByType', 'opKind', 'projectLabel', 'attentionCount', 'viaLabel']) {
     assert.equal(typeof internals[name], 'function', `__CC_MEMORY_INTERNALS__.${name} must be a function`);
   }
   return internals;
@@ -1087,7 +1066,7 @@ test('client v4: counts, op kinds, project label and attention count', async () 
   assert.equal(internals.attentionCount(internals.normalizeStatus({})), 0);
 });
 
-test('client v4: provenance and readiness codes become friendly sentences', async () => {
+test('client v4: provenance codes become friendly sentences', async () => {
   const internals = v4Internals(await loadClient());
   const t = (key, params) => (params ? key + JSON.stringify(params) : key);
   assert.equal(internals.viaLabel('tool:memory_save', t), 'via.agent');
@@ -1095,16 +1074,6 @@ test('client v4: provenance and readiness codes become friendly sentences', asyn
   assert.equal(internals.viaLabel('dream', t), 'via.tidy');
   assert.equal(internals.viaLabel('api:edit', t), 'via.you');
   assert.equal(internals.viaLabel('', t), '');
-
-  const config = { minHours: 24, minSessions: 5 };
-  const ready = internals.normalizeReadiness({ eligible: true, reasons: [], gates: {} });
-  assert.equal(internals.readinessText(ready, config, t), 'tidy.ready');
-  const waiting = internals.normalizeReadiness({
-    eligible: false,
-    reasons: [{ code: 'auto-dream-off' }, { code: 'min-sessions', message: 'only 2 of 5' }],
-    gates: { minSessions: { ok: false, current: 2, required: 5 } },
-  });
-  assert.equal(internals.readinessText(waiting, config, t), 'readiness.min-sessions{"current":2,"required":5}');
 });
 
 test('client v4: every literal t() key used by client.js exists in both dictionaries', async () => {

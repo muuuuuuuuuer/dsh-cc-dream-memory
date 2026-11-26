@@ -155,6 +155,22 @@ test('v7 status: service payload mirrors the HTTP status shape with provenance',
   assert.equal('inbox' in status, false);
 });
 
+test('v7 status: a panel status call reads each note body once and sends no memoryHealth', async (t) => {
+  const env = await seedStatusEnv(t);
+  await env.pctx.store.saveEntry({ name: 'two', type: 'project', description: 'second note', content: 'second body' });
+  const reads = new Map();
+  const original = env.pctx.store.readEntry.bind(env.pctx.store);
+  env.pctx.store.readEntry = (file, ...rest) => {
+    reads.set(file, (reads.get(file) ?? 0) + 1);
+    return original(file, ...rest);
+  };
+  const status = await env.service.status(env.pctx, { sessionId: 'sess-1', includeDreamCoverage: false });
+  assert.equal(status.entries.length, 2);
+  assert.deepEqual([...reads.values()], [1, 1], `each body is read once: ${JSON.stringify([...reads])}`);
+  assert.equal('memoryHealth' in status.health, false);
+  assert.equal('healthScore' in status, false);
+});
+
 test('v7 status: file/rules/saveRules/toggle round-trip', async (t) => {
   const env = await seedStatusEnv(t);
   const file = await env.service.file(env.pctx, 'user_one.md', 'project');

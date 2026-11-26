@@ -47,23 +47,6 @@ export async function clearShadow(paths) {
 }
 
 /**
- * Keep the copy that produced a switch, the way a managed dream keeps its
- * output store: the result stays inspectable after the human applied it.
- * @param {Record<string,string>} paths
- * @param {string} stamp
- */
-export async function archiveShadow(paths, stamp) {
-  const source = shadowDirOf(paths);
-  const target = path.join(paths.dreamsDir, stamp || `switch-${Date.now()}`, 'output');
-  if (!(await fs.stat(source).then(() => true, () => false))) return '';
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.rm(target, { recursive: true, force: true });
-  await fs.cp(source, target, { recursive: true });
-  await clearShadow(paths);
-  return target;
-}
-
-/**
  * Copy the live project notes into a fresh shadow directory.
  * @param {{store: import('./store.js').MemoryStore, paths: Record<string, string>}} input
  * @returns {Promise<{shadowStore: import('./store.js').MemoryStore, base: Record<string, string>}>}

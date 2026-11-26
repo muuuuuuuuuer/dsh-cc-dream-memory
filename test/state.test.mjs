@@ -126,29 +126,6 @@ test('ensureSession de-duplicates session ids and persists them', async (t) => {
   );
 });
 
-test('consumeSessions returns the latest ids without consuming them', async (t) => {
-  const { state } = await newState(t);
-  for (const id of ['s1', 's2', 's3']) await state.ensureSession(id);
-  assert.deepEqual(state.consumeSessions(2), ['s2', 's3']);
-  assert.deepEqual(
-    state.snapshot().sessionsSince.map((entry) => entry.id),
-    ['s1', 's2', 's3'],
-    'consumeSessions must not delete sessions',
-  );
-  assert.deepEqual(state.consumeSessions(0), []);
-  assert.deepEqual(state.consumeSessions(99), ['s1', 's2', 's3']);
-});
-
-test('clearSessions removes only the given ids', async (t) => {
-  const { state } = await newState(t);
-  for (const id of ['s1', 's2', 's3']) await state.ensureSession(id);
-  await state.clearSessions(['s1', 's3', 'unknown']);
-  assert.deepEqual(
-    state.snapshot().sessionsSince.map((entry) => entry.id),
-    ['s2'],
-  );
-});
-
 test('dream lifecycle markers update the snapshot', async (t) => {
   const { state } = await newState(t);
   await state.markDreamStart();
@@ -197,6 +174,6 @@ test('a pending dream copy persists until the human settles it', async (t) => {
   assert.deepEqual(state.snapshot().shadowPending, pending);
   const onDisk = JSON.parse(await readFile(paths.stateFile, 'utf8'));
   assert.deepEqual(onDisk.shadowPending, pending);
-  await state.clearShadowPending();
+  await state.settleShadowPending('run-1', 'rejected');
   assert.equal(state.snapshot().shadowPending, null);
 });

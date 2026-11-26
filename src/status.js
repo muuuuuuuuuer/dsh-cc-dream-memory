@@ -19,13 +19,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
-import { dreamReadiness, memoryHealth } from './readiness.js';
 import { exportClaudeMemory, importClaudeMemory } from './import-export.js';
 import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { shadowPathsOf } from './dream-shadow.js';
-import { NEVER_READ_LIMIT, metricsSummary, metricsTrend, readMetrics, recordDismissal, recordWrite } from './metrics.js';
+import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
 import {
@@ -49,8 +48,6 @@ export const UI_API = 5;
 
 /** Changelog tail length used by the UI. */
 export const DEFAULT_LOG_LINES = 40;
-/** Days of daily metrics returned by the trend endpoints by default. */
-export const DEFAULT_TREND_DAYS = 7;
 
 /** Config fields the UI needs (no secrets, no paths beyond the memory root). */
 export const CONFIG_FIELDS = Object.freeze([
@@ -180,11 +177,10 @@ function buildMetricsView(summary) {
     // (a shared reference would make status JSON.stringify throw on cycles).
     injections: { ...injections },
     inject: { ...injections },
-    reads: value.reads ?? { total: 0, top: [], neverRead: [] },
+    reads: value.reads ?? { total: 0, top: [] },
     writes: value.writes ?? { total: 0 },
     searches: value.searches ?? { count: 0, hits: 0 },
     recalls: value.recalls ?? { count: 0, files: 0, lastAt: 0 },
-    adoptions: value.adoptions ?? { count: 0, lastAt: 0 },
     dreams: {
       proposed: Number(dreams.proposed) || 0,
       applied: Number(dreams.applied) || 0,
@@ -192,22 +188,6 @@ function buildMetricsView(summary) {
       failed: Number(dreams.failed) || 0,
       acceptanceRate: Number(dreams.acceptanceRate) || 0,
       appliedOps: Number(dreams.appliedOps) || 0,
-      quality: dreams.quality && typeof dreams.quality === 'object'
-        ? {
-            appliedOps: Number(dreams.quality.appliedOps) || 0,
-            planOps: Number(dreams.quality.planOps) || 0,
-            dropped: Number(dreams.quality.dropped) || 0,
-            rollbacks: Number(dreams.quality.rollbacks) || 0,
-            applyRate: Number(dreams.quality.applyRate) || 0,
-            dropRate: Number(dreams.quality.dropRate) || 0,
-          }
-        : { appliedOps: 0, planOps: 0, dropped: 0, rollbacks: 0, applyRate: 0, dropRate: 0 },
-    },
-    costs: value.costs ?? {
-      lastDurationMs: 0,
-      lastInputChars: 0,
-      lastOutputChars: 0,
-      lastUsage: null,
     },
   };
 }
@@ -259,22 +239,42 @@ function withWikiFields(entry) {
 }
 
 /**
+ * Every project note's body, read once: file -> body, or null when it cannot be read.
+ * @returns {Promise<Map<string, string|null>>}
+ */
+export async function readNoteBodies(store, entries, scope = 'project') {
+  const pairs = await mapNoteFiles(Array.isArray(entries) ? entries : [], async ({ file }) => {
+    try {
+      const read = await store.readEntry(file, scope);
+      return [file, typeof read?.body === 'string' ? read.body : ''];
+    } catch {
+      return [file, null];
+    }
+  });
+  return new Map(pairs);
+}
+
+/**
  * Trust facts for the UI, per entry: the explicit `STATUS:` marker, whether the
  * page is current, whether the host ledger verified exactly this content (or
  * verified an older version). Read-only; an unreadable page reports as
  * unverified.
  * @returns {Promise<object[]>}
  */
-export async function annotateTrust(store, entries, { scope = 'project' } = {}) {
+export async function annotateTrust(store, entries, { scope = 'project', bodies } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const ledger = await readLedger(store, scope);
   return mapNoteFiles(list, async (entry) => {
     let body = null;
-    try {
-      const read = await store.readEntry(entry.file, scope);
-      body = typeof read?.body === 'string' ? read.body : '';
-    } catch {
-      body = null;
+    if (bodies?.has(entry.file)) {
+      body = bodies.get(entry.file);
+    } else {
+      try {
+        const read = await store.readEntry(entry.file, scope);
+        body = typeof read?.body === 'string' ? read.body : '';
+      } catch {
+        body = null;
+      }
     }
     const marker = /^\s*STATUS:\s*([a-z-]+)/imu.exec(body ?? '');
     const record = ledger.entries[entry.file];
@@ -288,30 +288,6 @@ export async function annotateTrust(store, entries, { scope = 'project' } = {}) 
       verifiedOutdated: Boolean(record) && !trusted,
     };
   });
-}
-
-/**
- * Dream readiness (gates and next eligible time).
- * @returns {Promise<object|null>}
- */
-export async function readinessFor(pctx, config) {
-  try {
-    return lossless(await dreamReadiness(pctx, { config, now: Date.now() }));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Memory health (score/dimensions/suggestions).
- * @returns {Promise<object|null>}
- */
-export async function memoryHealthFor(pctx, config) {
-  try {
-    return lossless(await memoryHealth(pctx, { config }));
-  } catch {
-    return null;
-  }
 }
 
 function isInside(parent, child) {
@@ -477,53 +453,23 @@ export function createStatusService(runtime) {
   }
 
   /**
-   * Build the `/status` metrics view from one already-loaded entry list.
-   * @param {object} raw metrics snapshot
-   * @param {object[]} entries current project entries
-   */
-  function metricsForEntries(raw, entries) {
-    const files = (Array.isArray(entries) ? entries : [])
-      .map((entry) => (entry && typeof entry.file === 'string' ? entry.file : ''))
-      .filter((file) => file !== '');
-    return buildMetricsView(
-      metricsSummary(raw, { files, topLimit: 5, neverReadLimit: NEVER_READ_LIMIT }),
-    );
-  }
-
-  /**
-   * Effect metrics for one project: injections, reads (with top/neverRead),
-   * writes, searches, dream acceptance and the last dream cost.
+   * Effect metrics for one project: injections, reads (with top), writes,
+   * searches, recalls and dream acceptance.
    * @param {object} pctx project context
    */
   async function metrics(pctx) {
-    const store = requireStore(pctx);
-    const [entries, raw] = await Promise.all([store.listEntries('project'), readMetrics(pctx?.paths)]);
-    return metricsForEntries(raw, entries);
+    requireStore(pctx);
+    return buildMetricsView(metricsSummary(await readMetrics(pctx?.paths), { topLimit: 5 }));
   }
 
   /**
-   * Full metrics report: canonical summary, 7-day (default) daily trend and
-   * dream quality. The status/web view is included for convenience.
+   * Metrics report: the canonical summary plus the status/web view of it.
    * @param {object} pctx
-   * @param {{days?:number}} [options]
    */
-  async function metricsReport(pctx, options = {}) {
-    const store = requireStore(pctx);
-    const entries = await store.listEntries('project');
-    const raw = await readMetrics(pctx?.paths);
-    const files = entries.map((entry) => entry.file).filter((file) => typeof file === 'string' && file !== '');
-    const summary = metricsSummary(raw, { files, topLimit: 5, neverReadLimit: NEVER_READ_LIMIT });
-    const daysValue = Number(options.days);
-    const days =
-      Number.isFinite(daysValue) && daysValue > 0 ? Math.min(60, Math.trunc(daysValue)) : DEFAULT_TREND_DAYS;
-    const trend = metricsTrend(raw, { days });
-    return {
-      summary,
-      trend,
-      quality: summary.dreams.quality,
-      days,
-      metrics: { ...buildMetricsView(summary), trend },
-    };
+  async function metricsReport(pctx) {
+    requireStore(pctx);
+    const summary = metricsSummary(await readMetrics(pctx?.paths), { topLimit: 5 });
+    return { summary, metrics: buildMetricsView(summary) };
   }
 
   /**
@@ -949,23 +895,18 @@ export function createStatusService(runtime) {
       options.includeDreamCoverage === false ? undefined
         : Promise.resolve().then(() => rt.dreamCoverage(pctx)).catch(() => ({ total: 0, counts: {}, sessions: [] })),
     ]);
-    const [trustedEntries, health, userEntries, readiness, memoryHealth] = await Promise.all([
-      annotateTrust(store, entries).catch(() => entries),
+    // Every note body is read once here and shared by the trust marks and the wiki overview.
+    const bodies = await readNoteBodies(store, entries);
+    const [trustedEntries, health, userEntries] = await Promise.all([
+      annotateTrust(store, entries, { bodies }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
       user ? user.store.listEntries('project') : [],
-      readinessFor(pctx, config),
-      memoryHealthFor(pctx, config),
     ]);
     const snapshot = pctx?.state?.snapshot() ?? {};
     const stateView = pick(snapshot, STATE_FIELDS);
-    const healthValue = health && typeof health === 'object' ? { ...health } : health;
-    if (healthValue && memoryHealth) healthValue.memoryHealth = memoryHealth;
-    const metricsView = {
-      ...metricsForEntries(rawMetrics, entries),
-      trend: metricsTrend(rawMetrics, { days: DEFAULT_TREND_DAYS }),
-    };
+    const metricsView = buildMetricsView(metricsSummary(rawMetrics, { topLimit: 5 }));
     const archive = archiveCandidates(entries, rawMetrics, config.archiveHintDays);
-    const wiki = (await wikiOverview({ store, entries, metrics: rawMetrics, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
+    const wiki = (await wikiOverview({ store, entries, bodies, metrics: rawMetrics, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
 
     return {
@@ -1015,13 +956,11 @@ export function createStatusService(runtime) {
       trashCount,
       rules: rulesValue,
       metrics: metricsView,
-      readiness,
-      healthScore: memoryHealth && Number.isFinite(Number(memoryHealth.score)) ? Number(memoryHealth.score) : null,
       subagentPolicy: {
         mode: config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
         agentMemoryPresets: Array.isArray(config.agentMemoryPresets) ? config.agentMemoryPresets : [],
       },
-      health: healthValue,
+      health,
     };
   }
 

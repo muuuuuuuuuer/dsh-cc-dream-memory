@@ -18,9 +18,9 @@ import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
 import { recordDream } from './metrics.js';
 import { recordVerification } from './verification-ledger.js';
+import { RUN_DIR_RE, readRunManifest } from './dream-run.js';
 import {
   clearShadow,
-  archiveShadow,
   mergeIndexText,
   diffShadow,
   shadowConflicts,
@@ -43,6 +43,9 @@ function errorMessage(error) {
 function timestampName(ms) {
   return new Date(ms).toISOString().replace(/[:.]/g, '-');
 }
+
+/** Switch batches and run folders kept under `.dreams/`; older ones are deleted after a switch. */
+const DREAM_KEEP = 30;
 
 /** Best-effort warning; never throws. */
 function warn(scope, error) {
@@ -300,9 +303,9 @@ export class DreamEngine {
         /* the page stays listed by name */
       }
     }
-    // Claude Code parity: the applied result is kept next to the backup so the
-    // human can inspect what the dream produced after switching to it.
-    const outputDir = await archiveShadow(paths, stamp).catch(() => '');
+    // The copy is settled into live memory; the backup under `.dreams/` stays.
+    await clearShadow(paths).catch((error) => warn('clear shadow', error));
+    await pruneDreams(paths);
     await recordDreamEvent(paths, {
       event: 'applied',
       ops: (result.counts.added ?? 0) + (result.counts.changed ?? 0) + (result.counts.removed ?? 0),
@@ -310,7 +313,7 @@ export class DreamEngine {
     });
     this.runtime?.invalidateAllInjections?.('dream-switch');
     invalidate(this.runtime, agent);
-    return { ok: true, backupDir: result.backupDir, outputDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
+    return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
   }
 
   /**
@@ -508,6 +511,27 @@ async function writeSwitchMeta(store, paths, payload) {
     backupDir,
     hashes,
   }, null, 2)}\n`);
+}
+
+/**
+ * Keep the newest `DREAM_KEEP` switch batches and the newest `DREAM_KEEP` run
+ * folders under `.dreams/`. `shadow/`, a run that is running or paused, and any
+ * other folder are never touched. Best-effort: a failure warns, never throws.
+ * @param {{dreamsDir:string}} paths
+ */
+export async function pruneDreams(paths) {
+  try {
+    const doomed = (await listSwitches(paths)).slice(DREAM_KEEP).map((meta) => path.dirname(meta.file));
+    const runs = (await fs.readdir(paths.dreamsDir)).filter((name) => RUN_DIR_RE.test(name)).sort().reverse();
+    for (const name of runs.slice(DREAM_KEEP)) {
+      const dir = path.join(paths.dreamsDir, name);
+      const status = (await readRunManifest(dir))?.status;
+      if (status !== 'running' && status !== 'paused') doomed.push(dir);
+    }
+    for (const dir of doomed) await fs.rm(dir, { recursive: true, force: true });
+  } catch (error) {
+    warn('dream cleanup', error);
+  }
 }
 
 /**

@@ -323,37 +323,6 @@ export class ProjectState {
     });
   }
 
-  /** The most recent `count` session ids, newest last, without consuming them. */
-  consumeSessions(count) {
-    const n = Math.max(0, Math.trunc(Number(count) || 0));
-    if (n === 0) return [];
-    return this.state.sessionsSince.slice(-n).map((entry) => entry.id);
-  }
-
-  /** Forget sessions that are probes/empty without watermarking them. */
-  async dropSessions(ids) {
-    const drop = new Set((ids ?? []).filter((id) => typeof id === 'string'));
-    if (drop.size === 0) return;
-    await this._mutate((state) => {
-      state.sessionsSince = state.sessionsSince.filter((entry) => !drop.has(entry.id));
-    });
-  }
-
-  /**
-   * Remove handled sessions after a successful dream and record how far each was
-   * read. `reads` comes from the applied plan: `seq` is the last event read and
-   * `complete:false` keeps the session eligible for the remainder. Without read
-   * records no watermark moves, so nothing is skipped.
-   */
-  async clearSessions(ids, options = {}) {
-    const drop = new Set((ids ?? []).filter((id) => typeof id === 'string'));
-    const reads = Array.isArray(options.reads) ? options.reads : [];
-    if (drop.size === 0 && reads.length === 0) return;
-    await this._mutate((state) => {
-      applyDreamCoverage(state, drop, reads);
-    });
-  }
-
   /** Undo restores session eligibility: remove processed watermarks from a batch. */
   async restoreDreamProcessed(ids, { runId } = {}) {
     const restore = new Set((ids ?? []).filter((id) => typeof id === 'string'));
@@ -458,16 +427,6 @@ export class ProjectState {
     });
   }
 
-  /** Remember proposals the human did not pass. */
-  async rejectDreamProposals(keys = []) {
-    const add = keys.filter((key) => typeof key === 'string' && key !== '');
-    if (add.length === 0) return;
-    await this._mutate((state) => {
-      const merged = [...new Set([...(state.dreamRejected ?? []), ...add])];
-      state.dreamRejected = merged.slice(-MAX_REJECTED);
-    });
-  }
-
   /** Save the human decision and any accepted progress in one state write. */
   async settleShadowPending(runId, decision, rejected = [], { reads, appliedFiles } = {}) {
     await this._mutate((state) => {
@@ -502,12 +461,6 @@ export class ProjectState {
       }
       state.lastDreamDecision = { runId, decision, reads: settled, at: Date.now() };
       recordRunDecision(state, runId, decision);
-      state.shadowPending = null;
-    });
-  }
-
-  async clearShadowPending() {
-    await this._mutate((state) => {
       state.shadowPending = null;
     });
   }
@@ -598,18 +551,6 @@ export class ProjectState {
     await this._mutate((state) => {
       const version = state.wikiCorrections[oldFile];
       if (version) state.wikiCorrections = { ...state.wikiCorrections, [newFile]: version };
-    });
-  }
-
-  /** Explicitly clear correction tracking for the named files or the whole project. */
-  async clearCorrected(files) {
-    if (this.state.correctedFiles.length === 0) return;
-    const consumed = Array.isArray(files) ? new Set(files) : null;
-    await this._mutate((state) => {
-      state.correctedFiles = consumed ? state.correctedFiles.filter((file) => !consumed.has(file)) : [];
-      for (const file of Object.keys(state.correctionVersions)) {
-        if (!consumed || consumed.has(file)) delete state.correctionVersions[file];
-      }
     });
   }
 

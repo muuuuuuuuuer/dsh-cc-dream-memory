@@ -24,6 +24,9 @@ export function runDirOf(paths, runId) {
   return path.join(paths.dreamsDir, runId);
 }
 
+/** Folder names `newRunId` produces. */
+export const RUN_DIR_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+-[0-9a-f]{6}$/u;
+
 export function validRunId(runId) {
   return typeof runId === 'string' && /^[a-z0-9_-]{1,100}$/iu.test(runId);
 }
@@ -129,7 +132,7 @@ export async function listRunManifests(paths, limit = 20) {
   }
   const dirs = [];
   for (const name of names) {
-    if (!/^\d{4}-\d{2}-\d{2}T[\d-]+-[0-9a-f]{6}$/u.test(name)) continue;
+    if (!RUN_DIR_RE.test(name)) continue;
     dirs.push(name);
   }
   dirs.sort().reverse();

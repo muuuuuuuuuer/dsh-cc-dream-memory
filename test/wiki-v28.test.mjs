@@ -439,7 +439,7 @@ test('a confirmed note correction holds its Wiki until a cited revision is adopt
   });
   await store.writeRawEntry('project_release.md', { type: 'project', body: 'Production currently uses make release.' });
   // The only transcript has already been reviewed. The correction must create its own maintenance work.
-  await env.pctx.state.clearSessions(['s1'], { reads: [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }] });
+  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }]);
   const correct = async (content) => service.writeFile(env.pctx, {
     file: 'project_release.md', content,
     expectedHash: (await service.file(env.pctx, 'project_release.md', 'project')).expectedHash,
@@ -549,7 +549,7 @@ test('manual Dream can retry a held Wiki that an automatic review left unresolve
   const env = await dreamSetup(t);
   const { store } = env.pctx;
   await writePage(store, 'release', { cited: ['project_release.md'] });
-  await env.pctx.state.clearSessions(['s1'], { reads: [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }] });
+  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }]);
   await env.pctx.state.noteCorrected('project_release.md', { confirmed: true });
   env.child(async (invoke) => {
     await invoke('dream_read_note', { file: 'wiki_release.md' });

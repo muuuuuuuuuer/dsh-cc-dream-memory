@@ -314,22 +314,3 @@ export function reasonText(reason, file, t) {
   if (/^merge dependency/.test(value)) return t('reason.mergeDependency');
   return value;
 }
-
-/** One sentence for the auto-dream row, from the readiness gates. */
-export function readinessText(readiness, config, t) {
-  if (!readiness) return '';
-  if (readiness.eligible) return t('tidy.ready');
-  const reason = readiness.reasons.find((item) => item.code !== 'auto-dream-off' && item.code !== 'disabled');
-  if (!reason) return '';
-  if (reason.code === 'min-hours') return t('readiness.min-hours', { hours: config.minHours || 24 });
-  if (reason.code === 'min-sessions') {
-    const gate = readiness.gates.minSessions;
-    return t('readiness.min-sessions', {
-      current: gate ? gate.current : 0,
-      required: gate ? gate.required : config.minSessions || 5,
-    });
-  }
-  const key = 'readiness.' + reason.code;
-  const text = t(key);
-  return text !== key ? text : reason.message;
-}

@@ -130,6 +130,15 @@ function trashStamp(now = new Date()) {
   return now.toISOString().replace(/[:.]/g, '-');
 }
 
+/** Trash batches older than this many days are deleted when a file is trashed. */
+const TRASH_KEEP_DAYS = 30;
+
+/** Time of a trash batch from its directory name (`2026-11-26T10-00-00-123Z`), or NaN. */
+function trashBatchTime(name) {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(name);
+  return match ? Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5]}Z`) : Number.NaN;
+}
+
 /** Build an Error carrying a stable memory error code. */
 function memoryError(code, message) {
   const error = new Error(message);
@@ -505,24 +514,6 @@ function buildIndexHead(text, maxLines, maxBytes, usage) {
     maxBytes,
     ...total,
   };
-}
-
-/** Recursively count regular files below a directory. */
-async function countFiles(dir) {
-  let total = 0;
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.isDirectory()) total += await countFiles(path.join(dir, entry.name));
-    else if (entry.isFile()) total += 1;
-  }
-  return total;
-}
-
-/** Parse a dream backup directory name (ISO, also accepting `-` in the time). */
-function backupTimestamp(name) {
-  const iso = name.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/, '$1T$2:$3:$4');
-  const parsed = Date.parse(iso);
-  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 const writeTransaction = new AsyncLocalStorage();
@@ -1648,6 +1639,7 @@ export class MemoryStore {
           await fs.unlink(target);
         }
         await this._removeIndexLine(scope, oldFile);
+        await this._pruneTrash(trashDir);
       }
       const finalFile = sameFile ? oldFile : newFile;
       const index = await this._upsertIndexLine(scope, {
@@ -1863,8 +1855,34 @@ export class MemoryStore {
         }
       }
       await this._removeIndexLine(normalized, name);
+      await this._pruneTrash(trashDir);
       return { trashed: true, file: name, trashPath, trashDir, reason };
     });
+  }
+
+  /**
+   * Delete trash batches older than `TRASH_KEEP_DAYS`, never the batch just
+   * written. Age comes from the batch name, or the folder's mtime when the name
+   * carries no time. Best-effort: a failure warns and the trash call still succeeds.
+   */
+  async _pruneTrash(keepDir) {
+    try {
+      const cutoff = Date.now() - TRASH_KEEP_DAYS * 24 * 60 * 60 * 1000;
+      for (const entry of await fs.readdir(this.trashRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(this.trashRoot, entry.name);
+        if (path.resolve(dir) === path.resolve(keepDir)) continue;
+        let time = trashBatchTime(entry.name);
+        if (!Number.isFinite(time)) time = (await fs.stat(dir)).mtimeMs;
+        if (time < cutoff) await fs.rm(dir, { recursive: true, force: true });
+      }
+    } catch (error) {
+      try {
+        console.warn(`[dsh-cc-memory] trash cleanup: ${error?.message ?? error}`);
+      } catch {
+        // stderr may be unavailable
+      }
+    }
   }
 
   /** First free path for one trashed file inside a trash batch directory. */
@@ -2142,25 +2160,16 @@ export class MemoryStore {
   }
 
   /**
-   * Tokenize a query for search. Whitespace words for latin text, plus CJK
-   * bigrams so a Chinese query without spaces still matches a sentence.
+   * Terms of a search query, from the same tokenizer recall uses: latin words
+   * and CJK bigrams (a lone CJK character only when no bigram exists).
    */
   _searchTokens(text) {
-    const lower = String(text).toLowerCase();
-    const tokens = lower.split(/\s+/).filter(Boolean).slice(0, 8);
-    const unique = new Set(tokens);
-    for (const token of tokens) {
-      if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(token)) continue;
-      const chars = Array.from(token);
-      if (chars.length === 1) {
-        unique.add(token);
-        continue;
-      }
-      for (let index = 0; index + 1 < chars.length; index += 1) {
-        unique.add(chars[index] + chars[index + 1]);
-      }
-    }
-    return [...unique].slice(0, 24);
+    const terms = [...tokenize(text)].map((term) => [term.slice(0, 2), term.slice(2)]);
+    const hasBigram = terms.some(([kind]) => kind === 'c:');
+    return terms
+      .filter(([kind]) => kind !== 'u:' || !hasBigram)
+      .map(([, term]) => term)
+      .slice(0, 24);
   }
 
   /**
@@ -2254,41 +2263,5 @@ export class MemoryStore {
       const chunk = payload.endsWith('\n') ? payload : `${payload}\n`;
       await fs.appendFile(file, chunk, 'utf8');
     });
-  }
-
-  /**
-   * List dream backups under `paths.dreamsDir`, newest first.
-   * @returns {Promise<Array<{name:string,at:number,files:number}>>}
-   */
-  async listBackups() {
-    const dir = this._paths.dreamsDir;
-    let names;
-    try {
-      names = await fs.readdir(dir);
-    } catch (error) {
-      if (isMissing(error)) return [];
-      throw error;
-    }
-    const backups = [];
-    for (const name of names) {
-      const full = path.join(dir, name);
-      let info;
-      try {
-        info = await fs.stat(full);
-      } catch {
-        continue;
-      }
-      if (!info.isDirectory()) continue;
-      let files = 0;
-      try {
-        files = await countFiles(full);
-      } catch {
-        files = 0;
-      }
-      const timestamp = backupTimestamp(name);
-      backups.push({ name, at: timestamp > 0 ? timestamp : info.mtimeMs, files });
-    }
-    backups.sort((left, right) => right.at - left.at || right.name.localeCompare(left.name));
-    return backups;
   }
 }

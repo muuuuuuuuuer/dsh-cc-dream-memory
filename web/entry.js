@@ -3,8 +3,8 @@ import { MemoryViewReady } from './view.js';
 import { NS, makeFallbackTranslate, registerDictionaries } from './i18n.js';
 import { RECALL_DEFINITION, RECALL_KIND, RecallRowReady, parseRecall } from './recall-row.js';
 import { apiRequest, createBackend, discoverBridge, sessionIdOf } from './api.js';
-import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, readinessText, reasonText, splitBody, trustOf, viaLabel } from './model.js';
-import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeHealth, normalizeMetrics, normalizePendingSwitch, normalizeReadiness, normalizeSearch, normalizeStatus, normalizeTrend } from './normalize.js';
+import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, reasonText, splitBody, trustOf, viaLabel } from './model.js';
+import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeMetrics, normalizePendingSwitch, normalizeSearch, normalizeStatus } from './normalize.js';
 import { formatError } from './format.js';
 import { filterWikiPages, groupWikiPages, isListedInIndex, isWikiStale, normalizeWiki, parseCited, resolveWikiLink, wikiAgeDays, wikiHealthCounts, wikiLinksOf } from './wiki-model.js';
 import { renderInline, renderMarkdown } from './markdown.js';
@@ -147,11 +147,8 @@ window.__ModuleLoader__.load({
           renderInline,
           apiRequest,
           normalizeMetrics,
-          normalizeReadiness,
-          normalizeHealth,
           normalizeDreamHistory,
           normalizeSearch,
-          normalizeTrend,
           normalizePendingSwitch,
           normalizeFileHistory,
           filterEntries,
@@ -167,7 +164,6 @@ window.__ModuleLoader__.load({
           projectLabel,
           attentionCount,
           viaLabel,
-          readinessText,
           parseRecall,
           normalizeWiki,
           groupWikiPages,

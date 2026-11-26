@@ -46,14 +46,6 @@ function normalizeEntry(entry) {
   };
 }
 
-/** Normalize one model usage object; only totalTokens is surfaced. */
-function normalizeUsage(value) {
-  if (!value || typeof value !== 'object') return null;
-  const totalTokens = asNumber(value.totalTokens ?? value.total_tokens, 0);
-  if (totalTokens <= 0) return null;
-  return { totalTokens };
-}
-
 export function normalizeMetrics(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
   // `/status` pins `inject`; the raw `.metrics.json` summary uses
@@ -68,15 +60,11 @@ export function normalizeMetrics(raw) {
   const writes = record.writes && typeof record.writes === 'object' ? record.writes : {};
   const searches = record.searches && typeof record.searches === 'object' ? record.searches : {};
   const dreams = record.dreams && typeof record.dreams === 'object' ? record.dreams : {};
-  const costs = record.costs && typeof record.costs === 'object' ? record.costs : {};
   const top = Array.isArray(reads.top)
     ? reads.top
         .filter((entry) => entry && typeof entry === 'object' && typeof entry.file === 'string')
         .map((entry) => ({ file: entry.file, reads: asNumber(entry.reads, 0) }))
         .slice(0, 20)
-    : [];
-  const neverRead = Array.isArray(reads.neverRead)
-    ? reads.neverRead.filter((file) => typeof file === 'string').slice(0, 20)
     : [];
   const applied = asNumber(dreams.applied, 0);
   const rejected = asNumber(dreams.rejected, 0);
@@ -95,7 +83,7 @@ export function normalizeMetrics(raw) {
     updatedAt: asNumber(record.updatedAt, 0),
     inject: injectBlock,
     injections: injectBlock,
-    reads: { total: asNumber(reads.total, 0), top, neverRead },
+    reads: { total: asNumber(reads.total, 0), top },
     writes: { total: asNumber(writes.total, 0) },
     searches: { count: asNumber(searches.count, 0), hits: asNumber(searches.hits, 0) },
     dreams: {
@@ -106,12 +94,6 @@ export function normalizeMetrics(raw) {
       acceptanceRate,
       appliedOps: asNumber(dreams.appliedOps, 0),
     },
-    costs: {
-      lastDurationMs: asNumber(costs.lastDurationMs, 0),
-      lastInputChars: asNumber(costs.lastInputChars, 0),
-      lastOutputChars: asNumber(costs.lastOutputChars, 0),
-      lastUsage: normalizeUsage(costs.lastUsage),
-    },
   };
   metrics.hasData =
     metrics.injections.count > 0 ||
@@ -120,10 +102,7 @@ export function normalizeMetrics(raw) {
     metrics.searches.count > 0 ||
     metrics.dreams.proposed > 0 ||
     metrics.dreams.applied > 0 ||
-    metrics.costs.lastDurationMs > 0 ||
     metrics.updatedAt > 0;
-  metrics.trend = normalizeTrend(record.trend ?? record.daily ?? null);
-  metrics.quality = normalizeQuality(record.quality ?? null);
   return metrics;
 }
 
@@ -139,114 +118,6 @@ export function normalizeRules(raw) {
     // `warn`-level secret matches come back with the saved rules. Dropping
     // them here made a warned save look clean in the panel.
     warnings: Array.isArray(record.warnings) ? record.warnings.filter((item) => typeof item === 'string') : [],
-  };
-}
-
-/** v9: dream readiness `{eligible,nextEligibleAt,reasons,gates}`. */
-export function normalizeReadiness(raw) {
-  const record = raw && typeof raw === 'object' ? raw : {};
-  const gates = record.gates && typeof record.gates === 'object' ? record.gates : {};
-  const reasons = Array.isArray(record.reasons)
-    ? record.reasons
-        .filter((reason) => reason && typeof reason === 'object')
-        .map((reason) => ({
-          code: typeof reason.code === 'string' ? reason.code : 'unknown',
-          message: typeof reason.message === 'string' ? reason.message : '',
-        }))
-    : [];
-  const minHours =
-    gates.minHours && typeof gates.minHours === 'object'
-      ? { ok: Boolean(gates.minHours.ok), remainingMs: asNumber(gates.minHours.remainingMs, 0) }
-      : null;
-  const minSessions =
-    gates.minSessions && typeof gates.minSessions === 'object'
-      ? {
-          ok: Boolean(gates.minSessions.ok),
-          current: asNumber(gates.minSessions.current, 0),
-          required: asNumber(gates.minSessions.required, 0),
-        }
-      : null;
-  return {
-    eligible: record.eligible === true,
-    nextEligibleAt: asNumber(record.nextEligibleAt, 0),
-    reasons,
-    gates: {
-      auto: Boolean(gates.auto),
-      minHours,
-      minSessions,
-      throttleMs: asNumber(gates.throttleMs, 0),
-      pendingSwitch: Boolean(gates.pendingSwitch),
-      lock: Boolean(gates.lock),
-    },
-  };
-}
-
-/** v9: memory health `{score,dimensions,suggestions}` (score null = unknown). */
-export function normalizeHealth(raw) {
-  const record = raw && typeof raw === 'object' ? raw : {};
-  const dimensionsRaw = record.dimensions && typeof record.dimensions === 'object' ? record.dimensions : {};
-  const dimensions = {};
-  for (const [key, value] of Object.entries(dimensionsRaw)) {
-    if (typeof key === 'string') dimensions[key] = asNumber(value, 0);
-  }
-  const suggestions = Array.isArray(record.suggestions)
-    ? record.suggestions
-        .filter((suggestion) => suggestion && typeof suggestion === 'object')
-        .map((suggestion) => ({
-          code: typeof suggestion.code === 'string' ? suggestion.code : '',
-          message: typeof suggestion.message === 'string' ? suggestion.message : '',
-        }))
-    : [];
-  const rawScore = record.score;
-  const score =
-    rawScore === undefined || rawScore === null || !Number.isFinite(Number(rawScore))
-      ? null
-      : Math.max(0, Math.min(100, Math.round(Number(rawScore))));
-  return { score, dimensions, suggestions };
-}
-
-/** v10: per-day metrics trend (`[{date,injections,reads,writes,searches,dreams,adopted}]`). */
-export function normalizeTrend(raw) {
-  const source = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? raw.trend ?? raw.days : null;
-  const list = Array.isArray(source) ? source : [];
-  const days = list
-    .filter((day) => day && typeof day === 'object')
-    .map((day) => {
-      const dreams = day.dreams && typeof day.dreams === 'object' ? day.dreams : {};
-      return {
-        date: typeof day.date === 'string' ? day.date : typeof day.day === 'string' ? day.day : '',
-        injections: asNumber(day.injections, 0),
-        reads: asNumber(day.reads, 0),
-        writes: asNumber(day.writes, 0),
-        searches: asNumber(day.searches, 0),
-        adopted: asNumber(day.adopted, 0),
-        dreams: {
-          proposed: asNumber(dreams.proposed, 0),
-          applied: asNumber(dreams.applied, 0),
-          rejected: asNumber(dreams.rejected, 0),
-          failed: asNumber(dreams.failed, 0),
-        },
-      };
-    })
-    .filter((day) => day.date !== '')
-    .slice(-31);
-  return { days };
-}
-
-/** v10: dream quality `{appliedOps,planOps,dropped,rollbacks}` + derived rates. */
-function normalizeQuality(raw) {
-  const record = raw && typeof raw === 'object' ? raw : {};
-  const appliedOps = asNumber(record.appliedOps, 0);
-  const planOps = asNumber(record.planOps, 0);
-  const dropped = asNumber(record.dropped, 0);
-  const rollbacks = asNumber(record.rollbacks, 0);
-  return {
-    appliedOps,
-    planOps,
-    dropped,
-    rollbacks,
-    applyRate: planOps > 0 ? Math.max(0, Math.min(1, (planOps - dropped) / planOps)) : null,
-    droppedRate: planOps > 0 ? Math.max(0, Math.min(1, dropped / planOps)) : null,
   };
 }
 
@@ -495,51 +366,6 @@ export function normalizeStatus(raw) {
     trashCount: asNumber(record.trashCount, 0),
     rules: normalizeRules(record.rules),
     metrics: normalizeMetrics(record.metrics),
-    readiness: normalizeReadiness(record.readiness),
-    health: (() => {
-      const candidate =
-        record.health && typeof record.health === 'object'
-          ? record.health.memoryHealth && typeof record.health.memoryHealth === 'object'
-            ? record.health.memoryHealth
-            : record.health
-          : null;
-      let normalized;
-      if (
-        candidate !== null &&
-        (candidate.score !== undefined ||
-          Array.isArray(candidate.suggestions) ||
-          (candidate.dimensions && typeof candidate.dimensions === 'object'))
-      ) {
-        normalized = normalizeHealth(candidate);
-      } else {
-        normalized = normalizeHealth(
-          record.healthScore === undefined || record.healthScore === null
-            ? candidate
-            : { score: record.healthScore },
-        );
-      }
-      // Keep the nested `memoryHealth` block for consumers (verifier/API
-      // parity) while the card reads the flattened fields above.
-      const nested = {
-        score: normalized.score,
-        dimensions: normalized.dimensions,
-        suggestions: normalized.suggestions,
-      };
-      const outer = record.health && typeof record.health === 'object' ? record.health : {};
-      return {
-        ...normalized,
-        ok: outer.ok === true,
-        warnings: Array.isArray(outer.warnings) ? outer.warnings : [],
-        memoryHealth: nested,
-      };
-    })(),
-    session: {
-      live:
-        record.session && typeof record.session === 'object' && typeof record.session.live === 'boolean'
-          ? record.session.live
-          : null,
-    },
-    dreamHistory: normalizeDreamHistory(record.dreamHistory),
     subagentPolicy: {
       mode:
         record.subagentPolicy && (record.subagentPolicy.mode === 'shared' || record.subagentPolicy.mode === 'own')

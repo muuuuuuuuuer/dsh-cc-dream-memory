@@ -115,12 +115,7 @@ test('v8 metrics: missing file reads as empty schema v1', async (t) => {
   assert.deepEqual(metrics.entries, {});
   assert.deepEqual(metrics.searches, { count: 0, hits: 0 });
   assert.deepEqual(metrics.dreams, { proposed: 0, applied: 0, rejected: 0, failed: 0 });
-  assert.deepEqual(metrics.costs, {
-    lastDurationMs: 0,
-    lastInputChars: 0,
-    lastOutputChars: 0,
-    lastUsage: null,
-  });
+  for (const key of ['costs', 'daily', 'adoptions']) assert.equal(key in metrics, false, key);
 });
 
 test('v8 metrics: corrupt file rebuilds from an empty metrics object without throwing', async (t) => {
@@ -168,7 +163,7 @@ test('v8 metrics: record helpers accumulate and persist (concurrent-safe merge)'
   assert.equal(afterBurst.injections.count, 22, 'concurrent writes must merge, not overwrite');
 });
 
-test('v8 metrics: recordDream events count and record costs', async (t) => {
+test('v8 metrics: recordDream events count and accumulate applied ops', async (t) => {
   const { readMetrics, recordDream } = (await modules()).metrics;
   const env = await makeEnv(t);
 
@@ -176,33 +171,24 @@ test('v8 metrics: recordDream events count and record costs', async (t) => {
   let metrics = await readMetrics(env.paths);
   assert.equal(metrics.dreams.proposed, 1);
   assert.equal(metrics.dreams.applied, 0);
-  assert.equal(metrics.costs.lastDurationMs, 0, 'proposed does not record costs');
 
   await recordDream(env.paths, {
     event: 'applied',
     ops: 2,
-    durationMs: 1234,
-    inputChars: 5000,
-    outputChars: 700,
-    usage: { inputTokens: 800, outputTokens: 120, totalTokens: 920 },
   });
   metrics = await readMetrics(env.paths);
   assert.equal(metrics.dreams.applied, 1);
   assert.equal(metrics.dreams.appliedOps, 2);
-  assert.equal(metrics.costs.lastDurationMs, 1234);
-  assert.equal(metrics.costs.lastInputChars, 5000);
-  assert.equal(metrics.costs.lastOutputChars, 700);
-  assert.equal(metrics.costs.lastUsage.totalTokens, 920);
 
   await recordDream(env.paths, { event: 'rejected' });
-  await recordDream(env.paths, { event: 'failed', durationMs: 10 });
+  await recordDream(env.paths, { event: 'failed' });
   metrics = await readMetrics(env.paths);
   assert.equal(metrics.dreams.rejected, 1);
   assert.equal(metrics.dreams.failed, 1);
   assert.equal(metrics.dreams.applied, 1);
 });
 
-test('v8 metrics: metricsSummary reports totals, top, neverRead, acceptance and costs', async (t) => {
+test('v8 metrics: metricsSummary reports totals, top and acceptance', async (t) => {
   const { readMetrics, recordInjection, recordRead, recordWrite, recordDream, metricsSummary } =
     (await modules()).metrics;
   const env = await makeEnv(t);
@@ -215,18 +201,11 @@ test('v8 metrics: metricsSummary reports totals, top, neverRead, acceptance and 
   await recordRead(env.paths, 'user_b.md');
   await recordWrite(env.paths, 'user_c.md');
   await recordDream(env.paths, { event: 'proposed', ops: 4 });
-  await recordDream(env.paths, {
-    event: 'applied',
-    ops: 2,
-    durationMs: 900,
-    inputChars: 3000,
-    outputChars: 400,
-    usage: { totalTokens: 500 },
-  });
+  await recordDream(env.paths, { event: 'applied', ops: 2 });
   await recordDream(env.paths, { event: 'rejected' });
 
   const metrics = await readMetrics(env.paths);
-  const summary = metricsSummary(metrics, { files: ['user_a.md', 'user_b.md', 'user_c.md'] });
+  const summary = metricsSummary(metrics);
   assert.equal(summary.injections.count, 2);
   assert.equal(typeof summary.injections.lastAt, 'number');
   assert.equal(summary.reads.total, 4);
@@ -234,7 +213,6 @@ test('v8 metrics: metricsSummary reports totals, top, neverRead, acceptance and 
     summary.reads.top.map((item) => item.file),
     ['user_a.md', 'user_b.md'],
   );
-  assert.deepEqual(summary.reads.neverRead, ['user_c.md']);
   assert.equal(summary.writes.total, 1);
   assert.equal(summary.searches.count, 0);
   assert.equal(summary.dreams.proposed, 1);
@@ -242,8 +220,6 @@ test('v8 metrics: metricsSummary reports totals, top, neverRead, acceptance and 
   assert.equal(summary.dreams.rejected, 1);
   assert.equal(summary.dreams.acceptanceRate, 0.5);
   assert.equal(summary.dreams.appliedOps, 2);
-  assert.equal(summary.costs.lastDurationMs, 900);
-  assert.equal(summary.costs.lastUsage.totalTokens, 500);
   assert.equal(typeof summary.updatedAt, 'number');
   assert.equal(typeof summary.since, 'number');
 });
@@ -335,7 +311,6 @@ test('v8 metrics: /status payload and GET /metrics expose the metrics block', as
   assert.equal(typeof payload.metrics.writes.total, 'number');
   assert.equal(typeof payload.metrics.searches, 'object');
   assert.equal(typeof payload.metrics.dreams.acceptanceRate, 'number');
-  assert.equal(typeof payload.metrics.costs, 'object');
 
   const metrics = await callHttp(env.handle, { token: env.token, path: '/metrics' });
   assert.equal(metrics.statusCode, 200);
@@ -357,7 +332,6 @@ test('v8 metrics: status service exposes the summary and retired CLI verbs rejec
   assert.equal(metrics.injections.count, 1);
   assert.equal(metrics.reads.total, 1);
   assert.ok(metrics.dreams);
-  assert.ok(metrics.costs);
 
   const definitions = new Map();
   const commandCtx = {
@@ -503,7 +477,6 @@ test('v8 lossless: service.status metrics survive JSON.stringify and never alias
   assert.notEqual(metrics.inject, metrics.injections, 'metrics.inject and metrics.injections must be distinct objects');
   assert.deepEqual(metrics.inject, metrics.injections, '鈥ith identical content');
   assert.equal(Array.isArray(metrics.reads.top), true);
-  assert.equal(Array.isArray(metrics.reads.neverRead), true);
   assert.equal(typeof metrics.writes.total, 'number');
   assert.equal(typeof metrics.searches.count, 'number');
   // `appliedOps` must default to a number even before the first applied dream.

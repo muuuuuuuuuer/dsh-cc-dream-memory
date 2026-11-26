@@ -486,16 +486,11 @@ export function createHttpHandler({ runtime, token }) {
       if (route === '/metrics' && method === 'GET') {
         const projectContext = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
-        const daysValue = Number(url.searchParams.get('days'));
-        const report = await service.metricsReport(projectContext, {
-          days: Number.isFinite(daysValue) && daysValue > 0 ? daysValue : undefined,
-        });
+        const report = await service.metricsReport(projectContext);
         return sendJson(res, 200, {
           ok: true,
           metrics: report.metrics,
           summary: report.summary,
-          trend: report.trend,
-          quality: report.quality,
         });
       }
       if (route === '/restore' && method === 'POST') {

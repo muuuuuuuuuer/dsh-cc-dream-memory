@@ -70,7 +70,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 ### 测试套件
 
-`npm run verify` 在 87 个测试文件中通过 802 条断言。CI 在 Windows 和 Ubuntu 上用 Node 22 与 24 运行。
+`npm run verify` 在 89 个测试文件中通过 806 条断言。CI 在 Windows 和 Ubuntu 上用 Node 22 与 24 运行。
 
 ## 安装
 
@@ -134,7 +134,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.28.0/ds
 
 **记忆。** 笔记是纯 Markdown，目录结构和 Claude Code 兼容：一个 `MEMORY.md` 索引，加上每个主题一个文件，类型为 `user`、`feedback`、`project` 或 `reference`。每个文件都能自己打开和修改。聊天旁边有一个 **记忆** 标签，跟随宿主的明暗主题，界面有中英文。
 
-**自动抽取。** 默认开启。每 3 轮只读取对话中新增的部分，通过 agent 自己用的同一个工具保存值得留下的内容。纠正会修改已有笔记中对应的段落，而不是新建一篇。引用对话原文的写入会核对引文是否存在；相近或矛盾的笔记会被指出，让模型合并；像密钥的内容会被拒绝写入。
+**自动抽取。** 默认开启。每 3 轮只读取对话中新增的部分，通过 agent 自己用的同一个工具保存值得留下的内容。纠正会修改已有笔记中对应的段落，而不是新建一篇。引用对话原文的写入会核对引文是否存在；相近的笔记会被指出，让模型合并；像密钥的内容会被拒绝写入。
 
 **召回。** 按标题、简介和笔记正文生成候选，每轮调用一次模型挑选，默认最多附加 3 篇。长笔记只附加命中的段落，连同标题和适用条件。聊天里会显示附加了哪些笔记，每篇都有“不相关”按钮。
 
@@ -174,6 +174,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.28.0/ds
 ## 你的数据与成本
 
 - 记忆保存在你自己的机器上，位于 `$DSH_HOME/cc-memory/`。插件没有遥测。
+- 插件保留最近 30 份 Dream 备份（每次切换前生成），回收站里的笔记 30 天后删除。
 - 召回模型会收到候选简介和短片段。选中的笔记会作为上下文发给模型服务。
 - Dream 会把会话文本和笔记发给你配置的模型服务，开销不小。在 LongMemEval 运行中，对约 50 场会话建立记忆并运行 Dream，每题约用 680 万输入 token，其中 93% 是缓存读取。`/memory dream estimate` 可以在运行前给出粗略估计，`/memory dream cancel <runId>` 可以停止运行。
 - 符合常见密钥格式的写入会被拒绝。这是启发式检查，不能保证拦住所有密钥。详见 [SECURITY.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md)。

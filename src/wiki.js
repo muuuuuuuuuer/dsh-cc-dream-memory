@@ -59,11 +59,13 @@ export function wikiLimits(config) {
  * What the wiki holds now: page count, characters of page bodies and of the
  * notes beside them (the model sees the ratio), and the page bodies (for link checks).
  * @param {import('./store.js').MemoryStore} store
+ * @param {Iterable<string>} [files]
+ * @param {Map<string,string|null>} [known] bodies the caller already read; a file in it is not read again
  * @returns {Promise<{pages:number, chars:number, notesChars:number, bodies:Map<string,string>}>}
  */
-export async function wikiUsage(store, files) {
+export async function wikiUsage(store, files, known) {
   const names = [...(files ?? (await store.listEntries('project')).map(({ file }) => file))];
-  const read = async (file) => (await store.readEntry(file, 'project').catch(() => null))?.body;
+  const read = async (file) => (known?.has(file) ? known.get(file) : (await store.readEntry(file, 'project').catch(() => null))?.body);
   const pages = await mapNoteFiles(names.filter(isWikiFile), async (file) => [file, (await read(file)) ?? '']);
   const notes = await mapNoteFiles(names.filter((file) => !isWikiFile(file) && file !== WIKI_INDEX_FILE), async (file) => [file, (await read(file)) ?? '']);
   const chars = (items) => items.reduce((sum, [, body]) => sum + body.length, 0);
@@ -242,12 +244,12 @@ const LINKED_FILE_RE = /\]\(([^()\s]+\.md)\)/u;
  * Everything the status payload and Dream's prompt need to know about the wiki.
  * Retired pages (a STATUS other than current) are not part of it, as in the index.
  * @param {{store:import('./store.js').MemoryStore, entries?:object[], metrics:object, config:object, now?:number}} input
- *   `entries` is the listing the caller already has.
+ *   `entries` is the listing the caller already has; `bodies` (file -> body) the bodies it already read.
  */
-export async function wikiOverview({ store, entries: known, metrics, config, corrections, now = Date.now() }) {
+export async function wikiOverview({ store, entries: known, bodies: readBodies, metrics, config, corrections, now = Date.now() }) {
   const entries = known ?? await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
-  const usage = await wikiUsage(store, files);
+  const usage = await wikiUsage(store, files, readBodies);
   const pages = entries.filter(({ file }) => isWikiFile(file) && isCurrentPage(usage.bodies.get(file) ?? ''));
   const bodies = new Map(pages.map(({ file }) => [file, usage.bodies.get(file)]));
   const broken = new Map();

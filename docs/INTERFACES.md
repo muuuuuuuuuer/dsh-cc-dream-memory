@@ -193,7 +193,7 @@ export function registerTools(ctx, runtime): () => void
 }
 ```
 工具集（v11 起固定四个；`memory_list`/`memory_delete`/`memory_dream`/`memory_status` 已移除，由 `/memory …` 命令承担）：
-1. `memory_save {name, type, description, content, sources?, citations?}` → saveEntry；`citations: [{quote, seq?}]` 由宿主核验（引文存在于本会话的非注入事件，回执 `citations: [{seq, role}]`；不成立的写入 `citationProblems`，写入照常进行）；含 `user` 角色的已核验引文时写 `STATUS: current` 并记台账；重复/同主题反义只在回执里以 `advisory`/`candidates`/`conflicts` 报告，不停写；旧的 `basis`/`evidence`/`confidence`/`force` 参数被忽略；type 与落盘共用 `normalizeType`；超限 warning 放返回值；回执带 `version` 与 `verification`（`recorded`：台账已记；`pending`：字节已落盘、台账未更新；`not-applicable`：没有已核验的用户引文）。
+1. `memory_save {name, type, description, content, sources?, citations?}` → saveEntry；`citations: [{quote, seq?}]` 由宿主核验（引文存在于本会话的非注入事件，回执 `citations: [{seq, role}]`；不成立的写入 `citationProblems`，写入照常进行）；含 `user` 角色的已核验引文时写 `STATUS: current` 并记台账；近似重复（只比名称和简介）只在回执里以 `advisory`/`candidates` 报告，不停写；旧的 `basis`/`evidence`/`confidence`/`force` 参数被忽略；type 与落盘共用 `normalizeType`；超限 warning 放返回值；回执带 `version` 与 `verification`（`recorded`：台账已记；`pending`：字节已落盘、台账未更新；`not-applicable`：没有已核验的用户引文）。
 2. `memory_search {query, limit?, type?}` → `store.search(..., {currentOnly:true})`，只命中正文的当前部分；返回 `{ok,query,count,items}`。
 3. `memory_read {file}` → 当前正文（`currentBody`）+ `status`；旧值通过文件视图或 `/memory history` 显式查看，不会作为当前内容返回。
 0. wiki 页面只读：`memory_save` 的 type 为 `wiki`、`memory_update`（含 delete 与改名）作用于 `wiki_*` 页面，都返回 `WIKI_READONLY`；`memory_read`/`memory_search`/召回可读。`memory_save`/`memory_update` 的正文若会使页面第一条 `STATUS:` 变为 `stale/superseded/disputed/review-needed/retired`，返回 `STATUS_HIDES_PAGE`（没有覆盖参数；退役用 `delete`）。
@@ -210,7 +210,7 @@ export class DreamEngine {
   // 模型运行与运行状态见 src/dream-agent.js；这里只管副本的人工收尾
   async pendingSwitch(pctx): Promise<null | { dir, createdAt, runId, summary, counts, files, base, links }>
   async switchShadow({ pctx, agent, reject = [], defer = [], confirm = [], runId = '' }):
-    Promise<{ ok: true, backupDir, outputDir, counts, rejected, deferred, confirmedWithoutSource }
+    Promise<{ ok: true, backupDir, counts, rejected, deferred, confirmedWithoutSource }
            | { ok: true, discarded: true, decision: 'deferred', rejected, deferred }
            | { ok: false, error: 'no-project'|'no-pending'|'stale-dream'|'evidence-required'|'conflict', conflicts?, files? }>
   async discardShadow({ pctx, runId = '' }): Promise<{ ok: boolean, error?: 'no-project'|'no-pending'|'stale-dream' }>

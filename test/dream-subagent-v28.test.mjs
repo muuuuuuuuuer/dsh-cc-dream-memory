@@ -446,7 +446,10 @@ test('completed automatic no-op remembers only fully read notes and reopens chan
   assert.deepEqual(await targets(), [unread]);
   await state.noteCorrected(checked);
   assert.ok((await targets()).includes(checked), 'a new explicit correction makes it eligible again');
-  await state.clearCorrected([checked]);
+  await state._mutate((draft) => {
+    draft.correctedFiles = draft.correctedFiles.filter((file) => file !== checked);
+    delete draft.correctionVersions[checked];
+  });
   assert.deepEqual(await targets(), [unread]);
   await writeFile(source, 'export const changedAgain = true;');
   assert.deepEqual(await targets(), [unread, checked], 'a cited source changing makes it eligible again');

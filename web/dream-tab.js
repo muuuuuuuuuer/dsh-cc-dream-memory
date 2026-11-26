@@ -63,7 +63,7 @@ function DreamTasksCard({ tasks, error, t }) {
 
 export function DreamTab(props) {
   const { status, backend, t, busy, run, notify, readOnly, refresh } = props;
-  const [history, setHistory] = React.useState(status.dreamHistory.items);
+  const [history, setHistory] = React.useState([]);
   const [estimate, setEstimate] = React.useState(null);
   const [live, setLive] = React.useState(null);
   const [focus, setFocus] = React.useState('');

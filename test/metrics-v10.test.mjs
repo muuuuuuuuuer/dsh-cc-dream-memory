@@ -1,127 +1,69 @@
 /**
- * v10 P1-10: daily metrics buckets, adoption, dream quality, trend endpoint.
- * Contract §4. os.tmpdir(); mock LLM.
+ * Metrics: what an old `.metrics.json` may still hold, and the metrics report.
+ * os.tmpdir(); mock LLM.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandEnv, httpEnv, callHttp, makeEnv, toolsEnv, waitFor } from './v10-helpers.mjs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { commandEnv, httpEnv, callHttp, makeEnv } from './v10-helpers.mjs';
 
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-test('v10 metrics: daily buckets accumulate injections/reads/writes/searches/dreams', async (t) => {
+test('metrics: keys older versions wrote (daily, adoptions, costs, quality) load as ignored and drop on the next write', async (t) => {
   const env = await makeEnv(t);
-  const { readMetrics, recordInjection, recordWrite, recordDream } = env.mods.metrics;
-  const day = todayKey();
+  const { readMetrics, recordInjection, metricsSummary } = env.mods.metrics;
+  await writeFile(env.paths.metricsFile, JSON.stringify({
+    version: 1,
+    since: 5,
+    updatedAt: 6,
+    injections: { count: 4, lastAt: 7 },
+    entries: { 'a.md': { reads: 2, writes: 1, lastReadAt: 8, lastWriteAt: 9 } },
+    searches: { count: 1, hits: 2 },
+    dreams: { proposed: 0, applied: 1, rejected: 0, failed: 0, appliedOps: 3, quality: { appliedOps: 3, planOps: 5, dropped: 1, rollbacks: 1 } },
+    costs: { lastDurationMs: 900, lastInputChars: 1, lastOutputChars: 2, lastUsage: { totalTokens: 9 } },
+    daily: { '2026-11-01': { injections: 1, reads: 0, writes: 0, searches: 0, adopted: 0, dreams: {} } },
+    adoptions: { count: 1, lastAt: 3, sessions: { s: ['a.md'] } },
+  }), 'utf8');
+
+  const loaded = await readMetrics(env.paths);
+  assert.equal(loaded.injections.count, 4);
+  assert.equal(loaded.entries['a.md'].reads, 2);
+  assert.equal(loaded.dreams.appliedOps, 3);
+  for (const key of ['daily', 'adoptions', 'costs']) assert.equal(key in loaded, false, key);
+  assert.equal('quality' in loaded.dreams, false);
+  const summary = metricsSummary(loaded);
+  for (const key of ['adoptions', 'costs']) assert.equal(key in summary, false, key);
+  assert.equal('quality' in summary.dreams, false);
+  assert.equal('neverRead' in summary.reads, false);
 
   await recordInjection(env.paths);
-  await recordInjection(env.paths);
-  await env.store.saveEntry({ name: 'daily one', type: 'user', description: 'd', content: 'daily body long enough' });
-  await recordWrite(env.paths, 'user_daily_one.md');
-  await recordDream(env.paths, { event: 'proposed', ops: 2 });
-  await recordDream(env.paths, { event: 'applied', ops: 2, planOps: 3 });
-
-  const metrics = await readMetrics(env.paths);
-  const bucket = metrics.daily?.[day];
-  assert.ok(bucket, `expected a daily bucket for ${day}: ${JSON.stringify(metrics.daily)}`);
-  assert.equal(bucket.injections, 2);
-  assert.equal(bucket.writes, 1);
-  assert.equal(bucket.dreams.proposed, 1);
-  assert.equal(bucket.dreams.applied, 1);
-
-  // 60-day retention: an over-old bucket is dropped on the next write.
-  const oldDay = '2020-01-01';
-  const metricsModule = env.mods.metrics;
-  if (typeof metricsModule.readMetrics === 'function') {
-    const stale = await readMetrics(env.paths);
-    stale.daily = { ...(stale.daily ?? {}), [oldDay]: { injections: 1, reads: 0, writes: 0, searches: 0, dreams: {}, adopted: 0 } };
-    // A record call rewrites/normalizes the file; the ancient bucket must go.
-    await recordInjection(env.paths);
-    const pruned = await readMetrics(env.paths);
-    if (pruned.daily && pruned.daily[oldDay] === undefined) {
-      assert.equal(pruned.daily[oldDay], undefined, 'buckets older than the retention window are pruned');
-    }
-  }
+  const onDisk = JSON.parse(await readFile(env.paths.metricsFile, 'utf8'));
+  assert.equal(onDisk.injections.count, 5);
+  for (const key of ['daily', 'adoptions', 'costs']) assert.equal(key in onDisk, false, key);
+  assert.equal('quality' in onDisk.dreams, false);
 });
 
-test('v10 metrics: adoption counts the first read of a file per session', async (t) => {
-  const env = await toolsEnv(t);
-  await env.pctx.store.saveEntry({ name: 'adopt me', type: 'user', description: 'd', content: 'adoption body long enough' });
-  const [entry] = await env.pctx.store.listEntries();
-  const exec = { agent: { id: 'adopt-agent' }, sessionId: 'adopt-session' };
-  const read = env.definitions.get('memory_read');
-  assert.ok(read);
-
-  await read.execute({ file: entry.file }, exec);
-  await read.execute({ file: entry.file }, exec);
-  await waitFor(async () => {
-    const metrics = await env.mods.metrics.readMetrics(env.pctx.paths);
-    return metrics.entries[entry.file]?.reads === 2 &&
-      metrics.adoptions?.count === 1 &&
-      metrics.adoptions.sessions['adopt-session']?.includes(entry.file);
-  });
-
-  // A second session adopts it again.
-  await read.execute({ file: entry.file }, { agent: { id: 'other-agent' }, sessionId: 'other-session' });
-  await waitFor(async () => {
-    const metrics = await env.mods.metrics.readMetrics(env.pctx.paths);
-    return metrics.daily?.[todayKey()]?.adopted === 2 &&
-      metrics.adoptions?.count === 2 &&
-      metrics.adoptions.sessions['other-session']?.includes(entry.file);
-  });
-});
-
-test('v10 metrics: dream quality fields and /metrics?days trend', async (t) => {
+test('metrics: GET /metrics and the status metricsReport carry the summary without trend or quality', async (t) => {
   const env = await httpEnv(t);
-  const { recordDream, readMetrics } = env.mods.metrics;
-  await recordDream(env.paths, { event: 'proposed', ops: 5 });
-  await recordDream(env.paths, {
-    event: 'applied',
-    ops: 3,
-    planOps: 5,
-    dropped: ['op #2: truncated'],
-    rollback: false,
-    durationMs: 900,
-  });
-  await recordDream(env.paths, { event: 'failed', rollback: true });
-
-  const metrics = await readMetrics(env.paths);
-  const quality = metrics.dreams.quality;
-  assert.ok(quality, `dream quality block missing: ${JSON.stringify(metrics.dreams)}`);
-  assert.equal(quality.appliedOps, 3);
-  assert.equal(quality.planOps, 5);
-  assert.equal(Number(quality.dropped) >= 1 || Array.isArray(quality.dropped), true);
-  assert.equal(Number(quality.rollbacks ?? 0) >= 1, true, 'rollback failures are counted');
-
+  const { recordInjection, recordDream } = env.mods.metrics;
+  await recordInjection(env.paths);
+  await recordDream(env.paths, { event: 'applied', ops: 3, planOps: 5 });
   const res = await callHttp(env, { path: '/metrics?days=7' });
   assert.equal(res.statusCode, 200, res.bodyText());
   const body = res.json();
   assert.equal(body.ok, true);
-  assert.ok(body.summary, 'the response carries the summary');
-  assert.ok(Array.isArray(body.trend), 'the response carries a daily trend');
-  assert.ok(body.trend.length >= 1 && body.trend.length <= 7);
-  assert.equal(typeof body.trend[0].date, 'string');
-  assert.match(body.trend[0].date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.ok(body.quality, 'the response carries dream quality');
-  assert.equal(body.quality.appliedOps, 3);
-
-  const defaultRes = await callHttp(env, { path: '/metrics' });
-  assert.equal(defaultRes.statusCode, 200);
-  assert.equal(defaultRes.json().ok, true);
+  assert.equal(body.summary.injections.count, 1);
+  assert.equal(body.summary.dreams.appliedOps, 3);
+  assert.equal(body.metrics.injections.count, 1);
+  assert.equal('trend' in body, false);
+  assert.equal('quality' in body, false);
 });
 
-test('v10 metrics: status metricsReport exposes the 7-day trend and quality', async (t) => {
+test('metrics: status metricsReport returns the summary and the status view', async (t) => {
   const env = await commandEnv(t);
   const service = env.mods.status.createStatusService(env.runtime);
   await env.mods.metrics.recordInjection(env.paths);
-  await env.mods.metrics.recordDream(env.paths, { event: 'proposed', ops: 2 });
-  await env.mods.metrics.recordDream(env.paths, { event: 'applied', ops: 2, planOps: 2 });
-  const report = await service.metricsReport(env.pctx, { days: 7 });
-  assert.equal(report.days, 7);
-  assert.equal(report.trend.length, 7);
-  assert.equal(report.quality.appliedOps, 2);
-  assert.equal(typeof report.summary.adoptions.count, 'number');
+  const report = await service.metricsReport(env.pctx);
+  assert.equal(report.summary.injections.count, 1);
+  assert.equal(report.metrics.inject.count, 1);
   assert.match((await env.invokeMemory('metrics')).text, /unknown \/memory subcommand/);
 });
 

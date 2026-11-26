@@ -133,7 +133,7 @@ $DSH_HOME/cc-memory/
 - 成功/失败用底部 toast 提示；破坏性操作都是两段确认；跟随宿主亮/暗主题变量；容器宽度 ≤720px 时变单列，详情页带「返回」。
 - 输入框下方 dock 的状态 chip（`conversation.composer.dock`）：`记忆 N`，有等待切换的 Dream 副本时追加「N 项待处理」，60 秒轮询。
 
-效果指标趋势、文件历史、合并与导入/导出可通过 HTTP API 查询。
+效果指标、文件历史、合并与导入/导出可通过 HTTP API 查询。
 
 **数据通道是静默 HTTP API**：`GET/POST /api/cc-memory/*`；loopback + `x-cc-memory-token`（token 持久化在 `~/.dsh/cc-memory/.api-token`，插件重载不再失效）+ 只接受 loopback 来源 + POST 校验 Origin；写 rules 会追加审计到 `<projectDir>/.memory-rules.log`（scope/source/bytes/sha256）。页面拿不到 API（加载早于插件安装/重载）时显示明确 banner 和「刷新页面」按钮，不再静默降级为命令模式；`enabled:false` 时除 `/status`、`/toggle` 外一律返回 `plugin-disabled`。
 
@@ -156,7 +156,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 8b. **冲突与退休留在页面上**：同一条事实在两处给出不同的值、宿主又无法判定该替换哪一行时，页面里会留一行 `- CONFLICT: "<旧值>" vs "<新值>" — the sources disagree; a person has to pick one. ^[…]`，两边的引文都在，重复运行不会叠加；模型判定某页内容已并入另一页时（`retire`），该页被删除、索引留下 `- [名字](旧文件) — MOVED TO [[目标]]`，旧名字仍然找得到去向。索引是扁平列表（`- [名字](文件) — 说明`），与 Claude Code 的 `MEMORY.md` 一致。
 9. 写副本 → 重建副本索引 → 与当前记忆比对 → 追加 `.dream-log.md` → 更新 state → 释放锁。
 10. 中途失败不回滚已写到副本的东西（副本不是记忆）：切换时若发现某个文件在运行期间被改过或删过，切换直接返回 `conflict` 并列出文件，原记忆完全不动。
-11. **成本/耗时**：changelog 与 state 记录 `durationMs`/`inputChars`/`outputChars`/`usage`（含分块分析），`/memory status` 可查。
+11. **用量**：运行记录保存模型报告的用量，`/memory dream status <runId>` 可查。
 12. **换回**：`/memory undo` 只还原「这次切换改过的文件」，只把「这次切换新建的文件」移到回收站；其它笔记（包括你自己在切换后改过的）一律不动。若被切换改过的文件你又改过，undo 返回 `conflict` 并列出文件。
 
 **水位线**：每个会话读到哪一步（`seq`）、是否读完，都记在 state 里，**只有切换成功才推进**。没切换、失败都不移动水位线；撤销一次切换会把那批会话放回待处理，下一轮重新覆盖；只读了一部分的长会话下一轮从断点继续；已读完的会话有新内容时只读新增部分。
@@ -209,10 +209,9 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 - `/memory refresh`（命令/UI）：**立即重建当前会话注入**（冻结模式也强制）；
 - 配置/规则变更、compaction 仍照旧刷新。
 
-## dream 就绪度、健康度与成本模式（v9）
+## dream 就绪度（v9）
 
-- **就绪度**：`/memory dream status` 与 UI Dream 卡显示 `eligible`、`nextEligibleAt`、阻塞原因（auto 关闭/未到 24h/会话数不足/节流/退避/有等待切换的副本/锁）；`/status.readiness` 可机读。
-- **健康度**：0–100 分 + 维度（索引预算、neverRead 比例、dream 是否过久、截断文件、规则、身份共享）+ suggestions（over-budget / many-never-read / non-git-sharing / rules-truncated）；UI 徽标 + 折叠建议。
+- **就绪度**：调度器按 `dreamReadiness` 判断自动 Dream 能否启动（auto 关闭/未到 24h/会话数不足/节流/退避/有等待切换的副本/锁）。
 - **副本不过期**：Dream 写出的副本一直等你处理，不会自动消失，也不阻塞自动 Dream 以外的任何东西。
 - Dream 以本批工作完成为结束条件，状态会记录模型用量。自动运行由 `/memory dream on|off` 管理。用 `/memory dream cancel <runId>` 停止正在运行的任务。
 
@@ -221,7 +220,6 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 - **恢复语义**：每次切换生成 `.dreams/<ts>/meta.json`（含被改/新建/删除的文件与切换后的哈希）；`/memory undo`（或 UI Dream 历史里的 Restore）只还原被那次切换改过的笔记、只把新建的文件移入 `.trash/`，其余保持你现在的修改；连续 undo 会逐个批次回退；Dream 标签的历史列出批次。
 - **编辑/合并/审计**：`POST /file`、`POST /merge`、`GET /file-history` + UI（Edit 表单、文件多选 Merge、History 折叠）替代“只能靠工具改”。
 - **检索**：`memory_search` + `/memory search` + UI 搜索框；相关度 = name(5)/description(3)/body(1) + phrase bonus + 30 天 recency，支持 type/scope 过滤与分页；语义检索（embedding）仍留作路线。
-- **指标价值**：daily 桶（60 天）、adoption 计数、dream quality（appliedOps/planOps、dropped、rollbacks、applyRate/dropRate）；`GET /metrics?days=7` 与效果卡 7 日趋势。
 - **Claude Code 互通**：`/memory import <dir>` 读取 CC 的 `memory/MEMORY.md`+topic 文件（有/无 frontmatter 均可，重复跳过）；`/memory export <dir>` 产出同款布局 + `rules` 写到 `.claude/rules/dsh-memory.md`。
 - **团队/子会话**：`subagentMemory` 明确归属；所有写工具/写命令对 `off` 模式下的 subagent 返回 `subagent-readonly`，只读工具照常；`shared` 写项目库，`own` 只写自己的目录。
 - **事务一致性**：`src/lock.js` 跨进程写锁包裹 store 所有 mutating 方法（`.write.lock`，TTL 30s），与 dream 的 `.consolidate-lock` 互补；各 op 写入 + reconcile 仍是“最终一致”，不是跨文件事务。
@@ -307,10 +305,10 @@ node eval/run.mjs --runs 1
 - **索引一致性**：每次 dream apply 之后调用 `reconcileIndex()`：索引缺失的文件自动补一行、指向不存在文件的悬空行移除，避免「文件在磁盘但永远不注入」的孤儿。
 - **计划可审**：Dream 的分析结果先落到 `.dreams/shadow/`，你可以直接翻那份副本确认，再决定切换。
 - **失败不污染记忆**：分析失败、成本超限、切换冲突都不会改动现有记忆；切换中途出错时仍保留 `meta.json` 与备份，可 undo 或从备份恢复。
-- **可恢复**：`.dreams/<ts>` 备份与 `.trash/<ts>` 回收站可通过 `/memory backups|trash`、UI「备份与回收站」卡或 `POST /restore` 恢复整批/单文件（写 changelog + reconcile）。
+- **可恢复**：`.dreams/<ts>` 备份（保留最近 30 份）与 `.trash/<ts>` 回收站（30 天后删除）可通过 `/memory backups|trash`、UI「备份与回收站」卡或 `POST /restore` 恢复整批/单文件（写 changelog + reconcile）。
 - **provenance**：新写入的记忆 frontmatter 带 `created`/`source_session`/`via`（tool/command/dream），可追溯来源；`/memory list` 与 UI 文件行展示。
 - **机密扫描**：写记忆/改规则/dream 写文件前扫描 19 条规则（AWS key、私钥块、sk-*/sk-proj-/sk-ant-、github_pat_/gho_/ghp_、AIza、JWT、密码连接串、中文「密码：」、slack 等明确格式 → **deny 拒写**；Bearer、`api_key=`/`password=` 赋值、高熵 base64 → **warn**）；`secretScan: warn|deny|off`（默认 warn，明确格式的密钥即使在 warn 下也拒绝；deny 全部拒绝；off 跳过），只记录前 12 字符摘要，不入日志。
-- `<projectDir>/.metrics.json` 记录注入、读写、搜索、Dream 接受率和最近用量。`/status.metrics`、`GET /metrics`、`/memory metrics` 与 UI「效果」卡均可查询。
+- `<projectDir>/.metrics.json` 记录注入、读写、搜索、召回和 Dream 接受率。`/status.metrics`、`GET /metrics`、`/memory metrics` 与 UI「效果」卡均可查询。
 
 ## 与 Claude Code 的差异（有意为之）
 
@@ -394,7 +392,7 @@ node scripts/verify.mjs
 
 **仍未做 / 待观察**
 
-- ⏳ **效果价值评估**：v8 已统计“使用量/接受率/neverRead/成本”，但还不能证明记忆“让回答更好”；需要 A/B 或人工评估层（路线图第一优先级）。
+- ⏳ **效果价值评估**：已统计使用量与接受率，但还不能证明记忆“让回答更好”；需要 A/B 或人工评估层（路线图第一优先级）。
 - ⏳ **浏览器 E2E**：v7/v8 新 UI（diff/恢复/效果卡/成本）有 vm+shim 测试，仍需真实页面刷新验收；无 Playwright 覆盖。
 - ✅ 项目身份已补 marker/config `projectId` 与 user 独立空间；**团队/多用户共享**仍未设计。
 - ✅ v10 已实现与 Claude Code 记忆格式互通（`/memory import|export`，含 `.claude/rules` 导出）。

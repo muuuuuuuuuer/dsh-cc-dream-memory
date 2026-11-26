@@ -38,34 +38,6 @@ test('v11 policy: "vitest --run ..." short bodies are written directly', async (
   assert.equal((await env.pctx.store.listEntries()).length, 1, 'the note is written');
 });
 
-test('policy: conflicting writes are written and identify the owning memory', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'project' });
-  seedUserMessages(env, '用户喜欢中文回复。', '用户讨厌中文回复。');
-  const save = env.definitions.get('memory_save');
-  const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
-  await save.execute(
-    { name: 'language', type: 'user', description: 'reply language', content: '用户喜欢中文回复。', citations: [{ quote: '用户喜欢中文回复。' }] },
-    exec,
-  );
-
-  // Same topic, opposite polarity, worded differently enough to avoid the
-  // duplicate signal: the tool writes it and names the page that may contradict.
-  const conflicting = await save.execute(
-    { name: 'reply preference', type: 'user', description: 'Chinese replies', content: '用户讨厌中文回复。', citations: [{ quote: '用户讨厌中文回复。' }] },
-    exec,
-  );
-  assert.equal(conflicting.ok, true, JSON.stringify(conflicting));
-  assert.equal(conflicting.written, true);
-  assert.ok(Array.isArray(conflicting.conflicts) && conflicting.conflicts.length >= 1, JSON.stringify(conflicting));
-  const conflict = conflicting.conflicts[0];
-  assert.equal(conflict.file, 'user_language.md');
-  assert.equal(typeof conflict.reason, 'string');
-
-  const entries = await env.pctx.store.listEntries();
-  assert.equal(entries.some((entry) => entry.name === 'language'), true);
-  assert.equal(entries.some((entry) => entry.name === 'reply preference'), true);
-});
-
 test('v11 policy: a high-similarity duplicate is written and reported', async (t) => {
   const env = await toolsEnv(t);
   seedUserMessages(env, 'the same durable body');

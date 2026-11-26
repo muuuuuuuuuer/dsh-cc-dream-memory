@@ -70,7 +70,7 @@ In a 0.23.1 check of seven queries run twice, unrelated messages pulled in 2 not
 
 ### Test suite
 
-`npm run verify` passes 802 assertions across 87 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
+`npm run verify` passes 806 assertions across 89 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
 
 ## Install
 
@@ -134,7 +134,7 @@ See the [command reference](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/
 
 **Memory.** Notes are plain Markdown in a Claude Code-compatible layout: a `MEMORY.md` index plus one file per topic, with type `user`, `feedback`, `project` or `reference`. You can open and edit every file yourself. A **Memory** tab sits next to Chat, and it follows the host's light and dark themes in English or Chinese.
 
-**Auto-extract.** On by default. Every 3 turns it reads only the new part of the conversation and saves what is worth keeping through the same tool the agent uses. Corrections edit the matching passage of the existing note instead of adding a new one. Every write that quotes the conversation has its quote checked, a near-duplicate or contradicting note is reported so the model can merge, and writes that look like secrets are refused.
+**Auto-extract.** On by default. Every 3 turns it reads only the new part of the conversation and saves what is worth keeping through the same tool the agent uses. Corrections edit the matching passage of the existing note instead of adding a new one. Every write that quotes the conversation has its quote checked, a near-duplicate note is reported so the model can merge, and writes that look like secrets are refused.
 
 **Recall.** Titles, descriptions and note text rank candidates. One model call per turn picks the relevant ones, and up to 3 are attached by default. For a long note, the matching paragraph is attached with its heading and conditions. The chat shows which notes were attached, with a **Not relevant** button for each.
 
@@ -174,6 +174,7 @@ Look elsewhere if you need:
 ## Your data and cost
 
 - Memories stay on your machine, under `$DSH_HOME/cc-memory/`. The plugin has no telemetry.
+- The plugin keeps the newest 30 Dream backups (taken before each switch) and deletes trashed notes after 30 days.
 - The recall model receives candidate descriptions and short excerpts. Selected notes go to your model provider as context.
 - Dream sends session text and notes to the provider you configured, and it is not cheap. In the LongMemEval run, building memory and running Dream over about 50 sessions took around 6.8 million input tokens per question, 93% of them cache reads. `/memory dream estimate` gives a rough figure before you run, and `/memory dream cancel <runId>` stops a run.
 - Writes that match common key formats are refused. This is a heuristic and will not catch every secret. See [SECURITY.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md).

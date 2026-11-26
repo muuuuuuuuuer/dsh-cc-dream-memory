@@ -348,7 +348,7 @@ test('v9 policy: evaluateWrite returns allow/duplicate/possible-duplicate/confli
 // Tools: memory_save policy outcomes
 // ---------------------------------------------------------------------------
 
-test('v9 tools: memory_save reports duplicates and conflicts and still writes them', async (t) => {
+test('v9 tools: memory_save reports duplicates and still writes them', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
   seedUserMessages(env, '用户喜欢用中文回复所有问题。', '用户讨厌中文回复。', 'a clean durable note body');
   await env.pctx.store.saveEntry({
@@ -372,16 +372,14 @@ test('v9 tools: memory_save reports duplicates and conflicts and still writes th
   assert.equal(typeof duplicate.candidates[0].similarity, 'number');
   assert.equal(typeof duplicate.hint, 'string');
 
-  const conflict = await save.execute(
+  // An opposite fact is the model's call: no body is read, so no conflict is reported.
+  const opposite = await save.execute(
     { name: 'reply preference', type: 'user', description: 'Chinese replies', content: '用户讨厌中文回复。', citations: [{ quote: '用户讨厌中文回复。' }] },
     exec,
   );
-  assert.equal(conflict.ok, true, JSON.stringify(conflict));
-  assert.equal(conflict.written, true);
-  assert.ok(Array.isArray(conflict.conflicts) && conflict.conflicts.length >= 1, JSON.stringify(conflict));
-  assert.equal(typeof conflict.conflicts[0].file, 'string');
-  assert.equal(typeof conflict.conflicts[0].reason, 'string');
-  assert.equal(conflict.conflicts[0].file, 'user_回复语言.md');
+  assert.equal(opposite.ok, true, JSON.stringify(opposite));
+  assert.equal(opposite.written, true);
+  assert.equal(opposite.conflicts, undefined);
   assert.equal((await env.pctx.store.listEntries()).length, 3, 'the model decides whether to merge');
 
   // A legacy confidence argument is ignored.
