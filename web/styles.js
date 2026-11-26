@@ -352,6 +352,14 @@ export const CSS = `
 .ccm-domain:first-child{border-top:0}
 .ccm-domain+.ccm-row{border-top:0}
 
+.ccm-wsummary{font-size:12.5px;color:var(--ccm-fg2);font-variant-numeric:tabular-nums}
+.ccm-wmeta{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:4px;font-size:11.5px;color:var(--ccm-fg3)}
+.ccm-warn-text{color:var(--ccm-warn-fg)}
+.ccm-hubmark{display:inline-flex;align-items:center;gap:3px;margin-right:6px;padding:0 6px;height:17px;border-radius:5px;vertical-align:1px;
+  font-size:10.5px;font-weight:650;color:var(--ccm-accent);background:color-mix(in srgb,var(--ccm-accent) 12%,transparent)}
+.ccm-linklist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:12.5px;overflow-wrap:anywhere}
+.ccm-linklist .ccm-link{text-align:left}
+
 .ccm-skel-row{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-top:1px solid var(--ccm-line)}
 .ccm-skel-row:first-child{border-top:0}
 .ccm-skel-lines{flex:1;display:flex;flex-direction:column;gap:8px}

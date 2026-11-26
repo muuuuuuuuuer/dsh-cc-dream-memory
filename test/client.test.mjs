@@ -1317,3 +1317,160 @@ test('client: each change of a dream result is passed or rejected', async () => 
   await defer.props.onClick();
   assert.deepEqual(third.actions, ['discard']);
 });
+
+// ---------------------------------------------------------------------------
+// 0.28 Wiki view: pure helpers
+// ---------------------------------------------------------------------------
+
+const wikiPagesFixture = [
+  { file: 'wiki_deploy.md', name: 'Deploy', description: 'how we ship', type: 'wiki', category: 'Ops', hub: false, verified: '2026-11-20', cited: ['session:abc', 'project_freeze.md'] },
+  { file: 'wiki_ops.md', name: 'Ops hub', description: 'start here', type: 'wiki', category: 'Ops', hub: true, verified: '2026-09-01' },
+  { file: 'wiki_style.md', name: 'Style', description: 'writing rules', type: 'wiki', category: '', hub: false, verified: '' },
+  { file: 'wiki_misc.md', name: 'Misc', description: 'loose ends', type: 'wiki', verified: '' },
+  { file: 'project_freeze.md', name: 'Freeze', description: 'release freeze', type: 'project', bytes: 40 },
+];
+const NOW = Date.parse('2026-11-26T12:00:00Z');
+
+test('client 0.28 wiki: normalizeWiki tolerates a missing or partial block and falls back to entries', async () => {
+  const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
+  const status = internals.normalizeStatus({ entries: wikiPagesFixture });
+  const entry = status.entries.find((item) => item.file === 'wiki_ops.md');
+  assert.equal(entry.hub, true);
+  assert.equal(entry.wikiVerified, '2026-09-01');
+  assert.equal(entry.verified, null, 'the note-ledger field stays untouched');
+  assert.deepEqual(Array.from(status.entries[0].cited), ['session:abc', 'project_freeze.md']);
+  assert.deepEqual(Array.from(status.entries.find((item) => item.file === 'wiki_misc.md').cited), []);
+
+  // No `wiki` at all: everything comes from the entries.
+  const wiki = status.wiki;
+  assert.equal(wiki.pages, 4);
+  assert.equal(wiki.totalMaxChars, 0);
+  assert.equal(wiki.index.exists, false);
+  assert.deepEqual(Array.from(wiki.hubs), ['wiki_ops.md']);
+  assert.deepEqual(Array.from(wiki.categories, (item) => item.name), ['Ops', ''], 'Other is last');
+  assert.deepEqual(Array.from(wiki.categories.at(-1).files).sort(), ['wiki_misc.md', 'wiki_style.md']);
+  assert.equal(wiki.verifyDays, 30);
+  assert.deepEqual(Array.from(wiki.links ? Object.keys(wiki.links) : []), []);
+
+  // A garbage or empty payload still yields a usable block.
+  for (const raw of [null, 7, 'x', {}, { wiki: 5 }]) {
+    const empty = internals.normalizeStatus(raw === null || typeof raw === 'object' ? raw : { wiki: raw }).wiki;
+    assert.equal(empty.pages, 0);
+    assert.equal(empty.chars, 0);
+    assert.deepEqual(Array.from(empty.health), []);
+    assert.equal(empty.verifyDays, 30);
+  }
+
+  // The backend's block wins, field by field; bad items are dropped.
+  const full = internals.normalizeStatus({
+    entries: wikiPagesFixture,
+    wiki: {
+      pages: 4, chars: 18400, notesChars: 9100, pageMaxChars: 8000, totalMaxChars: 40000,
+      index: { file: 'wiki_index.md', exists: true },
+      hubs: ['wiki_ops.md', 7],
+      categories: [{ name: '', files: ['wiki_misc.md'] }, { name: 'Ops', files: ['wiki_ops.md', 'wiki_deploy.md'] }, null],
+      links: { 'wiki_deploy.md': { out: ['project_freeze.md'], in: ['wiki_ops.md'] }, bad: 3 },
+      health: [{ file: 'wiki_misc.md', kind: 'orphan', detail: 'no inbound' }, { file: 'x.md', kind: 'bogus' }, { kind: 'stale' }],
+      verifyDays: 14,
+    },
+  }).wiki;
+  assert.equal(full.chars, 18400);
+  assert.equal(full.notesChars, 9100);
+  assert.equal(full.totalMaxChars, 40000);
+  assert.equal(full.index.exists, true);
+  assert.deepEqual(Array.from(full.hubs), ['wiki_ops.md']);
+  assert.deepEqual(Array.from(full.categories, (item) => item.name), ['Ops', ''], 'Other moved last');
+  assert.deepEqual(Object.keys(full.links), ['wiki_deploy.md']);
+  assert.equal(full.health.length, 1);
+  assert.equal(full.health[0].kind, 'orphan');
+  assert.equal(full.verifyDays, 14);
+
+  // Partial: only `pages`; the rest is derived.
+  const partial = internals.normalizeStatus({ entries: wikiPagesFixture, wiki: { pages: 9 } }).wiki;
+  assert.equal(partial.pages, 9);
+  assert.deepEqual(Array.from(partial.hubs), ['wiki_ops.md']);
+});
+
+test('client 0.28 wiki: groups put hubs first and Other last; search and health filters narrow the list', async () => {
+  const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
+  const wiki = internals.normalizeStatus({
+    entries: wikiPagesFixture,
+    wiki: {
+      hubs: ['wiki_ops.md'],
+      categories: [{ name: 'Ops', files: ['wiki_ops.md', 'wiki_deploy.md'] }, { name: '', files: ['wiki_style.md'] }],
+      health: [
+        { file: 'wiki_style.md', kind: 'orphan', detail: '' },
+        { file: 'wiki_style.md', kind: 'unverified', detail: '' },
+        { file: 'wiki_deploy.md', kind: 'unused', detail: '' },
+        { file: 'project_freeze.md', kind: 'orphan', detail: '' },
+      ],
+    },
+  });
+  const pages = status => status.entries.filter((entry) => entry.type === 'wiki');
+  const all = pages(wiki);
+  const groups = internals.groupWikiPages(all, wiki.wiki);
+  assert.deepEqual(Array.from(groups, (group) => group.key), ['hubs', 'c:Ops', 'other']);
+  assert.deepEqual(Array.from(groups[0].entries, (entry) => entry.file), ['wiki_ops.md'], 'the hub is not repeated in its category');
+  assert.deepEqual(Array.from(groups[1].entries, (entry) => entry.file), ['wiki_deploy.md']);
+  assert.deepEqual(Array.from(groups[2].entries, (entry) => entry.file), ['wiki_style.md', 'wiki_misc.md'], 'a page missing from the backend list still shows, under Other');
+  const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
+  assert.equal(total, all.length, 'every page appears once');
+
+  // `wiki.hubs` is what MEMORY.md lists (every page of a small wiki), not the hub flag:
+  // a listed page that is not a hub stays in its category.
+  const listedAll = internals.normalizeStatus({ entries: wikiPagesFixture, wiki: { hubs: ['wiki_ops.md', 'wiki_deploy.md', 'wiki_style.md', 'wiki_misc.md'] } });
+  const listedGroups = internals.groupWikiPages(pages(listedAll), listedAll.wiki);
+  assert.deepEqual(Array.from(listedGroups[0].entries, (entry) => entry.file), ['wiki_ops.md'], 'only hub: true pages are pinned');
+  assert.ok(listedGroups.some((group) => group.key === 'c:Ops' && group.entries.some((entry) => entry.file === 'wiki_deploy.md')));
+  assert.equal(internals.isListedInIndex(listedAll.wiki, 'wiki_deploy.md'), true);
+  assert.equal(internals.isListedInIndex(wiki.wiki, 'wiki_deploy.md'), false);
+
+  const search = (query, kind) => Array.from(internals.filterWikiPages(all, wiki.wiki, { query, kind }), (entry) => entry.file);
+  assert.deepEqual(search('SHIP'), ['wiki_deploy.md'], 'description match, case-insensitive');
+  assert.deepEqual(search('ops'), ['wiki_deploy.md', 'wiki_ops.md'], 'category match');
+  assert.deepEqual(search('', 'orphan'), ['wiki_style.md'], 'notes are never counted as pages');
+  assert.deepEqual(search('style', 'unused'), []);
+  assert.equal(search('', 'nonsense').length, 4, 'an unknown health kind does not filter');
+
+  const counts = internals.wikiHealthCounts(wiki.wiki, all);
+  assert.deepEqual({ ...counts }, { orphan: 1, stale: 0, unverified: 1, unused: 1 });
+  // Filtering by a search leaves the counts to the caller; a narrowed page set narrows them.
+  assert.deepEqual({ ...internals.wikiHealthCounts(wiki.wiki, all.filter((entry) => entry.file === 'wiki_deploy.md')) }, { orphan: 0, stale: 0, unverified: 0, unused: 1 });
+});
+
+test('client 0.28 wiki: backlinks, link resolution, sources and staleness', async () => {
+  const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
+  const wiki = { links: { 'wiki_deploy.md': { out: ['project_freeze.md'], in: ['wiki_ops.md', 'wiki_style.md'] } } };
+  assert.deepEqual(Array.from(internals.wikiLinksOf(wiki, 'wiki_deploy.md').in), ['wiki_ops.md', 'wiki_style.md']);
+  assert.deepEqual(Array.from(internals.wikiLinksOf(wiki, 'wiki_deploy.md').out), ['project_freeze.md']);
+  const none = internals.wikiLinksOf(wiki, 'unknown.md');
+  assert.deepEqual([Array.from(none.out), Array.from(none.in)], [[], []]);
+  assert.deepEqual([Array.from(internals.wikiLinksOf(null, 'x').out), Array.from(internals.wikiLinksOf(undefined, 'x').in)], [[], []]);
+
+  const entries = wikiPagesFixture;
+  assert.equal(internals.resolveWikiLink(entries, 'project_freeze').file, 'project_freeze.md');
+  assert.equal(internals.resolveWikiLink(entries, 'deploy').file, 'wiki_deploy.md', 'a bare slug finds wiki_<slug>.md');
+  assert.equal(internals.resolveWikiLink(entries, 'wiki_deploy.md').file, 'wiki_deploy.md');
+  assert.equal(internals.resolveWikiLink(entries, 'nope'), null);
+  assert.equal(internals.resolveWikiLink(entries, 'wiki_index'), null, 'the index only resolves when it exists');
+  assert.equal(internals.resolveWikiLink(entries, 'wiki_index', true).file, 'wiki_index.md');
+
+  assert.deepEqual({ ...internals.parseCited('session:abc-123') }, { kind: 'session', id: 'abc-123', value: 'session:abc-123' });
+  assert.equal(internals.parseCited('agent:coder/lesson.md').kind, 'agent');
+  assert.equal(internals.parseCited('agent:coder/lesson.md').name, 'coder/lesson.md');
+  assert.equal(internals.parseCited('project_freeze.md').kind, 'note');
+
+  assert.equal(internals.wikiAgeDays('2026-11-16', NOW), 10);
+  assert.equal(internals.wikiAgeDays('', NOW), null);
+  assert.equal(internals.wikiAgeDays('not a date', NOW), null);
+  assert.equal(internals.wikiAgeDays('2027-01-01', NOW), 0, 'a future date is not negative');
+  assert.equal(internals.isWikiStale('2026-10-27', 30, NOW), false, 'exactly 30 days is still fresh');
+  assert.equal(internals.isWikiStale('2026-10-26', 30, NOW), true);
+  assert.equal(internals.isWikiStale('2026-11-16', 7, NOW), true, 'verifyDays decides');
+  assert.equal(internals.isWikiStale('', 30, NOW), false, 'unverified is its own state');
+
+  // Without the backend's lint, the stale and unverified signals come from the dates.
+  const derived = internals.normalizeWiki(null, internals.normalizeStatus({ entries: wikiPagesFixture }).entries, NOW);
+  const kinds = Array.from(derived.health, (item) => item.file + ':' + item.kind).sort();
+  assert.deepEqual(kinds, ['wiki_misc.md:unverified', 'wiki_ops.md:stale', 'wiki_style.md:unverified']);
+});

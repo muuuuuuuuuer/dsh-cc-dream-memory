@@ -4,9 +4,10 @@ import { React, h } from './react.js';
 import { dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
 import { renderInline, renderMarkdown } from './markdown.js';
+import { isWikiPage, resolveWikiLink } from './wiki-model.js';
 
 /** Arrow keys move between list rows (the list is a column of buttons). */
-function rowKeyDown(event) {
+export function rowKeyDown(event) {
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   const next = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
   if (next && typeof next.focus === 'function' && next.tagName === 'BUTTON') {
@@ -94,22 +95,25 @@ function NoteBody(props) {
 }
 
 export function MemoriesTab(props) {
-  const { status, backend, t, busy, run, readOnly } = props;
+  const { status, backend, t, busy, run, readOnly, focus, openFile, goTab } = props;
   const [query, setQuery] = React.useState('');
   const [type, setType] = React.useState('');
   const [trust, setTrust] = React.useState('');
   const [hits, setHits] = React.useState(() => new Map());
-  const [selected, setSelected] = React.useState('');
+  const [selected, setSelected] = React.useState(focus && typeof focus.file === 'string' ? focus.file : '');
   const [editor, setEditor] = React.useState(null);
   const [doc, setDoc] = React.useState({ phase: 'idle', file: null, error: '' });
   const [reloadKey, setReloadKey] = React.useState(0);
   const [history, setHistory] = React.useState({ open: false, phase: 'idle', data: null, error: '' });
 
-  const entries = status.entries;
+  // Wiki pages have their own tab; this list is for notes.
+  const allEntries = status.entries;
+  const entries = allEntries.filter((entry) => entry.type !== 'wiki');
+  const wikiCount = allEntries.filter(isWikiPage).length;
   const typeCounts = countByType(entries);
   const trustCounts = countByTrust(entries);
   const visible = filterEntries(entries, { query, type, trust, hits });
-  const selectedEntry = entries.find((entry) => entry.file === selected) || null;
+  const selectedEntry = allEntries.find((entry) => entry.file === selected) || null;
   const idle = busy === '';
   const canHistory = !readOnly && typeof backend.fileHistory === 'function';
 
@@ -322,17 +326,19 @@ export function MemoriesTab(props) {
     'div',
     { className: 'ccm-filters' },
     ['', ...MEMORY_TYPES].map((value) => {
-      const n = value === '' ? typeCounts.all : typeCounts[value];
+      const n = value === '' ? typeCounts.all : value === 'wiki' ? wikiCount : typeCounts[value];
       if (value !== '' && n === 0 && type !== value) return null;
+      // The wiki chip is a shortcut to the Wiki tab, not a filter.
+      const toWiki = value === 'wiki' && typeof goTab === 'function';
       return h(
         'button',
         {
           key: value || 'all',
           type: 'button',
           className: 'ccm-chip',
-          'aria-pressed': type === value ? 'true' : 'false',
+          'aria-pressed': type === value && !toWiki ? 'true' : 'false',
           style: value ? typeStyle(value) : undefined,
-          onClick: () => setType(value),
+          onClick: () => (toWiki ? goTab('wiki') : setType(value)),
         },
         value ? h('span', { className: 'ccm-dot' }) : null,
         t(value ? 'type.' + value : 'type.all'),
@@ -545,14 +551,18 @@ export function MemoriesTab(props) {
     else if (!file) body = h('div', { className: 'ccm-md ccm-muted' }, t('detail.loading'));
     else {
       // `[[file-name]]` between notes and wiki pages opens that file; `[[slug]]` may be wiki_slug.md.
-      const linked = (slug) => {
-        const stem = String(slug || '').replace(/.md$/i, '');
-        return entries.find((entry) => entry.file === stem + '.md') || entries.find((entry) => entry.file === 'wiki_' + stem + '.md') || null;
+      // A wiki page opens in the Wiki tab.
+      const linked = (slug) => resolveWikiLink(allEntries, slug, status.wiki.index.exists);
+      const follow = (slug) => {
+        const target = linked(slug);
+        if (!target) return;
+        if (target.type === 'wiki' && typeof openFile === 'function') openFile(target.file);
+        else open(target.file);
       };
       body = h(NoteBody, {
         body: file.body,
         t,
-        options: { onWikiLink: (slug) => linked(slug) && open(linked(slug).file), hasPage: (slug) => linked(slug) !== null },
+        options: { onWikiLink: follow, hasPage: (slug) => linked(slug) !== null },
       });
     }
 

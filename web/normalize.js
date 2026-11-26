@@ -1,4 +1,5 @@
 import { h } from './react.js';
+import { normalizeWiki } from './wiki-model.js';
 
 /** Data contract this page expects from the backend (`/status.uiApi`). */
 export const UI_API = 5;
@@ -37,6 +38,11 @@ function normalizeEntry(entry) {
     current: meta.current !== false,
     verified,
     verifiedOutdated: meta.verifiedOutdated === true,
+    // Wiki pages (0.28): the backend sends `verified` as a date string there.
+    category: typeof meta.category === 'string' ? meta.category : '',
+    hub: meta.hub === true,
+    wikiVerified: typeof meta.verified === 'string' ? meta.verified : '',
+    cited: Array.isArray(meta.cited) ? meta.cited.filter((item) => typeof item === 'string') : [],
   };
 }
 
@@ -383,6 +389,7 @@ export function normalizeStatus(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
   const config = record.config && typeof record.config === 'object' ? record.config : {};
   const stateRecord = record.state && typeof record.state === 'object' ? record.state : {};
+  const entries = Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [];
   return {
     project: record.project && typeof record.project === 'object' ? record.project : {},
     config: {
@@ -464,7 +471,8 @@ export function normalizeStatus(raw) {
             overflow: Boolean(record.index.overflow),
           }
         : { text: '', lines: 0, bytes: 0, truncated: false, overflow: false },
-    entries: Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [],
+    entries,
+    wiki: normalizeWiki(record.wiki, entries),
     state: {
       lastDreamAt: asNumber(stateRecord.lastDreamAt, 0),
       lastDreamAttemptAt: asNumber(stateRecord.lastDreamAttemptAt, 0),

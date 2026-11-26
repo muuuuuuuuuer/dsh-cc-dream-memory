@@ -6,6 +6,7 @@ import { apiRequest, createBackend, discoverBridge, sessionIdOf } from './api.js
 import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, readinessText, reasonText, splitBody, trustOf, viaLabel } from './model.js';
 import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeHealth, normalizeMetrics, normalizePendingSwitch, normalizeReadiness, normalizeSearch, normalizeStatus, normalizeTrend } from './normalize.js';
 import { formatError } from './format.js';
+import { filterWikiPages, groupWikiPages, isListedInIndex, isWikiStale, normalizeWiki, parseCited, resolveWikiLink, wikiAgeDays, wikiHealthCounts, wikiLinksOf } from './wiki-model.js';
 import { renderInline, renderMarkdown } from './markdown.js';
 import { setBackendFactory } from './slot-props.js';
 
@@ -168,6 +169,16 @@ window.__ModuleLoader__.load({
           viaLabel,
           readinessText,
           parseRecall,
+          normalizeWiki,
+          groupWikiPages,
+          isListedInIndex,
+          filterWikiPages,
+          wikiLinksOf,
+          wikiAgeDays,
+          isWikiStale,
+          wikiHealthCounts,
+          resolveWikiLink,
+          parseCited,
           RECALL_DEFINITION,
         };
       }

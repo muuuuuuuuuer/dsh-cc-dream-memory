@@ -5,11 +5,13 @@ import { MemoriesTab } from './memories-tab.js';
 import { React, ViewBoundary, h } from './react.js';
 import { SettingsTab } from './settings-tab.js';
 import { UI_API } from './normalize.js';
+import { WIKI_INDEX_FILE, isWikiPage } from './wiki-model.js';
+import { WikiTab } from './wiki-tab.js';
 import { errorInfo, errorText, loadSummary, planWaiting, projectLabel } from './model.js';
 import { formatError } from './format.js';
 import { resolveBackend, resolveT } from './slot-props.js';
 
-const TABS = ['memories', 'tidy', 'settings'];
+const TABS = ['memories', 'wiki', 'tidy', 'settings'];
 
 function readStoredTab() {
   try {
@@ -39,6 +41,8 @@ function MemoryView(props) {
   const [tab, setTab] = React.useState(readStoredTab);
   const [load, setLoad] = React.useState({ phase: 'loading', status: null, error: null });
   const [busy, setBusy] = React.useState('');
+  // A file another tab asked to open: `{file, n}`; the target tab starts with it selected.
+  const [focus, setFocus] = React.useState(null);
   const [toast, setToast] = React.useState(null);
   const alive = React.useRef(true);
   const busyRef = React.useRef('');
@@ -145,22 +149,32 @@ function MemoryView(props) {
   };
 
   const selectTab = (value) => {
+    setFocus(null);
     setTab(value);
     storeTab(value);
     const node = scrollRef.current;
     if (node && typeof node.scrollTo === 'function') node.scrollTo(0, 0);
   };
   const status = load.status;
+  // Wiki pages live in their own tab; a link to one jumps there, a link to a note comes back.
+  const openFile = (file) => {
+    const entry = status ? status.entries.find((item) => item.file === file) : null;
+    const target = file === WIKI_INDEX_FILE || isWikiPage(entry) ? 'wiki' : 'memories';
+    selectTab(target);
+    setFocus({ file, n: Date.now() });
+  };
   const readOnly = backend === null || backend.mode !== 'api';
   const errorMessage = load.error ? formatError(load.error) : '';
   const tokenExpired =
     load.error !== null && (load.error.status === 401 || /401|unauthori[sz]ed/i.test(errorMessage));
-  const activeTab = tab;
+  const hasWiki = Boolean(status && (status.wiki.pages > 0 || status.entries.some(isWikiPage)));
+  const activeTab = tab === 'wiki' && !hasWiki ? 'memories' : tab;
 
   // ---- header ------------------------------------------------------------
   const summary = loadSummary(status, t);
   const tabs = [
-    ['memories', t('tab.memories'), status ? h('span', { className: 'ccm-tab-n' }, String(status.entries.length)) : null],
+    ['memories', t('tab.memories'), status ? h('span', { className: 'ccm-tab-n' }, String(status.entries.filter((entry) => entry.type !== 'wiki').length)) : null],
+    hasWiki ? ['wiki', t('tab.wiki'), h('span', { className: 'ccm-tab-n' }, String(status.wiki.pages))] : null,
     ['tidy', t('tab.tidy'), status && planWaiting(status) ? h('span', { className: 'ccm-badge-dot', title: t('tidy.reviewReady'), 'aria-label': t('tidy.reviewReady') }) : null],
     ['settings', t('tab.settings'), null],
   ].filter(Boolean);
@@ -294,8 +308,9 @@ function MemoryView(props) {
           : null,
     });
   } else {
-    const tabProps = { status, backend, t, busy, run, notify, readOnly, refresh };
-    if (activeTab === 'tidy') body = h(DreamTab, tabProps);
+    const tabProps = { status, backend, t, busy, run, notify, readOnly, refresh, focus, openFile, goTab: selectTab };
+    if (activeTab === 'wiki') body = h(WikiTab, tabProps);
+    else if (activeTab === 'tidy') body = h(DreamTab, tabProps);
     else if (activeTab === 'settings') body = h(SettingsTab, tabProps);
     else body = h(MemoriesTab, tabProps);
   }

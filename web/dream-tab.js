@@ -320,6 +320,21 @@ export function DreamTab(props) {
 
   const pendingFiles = pending ? [...pending.files.filter((item) => item.file !== 'MEMORY.md'),
     { file: 'MEMORY.md', action: 'index' }] : [];
+  // Wiki page changes read as their own group above the notes.
+  const isWikiFile = (file) => /^wiki_/.test(file);
+  const wikiOps = pendingFiles.filter((item) => isWikiFile(item.file));
+  const noteOps = pendingFiles.filter((item) => !isWikiFile(item.file));
+  const orderedOps = wikiOps.length === 0 ? noteOps : [
+    { header: 'wiki', file: 'header:wiki', count: wikiOps.length },
+    ...wikiOps,
+    ...(noteOps.length > 0 ? [{ header: 'notes', file: 'header:notes', count: noteOps.length }] : []),
+    ...noteOps,
+  ];
+  const wikiSizeLine = pending && pending.wiki && (pending.wiki.pages[0] > 0 || pending.wiki.pages[1] > 0)
+    ? h('p', { className: 'ccm-help', key: 'wikisize', style: { margin: 0, padding: '0 16px 8px' } }, t('tidy.wikiSize', {
+      pagesBefore: pending.wiki.pages[0], pagesAfter: pending.wiki.pages[1],
+      charsBefore: pending.wiki.chars[0], charsAfter: pending.wiki.chars[1],
+    })) : null;
   const decided = pending ? pending.files.filter((item) => item.file !== 'MEMORY.md') : [];
   const passedCount = decided.filter((item) => decisionOf(item.file) === 'passed').length;
   const linkOf = (name) => {
@@ -366,12 +381,13 @@ export function DreamTab(props) {
           ),
         ),
         pending.summary ? h('p', { className: 'ccm-plan-summary' }, String(pending.summary).slice(0, 400)) : null,
-        pending.wiki && (pending.wiki.pages[0] > 0 || pending.wiki.pages[1] > 0)
-          ? h('p', { className: 'ccm-help' }, t('tidy.wikiSize', {
-            pagesBefore: pending.wiki.pages[0], pagesAfter: pending.wiki.pages[1],
-            charsBefore: pending.wiki.chars[0], charsAfter: pending.wiki.chars[1],
-          })) : null,
-        pendingFiles.map((item) => {
+        wikiOps.length === 0 ? wikiSizeLine : null,
+        orderedOps.map((item) => {
+          if (item.header) {
+            return h('div', { key: item.file },
+              h('div', { className: 'ccm-domain' }, t('tidy.group.' + item.header), ' · ', String(item.count)),
+              item.header === 'wiki' ? wikiSizeLine : null);
+          }
           const kind = item.action === 'added' ? 'create' : item.action === 'removed' ? 'delete' : item.action === 'index' ? 'index' : 'update';
           const expanded = preview?.runId === pending.runId && preview.file === item.file;
           const detail = expanded ? preview.result : null;
