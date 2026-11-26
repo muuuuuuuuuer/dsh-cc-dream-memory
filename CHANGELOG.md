@@ -1,5 +1,17 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.28.0 (2026-11-26)
+
+The wiki can grow. This release follows Anthropic's "The components of agent memory" and Karpathy's LLM Wiki: only what loads into every session must stay small, and the real risk of a wiki is that it stops abstracting or cites itself.
+
+- No total wiki limit by default (`wikiTotalMaxChars` defaults to 0; a positive value still caps the total). Each page stays capped by `wikiPageMaxChars` (8000). Dream is told that a page synthesizes and links and does not copy notes or transcripts, instead of "shorter than what it draws on"; every submit reply shows wiki and note sizes side by side.
+- Two-level index. `MEMORY.md` lists at most 10 wiki pages (pages Dream marks `hub: true` first, then the most read and recalled) and one line for `wiki_index.md`. The plugin generates `wiki_index.md` from the pages, grouped by their `category`, on every page write, delete, switch and undo, and removes it when there are no pages. Nobody writes it; it is left out of recall, archive hints, export and import, and `memory_read` can read it. Dream may set `category` (up to 40 characters) and `hub` on a page.
+- A wiki page or `wiki_index.md` can no longer be cited as evidence in `dream_submit`; Dream cites the session, tool result or note a page drew on. Pages citing pages let errors compound.
+- Lint signals. The plugin flags pages that no other page links to (`orphan`, hub pages exempt), pages never checked (`unverified`), pages checked more than 30 days ago (`stale`) and pages not read or recalled for `archiveHintDays` (`unused`). Up to 8 of them are listed in Dream's prompt as suspect wiki pages; the plugin does not judge what they say.
+- Provenance on the page. When Dream changes a page, the plugin sets `verified` to that day (UTC) and `cited` to the change's valid sources ahead of the earlier ones (`session:<id>`, note files, `agent:` notes; at most 20). Values the model sends for these are ignored.
+- The status payload has a `wiki` object (pages, sizes, which pages `MEMORY.md` lists, categories, link graph, health signals), and wiki entries carry `category`, `hub`, `verified` and `cited`.
+- A **Wiki** tab in the Memory panel, shown when the project has pages: sizes of the wiki and the notes, health filters, search, pages grouped by category with hubs pinned, a marker on pages `MEMORY.md` lists, link counts and last-checked date per page. A page opens with clickable `[[links]]`, **Links to**, **Linked from**, its sources and a read-only notice; `wiki_index.md` opens from the toolbar. Wiki pages leave the Memories list, and a `[[link]]` to a page from a note opens it in the Wiki tab. The Dream review groups wiki changes above notes.
+
 ## 0.27.0 (2026-11-26)
 
 Highlights:

@@ -70,7 +70,7 @@ In a 0.23.1 check of seven queries run twice, unrelated messages pulled in 2 not
 
 ### Test suite
 
-`npm run verify` passes 785 assertions across 86 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
+`npm run verify` passes 802 assertions across 87 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
 
 ## Install
 
@@ -95,7 +95,7 @@ Open **Plugins** → **Add plugin**, enter `dsh-cc-dream-memory` and install.
 If the package name does not work in your version, paste this release archive URL instead:
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.27.0/dsh-cc-dream-memory-0.27.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.28.0/dsh-cc-dream-memory-0.28.0.tgz
 ```
 
 If the plugin is disabled after installation, enable it on the Plugins page.
@@ -140,7 +140,7 @@ See the [command reference](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/
 
 **Dream.** Dream consolidates notes from past sessions. It runs as a host subagent, reads the sessions it has not reviewed, and writes its changes into a separate copy. Its main job is lessons that span sessions: mistakes that recur, workarounds, the way something was done and how it was verified, judged from tool results (exit codes, command output) rather than from an assistant saying "fixed". It also keeps notes correct against what happened and the index small. It sees tool calls and results, and can search the project's other sessions. Every new fact must quote the session it came from; the plugin checks that the quote exists and shows who said it (you, pasted text, the assistant or a tool), and a change without a valid quote goes back to Dream to fix. Nothing reaches your notes until you switch, switching backs up the current notes first, and `/memory undo` restores them. Automatic Dreams are off by default.
 
-**Wiki pages.** Dream can also write wiki pages: one page per topic (a workflow, a module, an environment) that synthesizes several notes and sessions and links related pages and notes with `[[file-name]]`. They are flat `wiki_<topic>.md` files, so they go through the same review, switch and undo as notes. Only Dream writes them; the agent can read and recall them, and a note a page fully covers is removed with a pointer to the page. The plugin rejects broken links and caps each page and the whole wiki (`wikiPageMaxChars`, `wikiTotalMaxChars`) so the wiki stays shorter than what it summarizes. `MEMORY.md` lists wiki pages first.
+**Wiki pages.** Dream can also write wiki pages: one page per topic (a workflow, a module, an environment) that synthesizes several notes and sessions and links related pages and notes with `[[file-name]]`. They are flat `wiki_<topic>.md` files, so they go through the same review, switch and undo as notes. Only Dream writes them; the agent can read and recall them, and a note a page fully covers is removed with a pointer to the page. The wiki has no total size limit; each page is capped (`wikiPageMaxChars`, 8000 characters) so topics stay focused, and broken links are rejected. `MEMORY.md` lists at most 10 pages (hub pages first) plus a line for `wiki_index.md`, a catalog of every page by category that the plugin generates. A page cannot be cited as evidence for another page, and each page records the date Dream last checked it and the sessions and notes it cited. Pages nothing links to, pages not checked for 30 days and unused pages are flagged in the **Wiki** tab and handed to the next Dream to re-check.
 
 ## Coming from Claude Code
 
@@ -184,6 +184,7 @@ Look elsewhere if you need:
 
 - The LongMemEval numbers above come from a 30-question sample, and Dream has not yet shown an accuracy gain there.
 - The Dream changes in 0.26.0 and 0.27.0 were checked on replays and targeted cases, not on a rerun of the full sample.
+- 0.28.0's wiki changes (index, lint signals, provenance, the Wiki tab) are covered by unit tests only; no real-model Dream run has used them yet.
 - We need reports from long use on real projects. If you try it, please [tell us what it got right and wrong](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/issues/new?template=feedback.yml).
 
 Known limits:

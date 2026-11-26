@@ -70,7 +70,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 ### 测试套件
 
-`npm run verify` 在 86 个测试文件中通过 785 条断言。CI 在 Windows 和 Ubuntu 上用 Node 22 与 24 运行。
+`npm run verify` 在 87 个测试文件中通过 802 条断言。CI 在 Windows 和 Ubuntu 上用 Node 22 与 24 运行。
 
 ## 安装
 
@@ -95,7 +95,7 @@ npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 如果你的版本不支持按包名安装，改为粘贴下面的发布包地址：
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.27.0/dsh-cc-dream-memory-0.27.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.28.0/dsh-cc-dream-memory-0.28.0.tgz
 ```
 
 如果安装后插件处于禁用状态，请在插件页启用它。
@@ -140,7 +140,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.27.0/ds
 
 **Dream。** Dream 根据过去的会话整理笔记。它作为宿主子代理运行，读取尚未复查的会话，把改动写进单独的副本。它的主要工作是提炼跨会话的教训：反复出现的错误、变通办法、做成一件事的方式以及如何验证，依据是工具结果（退出码、命令输出）而不是助手说“已修好”。它还会让笔记与实际发生的事保持一致，并让索引保持小。它能看到工具调用和结果，也能搜索本项目的其他会话。每条新事实都必须引用来源会话的原文；插件核对引文确实存在，并标出是谁说的（你、粘贴的文本、助手或工具），没有有效引文的改动会退回给 Dream 修改。切换之前你的笔记不会变；切换时先备份当前笔记，`/memory undo` 会恢复它们。自动 Dream 默认关闭。
 
-**Wiki 页面。** Dream 也会写 wiki 页面：每个主题（一种工作流、一个模块、一套环境）一页，综合多条笔记和多个会话，并用 `[[文件名]]` 链接相关页面和笔记。它们是扁平的 `wiki_<主题>.md` 文件，和笔记走同样的审阅、切换与撤销。只有 Dream 能写；智能体可以读取和召回；被页面完整覆盖的笔记会被删除并指向该页面。插件会拒绝失效链接，并限制每页与整个 wiki 的大小（`wikiPageMaxChars`、`wikiTotalMaxChars`），让 wiki 比它所概括的内容更短。`MEMORY.md` 先列 wiki 页面。
+**Wiki 页面。** Dream 也会写 wiki 页面：每个主题（一种工作流、一个模块、一套环境）一页，综合多条笔记和多个会话，并用 `[[文件名]]` 链接相关页面和笔记。它们是扁平的 `wiki_<主题>.md` 文件，和笔记走同样的审阅、切换与撤销。只有 Dream 能写；智能体可以读取和召回；被页面完整覆盖的笔记会被删除并指向该页面。wiki 总量不设上限；单页有上限（`wikiPageMaxChars`，8000 字符），让每页聚焦一个主题；失效链接会被拒绝。`MEMORY.md` 最多列 10 个页面（枢纽页优先），再加一行指向 `wiki_index.md`，这是插件自动生成的、按分类列出全部页面的目录。页面不能被引用为另一个页面的证据；每页记录 Dream 最近一次核对它的日期，以及它引用的会话和笔记。没有被链接的页面、超过 30 天没核对的页面和没人用的页面会在 **Wiki** 标签里标出，并交给下一次 Dream 复查。
 
 ## 从 Claude Code 迁移
 
@@ -184,6 +184,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.27.0/ds
 
 - 上面的 LongMemEval 数字来自 30 题样本，Dream 在其中还没有表现出准确率提升。
 - 0.26.0 和 0.27.0 的 Dream 改动经过回放和定向用例检查，没有在完整样本上重跑。
+- 0.28.0 的 wiki 改动（目录、检查信号、来源记录、Wiki 标签）只有单元测试覆盖，还没有用真实模型跑过 Dream。
 - 我们需要真实项目上长期使用的反馈。如果你试用了，欢迎[告诉我们它做对和做错了什么](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/issues/new?template=feedback.yml)。
 
 已知局限：
