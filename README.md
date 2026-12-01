@@ -94,6 +94,8 @@ If `dsh` is not on your PATH, use `npx`:
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
+DSH versions bundled with pnpm 11 may select an earlier version while a new release is within pnpm’s minimum release age. To install this release explicitly, use `dsh plugin --profile web add dsh-cc-dream-memory@0.28.0`. [pnpm release-age settings](https://pnpm.io/supply-chain-security)
+
 ### Desktop app
 
 Open **Plugins** → **Add plugin**, enter `dsh-cc-dream-memory` and install.

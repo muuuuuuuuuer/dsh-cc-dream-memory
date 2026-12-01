@@ -94,6 +94,8 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
+使用内置 pnpm 11 的 DSH 时，如果新版还未达到 pnpm 的最短发布年龄，按包名安装可能选到较早的版本。要明确安装本版，请运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.28.0`。[pnpm 发布年龄设置](https://pnpm.io/supply-chain-security)
+
 ### 桌面版
 
 打开 **插件** → **添加插件**，输入 `dsh-cc-dream-memory` 并安装。
