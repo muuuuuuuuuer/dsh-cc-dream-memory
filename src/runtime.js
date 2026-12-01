@@ -209,7 +209,8 @@ export class MemoryRuntime {
       scope === 'global'
         ? projectContext?.paths?.globalRulesFile
         : projectContext?.paths?.projectRulesFile;
-    await saveRulesFile(file, text);
+    const maxChars = Number(this.config.rulesMaxChars) || 8000;
+    await saveRulesFile(file, text, { maxChars });
     await this._auditRulesChange(projectContext, scope, text, options.source || 'api');
     this.invalidateAllInjections("rules");
     return this.rulesFor(projectContext);
@@ -246,22 +247,26 @@ export class MemoryRuntime {
     return this.bySession.delete(sessionId);
   }
 
-  /**
-   * Record that this session's model wrote memory during the current turn.
-   * Auto-extract uses it as a mutex: if the main agent already saved, a second
-   * extractor pass would just duplicate its work.
-   */
-  noteMemoryWrite(sessionId, at = Date.now()) {
+  /** Keep the recent files and evidence events a main-agent write already covered. */
+  noteMemoryWrite(sessionId, at = Date.now(), receipt) {
     if (typeof sessionId !== 'string' || sessionId === '') return;
     const state = this.turnState.get(sessionId) ?? {
       turns: 0,
+      turnsSinceExtract: 0,
       writeSeq: 0,
       consumedWriteSeq: 0,
       lastTurnAt: 0,
     };
     state.writeSeq += 1;
     state.lastWriteAt = Number(at) || Date.now();
+    if (receipt?.file && receipt.seqs?.length) state.writes = [...(state.writes ?? []), receipt].slice(-32);
     this.turnState.set(sessionId, state);
+  }
+
+  memoryWritesFor(sessionId, scope, seqs) {
+    const wanted = new Set(seqs);
+    return (this.turnState.get(sessionId)?.writes ?? [])
+      .filter((item) => item.scope === scope && item.seqs.some((seq) => wanted.has(seq))).map(({ file }) => file);
   }
 
   /**
@@ -270,9 +275,10 @@ export class MemoryRuntime {
    * only advanced for mainline (non-delegated) sessions by the scheduler.
    */
   noteTurnEnd(sessionId, at = Date.now()) {
-    if (typeof sessionId !== 'string' || sessionId === '') return { turns: 0, wrote: false };
+    if (typeof sessionId !== 'string' || sessionId === '') return { turns: 0, turnsSinceExtract: 0, wrote: false };
     const state = this.turnState.get(sessionId) ?? {
       turns: 0,
+      turnsSinceExtract: 0,
       writeSeq: 0,
       consumedWriteSeq: 0,
       lastTurnAt: 0,
@@ -280,9 +286,16 @@ export class MemoryRuntime {
     state.turns += 1;
     const wrote = state.writeSeq > state.consumedWriteSeq;
     state.consumedWriteSeq = state.writeSeq;
+    state.turnsSinceExtract = (Number(state.turnsSinceExtract) || 0) + 1;
     state.lastTurnAt = Number(at) || Date.now();
     this.turnState.set(sessionId, state);
-    return { turns: state.turns, wrote };
+    return { turns: state.turns, turnsSinceExtract: state.turnsSinceExtract, wrote };
+  }
+
+  /** Clear the unextracted-turn counter after an extraction attempt starts. */
+  resetExtractTurns(sessionId) {
+    const state = this.turnState.get(sessionId);
+    if (state) state.turnsSinceExtract = 0;
   }
 
   /** @returns {Promise<object|undefined>} project context for one live agent. */

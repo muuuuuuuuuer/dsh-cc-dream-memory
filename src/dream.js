@@ -17,7 +17,7 @@ import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
 import { recordDream } from './metrics.js';
-import { recordVerification } from './verification-ledger.js';
+import { matchesRecord, readLedger, recordVerification, removeVerification } from './verification-ledger.js';
 import { RUN_DIR_RE, readRunManifest } from './dream-run.js';
 import {
   clearShadow,
@@ -57,9 +57,9 @@ function warn(scope, error) {
 }
 
 /**
- * Record one dream metrics event (`applied`/`discarded`/`undone`/`failed`).
+ * Record one dream metrics event (`applied` / `rejected` / `failed`).
  * @param {object|undefined} paths project paths (metrics module owns the file).
- * @param {object} payload `{ event, ops?, durationMs?, inputChars?, outputChars?, usage? }`
+ * @param {object} payload `{ event, ops? }`
  * @returns {Promise<boolean>} whether the event was recorded.
  */
 export async function recordDreamEvent(paths, payload) {
@@ -223,7 +223,6 @@ export class DreamEngine {
       const rejectedFiles = changedFiles.filter((file) => rejected.has(file));
       await settleWithoutSwitch(store, state, pending, 'deferred', proposalsOf(pending, rejectedFiles), settledReads);
       await clearShadow(paths);
-      await recordDreamEvent(paths, { event: 'discarded', ops: 0 });
       return { ok: true, discarded: true, decision: 'deferred', rejected: rejectedFiles, deferred: changedFiles.filter((file) => deferred.has(file)) };
     }
     const confirmed = new Set(confirm);
@@ -309,7 +308,6 @@ export class DreamEngine {
     await recordDreamEvent(paths, {
       event: 'applied',
       ops: (result.counts.added ?? 0) + (result.counts.changed ?? 0) + (result.counts.removed ?? 0),
-      sessions: Array.isArray(pending.sessions) ? pending.sessions.length : 0,
     });
     this.runtime?.invalidateAllInjections?.('dream-switch');
     invalidate(this.runtime, agent);
@@ -339,7 +337,7 @@ export class DreamEngine {
     await settleWithoutSwitch(pctx.store, pctx.state, pending, decision,
       rejected ? proposalsOf(pending, Object.keys(pending.proposals ?? {})) : [], rejected ? pending.reviewRecords ?? [] : []);
     await clearShadow(paths);
-    await recordDreamEvent(paths, { event: 'discarded', ops: 0 });
+    if (rejected) await recordDreamEvent(paths, { event: 'rejected' });
     return { ok: true, discarded: true, decision };
   }
 
@@ -456,12 +454,29 @@ export class DreamEngine {
     const touched = new Set([...rewritten, ...removed, ...created]);
     await store.writeIndex(mergeIndexText(await store.indexText('project'), backupIndex, touched), 'project');
     await store.refreshIndex('project');
+    // Remove verification records added by the undone Dream so restored or
+    // later-recreated files are not falsely flagged as "Edited since verified".
+    try {
+      const ledger = await readLedger(store, 'project');
+      for (const name of trashed) {
+        if (Object.hasOwn(ledger.entries, name)) await removeVerification(store, 'project', name);
+      }
+      for (const name of rewritten) {
+        const record = ledger.entries[name];
+        if (!record || record.source !== 'user-citation') continue;
+        const entry = await store.readEntry(name, 'project').catch(() => null);
+        if (!entry || !matchesRecord(record, { name: entry.frontmatter.name, description: entry.frontmatter.description, body: entry.body })) {
+          await removeVerification(store, 'project', name);
+        }
+      }
+    } catch {
+      /* ledger cleanup is best effort */
+    }
     // The run consumed these sessions; an undo makes them eligible again so the
     // human can dream them once more.
     await state.restoreDreamProcessed(Array.isArray(meta.sessions) ? meta.sessions : [], { runId: meta.runId });
     await saveUndoMeta({ undoRemoving: [...removing], undone: true, undoneAt: Date.now() });
     const batch = path.basename(path.dirname(backupDir));
-    await recordDreamEvent(paths, { event: 'undone', ops: restored.length + trashed.length });
     await store
       .writeChangelog(
         [
@@ -515,8 +530,8 @@ async function writeSwitchMeta(store, paths, payload) {
 
 /**
  * Keep the newest `DREAM_KEEP` switch batches and the newest `DREAM_KEEP` run
- * folders under `.dreams/`. `shadow/`, a run that is running or paused, and any
- * other folder are never touched. Best-effort: a failure warns, never throws.
+ * folders under `.dreams/`. Only run folders with a readable terminal manifest
+ * are eligible for pruning. Best-effort: a failure warns, never throws.
  * @param {{dreamsDir:string}} paths
  */
 export async function pruneDreams(paths) {
@@ -526,7 +541,7 @@ export async function pruneDreams(paths) {
     for (const name of runs.slice(DREAM_KEEP)) {
       const dir = path.join(paths.dreamsDir, name);
       const status = (await readRunManifest(dir))?.status;
-      if (status !== 'running' && status !== 'paused') doomed.push(dir);
+      if (['done', 'failed', 'cancelled'].includes(status)) doomed.push(dir);
     }
     for (const dir of doomed) await fs.rm(dir, { recursive: true, force: true });
   } catch (error) {

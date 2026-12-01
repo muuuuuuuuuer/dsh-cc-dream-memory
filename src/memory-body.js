@@ -180,7 +180,8 @@ export function statusHidingPage(before, after) {
  * @param {boolean} [canRetire] whether the writer may ask to hide the page (`retire: true`).
  */
 export function statusHidingMessage(status, canRetire = true) {
-  return `STATUS: ${status} would hide this whole page from the index and recall (the first STATUS line decides for the page). `
-    + 'To retire a page, delete it with moved_to or merges; to record an old value, put it under ## History.'
-    + (canRetire ? ' Set retire: true only if you mean to hide this page.' : '');
+  const guidance = canRetire
+    ? 'To retire a page, delete it with moved_to or merges; to record an old value, put it under ## History. Set retire: true only if you mean to hide this page.'
+    : 'To retire a page, delete it with memory_update (delete: true); to replace a passage while keeping the old value in History, use memory_update with old_text.';
+  return `STATUS: ${status} would hide this whole page from the index and recall (the first STATUS line decides for the page). ${guidance}`;
 }

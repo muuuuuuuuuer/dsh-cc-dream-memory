@@ -202,6 +202,7 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     stage: manifest.stage,
     trigger: manifest.trigger,
     reason: manifest.reason,
+    ...(manifest.trigger === 'auto' && manifest.parameters?.focus ? { focus: manifest.parameters.focus } : {}),
     dryRun: manifest.dryRun,
     startedAt: manifest.startedAt,
     finishedAt: manifest.finishedAt,

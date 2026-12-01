@@ -6,11 +6,12 @@
  */
 import { checkSources } from './sources.js';
 import { readMetrics } from './metrics.js';
-import { mapNoteFiles } from './store.js';
+import { isWikiFile, mapNoteFiles } from './store.js';
 import { isCurrentPage } from './memory-body.js';
-import { wikiCorrectionSources } from './wiki-citations.js';
+import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { memoryHash } from './write-review.js';
 import { scanSecrets } from './secrets.js';
+import { similarEntries } from './policy.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8 };
@@ -39,35 +40,53 @@ export function archiveCandidates(entries, metrics, days, now = Date.now()) {
 }
 
 /** Select maintenance targets whose current inputs have not been reviewed. */
-export async function buildFocus(pctx, { wikiOnly = false } = {}) {
+export async function buildFocus(pctx, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const wikiOnly = opts.wikiOnly === true;
+  const config = opts.config && typeof opts.config === 'object' ? opts.config : opts;
   const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
-  return focusFrom(pctx, entries, metrics, pctx.state.snapshot(), wikiOnly);
+  return focusFrom(pctx, entries, metrics, pctx.state.snapshot(), wikiOnly, config);
 }
 
-async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly) {
+async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, config = {}) {
   const corrected = new Set(snapshot.correctedFiles);
   const recentRecalls = ({ file }) => {
     const row = metrics.entries[file];
     return row?.lastRecallAt > snapshot.lastDreamAt ? row.recalls : 0;
   };
   const byRecall = (a, b) => recentRecalls(b) - recentRecalls(a);
-  const cited = entries.filter((entry) => !corrected.has(entry.file) && entry.sources?.length).sort(byRecall);
+  const correctedTargets = wikiOnly ? [] : entries.filter(({ file }) => corrected.has(file)).sort(byRecall).flatMap((entry) => {
+    const currentVersion = snapshot.correctionVersions?.[entry.file];
+    const confirmedCurrent = Boolean(currentVersion && snapshot.wikiCorrections?.[entry.file] === currentVersion);
+    if (!confirmedCurrent) return [{ entry, reason: 'corrected' }];
+    const nonWikiOthers = entries.filter((other) => other.file !== entry.file && !isWikiFile(other.file));
+    const similar = similarEntries({ candidate: entry, entries: nonWikiOthers, config });
+    if (similar.action !== 'duplicate' && similar.advisory !== true) return [];
+    const siblings = similar.action === 'duplicate'
+      ? [similar.existingFile]
+      : (similar.candidates ?? []).map((item) => item.file);
+    return [{ entry, reason: 'corrected', siblings }];
+  });
+  const includedCorrected = new Set(correctedTargets.map(({ entry }) => entry.file));
+  const cited = entries.filter((entry) => !includedCorrected.has(entry.file) && entry.sources?.length).sort(byRecall);
   const broken = await mapNoteFiles(wikiOnly ? [] : cited.slice(0, MAX_SOURCE_CHECKS), async (entry) => {
     const check = await checkSources(pctx.paths.projectRoot, entry.sources, { withRevision: true });
     return check.broken.length ? { entry, check, reason: 'broken' } : undefined;
   });
+  const knownFiles = new Set(entries.map(({ file }) => file));
   const wiki = entries.flatMap((entry) => {
-    const related = wikiCorrectionSources(entry.cited, snapshot.wikiCorrections);
-    return related.length ? [{ entry, related, reason: 'wiki-correction' }] : [];
+    const related = wikiCorrectionSources(entry.cited, snapshot.wikiCorrections).filter((file) => knownFiles.has(file));
+    const missing = wikiNoteSources(entry.cited).filter((file) => !knownFiles.has(file));
+    return related.length || missing.length ? [{ entry, related, missing, reason: 'wiki-correction' }] : [];
   }).sort((a, b) => byRecall(a.entry, b.entry));
   const targets = wikiOnly ? wiki : [
     ...wiki,
-    ...entries.filter(({ file }) => corrected.has(file)).sort(byRecall).map((entry) => ({ entry, reason: 'corrected' })),
+    ...correctedTargets,
     ...broken,
   ];
   const counts = { corrected: 0, broken: 0, 'wiki-correction': 0 };
   const selected = [];
-  for (const { entry, reason, check, related } of targets) {
+  for (const { entry, reason, check, related, missing, siblings } of targets) {
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
@@ -76,22 +95,40 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly) {
     const version = memoryHash(note.raw);
     const inputs = [version, snapshot.correctionVersions?.[file], sources.items];
     if (related) inputs.push(related.map((name) => [name, snapshot.wikiCorrections[name]]));
+    if (missing?.length) inputs.push(missing);
+    if (siblings?.length) inputs.push(siblings);
     const key = memoryHash(JSON.stringify(inputs));
     if (!wikiOnly && snapshot.dreamMaintenance?.[file] === key) continue;
-    selected.push({ file, reason, version, key, brokenSources: sources.broken, related });
+    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, missing, siblings });
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
-  const parts = selected.map(({ file, reason, brokenSources, related }) => {
-    if (related) return `- ${file}: user corrected ${related.join(', ')}. Read the corrected note and cite it when updating the page, even if only the provenance changes.`;
+  const parts = selected.map(({ file, reason, brokenSources, related, missing, siblings }) => {
+    if (related) {
+      const updated = related.length ? `user corrected ${related.join(', ')}. Read and cite the corrected notes when updating the page.` : '';
+      const lost = missing?.length ? `cited notes missing: ${missing.join(', ')}. Recheck affected claims against surviving evidence, then update or retire the page.` : '';
+      return `- ${file}: ${[updated, lost].filter(Boolean).join(' ')}`;
+    }
     const [first] = brokenSources;
-    const correction = reason === 'corrected' ? 'user correction' : '';
+    const correction = reason === 'corrected'
+      ? (siblings?.length
+        ? `user confirmed a correction here; check similar note(s) (${siblings.join(', ')}) for stale copies`
+        : 'user correction')
+      : '';
     const anchor = first && (scanSecrets(first.source).matches.length ? '[redacted anchor]' : JSON.stringify(first.source.slice(0, 120)));
     const failed = first ? `source anchor ${anchor} reported ${first.status}` + (brokenSources.length > 1 ? `, plus ${brokenSources.length - 1} more` : '') : '';
     return `- ${file}: ${[correction, failed].filter(Boolean).join('. ')}`;
   });
-  const text = files.length === 0 ? '' : `For maintenance, check these notes in priority order. Anchor failures are lookup results. Verify the fact and its scope before changing or retiring it. If the task has a source session, also preserve its durable new facts.\n${parts.join('\n')}`;
-  return { files, text, maintenance: selected.map(({ file, version, key, related }) => ({ file, version, key, ...(related ? { related } : {}) })) };
+  const text = files.length === 0 ? '' : `For maintenance, check these notes in priority order. Anchor failures are lookup results. Verify the fact and its scope before changing or retiring it.\n${parts.join('\n')}`;
+  const bypassMinSessions = selected.some(({ reason, siblings }) => reason === 'wiki-correction'
+    || reason === 'broken'
+    || (reason === 'corrected' && Array.isArray(siblings) && siblings.length > 0));
+  return {
+    files,
+    text,
+    bypassMinSessions,
+    maintenance: selected.map(({ file, version, key, related }) => ({ file, version, key, ...(related ? { related } : {}) })),
+  };
 }
 
 const SUSPECT_LIMITS = { dismissed: 8, archive: 8 };
@@ -107,7 +144,7 @@ const SUSPECT_LIMITS = { dismissed: 8, archive: 8 };
 export async function buildSuspects(pctx, config = {}) {
   const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
   const snapshot = pctx.state.snapshot();
-  const focus = await focusFrom(pctx, entries, metrics, snapshot);
+  const focus = await focusFrom(pctx, entries, metrics, snapshot, false, config);
   const byFile = new Map(entries.map((entry) => [entry.file, entry]));
   const suspects = new Map();
   const add = (file, reason) => {

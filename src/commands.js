@@ -417,6 +417,9 @@ export function registerCommands(ctx, runtime) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
     const pctx = await requireProject(invocation);
+    if (pctx.agentMemory === true) {
+      return fail('subagent-dream-disallowed: Dream and undo manage the main project store, not a private subagent store');
+    }
     const response = await service.dream(pctx, { agent: invocation.agent, action: 'undo' });
     const result = response.result ?? {};
     if (!response.ok || result.ok === false || result.error) {
@@ -434,6 +437,9 @@ export function registerCommands(ctx, runtime) {
       if (blocked) return blocked;
     }
     const pctx = await requireProject(invocation);
+    if (pctx.agentMemory === true) {
+      return fail('subagent-dream-disallowed: Dream and undo manage the main project store, not a private subagent store');
+    }
     if (sub === 'estimate') {
       try {
         const response = await service.dream(pctx, { action: 'estimate', noSessions: flags['memory-only'] === true });
@@ -557,8 +563,10 @@ export function registerCommands(ctx, runtime) {
         return fail(`dream switch: ${errorText(error)}`);
       }
       if (!response.ok) return fail(`dream switch: ${response.message || response.error}`);
+      const result = response.result ?? {};
+      if (result.ok !== true) return fail(formatDreamSwitch(result));
       invalidate(invocation);
-      return ok(formatDreamSwitch(response.result));
+      return ok(formatDreamSwitch(result));
     }
     if (sub === 'discard') {
       let response;
@@ -621,6 +629,11 @@ usage: /memory dream ${DREAM_HINT}`);
       return fail(`remember: ${errorText(error)}`);
     }
     const config = runtime.config;
+    if (config.enabled === false) {
+      return fail('remember: the memory plugin is disabled; enable it in the Memory panel (Settings) or plugin config');
+    }
+    const user = type === 'user' ? await runtime.userContext?.(pctx) : undefined;
+    const target = user ?? pctx;
     const name = deriveName(parsed.text);
     const description = firstLine(parsed.text);
     let related = [];
@@ -630,7 +643,7 @@ usage: /memory dream ${DREAM_HINT}`);
       // listed so the user can see a contradiction the gate cannot detect.
       try {
         const candidate = policyCandidate({ name, type, description, content: parsed.text });
-        const entries = await loadPolicyEntries(pctx.store, 'project', '', candidate);
+        const entries = await loadPolicyEntries(target.store, 'project', '', candidate);
         const decision = evaluateWrite({ candidate, entries, config });
         if (decision?.action === 'duplicate' || decision?.action === 'conflict') {
           const file = decision.action === 'duplicate' ? decision.existingFile : decision.conflicts?.[0]?.file;
@@ -652,7 +665,7 @@ usage: /memory dream ${DREAM_HINT}`);
       }
     }
     try {
-      const saved = await pctx.store.saveEntry({
+      const saved = await target.store.saveEntry({
         name,
         type,
         description,
@@ -667,8 +680,8 @@ usage: /memory dream ${DREAM_HINT}`);
         // confirmed value: count the write and mark it verified (the trust
         // badge in the Memory panel).
         ? await recordUserConfirmedSave({
-          store: pctx.store,
-          paths: pctx.paths,
+          store: target.store,
+          paths: target.paths,
           file: saved.file,
           entry: saved,
         })
@@ -806,6 +819,8 @@ function formatDreamRunStatus(run) {
   const lines = [];
   lines.push(`dream run ${run.runId || '(unknown)'} — ${run.status || 'unknown'}${run.stage ? ` at ${run.stage}` : ''}`);
   lines.push(runProgressLine(run));
+  if (run.trigger === 'auto' && run.reason) lines.push(`automatic trigger: ${run.reason}`);
+  if (run.focus) lines.push(`focus: ${truncate(run.focus, 300)}`);
   for (const range of run.reviewRanges ?? []) {
     if ((range.throughSeq ?? -1) < range.lastSeq) {
       lines.push(`remaining ${range.id}: seq ${(range.throughSeq ?? -1) + 1}–${range.lastSeq}`);
@@ -882,6 +897,11 @@ function formatDreamSwitch(result) {
       lines.push('Run /memory dream run again to rebuild the result from the current notes.');
     }
     return lines.join('\n');
+  }
+  if (result.discarded === true) {
+    return result.decision === 'rejected'
+      ? 'dream result rejected; no live notes were changed'
+      : 'dream result deferred; no live notes were changed';
   }
   const counts = result.counts && typeof result.counts === 'object' ? result.counts : {};
   lines.push('memory switched to the dream result');

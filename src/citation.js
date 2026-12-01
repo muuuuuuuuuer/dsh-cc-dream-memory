@@ -88,19 +88,21 @@ function toolOrigin(event, events) {
  *
  * @param {object} citation
  * @param {{session:(id:string)=>Map<number,object>|undefined|Promise<Map<number,object>|undefined>,
- *   note?:(file:string)=>string|Promise<string>, requireSeq?:boolean, requireToolOrigin?:(id:string)=>boolean}} source
+ *   note?:(file:string)=>string|Promise<string>, resolveNote?:(file:string)=>string|Promise<string>,
+ *   requireSeq?:boolean, requireToolOrigin?:(id:string)=>boolean}} source
  *   `session` returns the events of an allowed session by seq; `note` returns
  *   the text a note says now (omit it where notes are not citable).
  * @returns {Promise<{evidence?:object, problem?:string}>}
  */
-export async function checkCitation(citation, { session, note, requireSeq = false, requireToolOrigin }) {
+export async function checkCitation(citation, { session, note, resolveNote, requireSeq = false, requireToolOrigin }) {
   const quote = oneLine(textOf(citation?.quote), MAX_QUOTE);
   const wanted = normalizeForMatch(quote);
   if (scanSecrets(quote).matches.length > 0) return { problem: 'the quote contains a sensitive passage' };
   const minimum = CJK.test(quote) ? MIN_CJK_QUOTE_CHARS : MIN_QUOTE_CHARS;
   if (quote.length < minimum || wanted === '') return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
-  const memoryFile = textOf(citation?.memory_file ?? citation?.memoryFile);
-  if (memoryFile !== '') {
+  const requestedFile = textOf(citation?.memory_file ?? citation?.memoryFile);
+  if (requestedFile !== '') {
+    const memoryFile = resolveNote ? await resolveNote(requestedFile) : requestedFile;
     // A page is a synthesis, not a source: citing it would let errors compound across pages.
     if (isWikiName(memoryFile)) return { problem: `${memoryFile}: wiki pages cannot be cited as evidence; cite the session, tool result or note the page drew on` };
     if (!note) return { problem: 'a citation can only quote the conversation' };

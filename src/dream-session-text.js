@@ -67,6 +67,13 @@ function clip(value, maxChars) {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
 }
 
+/** Clip one work-view block with an explicit omission note so callers can tell it from page truncation. */
+function clipWork(value, maxChars) {
+  const text = String(value ?? '');
+  if (text.length <= maxChars) return { text, clipped: false };
+  return { text: `${text.slice(0, maxChars)} […${text.length - maxChars} more characters not shown]`, clipped: true };
+}
+
 /** Keep the start and the end of a long text; the end carries the outcome markers. */
 function clipEnds(value, head, tail) {
   const text = String(value ?? '');
@@ -83,6 +90,13 @@ export function escapeToolText(text) {
 
 /** This plugin's own tools: their arguments and output are memory text, not evidence. */
 export const isMemoryToolName = (name) => typeof name === 'string' && /^memory_/u.test(name);
+
+const READ_ONLY_TOOL_RE = /^(?:read|read_file|view_file|cat|list_dir|list_files|ls|glob|find|find_by_name|grep|grep_search|ripgrep|search_files|search|stat|tree|outline|view_file_outline|view_code_item)$/iu;
+
+/** Common read-only inspection tools whose large successful output can be folded in Dream's work view. */
+export function isReadOnlyExplorationTool(name) {
+  return typeof name === 'string' && READ_ONLY_TOOL_RE.test(name.trim());
+}
 
 const MEMORY_OP = ' (memory operation, not citable)';
 const workName = (name) => (isMemoryToolName(name) ? name + MEMORY_OP : name);
@@ -103,16 +117,23 @@ function isErrorResult(event) {
   return data.message?.isError === true || data.isError === true || data.message?.error != null || data.error != null;
 }
 
-const EXIT_MARKER = /\[exit code: (-?\d+)\]/g;
+const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]/gu;
+const SCRIPT_EXIT_MARKER = /^[ \t]*EXIT(?:_?CODE)?=(-?\d+)[ \t\r]*$/gmu;
 
-/** Whether a tool result reports a failure: an error, or a non-zero `[exit code: N]` marker. */
-function isFailedResult(event) {
-  if (isErrorResult(event)) return true;
+/** Prefer the host marker over a standalone exit status printed by a script. */
+export function toolResultExitCode(event) {
   const text = contentToText(event?.data?.message?.content ?? event?.data?.content);
-  return [...text.matchAll(EXIT_MARKER)].some((match) => Number(match[1]) !== 0);
+  const marker = [...text.matchAll(HOST_EXIT_MARKER)].at(-1) ?? [...text.matchAll(SCRIPT_EXIT_MARKER)].at(-1);
+  return marker ? Number(marker[1]) : undefined;
 }
 
-/** How many tool results of a session failed (error, or non-zero exit code). */
+/** Whether a tool result reports an error or a non-zero exit status. */
+function isFailedResult(event) {
+  const code = toolResultExitCode(event);
+  return isErrorResult(event) || (code !== undefined && code !== 0);
+}
+
+/** How many tool results of a session failed. */
 export function countFailedToolResults(events) {
   return (Array.isArray(events) ? events : []).filter((event) => event?.type === 'tool/result'
     && event.data && typeof event.data === 'object' && isFailedResult(event)).length;
@@ -144,7 +165,7 @@ function localDate(time) {
  * @param {{work?:boolean}} [options] `work` keeps every tool call, tool result and assistant message (Dream's view).
  * @returns {{blocks:object[], userMessages:string[], userChars:number, maxSeq:number, lastAt:number}}
  */
-export function buildSessionTranscript(events, { work = false } = {}) {
+export function buildSessionTranscript(events, { work = false, fullSeq = null, includeFailedExitCodes = false } = {}) {
   const blocks = [];
   const userMessages = [];
   const calls = new Map();
@@ -153,19 +174,21 @@ export function buildSessionTranscript(events, { work = false } = {}) {
   let maxSeq = 0;
   let lastAt = 0;
   if (!Array.isArray(events)) return { blocks, userMessages, userChars, maxSeq, lastAt };
-  const text = (event, tag, value) => {
+  const text = (event, tag, value, clipped = false) => {
     blocks.push({
       kind: 'text',
       tag,
       seq: Number(event.seq) || 0,
       time: Number(event.time) || 0,
       text: `[${tag}] ${escapeToolText(value)}`,
+      ...(clipped ? { clipped: true } : {}),
     });
   };
   for (const event of events) {
     if (!event || typeof event.type !== 'string') continue;
     const seq = Number(event.seq);
     if (Number.isFinite(seq)) maxSeq = Math.max(maxSeq, seq);
+    const full = fullSeq !== null && seq === fullSeq;
     if (event.type === 'user/message') {
       const kind = event.data?.message?.source?.kind ?? event.data?.source?.kind;
       if (kind !== undefined && kind !== 'user') continue;
@@ -184,7 +207,8 @@ export function buildSessionTranscript(events, { work = false } = {}) {
       const value = contentToText(content).trim();
       if (value === '') continue;
       if (work) {
-        text(event, 'assistant', clip(value, WORK_ASSISTANT_CLIP));
+        const piece = full ? { text: value, clipped: false } : clipWork(value, WORK_ASSISTANT_CLIP);
+        text(event, 'assistant', piece.text, piece.clipped);
         lastAt = Math.max(lastAt, Number(event.time) || 0);
         continue;
       }
@@ -197,7 +221,8 @@ export function buildSessionTranscript(events, { work = false } = {}) {
       const rawArgs = typeof event.data.arguments === 'string' ? event.data.arguments : JSON.stringify(event.data.arguments ?? {});
       if (work) {
         if (id !== '') calls.set(id, { seq: Number(event.seq) || 0, name });
-        text(event, 'tool-call', `${workName(name)} ${clip(rawArgs, WORK_ARGS_CLIP)}`);
+        const piece = full ? { text: rawArgs, clipped: false } : clipWork(rawArgs, WORK_ARGS_CLIP);
+        text(event, 'tool-call', `${workName(name)} ${piece.text}`, piece.clipped);
         continue;
       }
       // A call only appears in the transcript if it fails.
@@ -215,11 +240,19 @@ export function buildSessionTranscript(events, { work = false } = {}) {
           || [error?.name, error?.code].filter((part) => typeof part === 'string' && part !== '').join(' ');
         if (value === '') continue;
         const id = toolCallIdOf(event);
-        text(event, isErrorResult(event) ? 'tool-error' : 'tool-result',
-          `${workName((id !== '' && calls.get(id)?.name) || 'tool')}: ${clipEnds(value, WORK_RESULT_HEAD, WORK_RESULT_TAIL)}`);
+        const toolName = (id !== '' && calls.get(id)?.name) || 'tool';
+        const failed = isFailedResult(event);
+        const folded = !full && !failed && isReadOnlyExplorationTool(toolName) && value.length > 200 && scanSecrets(value).matches.length === 0;
+        const body = full
+          ? value
+          : folded
+            ? `[ok, ${value.length} chars read-only output folded]`
+            : clipEnds(value, WORK_RESULT_HEAD, WORK_RESULT_TAIL);
+        const clipped = !full && (folded || value.length > WORK_RESULT_HEAD + WORK_RESULT_TAIL);
+        text(event, failed ? 'tool-error' : 'tool-result', `${workName(toolName)}: ${body}`, clipped);
         continue;
       }
-      if (!isErrorResult(event)) continue;
+      if (!(includeFailedExitCodes ? isFailedResult(event) : isErrorResult(event))) continue;
       const value = contentToText(event.data.message?.content ?? event.data.content).trim();
       if (value === '') continue;
       const id = toolCallIdOf(event);
@@ -385,8 +418,9 @@ const PAGE_CHARS = 24_000;
 const BLOCK_CHARS = 12_000;
 
 function shown(line) {
-  if (scanSecrets(line).matches.length > 0) return '[sensitive passage omitted]';
-  return line.length <= BLOCK_CHARS ? line : `${line.slice(0, BLOCK_CHARS)} […${line.length - BLOCK_CHARS} more characters not shown]`;
+  if (scanSecrets(line).matches.length > 0) return { text: '[sensitive passage omitted]', clipped: false };
+  if (line.length <= BLOCK_CHARS) return { text: line, clipped: false };
+  return { text: `${line.slice(0, BLOCK_CHARS)} […${line.length - BLOCK_CHARS} more characters not shown]`, clipped: true };
 }
 
 /**
@@ -396,7 +430,7 @@ function shown(line) {
  * label.
  * @param {ReturnType<typeof buildSessionTranscript>} transcript
  * @param {{fromSeq?:number, limit?:number}} [options]
- * @returns {{text:string, count:number, lastSeq:number, nextFromSeq:number|null}}
+ * @returns {{text:string, count:number, lastSeq:number, nextFromSeq:number|null, clipped:boolean}}
  *   `nextFromSeq` is the cursor for the rest, or null when the page reaches the end.
  */
 export function renderTranscriptPage(transcript, { fromSeq = 0, limit = PAGE_BLOCKS } = {}) {
@@ -409,26 +443,34 @@ export function renderTranscriptPage(transcript, { fromSeq = 0, limit = PAGE_BLO
   let chars = 0;
   let count = 0;
   let lastSeq = fromSeq - 1;
+  let clipped = false;
   for (const block of blocks) {
+    let blockClipped = Boolean(block.clipped);
+    const renderLine = (seq, value) => {
+      const result = shown(value);
+      if (result.clipped) blockClipped = true;
+      return `[seq ${seq}] ${result.text}`;
+    };
     const body = block.kind === 'text'
-      ? [`[seq ${block.seq}] ${shown(block.text)}`]
+      ? [renderLine(block.seq, block.text)]
       : [
-        ...(block.call ? [`[seq ${block.callSeq ?? block.seq}] ${shown(block.call)}`] : []),
-        `[seq ${block.resultSeq ?? block.seq}] ${shown(block.result)}`,
+        ...(block.call ? [renderLine(block.callSeq ?? block.seq, block.call)] : []),
+        renderLine(block.resultSeq ?? block.seq, block.result),
       ];
     const day = localDate(block.time);
     const marker = day !== '' && day !== date ? [`--- ${day} ---`] : [];
     const size = [...marker, ...body].reduce((sum, line) => sum + line.length + 1, 0);
     if (count > 0 && (count >= cap || chars + size > PAGE_CHARS)) {
-      return { text: lines.join('\n'), count, lastSeq, nextFromSeq: block.seq };
+      return { text: lines.join('\n'), count, lastSeq, nextFromSeq: block.seq, clipped };
     }
     lines.push(...marker, ...body);
     if (marker.length > 0) date = day;
+    if (blockClipped) clipped = true;
     chars += size;
     count += 1;
     lastSeq = block.seq;
   }
-  return { text: lines.join('\n'), count, lastSeq, nextFromSeq: null };
+  return { text: lines.join('\n'), count, lastSeq, nextFromSeq: null, clipped };
 }
 
 /**

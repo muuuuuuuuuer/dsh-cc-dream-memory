@@ -278,14 +278,15 @@ node eval/run.mjs --runs 1
 | `recallTimeoutMs` / `recallMaxCandidates` | `4000` / `200` | selector 超时 / manifest 候选上限 |
 | `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `3000` | 每条消息最多附加的记忆数 / 总字符数 |
 | `autoExtract` | `true` | turn/end 后自动抽取；进程内工具循环，直接过 `memory_save` |
-| `autoExtractEveryTurns` | `3` | 每 N 个主线 turn 最多抽一次 |
+| `autoExtractEveryTurns` | `3` | 普通对话的批量检查间隔，明确记忆请求和纠正可提前触发 |
+| `autoExtractIdleMs` | `60000` | 普通短会话的空闲补扫间隔，设为 `0` 关闭补扫 |
 | `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次最多写入条数 / 转写预算 |
 | `autoExtractTimeoutMs` | `60000` | 单次抽取总超时 |
 | `subagentMemory` | `off` | 子代理记忆唯一策略：`off` / `shared` / `own` |
 | `agentMemoryPresets` | `[]` | `own` 的 preset 白名单 |
 | `indexMaxLines` / `indexMaxBytes` | `200` / `25600` | 每次注入的索引预算（官方 200 行/25KB；token 成本更高） |
 | `autoDreamEnabled` | `false` | 自动 dreaming（建议先手动跑几次再开） |
-| `minHours` / `minSessions` | `24` / `5` | 自动 dream 闸门 |
+| `minHours` / `minSessions` | `24` / `5` | 常规对话整理的间隔和活动阈值。重复主题可提前满足会话数量要求，定向维护可以绕过常规对话冷却。`minSessions: 1` 可开启单会话常规复查 |
 | `scanThrottleMs` | `600000` | 扫描节流 |
 | `lockTtlMs` | `3600000` | 锁过期回收 |
 | `dreamAllowDelete` | `true` | 允许 Dream 在副本里删掉笔记（切换时进 `.trash/`，可恢复） |

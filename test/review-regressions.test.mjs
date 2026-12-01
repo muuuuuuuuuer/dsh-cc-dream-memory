@@ -126,7 +126,7 @@ for (const cutoff of ['max-tokens', 'max-turns']) {
     if (cutoff === 'max-tokens') {
       env.host.services.llm.stream = () => streamOf([{ type: 'finish', reason: { kind: cutoff } }]);
     } else {
-      model(env, [[['memory_save', { name: 'Release review', content: 'Review every Thursday before noon.' }]],
+      model(env, [[['memory_save', { name: 'Release review', content: 'Review every Thursday before noon.', citations: [{ seq: 1, quote: 'release review every Thursday before noon' }] }]],
         ...Array.from({ length: 4 }, () => [['memory_search', { query: 'reports' }]])]);
     }
     const result = await runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
@@ -264,7 +264,7 @@ test('a rejected extraction update keeps the input eligible for retry', async (t
   env.host.services.sessionQuery.readSession = async () => ({ events: [
     { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember this correction: from now on the project releases only on Monday.' }] } },
   ] });
-  model(env, [[['memory_update', { file, content: 'Release Monday.', expectedHash: 'stale-fixture-hash' }]]]);
+  model(env, [[['memory_update', { file, old_text: 'Release Thursday.', content: 'Release Monday.', expectedHash: 'stale-fixture-hash', citations: [{ seq: 1, quote: 'the project releases only on Monday' }] }]]]);
   const run = () => runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
   assert.equal((await run()).reason, 'write-incomplete');
   assert.equal(env.pctx.state.snapshot().extractSeqs.s1, undefined);

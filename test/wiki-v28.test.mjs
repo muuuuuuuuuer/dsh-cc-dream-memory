@@ -424,6 +424,28 @@ test('an existing broken link shows in wiki health with its target', async (t) =
   assert.equal(wikiHealthCounts({ health }, pages)['broken-link'], 1);
 });
 
+test('Dream can replace a missing Wiki source with cited evidence before the page returns', async (t) => {
+  const env = await dreamSetup(t);
+  const { store, state } = env.pctx;
+  const service = env.mods.status.createStatusService(env.runtime);
+  await writePage(store, 'release', { body: 'Use make release.', cited: ['project_release.md'] });
+  await service.deleteFile(env.pctx, 'project_release.md');
+  assert.match((await buildFocus(env.pctx)).text, /wiki_release\.md: cited notes missing: project_release\.md/u);
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    const { version } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
+    const reply = await submit(invoke, [page({ op: 'edit', version, old_text: 'Use make release.', body: USER, citations: [cite(0, USER)] })]);
+    assert.match(reply, /WROTE wiki_release\.md/u);
+  });
+  const run = await env.run();
+  assert.equal(run.ready, true, JSON.stringify(run));
+  const latestIndex = () => store.injectedIndex('project', { wikiCorrections: state.snapshot().wikiCorrections });
+  assert.doesNotMatch((await latestIndex()).text, /wiki_release\.md/u);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
+  assert.deepEqual((await store.readEntry('wiki_release.md')).frontmatter.cited, ['session:s1#0']);
+  assert.match((await latestIndex()).text, /wiki_release\.md/u);
+});
+
 test('the Wiki reader understands old and new session citations', () => {
   assert.deepEqual(parseCited('session:s1#0'), { kind: 'session', id: 's1', seq: 0, value: 'session:s1#0' });
   assert.deepEqual(parseCited('session:s1'), { kind: 'session', id: 's1', value: 'session:s1' });
@@ -564,4 +586,23 @@ test('manual Dream can retry a held Wiki that an automatic review left unresolve
   await env.run();
   assert.equal(env.prompts.length, count + 1);
   assert.match(env.prompts.at(-1), /wiki_release[.]md:.*project_release[.]md/u);
+});
+
+test('Windows Dream uses canonical names for a Wiki change and its cited note', { skip: process.platform !== 'win32' }, async (t) => {
+  const env = await dreamSetup(t);
+  await writePage(env.pctx.store, 'release', { body: 'Earlier release guide.' });
+  let reply;
+  env.child(async (invoke) => {
+    reply = await submit(invoke, [page({
+      file: 'Wiki_Release.md',
+      body: 'Run pnpm release on the ops box. See [[project_release]].',
+      citations: [noteCite('Project_Release.md', USER)],
+    })]);
+  });
+  const result = await env.run();
+  assert.equal(result.ready, true, result.error ?? reply);
+  assert.match(reply, /^WROTE wiki_release[.]md/u);
+  assert.ok((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok);
+  const entry = await env.pctx.store.readEntry('wiki_release.md');
+  assert.deepEqual(entry.frontmatter.cited, ['project_release.md']);
 });

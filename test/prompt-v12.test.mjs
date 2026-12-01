@@ -77,5 +77,5 @@ test('v12 prompt: budget notice avoids the removed dream-run command and names t
   });
   assert.match(text, /budget|over budget|truncat/i, 'the overflow notice is present');
   assert.doesNotMatch(text, /\/memory dream run/, 'the old command hint is gone');
-  assert.match(text, /Rewrite it now/, 'the notice tells the model what it can do itself');
+  assert.match(text, /trim it now with memory_update/i, 'the notice tells the model what it can do itself without rewriting MEMORY.md');
 });

@@ -1,8 +1,8 @@
 /**
  * Auto-extraction (v24, official shape).
  *
- * After a turn (and when the main agent did not write memory itself), a bounded
- * in-process agent looks at the fresh transcript and the memory index, then
+ * A bounded in-process agent looks at the fresh transcript and memory index,
+ * including facts that a main-agent write from the same turn did not cover, then
  * uses the same `memory_read` / `memory_search` / `memory_save` tools the main
  * model has. Writes go through the normal save gates (policy, secrets, index
  * budget); there is no second "proposal" pipeline.
@@ -12,6 +12,8 @@
  */
 import { runToolLoop } from './tool-loop.js';
 import { MEMORY_SELECTION } from './rules.js';
+import { checkCitations, eventRole, eventText, isInjectedEvent } from './citation.js';
+import { normalizeForMatch } from './dream-evidence.js';
 import { resolveModel, describeLlmError } from './llm-call.js';
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
 
@@ -34,19 +36,30 @@ function oneLine(value, max = DESCRIPTION_MAX) {
   return flat.length > max ? `${flat.slice(0, Math.max(0, max - 1))}…` : flat;
 }
 
+const IMMEDIATE_MEMORY_EN = /(?:^|[.!?]\s*)\s*remember\b|\b(?:please remember|from now on|going forward|for future (?:sessions|runs|tasks)|we (?:decided|agreed|now use)|always (?:use|run)|never (?:use|run))\b|\bcorrection\s*[:：,，]/iu;
+const IMMEDIATE_MEMORY_ZH = /(?:^|[。！？；]\s*)\s*记住|请记住|务必记住|记下来|以后(?:都|默认|统一|用|不要|请|就|保持)|从现在起|今后|纠正一下|更正[:：]|改成了|改用|不是.{1,45}而是/u;
+const SOCIAL_MESSAGE = /^(?:hi|hello|hey|good (?:morning|evening)|thanks|thank you|you're welcome|你好|您好|早上好|晚上好|谢谢|多谢|不客气)[\s.!！。]*$/iu;
+
+export function isDirectMemoryEvent(event) {
+  if (event?.type !== 'user/message' || isInjectedEvent(event) || eventRole(event) !== 'user') return false;
+  const text = eventText(event);
+  return IMMEDIATE_MEMORY_EN.test(text) || IMMEDIATE_MEMORY_ZH.test(text);
+}
+
 const EXTRACT_SYSTEM_PROMPT = [
-  'You maintain durable memory for a coding assistant after one conversation turn.',
+  'You maintain durable memory for an assistant working in this workspace after one conversation turn.',
   '',
   'You have memory_read, memory_search, memory_save and memory_update. Use them like the main assistant does:',
   '- Read or search an existing note before writing; update or merge it instead of creating a near-duplicate.',
-  '- Corrections first: when the user corrected something an existing note says, edit the matching passage of that note via memory_update instead of writing a new note. Change only the wrong passage and keep the conditions that still hold.',
+  '- Corrections first: read the matching note (call memory_read directly if the index names it), then call memory_update. Copy only the smallest unique text containing the wrong value into old_text, preferably one sentence or list item. Give only its current replacement as content. Omit correction dates and old values from the replacement and index description: the host records the old text in the note. Leave adjacent environments and instructions intact.',
   MEMORY_SELECTION,
   'If the transcript has no candidate, finish without reading the index entries or calling tools.',
   '- Types: user (role, expertise or durable background), feedback (how the user wants you to work, a correction or confirmed approach), project (goals, decisions, deadlines or run facts absent from the repo), reference (where external information lives). Keep a simple preference to one sentence. Add **Why:** or **How to apply:** only for a stated reason or a non-obvious application the user confirmed.',
-  '- When a note rests on words the user wrote, cite them: citations:[{quote:"<exact words>"}]. The host checks the quote exists and who said it.',
+  '- Leave unverified troubleshooting lessons and assistant "fixed"/"done" claims to Dream: record only explicit user statements, confirmed approaches, decisions, constraints, and references.',
+  '- Every write must cite the user’s own words from this excerpt: citations:[{quote:"<exact words>"}]. Cite the specific statement that supports it. A correction needs old_text and must preserve any environment still in scope.',
   '- Never save secrets, credentials, one-off task chatter, or generic debugging recipes.',
   '- Write dates as absolute dates. Do not invent facts: use only the transcript and the notes you read.',
-  '- At most ' + '{{MAX_ITEMS}}' + ' memory_save calls. If nothing is durable, save nothing and reply DONE.',
+  '- At most ' + '{{MAX_ITEMS}}' + ' memory_save/memory_update calls. If nothing is durable, save nothing and reply DONE.',
   '',
   'Reply with a one-line summary when finished; do not print JSON.',
 ].join('\n');
@@ -78,7 +91,7 @@ function execFor(agent, sessionId, internal = false) {
  * and the same citation check as the main session; the one limit it keeps is
  * that it never deletes.
  */
-async function executeTool(runtime, sessionId, agent, call, memoryReadHashes) {
+async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence) {
   if (!TOOL_NAMES.includes(call.name)) {
     return { ok: false, error: 'unknown-tool', message: call.name };
   }
@@ -110,7 +123,7 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes) {
     exec = execFor(agent, sessionId);
   }
   try {
-    return await definition.execute(args, { ...exec, internal: true, memoryReadHashes });
+    return await definition.execute(args, { ...exec, internal: true, memoryReadHashes, extractionEvidence });
   } catch (error) {
     return { ok: false, error: 'TOOL_FAILED', message: String(error?.message ?? error) };
   }
@@ -120,9 +133,10 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes) {
  * One turn-end extraction attempt. Returns a structured result so the caller
  * can record it; never throws.
  */
-export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto' }) {
+export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto', throughSeq = Infinity }) {
   const config = runtime.config;
-  if (!config.autoExtract || !config.autoMemoryEnabled) return { ok: false, reason: 'disabled' };
+  if (config.enabled === false || !config.autoExtract || !config.autoMemoryEnabled) return { ok: false, reason: 'disabled' };
+  if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off' };
   const hostCtx = runtime.ctx ?? ctx;
   const sessionQuery = hostCtx && typeof hostCtx.get === 'function' ? hostCtx.get('sessionQuery') : undefined;
   if (!sessionQuery || typeof sessionQuery.readSession !== 'function') return { ok: false, reason: 'no-session-query' };
@@ -134,15 +148,15 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
     return { ok: false, reason: 'read-failed' };
   }
   const checkpoint = pctx?.state?.snapshot?.();
-  const persisted = Number(checkpoint?.extractSeqs?.[sessionId]) || 0;
-  const since = Math.max(Number(runtime.extractCursors?.get(sessionId) ?? 0) || 0, persisted);
+  const since = Math.max(runtime.extractCursors?.get(sessionId) ?? -1, checkpoint?.extractSeqs?.[sessionId] ?? -1);
   const fresh = Array.isArray(log?.events)
-    ? log.events.filter((event) => (Number(event?.seq) || 0) > since)
+    ? log.events.filter(({ seq }) => Number.isSafeInteger(seq) && seq > since && seq <= throughSeq)
     : [];
   if (fresh.length === 0) return { ok: false, reason: 'no-new-events' };
   // Oldest unread part first: a backlog longer than the budget is read over
   // the next turns instead of losing its head to the cursor.
-  const [chunk] = chunkTranscript(buildSessionTranscript(fresh), {
+  const transcript = buildSessionTranscript(fresh);
+  const [chunk] = chunkTranscript(transcript, {
     chunkChars: config.autoExtractMaxChars,
     toolCharsPerChunk: TOOL_CHARS,
     resume: checkpoint?.extractOffsets?.[sessionId],
@@ -158,6 +172,16 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
     runtime.extractCursors?.set(sessionId, maxSeq);
     return { ok: false, reason: 'external-tools', maxSeq };
   }
+
+  const userBlocks = new Map((chunk.evidenceBlocks ?? []).filter(({ tag }) => tag === 'user')
+    .map(({ seq, text }) => [seq, normalizeForMatch(text.replace(/^\[user\]\s*/u, ''))]));
+  if (userBlocks.size === 0 || (fresh.every((event) => !event.type.startsWith('tool/'))
+    && transcript.userMessages.every((message) => SOCIAL_MESSAGE.test(message.trim())))) {
+    await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
+    runtime.extractCursors?.set(sessionId, maxSeq);
+    return { ok: false, reason: 'no-user-material', maxSeq };
+  }
+  const evidenceEvents = new Map(fresh.filter(({ seq }) => userBlocks.has(seq)).map((event) => [event.seq, event]));
 
   const model = resolveModel(hostCtx, {
     provider: config.autoExtractProvider,
@@ -178,6 +202,9 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
 
   const maxItems = Math.max(1, Number(config.autoExtractMaxItems) || 5);
   const rules = runtime.rulesFor?.(pctx)?.text || '';
+  const evidenceSeqs = [...evidenceEvents.keys()];
+  const savedRefs = ['project', 'user'].flatMap((scope) =>
+    (runtime.memoryWritesFor?.(sessionId, scope, evidenceSeqs) ?? []).map((file) => scope + '/' + file));
   const prompt = [
     'Extract durable memories from the turn transcript below.',
     rules.trim() === '' ? '' : `Project memory rules (follow these over your defaults):\n${rules}`,
@@ -192,6 +219,7 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
 ${userIndexText.slice(0, 2_000)}
 </user-index>`,
     '',
+    savedRefs.length ? `Some facts in this window were already saved to: ${JSON.stringify([...new Set(savedRefs)])}. Check these notes before repeating their facts and consider any other durable facts in the window.` : '',
     '<transcript>',
     tail,
     '</transcript>',
@@ -203,7 +231,7 @@ ${userIndexText.slice(0, 2_000)}
   const timeoutMs = Math.max(1_000, Number(config.autoExtractTimeoutMs) || 30_000);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let saved = 0;
-  let results = [];
+  const results = [];
   const memoryReadHashes = new Map();
   const pendingWrites = new Set();
   try {
@@ -217,19 +245,35 @@ ${userIndexText.slice(0, 2_000)}
       maxTokens: 2_000,
       purpose: 'cc-memory-extract',
       signal: controller.signal,
+      isComplete: () => saved >= maxItems && pendingWrites.size === 0,
       executeTool: async (call) => {
         const write = call.name === 'memory_save' || call.name === 'memory_update';
+        if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) {
+          controller.abort('learn-off');
+          return { ok: false, error: 'learn-off' };
+        }
         const key = String(call.arguments?.file ?? call.arguments?.name ?? call.name);
         if (write && saved >= maxItems) {
-          pendingWrites.add(key);
           return { ok: false, error: 'limit-reached', message: `at most ${maxItems} writes per turn` };
         }
-        const result = await executeTool(runtime, sessionId, agent, call, memoryReadHashes);
+        let extractionEvidence;
+        if (write) {
+          const citations = Array.isArray(call.arguments?.citations) ? call.arguments.citations : [];
+          const { evidence } = await checkCitations(citations.map((item) => ({ session_id: sessionId, seq: item?.seq, quote: item?.quote })),
+            { session: () => evidenceEvents });
+          extractionEvidence = evidence.filter(({ seq, role, quote }) => role === 'user' && userBlocks.get(seq)?.includes(normalizeForMatch(quote)));
+          if (extractionEvidence.length === 0) {
+            pendingWrites.add(key);
+            return { ok: false, error: 'EVIDENCE_REQUIRED', message: 'Cite the user’s own words supporting this change from the current excerpt.' };
+          }
+        }
+        const result = await executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence);
         if (write) {
           const target = result?.existingFile ?? key;
           if (result?.ok === true || result?.written === true) {
             pendingWrites.delete(key);
             pendingWrites.delete(result.file);
+            if (result.written === false) return result;
             saved += 1;
             results.push({ name: call.arguments?.name ?? call.arguments?.file ?? '', ...result });
           } else if (result?.error !== 'SECRET_DETECTED') {
@@ -245,13 +289,18 @@ ${userIndexText.slice(0, 2_000)}
     if (pendingWrites.size > 0) {
       return { ok: false, reason: 'write-incomplete', written: saved, model, usage: loop.usage };
     }
-    await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
+    if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off', written: saved };
+    const capped = saved >= maxItems;
+    const lastUserSeq = capped ? fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= maxSeq)?.seq : undefined;
+    const incompleteAt = capped ? Number(lastUserSeq ?? maxSeq) : undefined;
+    await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, { incompleteAt });
     runtime.extractCursors?.set(sessionId, maxSeq);
     if (saved === 0) return { ok: false, reason: 'no-writes', model, usage: loop.usage, maxSeq };
     return {
       ok: true,
       mode: 'direct',
       written: saved,
+      ...(capped ? { incomplete: true } : {}),
       results,
       model,
       usage: loop.usage,
@@ -259,7 +308,9 @@ ${userIndexText.slice(0, 2_000)}
       trigger,
     };
   } catch (error) {
-    if (controller.signal.aborted) return { ok: false, reason: 'timeout', model };
+    if (controller.signal.aborted) {
+      return { ok: false, reason: controller.signal.reason === 'learn-off' ? 'learn-off' : 'timeout', model };
+    }
     warn('auto-extract model', error);
     return { ok: false, reason: describeLlmError(error), model };
   } finally {

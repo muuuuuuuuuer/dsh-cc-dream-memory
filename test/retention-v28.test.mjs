@@ -80,3 +80,21 @@ test('trashing a file removes trash batches older than 30 days and keeps fresh o
   assert.equal(await exists(fresh), true, 'recent batch kept');
   assert.equal(await exists(trashed.trashPath), true, 'the batch just written is kept');
 });
+
+test('retention leaves old run-shaped folders with unreadable manifests untouched', async (t) => {
+  const { paths, pruneDreams } = await setup(t);
+  const missing = path.join(paths.dreamsDir, '2026-01-01T00-00-00-001abc');
+  const invalid = path.join(paths.dreamsDir, '2026-01-02T00-00-00-002abc');
+  for (const dir of [missing, invalid]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'checkpoint.json'), 'saved draft', 'utf8');
+  }
+  await writeFile(path.join(invalid, 'manifest.json'), '{interrupted write', 'utf8');
+  for (let i = 0; i < 30; i += 1) {
+    const dir = path.join(paths.dreamsDir, '2026-02-01T00-' + day(i) + '-00-111abc');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ status: 'done' }), 'utf8');
+  }
+  await pruneDreams(paths);
+  for (const dir of [missing, invalid]) assert.equal(await exists(path.join(dir, 'checkpoint.json')), true);
+});

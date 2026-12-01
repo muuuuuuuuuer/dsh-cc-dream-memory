@@ -221,6 +221,7 @@ export function createBackend({ api, sessionId, connection }) {
       offset: String(asNumber(options.offset, 0)),
       type: options.type === undefined || options.type === null ? '' : String(options.type),
       history: options.history === true ? '1' : '',
+      ...(options.scope === 'user' ? { scope: 'user' } : {}),
     });
     return normalizeSearch(data);
   }

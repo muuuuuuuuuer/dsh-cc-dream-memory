@@ -39,7 +39,7 @@ test('http routing: a live session still reaches its own project for reads and w
     method: 'POST',
     token: env.token,
     path: '/file',
-    body: { sessionId: 'live-session', name: 'live write', content: 'lands in the session project' },
+    body: { sessionId: 'live-session', name: 'live write', type: 'project', content: 'lands in the session project' },
   });
   assert.equal(write.statusCode, 200, write.bodyText());
   assert.equal(write.json().ok, true);

@@ -28,7 +28,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test('the instructions and the extractor both put corrections first', async () => {
   assert.match(MEMORY_INSTRUCTIONS, /When the user corrects something a note says, update that note now with memory_update/);
   assert.match(MEMORY_INSTRUCTIONS, /change only the wrong passage and keep the conditions that still hold/);
-  assert.match(await readFile(path.join(PLUGIN_ROOT, 'src', 'auto-extract.js'), 'utf8'), /Corrections first: when the user corrected something an existing note says, edit the matching passage of that note via memory_update/);
+  assert.match(await readFile(path.join(PLUGIN_ROOT, 'src', 'auto-extract.js'), 'utf8'), /Corrections first:.*memory_update.*smallest unique text.*old_text/u);
 });
 
 test('a body change through memory_update is recorded as a correction; a subagent edit and a no-op are not', async (t) => {
@@ -149,10 +149,22 @@ test('the automatic Dream still offers active dialogue after auto-extract has ad
   assert.equal(starts[0].focus, '');
 });
 
-test('automatic maintenance can run before the dialogue threshold and leaves dialogue for later', async (t) => {
+test('automatic maintenance below the dialogue threshold skips isolated edits and runs for cross-note or broken targets', async (t) => {
+  // An isolated correction without siblings, wiki pages or broken anchors waits for dialogue Dream.
+  const isolated = await schedulerEnv(t, { minSessions: 5 });
+  const plain = await isolated.env.pctx.store.saveEntry({ name: 'port', type: 'project', content: 'Port 3000.' });
+  await isolated.env.pctx.state.noteCorrected(plain.file);
+  isolated.env.host.services.sessionQuery.filterSessions = async () => {
+    assert.fail('one session cannot form a recurring topic');
+  };
+  turnEnd(isolated.env);
+  await waitFor(() => isolated.env.pctx.state.snapshot().lastScanAt > 0);
+  await isolated.env.runtime.drain();
+  assert.deepEqual(isolated.starts, []);
+
+  // A broken source anchor (or wiki-correction / similar sibling) bypasses minSessions and leaves dialogue for later.
   const { env, starts } = await schedulerEnv(t, { minSessions: 5 });
-  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', content: 'Port 3000.' });
-  await env.pctx.state.noteCorrected(saved.file);
+  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', content: 'Port 3000.', sources: ['missing-file.js'] });
   env.host.services.sessionQuery.filterSessions = async () => {
     assert.fail('do not look up dialogue below the dialogue threshold');
   };
@@ -172,6 +184,57 @@ test('a local scan below the dialogue threshold does not start a child without a
   assert.equal(env.pctx.state.snapshot().counters.skipped, 0);
 });
 
+test('cancelling an automatic Dream enters cooldown and prevents immediate re-trigger on the next turn', async (t) => {
+  const { dreamReadiness } = await import('../src/readiness.js');
+  const env = await toolsEnv(t, { userMemory: 'project', autoDreamEnabled: true, autoExtract: false, minHours: 24, minSessions: 1, scanThrottleMs: 1000 });
+  const parent = { id: 's1', session: { header: { id: 's1', cwd: env.workspaceDir } } };
+  env.host.services.agents = { get: (id) => (id === parent.id ? parent : undefined), list: () => [parent] };
+  env.host.services.sessionQuery = {
+    filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: 1 } }],
+    readSession: async () => ({ events: [{ seq: 0, type: 'user/message', time: Date.now(), data: { message: { role: 'user', content: [{ type: 'text', text: 'Please remember to run npm test.' }] } } }] }),
+  };
+  let startedCount = 0;
+  let releaseChild;
+  env.host.services.subagents = {
+    async startActivation(spec) {
+      startedCount += 1;
+      const invoke = (await import('./v10-helpers.mjs')).mountDreamFixture(env.host, spec);
+      void invoke;
+      const done = new Promise((resolve) => {
+        releaseChild = () => resolve({ stopReason: 'aborted', output: [] });
+        spec.signal?.addEventListener('abort', () => resolve({ stopReason: 'aborted', output: [] }), { once: true });
+      });
+      return { childId: spec.childId, name: spec.name, result: done, dispose: async () => {} };
+    },
+  };
+  const dispose = registerScheduler(env.host, env.runtime);
+  t.after(() => dispose());
+
+  turnEnd(env);
+  await waitFor(() => startedCount === 1);
+  const [liveRunId] = env.runtime.liveDreamRunIds();
+  assert.ok(liveRunId);
+  await env.runtime.cancelDreamRun(env.pctx, liveRunId);
+  releaseChild?.();
+  await env.runtime.drain();
+
+  const snapshot = env.pctx.state.snapshot();
+  assert.ok(snapshot.lastAutoCancelAt > 0, 'cancelled auto dream records cooldown timestamp');
+  const readiness = dreamReadiness(env.pctx, { config: env.runtime.config, now: snapshot.lastAutoCancelAt + 60_000 });
+  assert.equal(readiness.eligible, false);
+  assert.ok(readiness.reasons.some(({ code }) => code === 'cancel-cooldown'));
+
+  // Even if scanThrottleMs expires, the next turn must not immediately relaunch auto dream.
+  await env.pctx.state._mutate((draft) => { draft.lastScanAt = Date.now() - 60_000; });
+  turnEnd(env);
+  await env.runtime.drain();
+  assert.equal(startedCount, 1);
+
+  // A completed Dream clears the cancel cooldown.
+  await env.pctx.state.markDreamDone({ sessions: 1, ops: 0, summary: 'done' });
+  assert.equal(env.pctx.state.snapshot().lastAutoCancelAt, 0);
+});
+
 // ------------------------------------------------------------- session flags
 
 const NOW = Date.parse('2026-11-13T10:00:00Z');
@@ -188,7 +251,7 @@ async function extractEnv(t, overrides, tool) {
     calls += 1;
     env.modelCalls = calls;
     return calls === 1
-      ? streamOf([{ type: 'block-end', block: { type: 'tool-call', id: 'c', name: 'memory_save', arguments: { name: 'deploy command', type: 'project', description: 'Releases use make release', content: 'Run make release.' } } }, { type: 'finish', reason: { kind: 'tool-calls' } }])
+      ? streamOf([{ type: 'block-end', block: { type: 'tool-call', id: 'c', name: 'memory_save', arguments: { name: 'deploy command', type: 'project', description: 'Releases use make release', content: 'Run make release.', citations: [{ seq: 1, quote: 'We deploy with make release.' }] } } }, { type: 'finish', reason: { kind: 'tool-calls' } }])
       : streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
   };
   env.host.services.sessionQuery = { filterSessions: async () => [], readSession: async (id) => ({ session: { id, cwd: env.workspaceDir }, events: transcript(tool) }) };

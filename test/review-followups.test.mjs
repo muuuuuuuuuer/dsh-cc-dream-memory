@@ -82,7 +82,7 @@ test('auto-extract refuses over-long content instead of saving a cut copy', asyn
   env.host.services.sessionQuery.readSession = async () => ({ events: [
     { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember the full release checklist.' }] } },
   ] });
-  const requests = model(env, [[['memory_save', { name: 'Release checklist', content: 'step. '.repeat(1_000) }]]]);
+  const requests = model(env, [[['memory_save', { name: 'Release checklist', content: 'step. '.repeat(1_000), citations: [{ seq: 1, quote: 'Remember the full release checklist.' }] }]]]);
   const result = await runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
   assert.notEqual(result.ok, true);
   assert.deepEqual(await env.pctx.store.listEntries('project'), []);

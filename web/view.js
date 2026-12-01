@@ -173,7 +173,7 @@ function MemoryView(props) {
   // ---- header ------------------------------------------------------------
   const summary = loadSummary(status, t);
   const tabs = [
-    ['memories', t('tab.memories'), status ? h('span', { className: 'ccm-tab-n' }, String(status.entries.filter((entry) => entry.type !== 'wiki').length)) : null],
+    ['memories', t('tab.memories'), status ? h('span', { className: 'ccm-tab-n' }, String(status.entries.filter((entry) => entry.type !== 'wiki').length + (status.userMemory?.entries.length ?? 0))) : null],
     hasWiki ? ['wiki', t('tab.wiki'), h('span', { className: 'ccm-tab-n' }, String(status.wiki.pages))] : null,
     ['tidy', t('tab.tidy'), status && planWaiting(status) ? h('span', { className: 'ccm-badge-dot', title: t('tidy.reviewReady'), 'aria-label': t('tidy.reviewReady') }) : null],
     ['settings', t('tab.settings'), null],

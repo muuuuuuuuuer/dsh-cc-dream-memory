@@ -189,7 +189,7 @@ test('auto-extract never forwards a delete to memory_update', async (t) => {
     call += 1;
     if (call === 1) {
       return streamOf([
-        toolCall('d1', 'memory_update', { file: 'project_x.md', delete: true, expectedHash: 'read-version' }),
+        toolCall('d1', 'memory_update', { file: 'project_x.md', delete: true, expectedHash: 'read-version', citations: [{ seq: 1, quote: 'Remember this durable fact about the release process please.' }] }),
         { type: 'finish', reason: { kind: 'tool-calls' } },
       ]);
     }

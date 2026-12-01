@@ -32,6 +32,12 @@ Coming from Claude Code? Bring your notes with you:
 
 Desktop install, `npx` and requirements are under [Install](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md#install).
 
+## What’s new in 0.28.0
+
+- Browse Dream’s Wiki by category, follow backlinks and inspect sources. When a cited note changes through a confirmed correction or goes missing, its Wiki page stays out of automatic recall until reviewed.
+- Explicit requests to remember or correct a fact can trigger extraction at turn end. Short conversations also get an idle check, and automatic writes must quote the user’s own words from the excerpt.
+- Automatic Dream can review affected notes and Wiki pages or focus on recurring topics across sessions. Accept the result from the Dream tab and undo the switch if needed. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0280-2026-12-01)
+
 ## Test results
 
 ### LongMemEval-S, 30 questions
@@ -70,7 +76,7 @@ In a 0.23.1 check of seven queries run twice, unrelated messages pulled in 2 not
 
 ### Test suite
 
-`npm run verify` passes 806 assertions across 89 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
+`npm run verify` passes 862 assertions across 94 test files. CI runs on Windows and Ubuntu with Node 22 and 24.
 
 ## Install
 
@@ -134,11 +140,11 @@ See the [command reference](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/
 
 **Memory.** Notes are plain Markdown in a Claude Code-compatible layout: a `MEMORY.md` index plus one file per topic, with type `user`, `feedback`, `project` or `reference`. You can open and edit every file yourself. A **Memory** tab sits next to Chat, and it follows the host's light and dark themes in English or Chinese.
 
-**Auto-extract.** On by default. Every 3 turns it reads only the new part of the conversation and saves what is worth keeping through the same tool the agent uses. Corrections edit the matching passage of the existing note instead of adding a new one. Every write that quotes the conversation has its quote checked, a near-duplicate note is reported so the model can merge, and writes that look like secrets are refused.
+**Auto-extract.** On by default. Explicit requests and corrections can trigger extraction at the end of the current turn. Other new dialogue is checked after 3 turns or 60 seconds of inactivity by default. Greetings and thanks can be skipped. Automatic writes require a checked quote from the current excerpt. Corrections identify the passage to change and preserve its environment. Saving one fact still leaves other facts in the same message eligible.
 
 **Recall.** Titles, descriptions and note text rank candidates. One model call per turn picks the relevant ones, and up to 3 are attached by default. For a long note, the matching paragraph is attached with its heading and conditions. The chat shows which notes were attached, with a **Not relevant** button for each.
 
-**Dream.** Dream consolidates notes from past sessions. It runs as a host subagent, reads the sessions it has not reviewed, and writes its changes into a separate copy. Its main job is lessons that span sessions: mistakes that recur, workarounds, the way something was done and how it was verified, judged from tool results (exit codes, command output) rather than from an assistant saying "fixed". It also keeps notes correct against what happened and the index small. It sees tool calls and results, and can search the project's other sessions. Every new fact must quote the session it came from; the plugin checks that the quote exists and shows who said it (you, pasted text, the assistant or a tool), and a change without a valid quote goes back to Dream to fix. Nothing reaches your notes until you switch, switching backs up the current notes first, and `/memory undo` restores them. Automatic Dreams are off by default.
+**Dream.** Dream consolidates notes from past sessions. It runs as a host subagent, reads the sessions it has not reviewed, and writes its changes into a separate copy. Its main job is lessons that span sessions: mistakes that recur, workarounds, the way something was done and how it was verified, judged from tool results (exit codes, command output) rather than from an assistant saying "fixed". It also keeps notes correct against what happened and the index small. It sees tool calls and results, and can search the project's other sessions. Every new fact must quote the session it came from; the plugin checks that the quote exists and shows who said it (you, pasted text, the assistant or a tool), and a change without a valid quote goes back to Dream to fix. Nothing reaches your notes until you switch, switching backs up the current notes first, and `/memory undo` restores them. Automatic Dreams are off by default. When enabled, they can target affected notes and wiki pages or recurring topics with new evidence across recent sessions. The resulting changes still wait for review.
 
 **Wiki pages.** Dream can also write wiki pages: one page per topic (a workflow, a module, an environment) that synthesizes several notes and sessions and links related pages and notes with `[[file-name]]`. They are flat `wiki_<topic>.md` files, so they go through the same review, switch and undo as notes. Only Dream writes them; the agent can read and recall them, and source notes stay available when a page is written. The wiki has no total size limit; each page is capped (`wikiPageMaxChars`, 8000 characters) so topics stay focused, and broken links are rejected. `MEMORY.md` lists at most 10 pages (hub pages first) plus a line for `wiki_index.md`, a catalog of every page by category that the plugin generates. A page cannot be cited as evidence for another page, and each page records its latest cited update and its sources, down to the session event when available. A confirmed correction to a cited note holds the page out of automatic recall until Dream proposes a revision that cites the updated note and the user accepts it. The **Wiki** tab also flags broken links, orphan pages, older updates and low use.
 
@@ -148,7 +154,7 @@ See the [command reference](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/
 /memory import ~/.claude/projects/<your-project>
 ```
 
-The import reads `MEMORY.md` and the topic files and keeps their `name`, `description` and `type`. It skips files that already exist, and secret scanning still applies. `/memory export <path>` writes the same layout back.
+The import reads `MEMORY.md` and the topic files and keeps their `name`, `description` and `type`. It skips files that already exist and files reserved for Dream’s Wiki. Secret scanning still applies. `/memory export <path>` writes the Claude Code-compatible layout.
 
 What is different here:
 
@@ -184,7 +190,7 @@ Look elsewhere if you need:
 **Experimental.** DeepSeek Harness is itself a preview, and its plugin API can change.
 
 - The LongMemEval numbers above come from a 30-question sample, and Dream has not yet shown an accuracy gain there.
-- The Dream changes in 0.26.0 and 0.27.0 were checked on replays and targeted cases, not on a rerun of the full sample.
+- Later releases were checked with replays and targeted cases. The LongMemEval sample still reflects the 0.25.0 run.
 - Wiki unit tests cover source protection, citations and correction handling. Three real-model smoke scenarios use synthetic sessions and an in-process host to exercise note creation, cross-session synthesis and correction.
 - We need reports from long use on real projects. If you try it, please [tell us what it got right and wrong](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/issues/new?template=feedback.yml).
 

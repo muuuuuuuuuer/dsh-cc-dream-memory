@@ -278,6 +278,7 @@ export function normalizeStatus(raw) {
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
       subagentMemory:
         config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
+      userMemory: config.userMemory === 'project' ? 'project' : 'global',
       agentMemoryPresets: Array.isArray(config.agentMemoryPresets)
         ? config.agentMemoryPresets.filter((name) => typeof name === 'string')
         : [],
@@ -343,6 +344,12 @@ export function normalizeStatus(raw) {
           }
         : { text: '', lines: 0, bytes: 0, truncated: false, overflow: false },
     entries,
+    userMemory: record.userMemory && typeof record.userMemory === 'object'
+      ? {
+          mode: record.userMemory.mode === 'project' ? 'project' : 'global',
+          entries: Array.isArray(record.userMemory.entries) ? record.userMemory.entries.filter(isEntryLike).map(normalizeEntry) : [],
+        }
+      : { mode: config.userMemory === 'project' ? 'project' : 'global', entries: [] },
     wiki: normalizeWiki(record.wiki, entries),
     state: {
       lastDreamAt: asNumber(stateRecord.lastDreamAt, 0),

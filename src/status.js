@@ -20,7 +20,7 @@ import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
 import { exportClaudeMemory, importClaudeMemory } from './import-export.js';
-import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
+import { RUN_DIR_RE, dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { shadowPathsOf } from './dream-shadow.js';
@@ -34,10 +34,10 @@ import {
   secretScanMode,
   secretWarnings,
 } from './secrets.js';
-import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, isWikiName, MemoryStore, entryVersion, mapNoteFiles, normalizeScope } from './store.js';
+import { NOTE_TYPES, WIKI_INDEX_FILE, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, isWikiName, MemoryStore, entryVersion, isMemoryNoteFile, mapNoteFiles, normalizeScope } from './store.js';
 import { memoryHash } from './write-review.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
-import { matchesRecord, readLedger, recordVerifiedEntry } from './verification-ledger.js';
+import { matchesRecord, readLedger, recordVerifiedEntry, removeVerification } from './verification-ledger.js';
 
 /**
  * Version of the data contract between this backend and client.js. The page
@@ -63,6 +63,7 @@ export const CONFIG_FIELDS = Object.freeze([
   'recallModel',
   'autoExtract',
   'autoExtractEveryTurns',
+  'autoExtractIdleMs',
   'autoExtractMaxItems',
   'subagentMemory',
   'agentMemoryPresets',
@@ -276,13 +277,21 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies 
         body = null;
       }
     }
-    const marker = /^\s*STATUS:\s*([a-z-]+)/imu.exec(body ?? '');
+    let status = '';
+    for (const { line, fenced } of memoryBodyLines(body ?? '')) {
+      if (fenced) continue;
+      const marker = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
+      if (marker) {
+        status = marker[1].toLowerCase();
+        break;
+      }
+    }
     const record = ledger.entries[entry.file];
     const trusted = body !== null
       && matchesRecord(record, { name: entry.name, description: entry.description, body });
     return {
       ...entry,
-      status: marker ? marker[1].toLowerCase() : '',
+      status,
       current: body === null ? true : isCurrentPage(body),
       verified: trusted ? { date: String(record.date ?? ''), source: String(record.source ?? '') } : null,
       verifiedOutdated: Boolean(record) && !trusted,
@@ -304,13 +313,6 @@ export async function readTail(file, count) {
   } catch {
     return '';
   }
-}
-
-/** Parse a dream-batch directory name into a millisecond timestamp. */
-function backupTimestamp(name) {
-  const iso = name.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/, '$1T$2:$3:$4');
-  const parsed = Date.parse(iso);
-  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 /**
@@ -355,11 +357,96 @@ function safeComponent(value, label) {
   return name;
 }
 
-/** Parse a batch directory name into a millisecond timestamp. */
+/** Parse a batch directory name (`YYYY-MM-DDTHH-MM-SS[-MMMZ]`) into a millisecond timestamp. */
 function timestampOf(name, fallback) {
-  const iso = name.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/, '$1T$2:$3:$4');
+  const iso = name.replace(
+    /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3})Z)?/,
+    (_match, date, hour, minute, second, ms) => (ms !== undefined ? `${date}T${hour}:${minute}:${second}.${ms}Z` : `${date}T${hour}:${minute}:${second}`),
+  );
   const parsed = Date.parse(iso);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+async function readJsonSafe(file) {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function listDirFiles(dir, { notesOnly = false } = {}) {
+  try {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .filter((file) => notesOnly ? isMemoryNoteFile(file) : !file.endsWith('.reason.txt'))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+async function readRestoreBytes(file, { optional = false } = {}) {
+  let info;
+  try {
+    info = await fs.lstat(file);
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (!info.isFile()) throw coded('invalid-file', `not a regular memory file: ${path.basename(file)}`);
+  return fs.readFile(file);
+}
+
+/**
+ * Resolve one backup batch under `<projectDir>/.dreams/`:
+ * - current Dream switch batches store notes inside `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`);
+ * - legacy v7 flat backup directories store notes directly inside `<id>/`;
+ * - `shadow/` and Dream run directories (`manifest.json` / `checkpoint.json` / `<runId>`) are never backups.
+ */
+async function resolveBackupBatch(baseDir, id, dirInfo) {
+  if (typeof baseDir !== 'string' || baseDir === '' || typeof id !== 'string' || id === '' || id === 'shadow') {
+    return null;
+  }
+  const dir = path.resolve(baseDir, id);
+  if (!isInside(baseDir, dir)) return null;
+  let info = dirInfo;
+  if (!info) {
+    try {
+      info = await fs.lstat(dir);
+    } catch {
+      return null;
+    }
+  }
+  if (!info.isDirectory()) return null;
+  const meta = await readJsonSafe(path.join(dir, 'meta.json'));
+  if (meta) {
+    if (meta.kind !== 'dream-switch') return null;
+    const sourceDir = path.join(dir, 'memory');
+    const memInfo = await fs.lstat(sourceDir).catch(() => null);
+    if (!memInfo?.isDirectory()) return null;
+    const appliedAt = Number(meta.appliedAt);
+    return {
+      id,
+      at: Number.isFinite(appliedAt) && appliedAt > 0 ? appliedAt : timestampOf(id, info.mtimeMs),
+      sourceDir,
+      files: await listDirFiles(sourceDir, { notesOnly: true }),
+    };
+  }
+  if (RUN_DIR_RE.test(id)) return null;
+  const [hasManifest, hasCheckpoint] = await Promise.all([
+    fs.stat(path.join(dir, 'manifest.json')).then(() => true, () => false),
+    fs.stat(path.join(dir, 'checkpoint.json')).then(() => true, () => false),
+  ]);
+  if (hasManifest || hasCheckpoint) return null;
+  return {
+    id,
+    at: timestampOf(id, info.mtimeMs),
+    sourceDir: dir,
+    files: await listDirFiles(dir, { notesOnly: true }),
+  };
 }
 
 /**
@@ -386,18 +473,27 @@ export async function listBatches(baseDir) {
       continue;
     }
     if (!info.isDirectory()) continue;
-    let files = [];
-    try {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      files = entries
-        .filter((entry) => entry.isFile())
-        .map((entry) => entry.name)
-        .filter((file) => !file.endsWith('.reason.txt'))
-        .sort();
-    } catch {
-      files = [];
-    }
-    items.push({ id: name, at: timestampOf(name, info.mtimeMs), files });
+    items.push({ id: name, at: timestampOf(name, info.mtimeMs), files: await listDirFiles(dir) });
+  }
+  items.sort((left, right) => right.at - left.at || right.id.localeCompare(left.id));
+  return items;
+}
+
+/** List restorable Dream backups under `<projectDir>/.dreams/`, newest first. */
+async function listBackupBatches(baseDir) {
+  if (typeof baseDir !== 'string' || baseDir === '') return [];
+  let names;
+  try {
+    names = await fs.readdir(baseDir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  const items = [];
+  for (const name of names) {
+    const batch = await resolveBackupBatch(baseDir, name);
+    if (!batch || batch.files.length === 0) continue;
+    items.push({ id: batch.id, at: batch.at, files: batch.files });
   }
   items.sort((left, right) => right.at - left.at || right.id.localeCompare(left.id));
   return items;
@@ -422,6 +518,15 @@ export function createStatusService(runtime) {
       throw coded('no-project', 'the memory store is unavailable for this project');
     }
     return store;
+  }
+
+  async function panelFile(pctx, ref = '') {
+    if (!ref.startsWith('user/')) return { target: pctx, file: ref, prefix: '' };
+    const user = await rt.userContext?.(pctx);
+    if (!user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
+    const file = ref.slice('user/'.length);
+    if (!file) throw coded('invalid-file', 'a memory file name is required');
+    return { target: user, file, prefix: 'user/' };
   }
 
   function overridesOf() {
@@ -479,23 +584,26 @@ export function createStatusService(runtime) {
    * @param {{query:string,limit?:number,offset?:number,type?:string,scope?:string}} [options]
    */
   async function search(pctx, options = {}) {
-    const store = requireStore(pctx);
+    const user = options.scope === 'user' ? await rt.userContext?.(pctx) : undefined;
+    if (options.scope === 'user' && !user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
+    const store = requireStore(user ?? pctx);
     const query = typeof options.query === 'string' ? options.query : '';
     if (query.trim() === '') throw coded('invalid-query', 'a search query is required');
     const limitValue = Number(options.limit);
     const limit = Number.isFinite(limitValue) && limitValue > 0 ? Math.min(200, Math.trunc(limitValue)) : 20;
     const offsetValue = Number(options.offset);
     const offset = Number.isFinite(offsetValue) && offsetValue > 0 ? Math.trunc(offsetValue) : 0;
-    const all = await store.search(query, {
-      scope: normalizeScope(options.scope),
+    const page = await store.searchPage(query, {
+      scope: user ? 'project' : normalizeScope(options.scope),
       type: options.type,
-      limit: 200,
-      offset: 0,
+      limit,
+      offset,
       // Browsing the current value is the default; `history: true` is the
       // explicit way to look at what a page used to say.
       currentOnly: options.history !== true,
     });
-    return { items: all.slice(offset, offset + limit), total: all.length, limit, offset };
+    const items = user ? page.items.map((item) => ({ ...item, file: `user/${item.file}` })) : page.items;
+    return { items, total: page.total, limit, offset };
   }
 
   /**
@@ -508,9 +616,12 @@ export function createStatusService(runtime) {
    *   description?:string,content?:string}} [input]
    */
   async function writeFile(pctx, input = {}) {
-    const store = requireStore(pctx);
     const scope = normalizeScope(input.scope);
-    const file = typeof input.file === 'string' ? input.file.trim() : '';
+    const ref = typeof input.file === 'string' ? input.file.trim() : '';
+    const newType = NOTE_TYPES.includes(input.type) ? input.type : 'user';
+    const user = ref === '' && newType === 'user' ? await rt.userContext?.(pctx) : undefined;
+    const { target, file, prefix } = user ? { target: user, file: '', prefix: 'user/' } : await panelFile(pctx, ref);
+    const store = requireStore(target);
     const expectedHash = typeof input.expectedHash === 'string' ? input.expectedHash.trim() : '';
     const source = { via: 'api:edit', sessionId: typeof pctx?.sessionId === 'string' ? pctx.sessionId : '' };
     if (file === '') {
@@ -521,11 +632,10 @@ export function createStatusService(runtime) {
       }
       const name = typeof input.name === 'string' ? input.name.trim() : '';
       if (name === '') throw coded('invalid-name', 'a memory name is required to create a file');
-      const type = NOTE_TYPES.includes(input.type) ? input.type : 'user';
       const result = await store.saveEntry({
         scope,
         name,
-        type,
+        type: newType,
         createOnly: true,
         description: typeof input.description === 'string' ? input.description : '',
         content: typeof input.content === 'string' ? input.content : '',
@@ -534,7 +644,7 @@ export function createStatusService(runtime) {
       const entry = await store.readEntry(result.file, scope);
       const verification = await recordUserConfirmedSave({
         store,
-        paths: pctx?.paths,
+        paths: target.paths,
         scope,
         file: result.file,
         entry: result,
@@ -543,8 +653,8 @@ export function createStatusService(runtime) {
       invalidateAll('edit');
       return {
         ok: true,
-        file: result.file,
-        entry,
+        file: prefix + result.file,
+        entry: { ...entry, file: prefix + entry.file },
         created: result.created === true,
         version: result.version,
         expectedHash: memoryHash(entry.raw),
@@ -573,6 +683,7 @@ export function createStatusService(runtime) {
       throw coded('not-found', `memory file not found: ${file}`);
     }
     const type = NOTE_TYPES.includes(input.type) ? input.type : existing?.frontmatter?.type ?? 'user';
+    if (prefix && type !== 'user') throw coded('invalid-type', 'global notes must use the user type');
     const description =
       typeof input.description === 'string'
         ? input.description
@@ -593,11 +704,11 @@ export function createStatusService(runtime) {
     });
     const entry = await store.readEntry(result.file, scope);
     if (currentBody(entry.body) !== currentBody(existing.body)) {
-      await pctx.state?.noteCorrected?.(result.file, { confirmed: true });
+      await target.state?.noteCorrected?.(result.file, { confirmed: true });
     }
     const verification = await recordUserConfirmedSave({
       store,
-      paths: pctx?.paths,
+      paths: target.paths,
       scope,
       file: result.file,
       entry: result,
@@ -606,8 +717,8 @@ export function createStatusService(runtime) {
     invalidateAll('edit');
     return {
       ok: true,
-      file: result.file,
-      entry,
+      file: prefix + result.file,
+      entry: { ...entry, file: prefix + entry.file },
       created: result.created === true,
       version: result.version,
       expectedHash: memoryHash(entry.raw),
@@ -648,7 +759,7 @@ export function createStatusService(runtime) {
           throw coded('not-found', 'memory file not found: ' + file);
         }
       }
-      await assertWikiDeletes(store, sources.map(({ file }) => file));
+      const cited = await assertWikiDeletes(store, sources.map(({ file }) => file));
       const sections = [];
       const history = [];
       for (const entry of sources) {
@@ -682,7 +793,11 @@ export function createStatusService(runtime) {
           });
           trashed.push(removed.file);
         }
-        return { result, trashed, audit: await store.reconcileIndex(scope) };
+        const audit = await store.reconcileIndex(scope);
+        for (const file of trashed) {
+          await pctx.state?.clearWikiCorrection?.(file, { cited: cited.has(file) }).catch(() => {});
+        }
+        return { result, trashed, audit };
       } catch (error) {
         const failures = [];
         for (const entry of touched) {
@@ -724,8 +839,8 @@ export function createStatusService(runtime) {
    * @param {string} file
    */
   async function fileHistory(pctx, file) {
-    const store = requireStore(pctx);
-    const target = typeof file === 'string' ? file.trim() : '';
+    const { target: layer, file: target, prefix } = await panelFile(pctx, typeof file === 'string' ? file.trim() : '');
+    const store = requireStore(layer);
     if (target === '') throw coded('invalid-file', 'a memory file name is required');
     let entry;
     try {
@@ -740,7 +855,7 @@ export function createStatusService(runtime) {
     };
     const changelog = [];
     try {
-      const text = await fs.readFile(pctx.paths.changelogFile, 'utf8');
+      const text = await fs.readFile(layer.paths.changelogFile, 'utf8');
       for (const line of text.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (trimmed !== '' && trimmed.includes(target)) changelog.push(trimmed);
@@ -748,14 +863,14 @@ export function createStatusService(runtime) {
     } catch {
       /* no changelog yet */
     }
-    const planRefs = (await listSwitches(pctx.paths))
+    const planRefs = (await listSwitches(layer.paths))
       .filter((meta) => Array.isArray(meta.files) && meta.files.includes(target))
       .map((meta) => ({
         type: 'dream', id: meta.batch, appliedAt: Number(meta.appliedAt) || 0, ops: meta.files.length,
         evidence: evidenceForFile(meta.evidence, target),
         confirmedWithoutSource: Array.isArray(meta.confirmedWithoutSource) && meta.confirmedWithoutSource.includes(target),
       }));
-    return { ok: true, file: target, provenance, changelog: changelog.slice(-20), planRefs };
+    return { ok: true, file: prefix + target, provenance, changelog: changelog.slice(-20), planRefs };
   }
 
   async function dreamDiff(pctx, runId, file) {
@@ -900,7 +1015,7 @@ export function createStatusService(runtime) {
     const [trustedEntries, health, userEntries] = await Promise.all([
       annotateTrust(store, entries, { bodies }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
-      user ? user.store.listEntries('project') : [],
+      user ? annotateTrust(user.store, await user.store.listEntries('project')) : [],
     ]);
     const snapshot = pctx?.state?.snapshot() ?? {};
     const stateView = pick(snapshot, STATE_FIELDS);
@@ -945,7 +1060,7 @@ export function createStatusService(runtime) {
       userMemory: {
         mode: config.userMemory === 'project' ? 'project' : 'global',
         memoryDir: user ? String(user.paths.memoryDir) : '',
-        entries: userEntries.map(({ file, name, description, type, modified }) => ({ file, name, description, type, modified })),
+        entries: userEntries,
       },
       archive: { days: Number(config.archiveHintDays) || 60, candidates: archive },
       ...(sessionId === '' ? {} : { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId) } }),
@@ -1010,13 +1125,14 @@ export function createStatusService(runtime) {
 
   /** Full contents of one memory file (provenance included in `frontmatter`). */
   async function file(pctx, file, scope) {
-    const store = requireStore(pctx);
     if (typeof file !== 'string' || file.trim() === '') {
       throw coded('invalid-file', 'a memory file name is required');
     }
-    const entry = await store.readEntry(file.trim(), normalizeScope(scope));
+    const { target, file: name, prefix } = await panelFile(pctx, file.trim());
+    const entry = await requireStore(target).readEntry(name, normalizeScope(scope));
     return {
       ...entry,
+      file: prefix + entry.file,
       // `version` labels the content in receipts; `expectedHash` is the token an
       // editor sends back so the store can refuse a stale overwrite.
       version: entryVersion({
@@ -1131,22 +1247,26 @@ export function createStatusService(runtime) {
 
   /** Soft-delete one memory file (still gated by `dreamAllowDelete`). */
   async function deleteFile(pctx, file, scope) {
-    const store = requireStore(pctx);
     if (typeof file !== 'string' || file.trim() === '') {
       throw coded('invalid-file', 'a memory file name is required');
     }
     if (configOf().dreamAllowDelete !== true) {
       throw coded('delete-disabled', 'set dreamAllowDelete: true to delete memories (moves them to trash)');
     }
+    const { target, file: name, prefix } = await panelFile(pctx, file.trim());
+    const store = requireStore(target);
     const result = await store.withWriteTransaction(async () => {
-      const entry = await store.readEntry(file.trim(), normalizeScope(scope));
-      await assertWikiDeletes(store, [entry.file]);
-      return store.trashEntry(entry.file, { scope: normalizeScope(scope), reason: 'delete' });
+      const entry = await store.readEntry(name, normalizeScope(scope));
+      const cited = await assertWikiDeletes(store, [entry.file]);
+      const result = await store.trashEntry(entry.file, { scope: normalizeScope(scope), reason: 'delete' });
+      await target.state?.clearWikiCorrection?.(result.file, { cited: cited.has(result.file) }).catch(() => {});
+      return result;
     });
+    await removeVerification(store, normalizeScope(scope), result.file).catch(() => {});
     invalidate(pctx, 'delete');
     invalidateAll('delete');
     return {
-      file: result.file,
+      file: prefix + result.file,
       trashed: result.trashed === true,
       trashPath: result.trashPath,
     };
@@ -1154,12 +1274,14 @@ export function createStatusService(runtime) {
 
   /** Dream backups under `<projectDir>/.dreams/`, newest first. */
   async function backups(pctx) {
-    return { items: await listBatches(pctx?.paths?.dreamsDir) };
+    return { items: await listBackupBatches(pctx?.paths?.dreamsDir) };
   }
 
   /** Trash batches under `<projectDir>/.trash/`, newest first. */
   async function trash(pctx) {
-    return { items: await listBatches(pctx?.paths?.trashRoot) };
+    const user = await rt.userContext?.(pctx);
+    const [projectItems, userItems] = await Promise.all([listBatches(pctx?.paths?.trashRoot), listBatches(user?.paths.trashRoot)]);
+    return { items: [...projectItems, ...userItems.map((item) => ({ ...item, id: `user/${item.id}` }))].sort((a, b) => b.at - a.at) };
   }
 
   /**
@@ -1170,22 +1292,24 @@ export function createStatusService(runtime) {
    * @returns {Promise<{restored:string[], reconciled:{missing:string[],dangling:string[]}}>}
    */
   async function restore(pctx, request = {}) {
-    const store = requireStore(pctx);
-    const paths = pctx?.paths ?? {};
     const kind = String(request?.kind ?? '').toLowerCase();
     if (kind !== 'backup' && kind !== 'trash') {
       throw coded('invalid-kind', 'restore kind must be "backup" or "trash"');
     }
-    const id = safeComponent(request?.id, 'restore id');
+    const requestedId = typeof request.id === 'string' ? request.id : '';
+    const { target, file: rawId, prefix } = await panelFile(pctx, kind === 'trash' ? requestedId : '');
+    const id = safeComponent(kind === 'trash' ? rawId : requestedId, 'restore id');
+    const store = requireStore(target);
+    const paths = target?.paths ?? {};
     const baseDir = kind === 'backup' ? paths.dreamsDir : paths.trashRoot;
     if (typeof baseDir !== 'string' || baseDir === '') {
       throw coded('unavailable', `the ${kind} directory is unavailable`);
     }
-    const sourceDir = path.resolve(baseDir, id);
-    if (!isInside(baseDir, sourceDir)) throw coded('invalid-id', `unknown ${kind}: ${id}`);
+    const batchDir = path.resolve(baseDir, id);
+    if (!isInside(baseDir, batchDir)) throw coded('invalid-id', `unknown ${kind}: ${id}`);
     let info;
     try {
-      info = await fs.stat(sourceDir);
+      info = await fs.lstat(batchDir);
     } catch {
       throw coded('not-found', `unknown ${kind}: ${id}`);
     }
@@ -1194,50 +1318,77 @@ export function createStatusService(runtime) {
       request?.file === undefined || request?.file === null || request?.file === ''
         ? ''
         : safeComponent(request.file, 'restore file');
-    let names;
-    try {
-      names = await fs.readdir(sourceDir, { withFileTypes: true });
-    } catch (error) {
-      throw error;
+    let sourceDir = batchDir;
+    let available;
+    if (kind === 'backup') {
+      const batch = await resolveBackupBatch(baseDir, id, info);
+      if (!batch) throw coded('not-found', `unknown ${kind}: ${id}`);
+      sourceDir = batch.sourceDir;
+      available = batch.files;
+    } else {
+      const names = await fs.readdir(sourceDir, { withFileTypes: true });
+      available = names
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name)
+        .filter(isMemoryNoteFile);
     }
-    const available = names
-      .filter((entry) => entry.isFile())
-      .map((entry) => entry.name)
-      .filter((name) => !name.endsWith('.reason.txt'));
     const selected = requestedFile === '' ? available : available.filter((name) => name === requestedFile);
     if (selected.length === 0) {
       throw coded('not-found', `the ${kind} batch ${id} has no matching files`);
     }
     const memoryDir = typeof paths.memoryDir === 'string' ? paths.memoryDir : '';
     if (memoryDir === '') throw coded('no-project', 'the memory directory is unavailable');
-    await fs.mkdir(memoryDir, { recursive: true });
-    const restored = [];
-    for (const name of selected) {
-      const source = path.join(sourceDir, name);
-      const target = path.join(memoryDir, name);
-      if (path.dirname(target) !== path.resolve(memoryDir)) continue;
-      // Restore writes the file directly, so keep the page it is about to
-      // replace where undo already looks for it.
-      const previous = await fs.readFile(target, 'utf8').catch(() => '');
-      await store._recordHistory?.(name, previous);
-      if (kind === 'trash') {
-        try {
-          await fs.rename(source, target);
-        } catch {
-          await fs.copyFile(source, target);
-          await fs.unlink(source);
-        }
-        try {
-          await fs.unlink(`${source}.reason.txt`);
-        } catch {
-          /* the sidecar may not exist */
-        }
-      } else {
-        await fs.copyFile(source, target);
+    const { restored, audit } = await store.withWriteTransaction(async () => {
+      // Read the full batch before touching live files. Retention may have removed
+      // a source since listing, and trash must stay recoverable until this commits.
+      const plan = [];
+      for (const file of selected) {
+        const source = path.join(sourceDir, file);
+        const { name, target } = await store._canonicalTarget(file, 'project');
+        plan.push({ name, source, target,
+          next: await readRestoreBytes(source),
+          previous: await readRestoreBytes(target, { optional: true }),
+        });
       }
-      restored.push(name);
-    }
-    const audit = await store.reconcileIndex('project');
+      const indexes = await Promise.all(
+        [paths.indexFile ?? path.join(memoryDir, 'MEMORY.md'), path.join(memoryDir, WIKI_INDEX_FILE)]
+          .map(async (target) => ({ target, previous: await readRestoreBytes(target, { optional: true }) })),
+      );
+      const touched = [];
+      let audit;
+      try {
+        for (const item of plan) {
+          await store._atomicWrite(item.target, item.next);
+          touched.push(item);
+        }
+        touched.push(...indexes);
+        audit = await store.reconcileIndex('project');
+      } catch (error) {
+        const failures = [];
+        for (const { target, previous } of touched.reverse()) {
+          try {
+            if (previous === undefined) await fs.unlink(target).catch((cause) => {
+              if (cause.code !== 'ENOENT') throw cause;
+            });
+            else await store._atomicWrite(target, previous);
+          } catch {
+            failures.push(path.basename(target));
+          }
+        }
+        if (failures.length > 0) {
+          invalidateAll('restore');
+          throw coded('restore-partial', `Restore failed: ${error.message}. Could not roll back: ${failures.join(', ')}`);
+        }
+        throw error;
+      }
+      for (const { name, source, previous } of plan) {
+        await store._recordHistory(name, previous?.toString('utf8'));
+        if (kind === 'trash' && await fs.unlink(source).then(() => true, () => false)) {
+          await fs.unlink(`${source}.reason.txt`).catch(() => {});
+        }
+      }
+      return { restored: plan.map(({ name }) => name), audit };
+    });
     const reconciled = {
       missing: Array.isArray(audit?.appended) ? audit.appended : [],
       dangling: Array.isArray(audit?.removed) ? audit.removed : [],
@@ -1252,7 +1403,7 @@ export function createStatusService(runtime) {
       /* the restore already happened; the audit line is best-effort */
     }
     invalidateAll('restore');
-    return { restored, reconciled };
+    return { restored: restored.map((file) => prefix + file), reconciled };
   }
 
   return {

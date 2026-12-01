@@ -1,6 +1,6 @@
 /** Body composition shared by every memory write (corrections, hashes). */
 import { createHash } from 'node:crypto';
-import { CURRENT_STATUS_LINE, ensureCurrentStatus, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
+import { CURRENT_STATUS_LINE, currentBody, ensureCurrentStatus, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
 
 /** Re-exported for the write callers; the definition lives with the other body
  * markers in `memory-body.js`. */
@@ -181,11 +181,34 @@ export function composeCorrection({ existingBody, content, source = {}, date, no
  * @returns {{body:string}|{unchanged:true}|{error:'not-found'|'ambiguous'}}
  */
 export function replacePassage(body, oldText, replacement) {
-  const start = oldText.trim() === '' ? -1 : body.indexOf(oldText);
+  const text = String(body ?? '');
+  const active = currentBody(text);
+  const needle = oldText.trim() === '' ? '' : oldText;
+  if (needle === '') return { error: 'not-found' };
+  const start = active.indexOf(needle);
   if (start < 0) return { error: 'not-found' };
-  if (start !== body.lastIndexOf(oldText)) return { error: 'ambiguous' };
-  if (replacement === oldText) return { unchanged: true };
-  const edited = body.slice(0, start) + replacement + body.slice(start + oldText.length);
-  if (replacement.includes(oldText.trim())) return { body: edited };
-  return { body: `${edited}\n\n- Superseded: ${oneLine(oldText)}` };
+  if (start !== active.lastIndexOf(needle)) return { error: 'ambiguous' };
+  if (replacement === needle) return { unchanged: true };
+  let offset = 0;
+  let historyAt = text.length;
+  for (const { line, fenced } of memoryBodyLines(text)) {
+    if (!fenced && HISTORY_HEADING_RE.test(line.trim())) {
+      historyAt = offset;
+      break;
+    }
+    offset += line.length + 1;
+  }
+  const head = text.slice(0, historyAt);
+  const tail = text.slice(historyAt);
+  const headStart = head.indexOf(needle);
+  let edited;
+  if (headStart >= 0 && headStart === head.lastIndexOf(needle)) {
+    edited = head.slice(0, headStart) + replacement + head.slice(headStart + needle.length) + tail;
+  } else {
+    const inlineHistory = splitMemoryBody(head).history;
+    const base = active.slice(0, start) + replacement + active.slice(start + needle.length);
+    edited = `${base.replace(/\s+$/u, '')}${inlineHistory.length ? `\n\n${inlineHistory.join('\n')}` : ''}${tail ? `\n\n${tail}` : ''}`;
+  }
+  if (replacement.includes(needle.trim())) return { body: edited };
+  return { body: `${edited}\n\n- Superseded: ${oneLine(needle)}` };
 }

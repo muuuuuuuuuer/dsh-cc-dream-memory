@@ -195,6 +195,19 @@ export async function recordVerifiedEntry({
   });
 }
 
+/** Remove one file's ledger entry when that file is deleted, renamed, or undone. */
+export async function removeVerification(store, scope = 'project', file) {
+  if (typeof file !== 'string' || file === '') return false;
+  const key = ledgerPath(store, scope);
+  return serialized(key, async () => {
+    const ledger = await readLedger(store, scope);
+    if (!Object.hasOwn(ledger.entries, file)) return false;
+    delete ledger.entries[file];
+    await writeLedger(store, scope, ledger);
+    return true;
+  });
+}
+
 /**
  * True only when the ledger holds a record whose name, summary and body all
  * match what is about to be injected.

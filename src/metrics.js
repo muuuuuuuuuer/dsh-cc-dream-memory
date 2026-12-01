@@ -95,6 +95,10 @@ export function normalizeMetrics(raw) {
       files: nonNegativeInt(source.recalls.files, 0),
       lastAt: nonNegativeInt(source.recalls.lastAt, 0),
       ...(source.recalls.dismissed > 0 ? { dismissed: nonNegativeInt(source.recalls.dismissed, 0) } : {}),
+      ...(source.recalls.timeouts > 0 ? {
+        timeouts: nonNegativeInt(source.recalls.timeouts, 0),
+        lastTimeoutAt: nonNegativeInt(source.recalls.lastTimeoutAt, 0),
+      } : {}),
     };
   }
   metrics.dreams = {
@@ -296,6 +300,17 @@ export async function recordRecall(paths, fileCount, files = []) {
   });
 }
 
+/** Count one recall selector timeout so slow-model timeouts stay visible in metrics/status. */
+export async function recordRecallTimeout(paths) {
+  return mutate(paths, (metrics) => {
+    const recalls = metrics.recalls ?? { count: 0, files: 0, lastAt: 0 };
+    recalls.timeouts = nonNegativeInt(recalls.timeouts, 0) + 1;
+    recalls.lastTimeoutAt = Date.now();
+    metrics.recalls = recalls;
+    return metrics;
+  });
+}
+
 /** Count one "not relevant" action on a recalled file. */
 export async function recordDismissal(paths, file) {
   if (typeof file !== 'string' || file === '') return readMetrics(paths);
@@ -401,6 +416,7 @@ export function metricsSummary(metrics, options = {}) {
       files: normalized.recalls?.files ?? 0,
       lastAt: normalized.recalls?.lastAt ?? 0,
       ...(normalized.recalls?.dismissed > 0 ? { dismissed: normalized.recalls.dismissed } : {}),
+      ...(normalized.recalls?.timeouts > 0 ? { timeouts: normalized.recalls.timeouts, lastTimeoutAt: normalized.recalls.lastTimeoutAt ?? 0 } : {}),
     },
     dreams: {
       proposed: normalized.dreams.proposed,

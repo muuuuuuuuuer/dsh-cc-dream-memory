@@ -11,6 +11,12 @@ export function parseWikiCitation(item) {
     : { kind: 'note', file: value, value };
 }
 
+/** Ordinary notes that supply evidence, independent of navigation links. */
+export function wikiNoteSources(cited) {
+  if (!Array.isArray(cited)) return [];
+  return [...new Set(cited.map(parseWikiCitation).filter(({ kind }) => kind === 'note').map(({ file }) => file))];
+}
+
 /** Existing pages remain held until they cite the latest explicit correction. */
 export function wikiCorrectionSources(cited, corrections) {
   if (!cited?.length || !corrections || Object.keys(corrections).length === 0) return [];

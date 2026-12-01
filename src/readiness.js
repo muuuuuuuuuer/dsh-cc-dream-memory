@@ -66,15 +66,19 @@ function failureBackoffMs(config, failures) {
   return Math.min(base * 2 ** Math.min(failures, 6), BACKOFF_CAP_MS);
 }
 
-function distinctSessionCount(snapshot) {
+function sessionActivity(snapshot) {
   const sessions = Array.isArray(snapshot.sessionsSince) ? snapshot.sessionsSince : [];
   const deferred = new Set((snapshot.dreamDeferredSessions ?? []).map(({ id }) => id));
-  const ids = new Set();
+  const seen = new Map();
   for (const entry of sessions) {
     const id = typeof entry === 'string' ? entry : entry?.id;
-    if (typeof id === 'string' && id !== '' && !deferred.has(id) && snapshot.sessionFlags?.[id]?.learn !== false) ids.add(id);
+    if (typeof id !== 'string' || id === '' || deferred.has(id) || snapshot.sessionFlags?.[id]?.learn === false) continue;
+    const turns = Math.max(1, Math.trunc(Number(entry?.turns) || 1));
+    seen.set(id, Math.max(seen.get(id) ?? 0, turns));
   }
-  return ids.size;
+  let turns = 0;
+  for (const count of seen.values()) turns += count;
+  return { sessions: seen.size, turns };
 }
 
 /** One lock file's age, without throwing when it is missing. */
@@ -128,9 +132,10 @@ export function dreamReadiness(pctx, options = {}) {
   const minSessions = Math.max(1, Math.trunc(positiveNumber(config.minSessions, DEFAULT_MIN_SESSIONS)));
   const throttleWindowMs = positiveNumber(config.scanThrottleMs, DEFAULT_THROTTLE_MS);
 
-  const lastDreamAt = toTimestamp(snapshot.lastDreamAt);
+  const lastDreamAt = toTimestamp(snapshot.lastDialogueDreamAt ?? snapshot.lastDreamAt);
   const lastScanAt = toTimestamp(snapshot.lastScanAt);
   const lastAttemptAt = toTimestamp(snapshot.lastDreamAttemptAt);
+  const lastAutoCancelAt = toTimestamp(snapshot.lastAutoCancelAt);
   const failures = Math.max(0, Math.trunc(positiveNumber(snapshot.consecutiveFailures, 0)));
   // One pending copy at a time: the human switches to it or discards it. It
   // never expires on its own, because discarding it is their decision.
@@ -143,7 +148,11 @@ export function dreamReadiness(pctx, options = {}) {
   const minHoursRemaining = lastDreamAt > 0
     ? Math.max(0, lastDreamAt + minHours * 60 * 60 * 1000 - now)
     : 0;
-  const sessionCount = distinctSessionCount(snapshot);
+  const cancelCooldownRemaining = lastAutoCancelAt > 0
+    ? Math.max(0, lastAutoCancelAt + minHours * 60 * 60 * 1000 - now)
+    : 0;
+  const { sessions: sessionCount, turns: turnCount } = sessionActivity(snapshot);
+  const requiredTurns = minSessions > 1 ? minSessions * 4 : 1;
   const throttleRemaining = lastScanAt > 0
     ? Math.max(0, lastScanAt + throttleWindowMs - now)
     : 0;
@@ -158,9 +167,11 @@ export function dreamReadiness(pctx, options = {}) {
     auto,
     minHours: { ok: minHoursRemaining === 0, remainingMs: minHoursRemaining },
     minSessions: {
-      ok: sessionCount >= minSessions,
+      ok: sessionCount >= minSessions || (minSessions > 1 && turnCount >= requiredTurns),
       current: sessionCount,
       required: minSessions,
+      turns: turnCount,
+      requiredTurns,
     },
     throttleMs: throttleRemaining,
     pendingSwitch,
@@ -174,19 +185,26 @@ export function dreamReadiness(pctx, options = {}) {
   if (config.enabled === false) {
     reasons.push({ code: 'disabled', message: 'the plugin is disabled (enabled: false)' });
   } else if (!auto) {
-    reasons.push({ code: 'auto-dream-off', message: 'auto dream is off (enable it in /memory or the plugin config)' });
+    reasons.push({ code: 'auto-dream-off', message: 'auto dream is off (enable it in the Memory panel or plugin config)' });
   } else {
     if (!gates.minHours.ok) {
       timeTargets.push(lastDreamAt + minHours * 60 * 60 * 1000);
       reasons.push({
         code: 'min-hours',
-        message: `waiting for the minimum interval between dreams (${(minHoursRemaining / 3_600_000).toFixed(1)}h left)`,
+        message: `waiting for the regular dialogue Dream interval (${(minHoursRemaining / 3_600_000).toFixed(1)}h left)`,
+      });
+    }
+    if (cancelCooldownRemaining > 0) {
+      timeTargets.push(lastAutoCancelAt + minHours * 60 * 60 * 1000);
+      reasons.push({
+        code: 'cancel-cooldown',
+        message: `cooling down after a cancelled automatic dream (${(cancelCooldownRemaining / 3_600_000).toFixed(1)}h left)`,
       });
     }
     if (!gates.minSessions.ok) {
       reasons.push({
         code: 'min-sessions',
-        message: `only ${sessionCount} of ${minSessions} sessions needed for automatic dialogue review`,
+        message: `regular dialogue scan count: ${sessionCount} of ${minSessions}; focused work can qualify earlier`,
       });
     }
     if (throttleRemaining > 0) {

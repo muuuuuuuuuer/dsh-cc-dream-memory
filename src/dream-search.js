@@ -57,9 +57,46 @@ export async function sessionTitles(sessionQuery, ids) {
   return titles;
 }
 
+const disabledBackends = new WeakSet();
+const SEARCH_DISABLED_RE = /session search is disabled|openAt\s*["']?never["']?/iu;
+
+function isSearchDisabledError(error) {
+  if (error?.code === 'SESSION_SEARCH_DISABLED') return true;
+  return SEARCH_DISABLED_RE.test(String(error?.message ?? error ?? ''));
+}
+
+function isStaticallyDisabled(sessionQuery) {
+  return sessionQuery?.searchEnabled === false
+    || sessionQuery?.openAt === 'never'
+    || sessionQuery?.config?.openAt === 'never'
+    || sessionQuery?.index?.openAt === 'never';
+}
+
 /** Search needs a backend; exact reads alone are not enough to offer the tools. */
 export function searchAvailable(sessionQuery) {
+  if (!sessionQuery || typeof sessionQuery !== 'object') return false;
+  if (disabledBackends.has(sessionQuery) || isStaticallyDisabled(sessionQuery)) return false;
   return ['searchSessions', 'searchEvents', 'readEvent'].every((name) => typeof sessionQuery?.[name] === 'function');
+}
+
+/**
+ * Verify that the host's session search index is actually enabled (deployments
+ * configured with `openAt: "never"` still expose the methods, but throw on use).
+ * Disabled backends are cached for the lifetime of the `sessionQuery` instance.
+ */
+export async function probeSearchAvailable(sessionQuery, { sessionId = '', signal } = {}) {
+  if (!searchAvailable(sessionQuery)) return false;
+  try {
+    await sessionQuery.searchEvents({ sessionId: sessionId || '__dream_search_probe__', query: 'a', limit: 1 }, { signal });
+    return true;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (isSearchDisabledError(error)) {
+      disabledBackends.add(sessionQuery);
+      return false;
+    }
+    return true;
+  }
 }
 
 /** `2026-11-20` or a full timestamp. A bare `until` date covers that whole day. */
@@ -114,15 +151,25 @@ export function createDreamSearch({ sessionQuery, allowed, offered, remember, si
     if (since.error || until.error) return `ERROR: ${since.error ?? until.error}`;
     const ids = await allowed();
     if (ids.size === 0) return JSON.stringify({ items: [] });
-    const page = await sessionQuery.searchSessions({
-      query,
-      sessionFilters: [
-        { kind: 'id', values: [...ids] },
-        ...(since.time !== undefined || until.time !== undefined
-          ? [{ kind: 'created-at', ...(since.time !== undefined ? { from: since.time } : {}), ...(until.time !== undefined ? { to: until.time } : {}) }] : []),
-      ],
-      limit: SESSION_HITS,
-    }, { signal });
+    let page;
+    try {
+      page = await sessionQuery.searchSessions({
+        query,
+        sessionFilters: [
+          { kind: 'id', values: [...ids] },
+          ...(since.time !== undefined || until.time !== undefined
+            ? [{ kind: 'created-at', ...(since.time !== undefined ? { from: since.time } : {}), ...(until.time !== undefined ? { to: until.time } : {}) }] : []),
+        ],
+        limit: SESSION_HITS,
+      }, { signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (isSearchDisabledError(error)) {
+        disabledBackends.add(sessionQuery);
+        return 'ERROR: session search is disabled in this host deployment; do not call dream_search_sessions or dream_search_events again, read offered sessions with dream_read_session instead.';
+      }
+      return `ERROR: ${error?.message ?? error}`;
+    }
     const hits = (Array.isArray(page?.items) ? page.items : []).filter((hit) => ids.has(hit?.header?.id));
     const titles = await sessionTitles(sessionQuery, hits.map((hit) => hit.header.id));
     const items = [];
@@ -152,7 +199,17 @@ export function createDreamSearch({ sessionQuery, allowed, offered, remember, si
     const query = typeof args.query === 'string' ? args.query.trim().slice(0, QUERY_CHARS) : '';
     if (sessionId === '' || query === '') return 'ERROR: session_id and query are required';
     if (!(await allowed()).has(sessionId)) return 'ERROR: session_id is not a session of this project that Dream may use';
-    const page = await sessionQuery.searchEvents({ sessionId, query, limit: EVENT_HITS }, { signal });
+    let page;
+    try {
+      page = await sessionQuery.searchEvents({ sessionId, query, limit: EVENT_HITS }, { signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (isSearchDisabledError(error)) {
+        disabledBackends.add(sessionQuery);
+        return 'ERROR: session search is disabled in this host deployment; do not call dream_search_sessions or dream_search_events again, read offered sessions with dream_read_session instead.';
+      }
+      return `ERROR: ${error?.message ?? error}`;
+    }
     const hits = await realHits(sessionId, Array.isArray(page?.items) ? page.items : []);
     return JSON.stringify({ session_id: sessionId, items: hits.map(shape), more: Boolean(page?.nextCursor) });
   }
@@ -179,10 +236,10 @@ export function createDreamSearch({ sessionQuery, allowed, offered, remember, si
     if (found?.target?.seq !== seq) return 'ERROR: that event could not be read';
     if (isInjectedEvent(found.target)) return 'ERROR: that event is host-injected context, not something said in the session';
     const events = (Array.isArray(found.events) ? found.events : []).filter((event) => Number.isSafeInteger(event?.seq) && !isInjectedEvent(event));
-    const transcript = buildSessionTranscript(events, { work: true });
+    const transcript = buildSessionTranscript(events, { work: true, fullSeq: seq });
     const page = renderTranscriptPage(transcript, { limit: 100 });
     const shown = new Set(transcript.blocks.filter(({ seq }) => seq <= page.lastSeq).map(({ seq }) => seq));
-    const text = JSON.stringify({ session_id: sessionId, seq, from_seq: found.startSeq, to_seq: found.endSeq, offered: offered.has(sessionId), shown_messages: page.count, truncated: page.nextFromSeq !== null })
+    const text = JSON.stringify({ session_id: sessionId, seq, from_seq: found.startSeq, to_seq: found.endSeq, offered: offered.has(sessionId), shown_messages: page.count, truncated: page.nextFromSeq !== null || page.clipped })
       + '\n' + page.text;
     pendingReads.set(readKey(args), { hash: memoryHash(text), events: events.filter(({ seq }) => shown.has(seq)) });
     return text;

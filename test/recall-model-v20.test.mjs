@@ -136,10 +136,24 @@ test('the recall deadline releases the turn even when the stream ignores abort',
     const decision = await Promise.race([agentCtx.preStep([userMessage('Cloud Run')]), watchdog]);
     assert.equal(decision.messages.length, 1);
     assert.equal(signal?.aborted, true);
+    await env.runtime.drain();
+    const { readMetrics, metricsSummary } = await import('../src/metrics.js');
+    const summary = metricsSummary(await readMetrics(env.pctx.paths));
+    assert.equal(summary.recalls.timeouts, 1);
   } finally {
     clearTimeout(timer);
     resolve();
   }
+});
+
+test('recall selector omits heavy reasoningEffort inherited from the main conversation model', async (t) => {
+  const { env, agentCtx, calls } = await modelRecallEnv(t);
+  env.host.services.agentDefaultModel = {
+    currentSelection: () => ({ provider: 'fake', model: 'reasoning-model', reasoningEffort: 'high' }),
+  };
+  await agentCtx.preStep([userMessage('上线前要检查什么')]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].reasoningEffort, undefined);
 });
 
 test('cancelling a turn aborts its selector without waiting for the recall deadline', { timeout: 2000 }, async (t) => {

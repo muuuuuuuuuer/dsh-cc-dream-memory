@@ -19,7 +19,7 @@ async function seed(env, name, { type = 'user', description = `${name} descripti
 }
 
 test('v10 edit: writeFile creates and updates memory files with api:edit provenance', async (t) => {
-  const env = await runtimeEnv(t);
+  const env = await runtimeEnv(t, { userMemory: 'project' });
   const service = await statusService(env);
 
   const created = await service.writeFile(env.pctx, {

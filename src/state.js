@@ -29,7 +29,9 @@ function emptyState() {
   return {
     version: STATE_VERSION,
     lastDreamAt: 0,
+    lastDialogueDreamAt: 0,
     lastDreamAttemptAt: 0,
+    lastAutoCancelAt: 0,
     lastScanAt: 0,
     lastDreamSessions: 0,
     lastDreamOps: 0,
@@ -59,6 +61,7 @@ function emptyState() {
     // runtime map is only the fast path.
     extractSeqs: {},
     extractOffsets: {},
+    extractIncomplete: {},
     // v0.24: note files whose body the user corrected in a live session since
     // the last Dream switch; the automatic Dream's focus list.
     correctedFiles: [],
@@ -89,7 +92,8 @@ function normalize(raw) {
         .filter((entry) => entry && typeof entry.id === 'string' && entry.id !== '')
         .slice(-MAX_SESSIONS)
         .map((entry) => ({ id: entry.id, at: Number(entry.at) || 0,
-          ...(entry.lastActivityAt ? { lastActivityAt: Number(entry.lastActivityAt) || 0 } : {}) }))
+          ...(entry.lastActivityAt ? { lastActivityAt: Number(entry.lastActivityAt) || 0 } : {}),
+          ...(Number(entry.turns) > 0 ? { turns: Math.max(1, Math.trunc(Number(entry.turns))) } : {}) }))
     : [];
   state.dreamProcessedSessions = Array.isArray(raw.dreamProcessedSessions)
     ? raw.dreamProcessedSessions
@@ -114,6 +118,7 @@ function normalize(raw) {
   for (const key of [
     'lastDreamAt',
     'lastDreamAttemptAt',
+    'lastAutoCancelAt',
     'lastScanAt',
     'lastDreamSessions',
     'lastDreamOps',
@@ -121,6 +126,7 @@ function normalize(raw) {
   ]) {
     state[key] = Number(state[key]) || 0;
   }
+  state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt ?? state.lastDreamAt) || 0;
   for (const key of [
     'lastDreamSummary',
     'lastError',
@@ -162,6 +168,8 @@ function normalize(raw) {
         .map(([id, seq]) => [id, Math.max(0, Math.trunc(Number(seq)))]),
     )
     : {};
+  state.extractIncomplete = Object.fromEntries(Object.entries(raw.extractIncomplete ?? {}).filter(([id, seq]) =>
+    Object.hasOwn(state.extractSeqs, id) && Number.isSafeInteger(seq) && seq >= 0 && seq <= state.extractSeqs[id]));
   state.extractOffsets = Object.fromEntries(Object.entries(raw.extractOffsets ?? {}).filter(([id, position]) =>
     Object.hasOwn(state.extractSeqs, id) && Number.isSafeInteger(position?.seq)
       && position.seq > state.extractSeqs[id] && Number.isSafeInteger(position.offset) && position.offset > 0));
@@ -314,9 +322,10 @@ export class ProjectState {
       const prior = state.sessionsSince.find((entry) => entry.id === sessionId);
       if (prior) {
         prior.lastActivityAt = Math.max(prior.lastActivityAt || prior.at, Number(at) || Date.now());
+        prior.turns = (Number(prior.turns) || 1) + 1;
         return;
       }
-      state.sessionsSince.push({ id: sessionId, at: Number(at) || Date.now() });
+      state.sessionsSince.push({ id: sessionId, at: Number(at) || Date.now(), turns: 1 });
       if (state.sessionsSince.length > MAX_SESSIONS) {
         state.sessionsSince = state.sessionsSince.slice(-MAX_SESSIONS);
       }
@@ -345,6 +354,7 @@ export class ProjectState {
   async markDreamStart() {
     await this._mutate((state) => {
       state.lastDreamAttemptAt = Date.now();
+      state.lastDreamSkipReason = '';
     });
   }
 
@@ -352,15 +362,28 @@ export class ProjectState {
     sessions = 0,
     ops = 0,
     summary = '',
+    dialogue = true,
   } = {}) {
     await this._mutate((state) => {
       state.lastDreamAt = Date.now();
+      if (dialogue) state.lastDialogueDreamAt = state.lastDreamAt;
+      state.lastAutoCancelAt = 0;
       state.lastDreamSessions = Number(sessions) || 0;
       state.lastDreamOps = Number(ops) || 0;
       state.lastDreamSummary = String(summary ?? '').slice(0, 2000);
       state.lastError = '';
       state.consecutiveFailures = 0;
       state.counters.dreams = (Number(state.counters.dreams) || 0) + 1;
+    });
+  }
+
+  /** Record a user-cancelled or aborted automatic Dream so it cools down instead of re-firing on the next turn. */
+  async markAutoDreamCancelled() {
+    await this._mutate((state) => {
+      const now = Date.now();
+      state.lastAutoCancelAt = now;
+      state.lastScanAt = now;
+      state.lastError = '';
     });
   }
 
@@ -380,7 +403,7 @@ export class ProjectState {
   }
 
   /** Persist one session's extraction cursor (max event seq already processed). */
-  async noteExtractSeq(sessionId, seq, nextOffset) {
+  async noteExtractSeq(sessionId, seq, nextOffset, { incompleteAt } = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') return;
     const value = Math.max(0, Math.trunc(Number(seq) || 0));
     await this._mutate((state) => {
@@ -392,11 +415,15 @@ export class ProjectState {
       if (nextOffset) offsets[sessionId] = nextOffset;
       else delete offsets[sessionId];
       state.extractSeqs[sessionId] = value;
+      if (Number.isSafeInteger(incompleteAt) && incompleteAt >= 0) {
+        state.extractIncomplete[sessionId] = Math.max(state.extractIncomplete[sessionId] ?? 0, Math.min(incompleteAt, value));
+      }
       const keys = Object.keys(state.extractSeqs);
       if (keys.length > MAX_SESSIONS) {
         for (const key of keys.slice(0, keys.length - MAX_SESSIONS)) {
           delete state.extractSeqs[key];
           delete offsets[key];
+          delete state.extractIncomplete[key];
         }
       }
     });
@@ -545,9 +572,30 @@ export class ProjectState {
     });
   }
 
+  /** Forget a deleted note, keeping an invalidation token while Wiki pages cite its name. */
+  async clearWikiCorrection(file, { cited = false } = {}) {
+    if (typeof file !== 'string' || file === '') return;
+    await this._mutate((state) => {
+      state.correctedFiles = state.correctedFiles.filter((item) => item !== file);
+      delete state.correctionVersions[file];
+      if (cited) state.wikiCorrections[file] = randomUUID();
+      else delete state.wikiCorrections[file];
+    });
+  }
+
+  /** Clear reviewed corrections that did not require a note edit during automatic Dream. */
+  async clearReviewedCorrections(files = []) {
+    const names = new Set((Array.isArray(files) ? files : []).filter((item) => typeof item === 'string' && item !== ''));
+    if (names.size === 0) return;
+    await this._mutate((state) => {
+      state.correctedFiles = state.correctedFiles.filter((file) => !names.has(file));
+      for (const file of names) delete state.correctionVersions[file];
+    });
+  }
+
   /** Carry a source's correction to its new file name before relinking Wiki citations. */
   async carryWikiCorrection(oldFile, newFile) {
-    if (!this.state.wikiCorrections[oldFile]) return;
+    if (!this.state.wikiCorrections[oldFile] && !(await this._readForMutation())?.wikiCorrections?.[oldFile]) return;
     await this._mutate((state) => {
       const version = state.wikiCorrections[oldFile];
       if (version) state.wikiCorrections = { ...state.wikiCorrections, [newFile]: version };

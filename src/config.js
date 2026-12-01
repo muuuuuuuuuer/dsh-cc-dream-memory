@@ -27,6 +27,7 @@ export const DEFAULTS = Object.freeze({
   // gates (no review step, unlike Dream), so it runs every few turns, not
   // after every one.
   autoExtractEveryTurns: 3,
+  autoExtractIdleMs: 60_000,
   autoExtractMaxItems: 5,
   autoExtractMaxChars: 12_000,
   autoExtractTimeoutMs: 60_000,
@@ -165,10 +166,11 @@ export function resolveConfig(raw, { env } = {}) {
     recallModel: recallPair ? recallModel : '',
     recallTimeoutMs: integer(input.recallTimeoutMs, DEFAULTS.recallTimeoutMs, { min: 100, max: 120_000 }),
     recallMaxCandidates: integer(input.recallMaxCandidates, DEFAULTS.recallMaxCandidates, { min: 1, max: 2_000 }),
-    autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 10 }),
+    autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 5 }),
     autoRecallMaxChars: integer(input.autoRecallMaxChars, DEFAULTS.autoRecallMaxChars, { min: 200, max: 20_000 }),
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     autoExtractEveryTurns: integer(input.autoExtractEveryTurns, DEFAULTS.autoExtractEveryTurns, { min: 1, max: 1000 }),
+    autoExtractIdleMs: integer(input.autoExtractIdleMs, DEFAULTS.autoExtractIdleMs, { min: 0, max: 3_600_000 }),
     autoExtractMaxItems: integer(input.autoExtractMaxItems, DEFAULTS.autoExtractMaxItems, { min: 1, max: 10 }),
     autoExtractMaxChars: integer(input.autoExtractMaxChars, DEFAULTS.autoExtractMaxChars, { min: 1000, max: 200_000 }),
     autoExtractTimeoutMs: integer(input.autoExtractTimeoutMs, DEFAULTS.autoExtractTimeoutMs, { min: 1000, max: 300_000 }),

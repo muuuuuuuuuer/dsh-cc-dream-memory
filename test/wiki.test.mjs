@@ -365,7 +365,7 @@ test('the main session cannot write a wiki page, hide a page, or rename one; it 
   await tool('memory_read', { file: 'project_plan.md' });
   const hiding = await tool('memory_update', { file: 'project_plan.md', content: 'STATUS: stale\nPush all at once.' });
   assert.equal(hiding.error, 'STATUS_HIDES_PAGE', JSON.stringify(hiding));
-  assert.match(hiding.message, /delete it with moved_to or merges/u);
+  assert.match(hiding.message, /delete it with memory_update \(delete: true\)/u);
   assert.equal((await env.pctx.store.readEntry('project_plan.md')).body, 'Push all at once.');
   const fine = await tool('memory_update', { file: 'project_plan.md', content: 'Push all at once, after the freeze.' });
   assert.equal(fine.written, true, JSON.stringify(fine));

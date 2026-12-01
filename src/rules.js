@@ -17,7 +17,7 @@ export const DEFAULT_RULES = '';
  * The one recording standard, shared by the main agent, the turn extractor and
  * the Dream worker: what memory is for, said once.
  */
-export const MEMORY_SELECTION = 'Record what a future session cannot recover from the repository, its history or its instruction files. When a fact lives in a repository file, record why it matters and point to the file with the note\'s `sources` field (path or path#symbol) instead of copying the value. Keep a fact when it will change a later answer or action: an explicit standing preference or correction, a dated change of state, a continuing goal or constraint, a decision, or a useful external reference. Preserve who, when, and whether something was planned or actually happened. A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Skip facts already recorded with the same meaning.';
+export const MEMORY_SELECTION = 'Record what a future session cannot recover from the repository, its history or its instruction files (or, in non-code workspaces, from existing workspace documents). When a fact lives in a repository or workspace file, record why it matters and point to the file with the note\'s `sources` field (path or path#symbol) instead of copying the value. Keep a fact when it will change a later answer or action: an explicit standing preference, style or workflow constraint, correction, dated change of state, continuing goal, decision, or useful external reference. Preserve who, when, and whether something was planned or actually happened. A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Skip facts already recorded with the same meaning.';
 
 /** Upper bound accepted for one rules override (characters). */
 export const RULES_MAX_CHARS = 8000;
@@ -72,12 +72,13 @@ async function clearRulesFile(file) {
 }
 
 /** Atomically write one override file; empty text clears the override. */
-export async function saveRulesFile(file, text) {
+export async function saveRulesFile(file, text, { maxChars = RULES_MAX_CHARS } = {}) {
   if (typeof file !== 'string' || file === '') throw new Error('no rules file path');
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.trunc(maxChars) : RULES_MAX_CHARS;
   const value = typeof text === 'string' ? text.replace(/\r\n/g, '\n').trim() : '';
   if (value === '') return clearRulesFile(file);
-  if (value.length > RULES_MAX_CHARS) {
-    const error = new Error(`rules are ${value.length} characters, the limit is ${RULES_MAX_CHARS}`);
+  if (value.length > limit) {
+    const error = new Error(`rules are ${value.length} characters, the limit is ${limit}`);
     error.code = 'RULES_TOO_LONG';
     throw error;
   }

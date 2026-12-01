@@ -94,6 +94,22 @@ test('session opt-outs survive more than 200 settings and reload without countin
   assert.equal(dreamReadiness({ state: reopened }, { config }).gates.minSessions.current, 1);
 });
 
+test('a long single session satisfies minSessions once cumulative turns reach the volume threshold', async (t) => {
+  const { state } = await newState(t);
+  const config = { autoDreamEnabled: true, minSessions: 5 };
+  for (let i = 0; i < 19; i += 1) await state.ensureSession('marathon', 1000 + i);
+  let r = dreamReadiness({ state }, { config });
+  assert.equal(r.gates.minSessions.current, 1);
+  assert.equal(r.gates.minSessions.turns, 19);
+  assert.equal(r.gates.minSessions.ok, false);
+
+  await state.ensureSession('marathon', 2000);
+  r = dreamReadiness({ state }, { config });
+  assert.equal(r.gates.minSessions.turns, 20);
+  assert.equal(r.gates.minSessions.ok, true);
+  assert.equal(r.eligible, true);
+});
+
 test('ensureSession de-duplicates session ids and persists them', async (t) => {
   const { state, paths } = await newState(t);
   await state.ensureSession('session-a', 1000);

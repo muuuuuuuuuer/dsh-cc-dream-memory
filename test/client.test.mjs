@@ -21,6 +21,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { PLUGIN_ROOT } from './helpers.mjs';
+import { initializeReact } from '../web/react.js';
+import { MemoriesTab } from '../web/memories-tab.js';
 
 // ---------------------------------------------------------------------------
 // VM harness
@@ -282,6 +284,51 @@ function componentRenderer(react, component, props, initialStates = []) {
     },
   };
 }
+
+test('client: refreshing a stale edit preserves its baseline until the user reviews the newer version', async () => {
+  const react = createReactShim();
+  initializeReact(react);
+  const effects = [];
+  react.useEffect = (effect) => effects.push(effect);
+  const draft = { mode: 'edit', file: 'project_note.md', name: 'A', type: 'project', description: '', content: 'Draft A', expectedHash: 'base-A' };
+  const latest = { file: draft.file, frontmatter: { name: 'B' }, body: 'Saved by B', expectedHash: 'base-B' };
+  const submitted = [];
+  const props = {
+    status: { entries: [] }, t: (key) => key, busy: '',
+    backend: {
+      file: async () => latest,
+      saveFile: async (payload) => {
+        submitted.push(payload);
+        throw Object.assign(new Error('newer version'), { code: 'STALE_WRITE' });
+      },
+    },
+    run: async (_name, action) => { await action(); return null; },
+  };
+  const renderer = componentRenderer(react, MemoriesTab, props,
+    ['', '', '', new Map(), draft.file, draft, { phase: 'ready', file: latest, error: '' }]);
+  const form = (tree) => findNode(tree, (node) => node.type === 'form');
+  let tree = renderer.render();
+  form(tree).props.onSubmit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  effects.length = 0;
+  renderer.render();
+  for (const effect of effects.splice(0)) effect();
+  await new Promise((resolve) => setImmediate(resolve));
+  effects.length = 0;
+  renderer.render();
+  for (const effect of effects.splice(0)) effect();
+  await new Promise((resolve) => setImmediate(resolve));
+  tree = renderer.render();
+  form(tree).props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(submitted.map(({ expectedHash }) => expectedHash), ['base-A']);
+  assert.match(collectText(tree), /Saved by B/u);
+  const reviewed = findNode(tree, (node) => node.type === 'button' && collectText(node) === 'edit.reviewedLatest');
+  reviewed.props.onClick();
+  tree = renderer.render();
+  form(tree).props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(submitted.map(({ expectedHash }) => expectedHash), ['base-A', 'base-B']);
+  assert.equal(submitted.at(-1).content, 'Draft A');
+});
 
 /** Reach the real Dream tab through its registered view and injected backend. */
 async function dreamTabHarness({ estimate, localeActive = 'en', estimateError = false, pending = null, dreamRuns } = {}) {

@@ -56,6 +56,7 @@ const submitSchema = {
           merges: { type: 'array', items: { type: 'string' }, description: 'Notes whose facts this change takes over.' },
           moved_to: { type: 'string', description: 'For delete, the note or wiki page the facts moved into.' },
           retire: { type: 'boolean', description: 'Set true only to hide this whole page from the index and recall with a STATUS: line other than current. To retire a page, prefer delete.' },
+          rationale: { type: 'string', maxLength: 240, description: 'One short line stating what future mistake this prevents or what repeated investigation it saves.' },
         },
         required: ['file', 'op', 'citations'],
         additionalProperties: false,
@@ -82,7 +83,8 @@ const textOutput = {
 // Normalize the read and its delivery receipt identically.
 function sessionArgs(args) {
   const integer = (value) => typeof value === 'string' && /^(?:0|[1-9]\d*)$/u.test(value) ? Number(value) : value;
-  return { ...args, from_seq: integer(args.from_seq), limit: integer(args.limit) };
+  const mode = args.mode === 'dialogue' ? 'dialogue' : 'work';
+  return { ...args, from_seq: integer(args.from_seq), limit: integer(args.limit), mode };
 }
 
 /** Tools for looking across this project's other sessions; mounted only when the host can search. */
@@ -141,10 +143,15 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
   return [
     {
       name: 'dream_read_session',
-      description: 'Read one offered session: its messages, tool calls and tool results with their seq numbers, in order. Without from_seq it starts at the first event not yet reviewed (or the beginning, for a session offered only for a lookup). If next_from_seq is not null, call again with it to read on.',
+      description: 'Read one offered session in order with seq numbers. mode "dialogue" shows user messages, the assistant reply before each user message, and failed tool calls (fast for long 0-failure sessions); mode "work" (default) also includes every assistant message, tool call and tool result. Without from_seq it starts at the first event not yet reviewed (or the beginning, for a lookup). If next_from_seq is not null, call again with it to read on.',
       parameters: {
         type: 'object',
-        properties: { session_id: { type: 'string' }, from_seq: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Most messages in one reply. Default 40.' } },
+        properties: {
+          session_id: { type: 'string' },
+          from_seq: { type: 'integer', minimum: 0 },
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Most messages in one reply. Default 40.' },
+          mode: { type: 'string', enum: ['dialogue', 'work'], description: 'dialogue for compact conversation + errors; work (default) for full tool calls and assistant work.' },
+        },
         required: ['session_id'],
         additionalProperties: false,
       },

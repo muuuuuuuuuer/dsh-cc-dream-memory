@@ -1,6 +1,10 @@
 # Changelog — dsh-cc-dream-memory
 
-## 0.28.0 (2026-11-26)
+## 0.28.0 (2026-12-01)
+
+- Explicit requests and corrections can trigger extraction after the turn. Other dialogue is checked every three turns or after 60 seconds idle by default. A write needs a user quote from the current excerpt, and corrections replace the affected passage. Hitting the write limit records incomplete coverage for Dream.
+- Automatic Dream can focus on recurring topics across sessions or review affected notes and Wiki pages. Extraction can continue while a Dream runs. Recurring-topic detection recognizes DSH exit markers and standalone output such as `EXIT=N` or `EXITCODE=N`.
+- Missing cited notes can hold a Wiki page out of automatic recall. The Wiki tab reports affected pages alongside other health signals.
 
 The wiki can grow. This release follows Anthropic's "The components of agent memory" and Karpathy's LLM Wiki: only what loads into every session must stay small, and the real risk of a wiki is that it stops abstracting or cites itself.
 

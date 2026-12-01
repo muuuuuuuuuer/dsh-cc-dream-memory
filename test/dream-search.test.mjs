@@ -11,7 +11,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { MEMORY_SELECTION } from '../src/rules.js';
 import { resolveConfig } from '../src/config.js';
-import { createDreamSearch } from '../src/dream-search.js';
+import { createDreamSearch, probeSearchAvailable, searchAvailable } from '../src/dream-search.js';
 import { buildSessionTranscript, chunkTranscript, countFailedToolResults, renderTranscriptPage } from '../src/dream-session-text.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { mountDreamFixture, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
@@ -481,4 +481,71 @@ test('the main-session citation check refuses a memory tool call and result too'
   assert.deepEqual((await check('make release', 3)).evidence.map(({ role }) => role), ['tool-call']);
   // Without a seq, the best-held event is never a memory operation.
   assert.deepEqual((await check('no exceptions')).problems.length, 1);
+});
+
+test('when sessionQuery disables search with openAt "never", search tools are omitted and the prompt says so', async (t) => {
+  const env = await setup(t);
+  const disabled = () => Promise.reject(new Error('session search is disabled: this deployment configures the session-query index with openAt "never"'));
+  env.host.services.sessionQuery.searchSessions = disabled;
+  env.host.services.sessionQuery.searchEvents = disabled;
+  env.child(async (invoke) => {
+    for (const name of ['dream_search_sessions', 'dream_search_events', 'dream_read_event']) {
+      await assert.rejects(() => invoke(name, { query: 'x', session_id: 's1', seq: 0 }), TypeError);
+    }
+    await readAll(invoke);
+    await invoke('dream_submit', { changes: [], done: true });
+  });
+  const outcome = await env.run();
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.match(env.prompts[0], /Searching other sessions is not available in this host/u);
+  assert.equal(searchAvailable(env.host.services.sessionQuery), false, 'disabled backend is cached for later runs');
+  assert.equal(await probeSearchAvailable(env.host.services.sessionQuery), false);
+});
+
+test('searchSessions and searchEvents return clean ERROR strings when the backend throws', async () => {
+  const disabledError = new Error('session search is disabled: this deployment configures the session-query index with openAt "never"');
+  const query = {
+    searchSessions: async () => { throw disabledError; },
+    searchEvents: async () => { throw disabledError; },
+    readEvent: async () => ({ target: text(0, 'user', 'hi') }),
+  };
+  const search = createDreamSearch({
+    sessionQuery: query,
+    allowed: async () => new Set(['s1']),
+    offered: new Set(['s1']),
+    remember: () => {},
+  });
+  assert.equal(searchAvailable(query), true);
+  const sReply = await search.searchSessions({ query: 'style' });
+  assert.match(sReply, /^ERROR: session search is disabled/u);
+  assert.equal(searchAvailable(query), false);
+  const eReply = await search.searchEvents({ session_id: 's1', query: 'style' });
+  assert.match(eReply, /^ERROR: session search is disabled/u);
+});
+
+test('dream_read_event shows the full target event beyond the work clip and sets truncated accurately', async (t) => {
+  const env = await setup(t);
+  const longAssistant = `HEAD-${'a'.repeat(2400)}-TAIL-MARKER`;
+  const hugeAssistant = `START-${'b'.repeat(13000)}-END`;
+  env.sessions.s6.events.push(
+    text(5, 'assistant', longAssistant),
+    text(6, 'assistant', hugeAssistant),
+  );
+  let targetPage = '';
+  let hugePage = '';
+  let workPage = '';
+  env.child(async (invoke) => {
+    workPage = renderTranscriptPage(buildSessionTranscript(env.sessions.s6.events, { work: true }), { limit: 100 }).text;
+    targetPage = await invoke('dream_read_event', { session_id: 's6', seq: 5, before: 0, after: 0 });
+    hugePage = await invoke('dream_read_event', { session_id: 's6', seq: 6, before: 0, after: 0 });
+    await invoke('dream_submit', { changes: [], done: true });
+  });
+  await env.run();
+  assert.match(workPage, /\[…\d+ more characters not shown\]/u, 'work view explicitly labels clipped assistant messages');
+  const [targetHeader, ...targetBody] = targetPage.split('\n');
+  assert.equal(JSON.parse(targetHeader).truncated, false);
+  assert.match(targetBody.join('\n'), /TAIL-MARKER/u, 'dream_read_event does not clip a 2.4k target assistant message');
+  const [hugeHeader, ...hugeBody] = hugePage.split('\n');
+  assert.equal(JSON.parse(hugeHeader).truncated, true, 'truncated is true when the rendered event hits BLOCK_CHARS');
+  assert.match(hugeBody.join('\n'), /\[…\d+ more characters not shown\]/u);
 });

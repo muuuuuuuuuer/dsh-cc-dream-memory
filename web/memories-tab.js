@@ -107,7 +107,9 @@ export function MemoriesTab(props) {
   const [history, setHistory] = React.useState({ open: false, phase: 'idle', data: null, error: '' });
 
   // Wiki pages have their own tab; this list is for notes.
-  const allEntries = status.entries;
+  const sharedEntries = status.userMemory?.entries ?? [];
+  const hasSharedEntries = sharedEntries.length > 0;
+  const allEntries = [...status.entries, ...sharedEntries.map((entry) => ({ ...entry, file: `user/${entry.file}` }))];
   const entries = allEntries.filter((entry) => entry.type !== 'wiki');
   const wikiCount = allEntries.filter(isWikiPage).length;
   const typeCounts = countByType(entries);
@@ -126,11 +128,16 @@ export function MemoriesTab(props) {
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      backend.search(text, { limit: 50, type }).then(
-        (result) => {
+      const options = { limit: 50, type, history: trust === 'stale' };
+      const searches = [backend.search(text, options)];
+      if (hasSharedEntries && (!type || type === 'user')) searches.push(backend.search(text, { ...options, scope: 'user' }));
+      Promise.all(searches).then(
+        (results) => {
           if (cancelled) return;
           const map = new Map();
-          for (const item of result.items) map.set(item.file, { score: item.score, snippet: item.snippets[0] || '' });
+          for (const { items } of results) {
+            for (const item of items) map.set(item.file, { score: item.score, snippet: item.snippets[0] || '' });
+          }
           setHits(map);
         },
         () => {
@@ -142,7 +149,7 @@ export function MemoriesTab(props) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, type, backend, readOnly]);
+  }, [query, type, trust, backend, readOnly, hasSharedEntries]);
 
   React.useEffect(() => {
     setHistory({ open: false, phase: 'idle', data: null, error: '' });
@@ -198,20 +205,10 @@ export function MemoriesTab(props) {
     });
   };
   const patchEditor = (patch) => setEditor((current) => (current ? { ...current, ...patch } : current));
-  // A conflict reloads the page. Adopt the hash it came back with, or every
-  // retry resends the same stale baseline and fails the same way.
-  React.useEffect(() => {
-    const fresh =
-      doc.phase === 'ready' && doc.file && typeof doc.file.expectedHash === 'string' ? doc.file.expectedHash : '';
-    if (fresh === '' || !doc.file) return;
-    setEditor((current) => (
-      current && current.mode === 'edit' && current.file === doc.file.file && current.expectedHash !== fresh
-        ? { ...current, expectedHash: fresh }
-        : current
-    ));
-  }, [doc]);
+  const latest = editor?.conflict && doc.phase === 'ready' && doc.file?.file === editor.file
+    && doc.file.expectedHash && doc.file.expectedHash !== editor.expectedHash ? doc.file : null;
   const saveEditor = async () => {
-    if (!editor || !idle) return;
+    if (!editor || !idle || editor.conflict) return;
     if (editor.name.trim() === '') {
       patchEditor({ error: t('edit.nameRequired') });
       return;
@@ -246,7 +243,7 @@ export function MemoriesTab(props) {
       }
     }, { success: t('notice.saved'), check: (value) => (value === null ? conflict : '') });
     if (!done) {
-      if (conflict !== '') patchEditor({ error: conflict });
+      if (conflict !== '') patchEditor({ error: conflict, conflict: true });
       return;
     }
     const file = done.value && typeof done.value.file === 'string' ? done.value.file : editor.file;
@@ -418,6 +415,7 @@ export function MemoriesTab(props) {
             { className: 'ccm-row-main' },
             h('span', { className: 'ccm-row-name' }, entry.name || entry.file),
             entry.description ? h('span', { className: 'ccm-row-desc' }, entry.description) : null,
+            entry.file.startsWith('user/') ? h('span', { className: 'ccm-row-desc' }, t('edit.sharedUserNote')) : null,
             hit && hit.snippet && query.trim() !== '' ? h('span', { className: 'ccm-row-snippet' }, hit.snippet) : null,
           ),
           h(
@@ -481,7 +479,7 @@ export function MemoriesTab(props) {
           h(
             'div',
             { className: 'ccm-filters', role: 'radiogroup', 'aria-label': t('edit.type') },
-            NOTE_TYPES.map((value) =>
+            (editor.file.startsWith('user/') ? ['user'] : NOTE_TYPES).map((value) =>
               h(
                 'button',
                 {
@@ -528,13 +526,24 @@ export function MemoriesTab(props) {
           }),
         ),
         editor.error ? h('div', { className: 'ccm-inline-error' }, editor.error) : null,
+        latest ? h('div', { className: 'ccm-hint-box' },
+          h('strong', null, t('edit.latestVersion')),
+          h('div', null, latest.frontmatter?.name ?? '', ' · ', t('type.' + knownType(latest.frontmatter?.type))),
+          latest.frontmatter?.description ? h('div', null, latest.frontmatter.description) : null,
+          h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '16rem', overflow: 'auto' } }, latest.body),
+          h('button', { type: 'button', className: 'ccm-btn', disabled: !idle,
+            onClick: () => patchEditor({ expectedHash: latest.expectedHash, conflict: false, error: '' }) }, t('edit.reviewedLatest')),
+        ) : editor.conflict && doc.phase === 'error' ? h('div', { className: 'ccm-inline-error' }, doc.error,
+          h('button', { type: 'button', className: 'ccm-btn', disabled: !idle,
+            onClick: () => setReloadKey((key) => key + 1) }, t('btn.retry')),
+        ) : null,
         h(
           'div',
           { className: 'ccm-form-actions' },
           h('button', { type: 'button', className: 'ccm-btn', onClick: () => setEditor(null) }, t('btn.cancel')),
           h(
             'button',
-            { type: 'submit', className: 'ccm-btn ccm-btn-primary', disabled: !idle },
+            { type: 'submit', className: 'ccm-btn ccm-btn-primary', disabled: !idle || editor.conflict === true },
             busy === 'save' ? t('btn.saving') : t('btn.save'),
           ),
         ),

@@ -23,7 +23,7 @@
  *
  * @module dsh-cc-dream-memory/tools
  */
-import { currentBody, memoryStatusOf, statusHidingMessage, statusHidingPage } from './memory-body.js';
+import { currentBody, isCurrentPage, memoryStatusOf, statusHidingMessage, statusHidingPage, stripVerification } from './memory-body.js';
 import { recordRead, recordSearch, recordWrite } from './metrics.js';
 import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
@@ -32,7 +32,7 @@ import { wikiCorrectionSources } from './wiki-citations.js';
 import { brokenNote, checkSources, normalizeSources } from './sources.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
-import { recordVerifiedEntry, verifiedPage } from './verification-ledger.js';
+import { recordVerifiedEntry, removeVerification, verifiedPage } from './verification-ledger.js';
 import { composeCorrection, ensureCurrentStatus, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
 
 /**
@@ -132,13 +132,13 @@ function autoMemoryDisabled(config) {
     return {
       ok: false,
       error: 'plugin-disabled',
-      message: 'the memory plugin is disabled; run /memory plugin on',
+      message: 'the memory plugin is disabled; enable it in the Memory panel (Settings) or plugin config',
     };
   }
   return {
     ok: false,
     error: 'auto-memory-disabled',
-    message: 'auto memory is off; run /memory on',
+    message: 'auto memory is off; enable it in the Memory panel (Settings) or plugin config',
   };
 }
 
@@ -264,10 +264,16 @@ export function policyCandidate({ name, type, description, content }) {
  */
 function carriedHistory(existingBody, content) {
   if (typeof content !== 'string') return content;
-  if (splitMemoryBody(content).history.length > 0) return content;
-  const history = splitMemoryBody(existingBody).history;
-  if (history.length === 0) return content;
-  return `${content.replace(/\s+$/u, '')}\n\n## History\n\n${history.join('\n')}`;
+  const prior = splitMemoryBody(existingBody).history;
+  if (prior.length === 0) return content;
+  const incoming = splitMemoryBody(content);
+  if (incoming.history.length === 0) {
+    return `${content.replace(/\s+$/u, '')}\n\n## History\n\n${prior.join('\n')}`;
+  }
+  const seen = new Set(incoming.history.map((line) => line.trim()));
+  const missing = prior.filter((line) => !seen.has(line.trim()));
+  if (missing.length === 0) return content;
+  return `${content.replace(/\s+$/u, '')}\n${missing.join('\n')}`;
 }
 
 /**
@@ -323,14 +329,52 @@ function renderValue(_args, value) {
  * current and verified.
  */
 async function citedBy(runtime, exec, citations) {
-  const { evidence, problems } = await checkSessionCitations({ ctx: runtime.ctx, sessionId: sessionIdOf(exec), citations });
+  const { evidence, problems } = exec?.extractionEvidence
+    ? { evidence: exec.extractionEvidence, problems: [] }
+    : await checkSessionCitations({ ctx: runtime.ctx, sessionId: sessionIdOf(exec), citations });
   return {
     userHeld: evidence.some((item) => item.role === 'user'),
+    userQuotes: evidence.filter((item) => item.role === 'user'),
     fields: {
       ...(evidence.length > 0 ? { citations: evidence.map(({ seq, role }) => ({ seq, role })) } : {}),
       ...(problems.length > 0 ? { citationProblems: problems } : {}),
     },
   };
+}
+
+const ENV_PATTERNS = [
+  /\b(?:production|prod)\b|生产(?:环境)?/iu,
+  /\b(?:staging|stage|pre[- ]?release)\b|预发布/iu,
+  /\b(?:test(?:ing)? environment|test env|qa)\b|测试环境/iu,
+  /\b(?:development|dev environment|dev env)\b|开发环境/iu,
+];
+
+function recordedBody(body) {
+  return stripVerification(currentBody(body)).replace(/^\s*STATUS:\s*current[^\S\n]*\n/iu, '').trim();
+}
+
+function extractionCorrectionProblem(existing, input, cited) {
+  if (typeof input.content !== 'string') return '';
+  const before = recordedBody(existing.body);
+  const after = recordedBody(input.content);
+  if (!input.old_text && (before === after || after.startsWith(before + '\n'))) return '';
+  if (!input.old_text) return 'Use old_text to replace one passage and keep the rest of the note.';
+  const old = input.old_text;
+  const oldScope = ENV_PATTERNS.filter((rule) => rule.test(old));
+  if (/\r?\n[ \t]*\r?\n/u.test(old) || (oldScope.length > 1 && old.includes('\n'))) {
+    return 'Use a shorter old_text containing only the corrected statement. Leave other paragraphs and environments unchanged.';
+  }
+  if (oldScope.some((rule) => !rule.test(after))) return 'Preserve the environment named in old_text.';
+  const newValues = (text) => new Set((text.match(/`[^`\n]+`|\b\d+(?:\.\d+)*\b/gu) ?? []).map((value) => value.replace(/^`|`$/gu, '')));
+  const earlier = newValues(old);
+  const changed = [...newValues(after)].filter((value) => !earlier.has(value));
+  const supported = cited.userQuotes.some(({ quote }) => {
+    const quoteScope = ENV_PATTERNS.filter((rule) => rule.test(quote));
+    if (oldScope.length && quoteScope.length && oldScope.every((rule) => !quoteScope.includes(rule))) return false;
+    const observed = newValues(quote);
+    return changed.every((value) => /^\d+(?:\.\d+)*$/u.test(value) ? observed.has(value) : quote.includes(value));
+  });
+  return supported ? '' : 'Cite a user statement supporting the replacement value in the same environment. Keep only the corrected statement in content; remove added dates, old values, and annotations the quote does not state.';
 }
 
 /** Resolve the calling agent's project context, or a structured error. */
@@ -369,10 +413,16 @@ async function userLayer(runtime, projectContext) {
  */
 async function locate(runtime, projectContext, file) {
   const user = await userLayer(runtime, projectContext);
+  const raw = typeof file === 'string' ? file.trim() : '';
+  if (raw.startsWith('user/') && user) {
+    const name = raw.slice('user/'.length);
+    return { ctx: user, label: 'user', entry: await user.store.readEntry(name) };
+  }
+  const bare = raw.startsWith('project/') ? raw.slice('project/'.length) : raw;
   let missing;
-  for (const [label, ctx] of [['project', projectContext], ...(user ? [['user', user]] : [])]) {
+  for (const [label, ctx] of [['project', projectContext], ...(user && !raw.startsWith('project/') ? [['user', user]] : [])]) {
     try {
-      return { ctx, label, entry: await ctx.store.readEntry(file) };
+      return { ctx, label, entry: await ctx.store.readEntry(bare) };
     } catch (error) {
       if (error?.code !== 'NOT_FOUND') throw error;
       missing ??= error;
@@ -532,7 +582,7 @@ export function registerTools(ctx, runtime) {
         const writeContent = cited.userHeld ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
         if (hiding) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
-        const result = await projectContext.store.saveEntry({
+        const save = () => projectContext.store.saveEntry({
           scope,
           name: input.name,
           createOnly: true,
@@ -542,6 +592,19 @@ export function registerTools(ctx, runtime) {
           source,
           sources,
         });
+        const result = exec?.extractionEvidence ? await projectContext.store.withWriteTransaction(async () => {
+          const citedFiles = runtime.memoryWritesFor?.(sessionIdOf(exec), label, cited.userQuotes.map(({ seq }) => seq)) ?? [];
+          const candidates = new Set([...citedFiles, ...(advisory.candidates ?? []).map(({ file }) => file)]);
+          for (const file of candidates) {
+            const note = await projectContext.store.readEntry(file, scope).catch(() => undefined);
+            if (note?.frontmatter.type === type && isCurrentPage(note.body)
+              && recordedBody(note.body) === recordedBody(writeContent)) {
+              return { ok: true, unchanged: true, written: false, file: note.file, scope: label };
+            }
+          }
+          return save();
+        }) : await save();
+        if (result.written === false) return result;
         invalidate(runtime, resolved.agent);
         let verification = 'not-applicable';
         if (typeof result?.file === 'string' && result.file !== '') {
@@ -555,8 +618,10 @@ export function registerTools(ctx, runtime) {
             });
           }
         }
-        if (typeof result?.file === 'string' && result.file !== '' && exec?.internal !== true) {
-          runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now());
+        if (typeof result?.file === 'string' && result.file !== '') {
+          runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now(), {
+            file: result.file, scope: label, seqs: cited.userQuotes.map(({ seq }) => seq),
+          });
         }
         return {
           ...(await withSourceWarnings(result, projectRoot, sources)),
@@ -637,10 +702,15 @@ export function registerTools(ctx, runtime) {
         }
         if (input.delete === true) {
           await projectContext.store.withWriteTransaction(async () => {
-            await assertWikiDeletes(projectContext.store, [existing.file]);
+            const cited = await assertWikiDeletes(projectContext.store, [existing.file]);
             await projectContext.store.trashEntry(existing.file, { scope, reason: 'memory_update delete', expectedHash: memoryHash(existing.raw) });
+            if (label === 'project') {
+              await projectContext.state?.clearWikiCorrection?.(existing.file, { cited: cited.has(existing.file) }).catch(() => {});
+            }
           });
+          await removeVerification(projectContext.store, scope, existing.file).catch(() => {});
           invalidate(runtime, resolved.agent);
+          if (label === 'project') runtime.invalidateAllInjections?.('memory-delete');
           if (exec?.internal !== true) runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now());
           return { ok: true, deleted: true, file: input.file, scope: label };
         }
@@ -671,6 +741,10 @@ export function registerTools(ctx, runtime) {
           content: newBody === undefined ? existing?.body : newBody,
         });
         const cited = await citedBy(runtime, exec, input.citations);
+        if (exec?.extractionEvidence) {
+          const problem = extractionCorrectionProblem(existing, input, cited);
+          if (problem) return { ok: false, error: 'CORRECTION_EVIDENCE', message: problem, existingFile: existing.file };
+        }
         // v21: a whole-body replace on the user's own words keeps the previous
         // current value as one `Superseded: ... (until ...)` history line.
         const correction =
@@ -700,7 +774,7 @@ export function registerTools(ctx, runtime) {
           // Rename + body/description are one store operation: validation runs
           // before any file is touched, so a rejected update cannot leave a
           // renamed file with stale content.
-          renameResult = await projectContext.store.renameEntry(input.file, input.name, {
+          renameResult = await projectContext.store.renameEntry(existing.file, input.name, {
             scope,
             source,
             expectedHash: memoryHash(existing.raw),
@@ -709,10 +783,13 @@ export function registerTools(ctx, runtime) {
             sources,
             beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
           });
-          if (renameResult.oldFile) runtime.invalidateAllInjections?.('memory-rename');
+          if (renameResult.oldFile) {
+            await removeVerification(projectContext.store, scope, renameResult.oldFile).catch(() => {});
+            runtime.invalidateAllInjections?.('memory-rename');
+          }
           result = renameResult;
         } else {
-          result = await projectContext.store.updateEntry(input.file, {
+          result = await projectContext.store.updateEntry(existing.file, {
             scope,
             content: writeContent,
             description: input.description,
@@ -735,7 +812,9 @@ export function registerTools(ctx, runtime) {
           }
         }
         if (typeof result?.file === 'string' && result.file !== '' && exec?.internal !== true) {
-          runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now());
+          runtime.noteMemoryWrite?.(sessionIdOf(exec), Date.now(), {
+            file: result.file, scope: label, seqs: cited.userQuotes.map(({ seq }) => seq),
+          });
         }
         // A changed body in a live session is a correction the next Dream should look at.
         if (label === 'project' && typeof result?.file === 'string' && result.file !== '' && !isDelegated(exec?.agent)
@@ -880,7 +959,9 @@ export function registerTools(ctx, runtime) {
         // `raw` is the whole file, History included; returning it would hand the
         // model the superseded values that `body` leaves out.
         const { raw, ...visible } = entry;
-        const corrected = wikiCorrectionSources(entry.frontmatter.cited, layer.state?.snapshot?.().wikiCorrections);
+        const corrections = layer.state?.snapshot?.().wikiCorrections;
+        const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
+        const held = entry.frontmatter.cited?.length && await layer.store.wikiNeedsReview(entry.frontmatter.cited, corrections);
         const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources);
         return {
           ok: true,
@@ -891,7 +972,8 @@ export function registerTools(ctx, runtime) {
           // A read answers "what holds now". Old values stay in the file, the
           // changelog and `/memory history` rather than coming back as current.
           body: currentBody(entry.body),
-          ...(corrected.length ? { wikiNeedsReview: true, wikiCorrectedSources: corrected } : {}),
+          ...(corrected.length ? { wikiCorrectedSources: corrected } : {}),
+          ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note is missing or was corrected; verify the page against current sources before using it.' } : {}),
           status: memoryStatusOf(entry.body),
           ...ageOf(entry),
         };
@@ -934,7 +1016,7 @@ export function registerTools(ctx, runtime) {
         const hits = [];
         for (const [scope, layer] of [['project', resolved.projectContext], ...(user ? [['user', user]] : [])]) {
           const found = await layer.store.search(input.query, {
-            limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections,
+            limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
           });
           await recordSearch(layer.paths, found.length);
           hits.push(...found.map((hit) => ({ ...hit, scope })));

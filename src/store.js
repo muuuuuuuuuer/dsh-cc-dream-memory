@@ -29,7 +29,7 @@ import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, currentFactLines, isCurrentPage } from './memory-body.js';
 import { tokenize } from './policy.js';
 import { readMetrics } from './metrics.js';
-import { parseWikiCitation, wikiCorrectionSources } from './wiki-citations.js';
+import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -109,6 +109,16 @@ export const WIKI_CATEGORY_MAX = 40;
 export function isWikiFile(file) {
   return typeof file === 'string' && file.startsWith(WIKI_PREFIX) && file !== WIKI_INDEX_FILE;
 }
+/** A restorable memory note, including Wiki pages but excluding generated files. */
+export function isMemoryNoteFile(file) {
+  if (typeof file !== 'string' || !MEMORY_FILE_RE.test(file)) return false;
+  if (process.platform === 'win32') {
+    const lower = file.toLowerCase();
+    return lower !== WIKI_INDEX_FILE && ![...RESERVED_FILES].some((name) => name.toLowerCase() === lower);
+  }
+  return file !== WIKI_INDEX_FILE && !RESERVED_FILES.has(file);
+}
+
 /** True for anything under the wiki name space, the generated index included: no one else may write it. */
 export function isWikiName(file) {
   return typeof file === 'string' && file.startsWith(WIKI_PREFIX);
@@ -690,6 +700,22 @@ export class MemoryStore {
     return { name, target };
   }
 
+  /** On case-insensitive Windows filesystems, resolve an existing file to its exact on-disk casing. */
+  async _canonicalTarget(file, scope) {
+    const entry = this._entryTarget(file, scope);
+    if (process.platform !== 'win32') return entry;
+    try {
+      const actual = path.basename(await fs.realpath(entry.target));
+      // Reuse the spelling; callers still validate the original directory and target.
+      if (actual !== entry.name && actual.toLowerCase() === entry.name.toLowerCase()) {
+        return this._entryTarget(actual, scope);
+      }
+    } catch {
+      // The operation itself handles missing or unreadable targets.
+    }
+    return entry;
+  }
+
   /** Serialize mutating operations so index read-modify-write cannot interleave. */
   _run(operation) {
     const transaction = writeTransaction.getStore();
@@ -945,8 +971,8 @@ export class MemoryStore {
       // index is past its read limit and that everything past it is dropped.
       budget.error =
         `MEMORY.md is over its read limit (${lines} lines / ${bytes} bytes; limit ${maxLines} lines / ${maxBytes} bytes). ` +
-        'Everything past the limit is dropped when the index is read. Rewrite it now: one line per note, ' +
-        'move detail into topic files, and merge or drop stale entries.';
+        'Everything past the limit is dropped when the index is read. MEMORY.md is host-managed: ' +
+        'shorten descriptions, or merge or drop stale entries with memory_update (delete: true) rather than editing MEMORY.md directly.';
       budget.warning = budget.error;
     } else if (nearLimit) {
       budget.warning =
@@ -1121,16 +1147,29 @@ export class MemoryStore {
     const maxBytes =
       Number.isFinite(maxBytesValue) && maxBytesValue > 0 ? Math.trunc(maxBytesValue) : fallbackBytes;
     let text = await this.indexText(normalized);
-    if (Object.keys(limits.wikiCorrections ?? {}).length > 0) {
+    if (limits.wikiCorrections !== undefined) {
       const lines = splitLines(text);
       const files = [...new Set(lines.map(referencedFile).filter((file) => isWikiFile(file) && MEMORY_FILE_RE.test(file)))];
       const held = new Set(await mapNoteFiles(files, async (file) => {
         const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
-        return wikiCorrectionSources(entry?.cited, limits.wikiCorrections).length ? file : undefined;
+        return await this.wikiNeedsReview(entry?.cited, limits.wikiCorrections) ? file : undefined;
       }));
       if (held.size > 0) text = lines.filter((line) => !held.has(referencedFile(line))).join('\n') + '\n';
     }
     return buildIndexHead(text, maxLines, maxBytes, limits.usage);
+  }
+
+  async wikiNeedsReview(cited, corrections, knownSources) {
+    if (wikiCorrectionSources(cited, corrections).length > 0) return true;
+    const missing = await mapNoteFiles(wikiNoteSources(cited).filter((file) => !knownSources?.has(file)), async (file) => {
+      try {
+        const { name, target } = await this._canonicalTarget(file, 'project');
+        return await this._loadMeta(name, target, false) ? undefined : file;
+      } catch {
+        return file;
+      }
+    });
+    return missing.length > 0;
   }
 
   /**
@@ -1200,7 +1239,7 @@ export class MemoryStore {
    */
   async readEntry(file, scope = 'project') {
     const normalized = normalizeScope(scope);
-    const { name, target } = this._entryTarget(file, normalized);
+    const { name, target } = await this._canonicalTarget(file, normalized);
     await this._assertReadableFile(target, name);
     const raw = await this._readContent(target);
     if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
@@ -1505,7 +1544,11 @@ export class MemoryStore {
   updateEntry(file, changes = {}) {
     return this._run(async () => {
       const scope = normalizeScope(changes.scope);
-      const { name, target } = this._entryTarget(file, scope);
+      const { name, target } = await this._canonicalTarget(file, scope);
+      if (name === WIKI_INDEX_FILE) throw wikiReadonlyError();
+      if (RESERVED_FILES.has(name)) {
+        throw memoryError('RESERVED_NAME', `${name} is managed by the host; update or delete topic notes instead`);
+      }
       const raw = await this._readText(target);
       if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
       assertExpectedHash(raw, changes.expectedHash, name);
@@ -1567,7 +1610,7 @@ export class MemoryStore {
   renameEntry(file, newName, options = {}) {
     return this._run(async () => {
       const scope = normalizeScope(options.scope);
-      const { name: oldFile, target } = this._entryTarget(file, scope);
+      const { name: oldFile, target } = await this._canonicalTarget(file, scope);
       const raw = await this._readText(target);
       if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${oldFile}`);
       assertExpectedHash(raw, options.expectedHash, oldFile);
@@ -1737,7 +1780,7 @@ export class MemoryStore {
   writeRawEntry(file, input = {}, { preview = false, onMutate } = {}) {
     return this._run(async () => {
       const scope = normalizeScope(input.scope);
-      const { name: fileName, target } = this._entryTarget(file, scope);
+      const { name: fileName, target } = await this._canonicalTarget(file, scope);
       if (RESERVED_FILES.has(fileName)) {
         throw memoryError('INVALID_NAME', `reserved memory file: ${fileName}`);
       }
@@ -1828,7 +1871,7 @@ export class MemoryStore {
   trashEntry(file, options = {}) {
     return this._run(async () => {
       const normalized = normalizeScope(options.scope);
-      const { name, target } = this._entryTarget(file, normalized);
+      const { name, target } = await this._canonicalTarget(file, normalized);
       if (RESERVED_FILES.has(name)) {
         throw memoryError('INVALID_NAME', `refusing to trash reserved memory file: ${name}`);
       }
@@ -2090,9 +2133,13 @@ export class MemoryStore {
    *   via:string,created:string}>>}
    */
   async search(query, options = {}) {
+    return (await this.searchPage(query, options)).items;
+  }
+
+  async searchPage(query, options = {}) {
     const scope = normalizeScope(options.scope);
     const text = cleanInline(query);
-    if (text === '') return [];
+    if (text === '') return { items: [], total: 0 };
     const limitValue = Number(options.limit);
     const limit = Number.isFinite(limitValue) ? Math.max(1, Math.min(200, Math.trunc(limitValue))) : 20;
     const offsetValue = Number(options.offset);
@@ -2109,9 +2156,10 @@ export class MemoryStore {
     const catalog = currentOnly || (typeFilter !== '' && typeFilter !== WIKI_TYPE)
       ? undefined : await this._loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
     const all = catalog ? [...entries, catalog] : entries;
-    const candidates = all.filter(({ type, cited }) => (typeFilter === '' || type === typeFilter)
-      && wikiCorrectionSources(cited, options.wikiCorrections).length === 0);
+    const knownSources = options.wikiCorrections === undefined ? undefined : new Set(entries.map(({ file }) => file));
+    const candidates = all.filter(({ type }) => typeFilter === '' || type === typeFilter);
     const hits = await mapNoteFiles(candidates, async (meta) => {
+      if (knownSources && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources)) return undefined;
       let raw;
       try {
         raw = await this._readContent(path.join(dir, meta.file));
@@ -2156,7 +2204,7 @@ export class MemoryStore {
       };
     });
     hits.sort((left, right) => right.score - left.score || left.file.localeCompare(right.file));
-    return hits.slice(offset, offset + limit);
+    return { items: hits.slice(offset, offset + limit), total: hits.length };
   }
 
   /**
@@ -2165,6 +2213,10 @@ export class MemoryStore {
    */
   _searchTokens(text) {
     const terms = [...tokenize(text)].map((term) => [term.slice(0, 2), term.slice(2)]);
+    if (terms.length === 0) {
+      // Exact searches such as C++ or a one-character identifier have no recall token.
+      return [...new Set(text.toLowerCase().split(/\s+/u).filter(Boolean))].slice(0, 8);
+    }
     const hasBigram = terms.some(([kind]) => kind === 'c:');
     return terms
       .filter(([kind]) => kind !== 'u:' || !hasBigram)

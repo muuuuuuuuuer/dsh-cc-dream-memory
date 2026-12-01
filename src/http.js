@@ -199,8 +199,9 @@ export function createHttpHandler({ runtime, token }) {
   }
 
   /** Resolve the project for one dream action; shared by every dream route. */
-  async function dreamContext(res, body) {
-    const projectContext = await resolveProject(body?.sessionId);
+  async function dreamContext(res, body, action = '') {
+    const resolved = await resolveProject(body?.sessionId);
+    const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
     if (!projectContext) {
       sendJson(res, 400, { ok: false, error: 'no-project' });
       return undefined;
@@ -209,15 +210,16 @@ export function createHttpHandler({ runtime, token }) {
       sendJson(res, 200, { ok: false, error: 'plugin-disabled', message: 'memory is disabled; enable it first' });
       return undefined;
     }
-    if (runtime.config.autoMemoryEnabled === false) {
-      sendJson(res, 200, { ok: false, error: 'auto-memory-disabled', message: 'auto memory is off; run /memory on' });
+    const startsRun = ['start', 'run', 'resume', 'estimate'].includes(String(action).toLowerCase());
+    if (runtime.config.autoMemoryEnabled === false && startsRun) {
+      sendJson(res, 200, { ok: false, error: 'auto-memory-disabled', message: 'auto memory is off; enable it in the Memory panel (Settings) or plugin config' });
       return undefined;
     }
     return projectContext;
   }
 
   async function handleAction(res, action, body) {
-    const projectContext = await dreamContext(res, body);
+    const projectContext = await dreamContext(res, body, action);
     if (!projectContext) return;
     if (['switch', 'discard', 'resume'].includes(String(action).toLowerCase())
       && (typeof body.runId !== 'string' || !body.runId.trim())) {
@@ -388,6 +390,7 @@ export function createHttpHandler({ runtime, token }) {
         try {
           const result = await service.search(projectContext, {
             query: url.searchParams.get('q') ?? '',
+            scope: url.searchParams.get('scope') ?? undefined,
             limit: url.searchParams.get('limit') ?? undefined,
             offset: url.searchParams.get('offset') ?? undefined,
             type: url.searchParams.get('type') ?? undefined,

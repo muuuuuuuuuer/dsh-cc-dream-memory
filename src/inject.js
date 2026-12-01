@@ -39,8 +39,8 @@ const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual']);
  */
 export const MEMORY_INSTRUCTIONS = [
   'You have a persistent memory directory for this project. MEMORY.md in it is your index: one line per note, `- [Title](file.md) — one-line hook`.',
-  'Write one topic file per note. Keep each index line short (about 150 characters) and move detail into the topic file.',
-  'Each topic file starts with YAML frontmatter:',
+  'Write one topic file per note via memory_save (passing name, description, type, and Markdown content — the host writes the YAML frontmatter automatically; do not repeat `---` frontmatter inside content). Keep each index line short (about 150 characters) and move detail into the topic file.',
+  'Topic file metadata fields:',
   '---',
   'name: <stable short name>',
   'description: <one line; a future session uses this to decide whether to read the note>',
@@ -49,7 +49,7 @@ export const MEMORY_INSTRUCTIONS = [
   'Use the four types deliberately:',
   '- user: who the user is: role, expertise, background. Shared by every project on this machine.',
   '- feedback: how the user wants you to work: a correction, an approach the user confirmed, or how answers should be written. Keep a simple preference to one sentence. Include **Why:** or **How to apply:** only for a stated reason or non-obvious application the user confirmed.',
-  '- project: facts about this project that the repository does not record: goals, deadlines, decisions, constraints, and how it is released or run. Add **Why:** and **How to apply:** when they are not obvious.',
+  '- project: facts about this project that workspace files do not record: goals, deadlines, decisions, style or domain constraints, and how it is released or run. Add **Why:** and **How to apply:** when they are not obvious.',
   '- reference: where external information lives (URLs, dashboards, docs) and what it is for.',
   MEMORY_SELECTION,
   'Do not save secrets, one-off tasks, or anything a session can re-derive.',
@@ -57,7 +57,7 @@ export const MEMORY_INSTRUCTIONS = [
   'When the user corrects something a note says, update that note now with memory_update: change only the wrong passage and keep the conditions that still hold.',
   'Give `sources` (repo-relative paths, optionally `path#symbol`, at most 10) when a fact depends on specific files; they anchor the note, they are not a summary of the code. The host warns when a source is gone.',
   'Write dates as absolute dates (2026-11-13), never "today" or "yesterday".',
-  'Before recommending from memory, verify the file, function, or flag still exists. If memory conflicts with what you observe, trust the observation and update the note.',
+  'Before recommending from memory, verify the file, symbol, flag, or premise still holds. If memory conflicts with what you observe, trust the observation and update the note.',
   'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
 ].join('\n');
 
@@ -111,9 +111,20 @@ export function buildInjectionText(input = {}) {
     lines.push(rulesText);
     lines.push('</rules>');
   }
+  const globalUser = input.userMemory !== 'project' && input.agentMemory !== true;
+  const instructions = globalUser
+    ? MEMORY_INSTRUCTIONS
+    : MEMORY_INSTRUCTIONS
+      .replace('Shared by every project on this machine.', input.agentMemory === true ? 'Private to this subagent.' : 'Stored with this project.')
+      .replace(
+        'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
+        input.agentMemory === true
+          ? 'All notes here are private to this subagent.'
+          : 'All notes here (including user notes) are scoped to this project and its git worktrees.',
+      );
   lines.push('');
   lines.push('<instructions>');
-  lines.push(MEMORY_INSTRUCTIONS);
+  lines.push(instructions);
   lines.push('</instructions>');
 
   lines.push('');
@@ -133,7 +144,7 @@ export function buildInjectionText(input = {}) {
     lines.push(
       `<budget-notice>MEMORY.md is over its read limit (${actualLines} lines / ${actualBytes} bytes; ` +
         `limit ${index.maxLines ?? 0} lines / ${index.maxBytes ?? 0} bytes). Everything past the limit is dropped on read. ` +
-        'Rewrite it now: one line per note, move detail into topic files, merge or drop stale entries.</budget-notice>',
+        'MEMORY.md is host-managed: trim it now with memory_update (shorten descriptions, merge or delete stale notes with delete: true) rather than editing MEMORY.md directly.</budget-notice>',
     );
   } else if (
     Number(index.maxLines) > 0 &&
@@ -180,7 +191,7 @@ export function registerInjection(ctx, runtime) {
   const injectedHead = async ({ store, paths, state }) => {
     const { entries } = await readMetrics(paths);
     const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
-    return store.injectedIndex('project', { usage, wikiCorrections: state?.snapshot?.().wikiCorrections });
+    return store.injectedIndex('project', { usage, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {} });
   };
 
   /** Build one agent's injected text from the current store contents. */
@@ -196,7 +207,14 @@ export function registerInjection(ctx, runtime) {
     const user = await runtime.userContext?.(projectContext);
     const userIndex = user ? await injectedHead(user) : undefined;
     const rules = runtime.rulesFor(projectContext);
-    const text = buildInjectionText({ index, userIndex, rules: rules?.text, rulesSource: rules?.source });
+    const text = buildInjectionText({
+      index,
+      userIndex,
+      rules: rules?.text,
+      rulesSource: rules?.source,
+      userMemory: effective.userMemory,
+      agentMemory: projectContext.agentMemory === true,
+    });
     // A metrics failure never blocks or changes the injected text.
     runtime.track(recordInjection(projectContext.paths));
     return text;

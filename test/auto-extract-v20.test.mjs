@@ -50,6 +50,7 @@ function memorySaveCall(id = 'call-1') {
         type: 'project',
         description: 'Releases use make release',
         content: 'Run `make release` to deploy.',
+        citations: [{ seq: 1, quote: 'We deploy with make release.' }],
       },
     },
   };
@@ -121,12 +122,12 @@ test('a turn-end agent calls memory_save and writes the note directly', async (t
   assert.equal(state.lastExtractReason, 'direct');
 });
 
-test('a write by the main agent skips extraction for that turn', async (t) => {
+test('an unscoped main-agent write does not skip an eligible extraction', async (t) => {
   const env = await extractEnv(t);
   env.runtime.noteMemoryWrite('s1');
   turn(env);
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  assert.equal((await env.pctx.store.listEntries()).length, 0, 'the model write is the mutex');
+  await env.runtime.drain();
+  assert.equal((await env.pctx.store.listEntries()).length, 1);
 });
 
 test('autoExtractEveryTurns waits for the Nth turn', async (t) => {
@@ -141,4 +142,16 @@ test('autoExtractEveryTurns waits for the Nth turn', async (t) => {
     return list.length > 0 ? list : null;
   });
   assert.equal(entries.length, 1);
+});
+
+test('a main-agent write on the Nth turn leaves that window eligible for extraction', async (t) => {
+  const env = await extractEnv(t, { autoExtractEveryTurns: 3 });
+  turn(env); // turn 1 (quiet)
+  await env.runtime.drain();
+  turn(env); // turn 2 (quiet)
+  await env.runtime.drain();
+  env.runtime.noteMemoryWrite('s1');
+  turn(env);
+  await env.runtime.drain();
+  assert.equal((await env.pctx.store.listEntries()).length, 1);
 });

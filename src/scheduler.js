@@ -2,10 +2,13 @@
  * Turns durable session events into automatic extraction and Dream work.
  * The Dream launcher owns readiness and execution.
  */
-import { runAutoExtract } from './auto-extract.js';
+import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
+import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
+import { projectSessions } from './dream-agent.js';
+import { isInjectedEvent } from './citation.js';
 import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
-import { listRunManifests } from './dream-run.js';
+import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
 import { isDelegated } from './session-kind.js';
 
 function warn(scope, error) {
@@ -15,97 +18,201 @@ function warn(scope, error) {
 
 export function registerScheduler(ctx, runtime) {
   const cleanups = [];
-  const extracting = new Set();
   const projectQueues = new Map();
+  const runningDreams = new Set();
+  const queuedDreamChecks = new Map();
+  const direct = new Set();
+  const idle = new Map();
+  const topicCache = new Map();
+  const focusInputs = new Map();
+  const activity = new Map();
   let disposed = false;
 
-  const onTurnEnd = (session, event) => {
+  const onSessionEvent = (session, event) => {
     if (disposed) return;
-    if (!event || event.type !== 'turn/end') return;
-    if (isDelegated(session)) return;
+    if (!event || !['turn/end', 'user/message'].includes(event.type) || isDelegated(session) || isInjectedEvent(event)) return;
     const sessionId = typeof session?.id === 'string' ? session.id : event?.data?.sessionId;
     if (typeof sessionId !== 'string' || sessionId === '') return;
+    clearTimeout(idle.get(sessionId));
+    idle.delete(sessionId);
+    activity.delete(sessionId);
+    if (event.type === 'user/message') {
+      if (runtime.config.autoExtract && isDirectMemoryEvent(event)) {
+        direct.add(sessionId);
+        if (direct.size > 1024) direct.delete(direct.values().next().value);
+      }
+      return;
+    }
+    const turnEvent = Symbol();
+    if (runtime.config.autoExtract && runtime.config.autoExtractIdleMs > 0) activity.set(sessionId, turnEvent);
     const cwd = session?.header?.cwd ?? session?.cwd;
     const at = Number(event?.time) || Date.now();
-    handleTurnEnd(sessionId, cwd, at, session).catch((error) => warn('turn-end handling', error));
+    const urgent = direct.delete(sessionId);
+    const throughSeq = Number.isSafeInteger(event.seq) ? event.seq : Infinity;
+    runtime.track(handleTurnEnd(sessionId, cwd, at, session, { urgent, throughSeq, turnEvent }).catch((error) => warn('turn-end handling', error)));
   };
 
-  async function handleTurnEnd(sessionId, cwd, at, session) {
-    const projectContext = await runtime.forSessionId(sessionId, cwd);
-    if (!projectContext) return;
-    try {
-      await projectContext.state.ensureSession(sessionId, at);
-    } catch (error) {
-      warn('state.ensureSession', error);
-    }
-    // One consolidation queue per project: the extractor writes live notes, so
-    // it must finish before Dream snapshots them (and Dream must not run twice).
+  function queueProject(projectContext, job) {
     const key = projectContext.paths.projectDir;
     const previous = projectQueues.get(key) ?? Promise.resolve();
-    const work = previous.catch(() => {}).then(async () => {
-      const extraction = maybeAutoExtract(projectContext, sessionId, at, session);
-      if (extraction) await extraction.catch((error) => warn('auto extract', error));
-      await maybeAutoDream(projectContext, sessionId).catch((error) => warn('auto dream', error));
-    });
+    const work = previous.catch(() => {}).then(() => { if (!disposed) return job(); });
     projectQueues.set(key, work);
-    runtime.track(work.finally(() => {
+    return work.finally(() => {
       if (projectQueues.get(key) === work) projectQueues.delete(key);
+    });
+  }
+
+  async function handleTurnEnd(sessionId, cwd, at, session, options) {
+    const projectContext = await runtime.forSessionId(sessionId, cwd);
+    if (!projectContext) return;
+    return queueProject(projectContext, async () => {
+      if (projectContext.state.flagsOf(sessionId).learn === false) {
+        if (activity.get(sessionId) === options.turnEvent) activity.delete(sessionId);
+        return;
+      }
+      await projectContext.state.ensureSession(sessionId, at);
+      await maybeAutoExtract(projectContext, sessionId, at, session, options);
+      await maybeAutoDream(projectContext, sessionId);
+    });
+  }
+
+  function observeDream(projectContext, run) {
+    if (!run.started) return;
+    const key = projectContext.paths.projectDir;
+    runningDreams.add(key);
+    runtime.track(Promise.resolve(run.done).then(async (outcome) => {
+      if (outcome?.skipped) await projectContext.state.markSkipped(outcome.skipReason);
+      if (!outcome?.ready) await projectContext.state.noteScan();
+    }).catch((error) => warn('auto dream', error)).finally(() => {
+      runningDreams.delete(key);
+      const queued = queuedDreamChecks.get(key);
+      queuedDreamChecks.delete(key);
+      if (!disposed && queued) {
+        runtime.track(queueProject(projectContext, () => maybeAutoDream(projectContext, queued)));
+      }
     }));
   }
 
   async function maybeAutoDream(projectContext, sessionId) {
+    const key = projectContext.paths.projectDir;
+    if (runningDreams.has(key)) {
+      queuedDreamChecks.set(key, sessionId);
+      return;
+    }
     // `dreamReadiness` trusts the pending record; one whose copy is gone must
     // not be able to block automatic runs for good.
     await projectContext.state?.dropStaleShadowPending?.();
     const readiness = dreamReadiness(projectContext, { config: runtime.config });
-    // The session threshold batches dialogue. Maintenance has its own targets
-    // and shares all the other gates, including the scan and run intervals.
-    if (disposed || readiness.reasons.some(({ code }) => code !== 'min-sessions')) return;
+    if (disposed || readiness.reasons.some(({ code }) => !['min-sessions', 'min-hours', 'throttle'].includes(code))) return;
     const dialogueReady = readiness.gates.minSessions.ok;
-    // `dreamReadiness` throttles on `lastScanAt`, so the attempt has to stamp it;
-    // otherwise a run that ends without a result is restarted on the next turn.
-    await projectContext.state?.noteScan?.();
+    const scanReady = readiness.gates.throttleMs === 0;
     const query = ctx.get?.('sessionQuery');
     const canReviewDialogue = typeof query?.readSession === 'function' && typeof query?.filterSessions === 'function';
-    if (canReviewDialogue) {
-      const [latest] = await listRunManifests(projectContext.paths, 1);
-      if (latest?.checkpoint && latest.manifest.trigger === 'auto') return;
+    const [latest] = scanReady ? await listRunManifests(projectContext.paths, 1) : [];
+    if (latest?.checkpoint && latest.manifest.trigger === 'auto') {
+      // A user-stopped automatic run whose cooldown has already expired must not
+      // deadlock future automatic Dreams: discard the stale checkpoint and start fresh.
+      if (latest.manifest.error === 'subagent-aborted') {
+        await clearRunCheckpoint(latest.dir).catch((error) => warn('clear aborted auto checkpoint', error));
+      } else {
+        const resumed = await runtime.startDream(projectContext, {
+          runId: latest.runId, resume: true, trigger: 'auto', sessionId,
+        });
+        if (resumed.started) await projectContext.state.noteScan();
+        observeDream(projectContext, resumed);
+        return;
+      }
     }
     const snapshot = projectContext.state.snapshot();
     const deferred = new Set(snapshot.dreamDeferredSessions.map(({ id }) => id));
     const ids = snapshot.sessionsSince.map(({ id }) => id)
       .filter((id) => !deferred.has(id) && projectContext.state.flagsOf(id).learn !== false);
-    const [focus, sessions] = await Promise.all([
-      buildFocus(projectContext),
-      dialogueReady && ids.length && canReviewDialogue ? query.filterSessions([{ kind: 'id', values: ids }]) : [],
-    ]);
-    if (focus.files.length === 0 && sessions.length === 0) {
-      if (dialogueReady) await projectContext.state.markSkipped('no-focus');
+    const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions]);
+    if (scanReady || focusInputs.get(key) !== inputs) {
+      focusInputs.set(key, inputs);
+      await projectContext.state.noteScan();
+      const focus = await buildFocus(projectContext);
+      if (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0)) {
+        const run = await runtime.startDream(projectContext, {
+          trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance, noSessions: true, sessionId,
+        });
+        observeDream(projectContext, run);
+        return;
+      }
+    }
+    if (!readiness.gates.minHours.ok || !canReviewDialogue || ids.length === 0) return;
+    const config = runtime.config;
+    const preferred = [sessionId, ...ids.slice().reverse().filter((id) => id !== sessionId)].filter((id) => ids.includes(id)).slice(0, 16);
+    const backlog = preferred.filter((id) => snapshot.extractIncomplete?.[id] > (snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1));
+    let topic = null;
+    if (preferred.length >= 2) {
+      const { sessions } = await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) });
+      const candidates = await Promise.all(sessions.map(async ({ id }) => {
+        const after = snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1;
+        const dismissals = snapshot.recallDismissals?.[id] ?? [];
+        const key = JSON.stringify([projectContext.paths.projectDir, id]);
+        const activity = snapshot.sessionsSince.find((item) => item.id === id);
+        const revision = JSON.stringify([activity?.turns, activity?.lastActivityAt, after, dismissals]);
+        const cached = topicCache.get(key);
+        if (cached?.revision === revision) return { id, keys: cached.keys };
+        try {
+          const keys = dreamTopicSignals((await query.readSession(id))?.events, dismissals, after);
+          topicCache.set(key, { revision, keys });
+          if (topicCache.size > 128) topicCache.delete(topicCache.keys().next().value);
+          return { id, keys };
+        } catch {
+          return { id, keys: new Map() };
+        }
+      }));
+      topic = selectDreamTopic(candidates, config.dreamMaxTasks);
+    }
+    // minSessions=1 remains the explicit opt-in to ordinary per-session review.
+    const single = !topic && backlog.length === 0 && scanReady && config.minSessions === 1
+      ? (await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) })).sessions.map(({ id }) => id)
+      : [];
+    const reviewSessionIds = topic?.ids ?? (backlog.length ? backlog : single).slice(0, config.dreamMaxTasks);
+    if (reviewSessionIds.length === 0) {
+      const reason = config.minSessions === 1 ? 'no-focus' : 'no-recurring-topic';
+      if (dialogueReady && (scanReady || snapshot.lastDreamSkipReason !== reason)) await projectContext.state.markSkipped(reason);
       return;
     }
+    const reason = topic ? 'recurring-topic' : backlog.length ? 'extraction-backlog' : 'single-session-review';
     const run = await runtime.startDream(projectContext, {
-      trigger: 'auto', focus: focus.text, maintenance: focus.maintenance, noSessions: sessions.length === 0, sessionId,
+      trigger: 'auto', reason, focus: topic?.focus ?? (backlog.length ? 'Check the listed sessions for durable facts missed when extraction hit its write limit.' : ''),
+      reviewSessionIds, noSessions: false, sessionId,
     });
-    if (run.started && (await run.done)?.skipped) await projectContext.state.markSkipped();
+    observeDream(projectContext, run);
   }
 
-  /**
-   * v20 auto-extract: fire-and-forget after the Nth mainline turn, unless the
-   * model already wrote memory this turn. The model call never blocks turn/end;
-   * a failed attempt simply waits for the next multiple.
-   */
-  function maybeAutoExtract(projectContext, sessionId, at, session) {
+  function maybeAutoExtract(projectContext, sessionId, at, session, { urgent = false, throughSeq, idlePass = false, turnEvent } = {}) {
     const config = runtime.config;
-    if (config.enabled === false || !config.autoMemoryEnabled || !config.autoExtract || disposed) return;
-    if (typeof sessionId !== 'string' || sessionId === '') return;
-    if (extracting.has(sessionId)) return;
-    // `/memory session learn off`: nothing is mined from this conversation.
-    if (projectContext.state?.flagsOf?.(sessionId).learn === false) return;
-    const turn = runtime.noteTurnEnd(sessionId, at);
-    if (turn.wrote) return;
-    const every = Math.max(1, Number(config.autoExtractEveryTurns) || 1);
-    if (turn.turns % every !== 0) return;
-    extracting.add(sessionId);
+    if (config.enabled === false || !config.autoMemoryEnabled || !config.autoExtract || disposed
+      || projectContext.state.flagsOf(sessionId).learn === false) {
+      if (turnEvent && activity.get(sessionId) === turnEvent) activity.delete(sessionId);
+      return;
+    }
+    if (!idlePass) {
+      const turn = runtime.noteTurnEnd(sessionId, at);
+      if (!urgent && turn.turnsSinceExtract < config.autoExtractEveryTurns) {
+        if (config.autoExtractIdleMs > 0 && activity.get(sessionId) === turnEvent) {
+          const timer = setTimeout(() => {
+            if (idle.get(sessionId) !== timer) return;
+            idle.delete(sessionId);
+            runtime.track(queueProject(projectContext, async () => {
+              if (activity.get(sessionId) !== turnEvent) return;
+              activity.delete(sessionId);
+              await maybeAutoExtract(projectContext, sessionId, at, session, { throughSeq, idlePass: true });
+              await maybeAutoDream(projectContext, sessionId);
+            }));
+          }, config.autoExtractIdleMs);
+          timer.unref?.();
+          idle.set(sessionId, timer);
+        }
+        return;
+      }
+    }
+    if (turnEvent && activity.get(sessionId) === turnEvent) activity.delete(sessionId);
+    runtime.resetExtractTurns?.(sessionId);
     const state = projectContext.state;
     const work = runAutoExtract({
       ctx: runtime.ctx,
@@ -113,12 +220,13 @@ export function registerScheduler(ctx, runtime) {
       pctx: projectContext,
       sessionId,
       agent: session ?? projectContext.agent ?? { id: sessionId },
-      trigger: 'auto',
+      trigger: urgent ? 'explicit' : idlePass ? 'idle' : 'auto',
+      throughSeq,
     })
       .then(async (result) => {
         await state.markExtractResult({
           ok: result?.ok === true,
-          reason: result?.ok === true ? String(result?.mode ?? 'ok') : String(result?.reason ?? 'failed'),
+          reason: result?.incomplete ? 'write-limit' : result?.ok === true ? String(result?.mode ?? 'ok') : String(result?.reason ?? 'failed'),
         });
       })
       .catch(async (error) => {
@@ -128,19 +236,25 @@ export function registerScheduler(ctx, runtime) {
         } catch (inner) {
           warn('state.markExtractResult', inner);
         }
-      })
-      .finally(() => extracting.delete(sessionId));
+      });
     return work;
   }
 
   // `session/event` is the post-commit fire-and-forget append feed; `turn/end`
   // is durable, so a dream check never races the turn it just observed.
   if (typeof ctx.on === 'function') {
-    cleanups.push(ctx.on('session/event', onTurnEnd));
+    cleanups.push(ctx.on('session/event', onSessionEvent));
   }
 
   return () => {
     disposed = true;
+    for (const timer of idle.values()) clearTimeout(timer);
+    idle.clear();
+    direct.clear();
+    topicCache.clear();
+    queuedDreamChecks.clear();
+    focusInputs.clear();
+    activity.clear();
     for (const cleanup of cleanups.splice(0)) {
       try {
         cleanup();

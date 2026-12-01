@@ -14,7 +14,7 @@
 import { DEFAULTS } from './config.js';
 import { archiveCandidates } from './dream-focus.js';
 import { currentBody, isCurrentPage, memoryBodyLines } from './memory-body.js';
-import { wikiCorrectionSources } from './wiki-citations.js';
+import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile, mapNoteFiles, wikiCategoryGroups } from './store.js';
 
 /** Days after the last cited update before a page is marked `stale`. */
@@ -146,15 +146,19 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
 
 /** Check ordinary deletes while the caller holds the store write lock. */
 export async function assertWikiDeletes(store, names) {
-  const files = new Set((await store.listEntries('project')).map(({ file }) => file));
+  const entries = await store.listEntries('project');
+  const files = new Set(entries.map(({ file }) => file));
   const caseInsensitiveNames = process.platform === 'win32' ? new Map([...files].map((file) => [file.toLowerCase(), file])) : null;
   const changes = names.map((file) => ({
     file: files.has(file) ? file : caseInsensitiveNames?.get(file.toLowerCase()) ?? file,
     op: 'delete',
   }));
-  if (!affectsWikiLinks(files, changes)) return;
+  if (!affectsWikiLinks(files, changes)) return new Set();
   const problems = await wikiBatchProblems({ store, files, changes });
   if (problems.length > 0) throw Object.assign(new Error(problems.join('\n')), { code: 'WIKI_LINKS' });
+  const deleted = new Set(changes.map(({ file }) => file));
+  return new Set(entries.filter(({ file }) => !deleted.has(file)).flatMap(({ cited }) => wikiNoteSources(cited))
+    .map((file) => caseInsensitiveNames?.get(file.toLowerCase()) ?? file).filter((file) => deleted.has(file)));
 }
 
 /**
@@ -197,13 +201,18 @@ export function wikiLinkGraph(bodies, files, broken = new Map()) {
  * @param {{pages:Array<object>, links:object, metrics:object, archiveDays:number, now?:number}} input
  * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'unused'|'broken-link'|'needs-review', detail:string}>}
  */
-export function wikiHealth({ pages, links, broken = new Map(), corrections, metrics, archiveDays, now = Date.now() }) {
+export function wikiHealth({ pages, links, broken = new Map(), corrections, files, metrics, archiveDays, now = Date.now() }) {
   const idle = new Map(archiveCandidates(pages, metrics, archiveDays, now).map(({ file, idleDays }) => [file, idleDays]));
   const health = [];
   for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
     const add = (kind, detail) => health.push({ file: page.file, kind, detail });
     const corrected = wikiCorrectionSources(page.cited, corrections);
-    if (corrected.length) add('needs-review', 'User corrected ' + corrected.join(', ') + '.');
+    const missingSources = files ? wikiNoteSources(page.cited).filter((file) => !files.has(file)) : [];
+    const sourceIssues = [
+      corrected.length ? 'Cited notes changed: ' + corrected.join(', ') + '.' : '',
+      missingSources.length ? 'Cited notes missing: ' + missingSources.join(', ') + '.' : '',
+    ].filter(Boolean);
+    if (sourceIssues.length) add('needs-review', sourceIssues.join(' '));
     const missing = broken.get(page.file);
     if (missing?.length) add('broken-link', 'Missing targets: ' + missing.map((target) => `[[${target}]]`).join(', '));
     if (links[page.file]?.in.length === 0 && page.hub !== true) add('orphan', 'no other page links to it');
@@ -257,7 +266,7 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   const { page: pageMaxChars, total: totalMaxChars } = wikiLimits(config);
   const listed = (await store.indexText('project')).split('\n')
     .map((line) => LINKED_FILE_RE.exec(line)?.[1] ?? '').filter((file) => isWikiFile(file));
-  const health = wikiHealth({ pages, links, broken, corrections, metrics, archiveDays: config?.archiveHintDays, now });
+  const health = wikiHealth({ pages, links, broken, corrections, files, metrics, archiveDays: config?.archiveHintDays, now });
   return {
     usage,
     pages,
