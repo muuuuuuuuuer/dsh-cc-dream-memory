@@ -16,6 +16,12 @@ Keep project memory in editable Markdown. Review what Dream learns from earlier 
 
 [Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0290-2026-12-01)
 
+## Running in DeepSeek Harness
+
+<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/dsh-wiki-0.29.0.png" alt="DeepSeek Harness Web showing the Wiki list and an open CI troubleshooting guide with verification steps and source links">
+
+The screenshot shows the npm release of 0.29.0 in DSH Web using sample project data. Open **Memory → Wiki** in a chat to see when a guide applies, how to verify the fix and which notes it cites. [Plugin enabled and running in DSH Web](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
+
 ## Install
 
 Requires DeepSeek Harness 0.2.2-rc.1 or newer. The Web CLI uses Node 22 or newer.
@@ -51,7 +57,19 @@ Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, reca
 
 ## Test results
 
-The live synthetic test used ten questions and a shared extraction snapshot. Notes alone answered **3/10**, notes with Dream answered **9/10**, and the Wiki-configured arm answered **9/10** with both guides deferred. After the last citation fix, a separate check on the same ordinary notes accepted **2 guides** and answered **3/3** selected questions. Two received Wiki text automatically and all three opened a guide. These are separate runs.
+The live synthetic test used ten questions, a shared extraction snapshot and DeepSeek Flash.
+
+| Metric | Notes only | Notes + Dream | Notes + Dream + Wiki |
+|---|---:|---:|---:|
+| Correct answers | 3/10 | 9/10 | 9/10 |
+| Wiki guides proposed / accepted | — | — | 2 / 0 |
+| Questions with automatic Wiki recall / direct Wiki reads | — | — | 0 / 0 |
+| Average `memory_read` calls per question | 1.80 | 1.50 | 1.50 |
+| Average query tokens (recall and answering) | 7,655 | 5,647 | 6,067 |
+
+Both guides were deferred in the full run. After the last citation fix, a separate check on the same ordinary notes accepted **2 guides** and answered **3/3** selected questions. Two received Wiki text automatically and all three opened a guide. [Per-question results and evaluation scope](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
+
+Release CI passed on Windows and Ubuntu with Node 22 and 24. [CI results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
 
 Run these commands from the source checkout.
 

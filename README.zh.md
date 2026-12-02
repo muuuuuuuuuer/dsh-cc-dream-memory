@@ -16,6 +16,12 @@
 
 [完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0290-2026-12-01)
 
+## DeepSeek Harness 运行截图
+
+<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/dsh-wiki-0.29.0.png" alt="DeepSeek Harness Web 中的 Wiki 列表和 CI 排障指南，右侧展示验证步骤和来源链接">
+
+截图来自 DSH Web 中运行的 npm 0.29.0 版，使用示例项目数据。在会话里打开 **记忆 → Wiki**，即可查看指南的适用条件、验证步骤和引用的笔记。[插件已启用并正在运行的界面](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
+
 ## 安装
 
 需要 DeepSeek Harness 0.2.2-rc.1 或更新版本。使用 Web 命令行时需要 Node 22 或更新版本。
@@ -51,7 +57,19 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.29.0/ds
 
 ## 测试结果
 
-真实模型评测的三组共用同一份抽取快照，合计 10 道合成题。普通笔记答对 **3/10**，加 Dream 答对 **9/10**，尝试加入 Wiki 的组答对 **9/10**，当轮两页指南都被暂缓。修复最后一项引文误判后，用同一批普通笔记定向复测，**采纳 2 页，答对 3/3**。其中两题自动召回 Wiki，三题都主动打开了指南。两轮结果分别记录。
+三组共用同一份抽取快照，使用 DeepSeek Flash 回答同样的 10 道合成题。
+
+| 指标 | 普通笔记 | 普通笔记 + Dream | 普通笔记 + Dream + Wiki |
+|---|---:|---:|---:|
+| 答对题数 | 3/10 | 9/10 | 9/10 |
+| Wiki 指南提案 / 采纳 | — | — | 2 / 0 |
+| 自动召回 / 主动打开 Wiki 的题数 | — | — | 0 / 0 |
+| 每题平均主动读取次数（`memory_read`） | 1.80 | 1.50 | 1.50 |
+| 每题平均查询 token（召回与答题） | 7,655 | 5,647 | 6,067 |
+
+完整评测中，两页 Wiki 均被暂缓。修复最后一项引文误判后，用同一批普通笔记定向复测，**采纳 2 页，答对 3/3**。其中两题自动召回 Wiki，三题都主动打开了指南。[逐题结果与评测范围](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
+
+发布 CI 在 Windows 和 Ubuntu 上使用 Node 22、24 均通过。[CI 运行结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
 
 在源码仓库根目录运行以下命令。
 
