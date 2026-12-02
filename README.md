@@ -1,10 +1,24 @@
 # dsh-cc-dream-memory
 
-**Claude Code-style auto memory and Dream for DeepSeek Harness.**
+**Open a new DeepSeek Harness chat and pick up where you left off.**
 
-Keep project memory in editable Markdown. Review what Dream learns from earlier sessions, and use Wiki guides for recurring tasks such as release checks and CI diagnosis.
+Claude Code-style auto memory and Dream for DeepSeek Harness. Keep project memory in editable Markdown, review what Dream learns, and turn recurring tasks into Wiki guides with source links.
 
 [![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) · [简体中文](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md)
+
+## Try your first recall in about a minute
+
+In DSH Desktop, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. For DSH Web, run the following command.
+
+```sh
+dsh plugin --profile web add dsh-cc-dream-memory
+```
+
+After setup, import two sample Cedar CI records into a demo workspace and ask what fixed the recurring failure in a new chat. DSH recalls the current fix, the verification command and the incident excerpt. [Download the demo workspace](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [Step-by-step demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md)
+
+<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/ci-recall-demo.gif" alt="Live DSH Web recording showing a new chat recall the current Cedar CI fix and open the source excerpt">
+
+Recorded with the published npm package and DeepSeek Flash in DSH Web. [Full-size recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
 ## What’s new in 0.29.0
 
@@ -18,17 +32,11 @@ Keep project memory in editable Markdown. Review what Dream learns from earlier 
 
 ## Running in DeepSeek Harness
 
-<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/dsh-wiki-0.29.0.png" alt="DeepSeek Harness Web showing the Wiki list and an open CI troubleshooting guide with verification steps and source links">
-
-The screenshot shows the npm release of 0.29.0 in DSH Web using sample project data. Open **Memory → Wiki** in a chat to see when a guide applies, how to verify the fix and which notes it cites. [Plugin enabled and running in DSH Web](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
+Open **Memory → Wiki** in a chat to see when a guide applies, how to verify the fix and which notes it cites. [Wiki screenshot](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-wiki-0.29.0.png) · [Plugin enabled and running in DSH Web](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
 
 ## Install
 
 Requires DeepSeek Harness 0.2.2-rc.1 or newer. The Web CLI uses Node 22 or newer.
-
-```sh
-dsh plugin --profile web add dsh-cc-dream-memory
-```
 
 Run the following command if `dsh` is unavailable on your PATH.
 

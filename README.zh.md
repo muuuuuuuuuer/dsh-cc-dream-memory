@@ -1,10 +1,24 @@
 # dsh-cc-dream-memory
 
-**为 DeepSeek Harness 带来 Claude Code 式自动记忆和 Dream。**
+**让 DeepSeek Harness 记住上次怎么解决这个问题。**
 
-用可编辑的 Markdown 保存项目记忆。Dream 从历史会话整理经验，供你审阅。Wiki 把发布检查、故障排查等常见任务整理成可查阅的项目手册。
+带来 Claude Code 式自动记忆和 Dream。用可编辑的 Markdown 保存项目记忆，审阅 Dream 从历史会话整理的经验，在 Wiki 查阅带来源的排障和发布指南。
 
 [![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) · [English](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md)
+
+## 约一分钟，试一次跨会话召回
+
+DSH 桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`。DSH Web 使用下列命令。
+
+```sh
+dsh plugin --profile web add dsh-cc-dream-memory
+```
+
+安装后，把两条有冲突的 Cedar CI 记录导入示例工作区，在新会话里问「上次怎么修的？」DSH 会找回现行修法、验证命令和事故复盘原文。[下载示例工作区](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [试用步骤](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.zh.md)
+
+<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/ci-recall-demo.gif" alt="DSH Web 实录，新会话召回 Cedar CI 的现行修法并展开来源原文">
+
+录屏使用公开 npm 版插件和 DeepSeek Flash，在 DSH Web 实际运行。[高清录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
 ## 0.29.0 的主要更新
 
@@ -18,17 +32,11 @@
 
 ## DeepSeek Harness 运行截图
 
-<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/dsh-wiki-0.29.0.png" alt="DeepSeek Harness Web 中的 Wiki 列表和 CI 排障指南，右侧展示验证步骤和来源链接">
-
-截图来自 DSH Web 中运行的 npm 0.29.0 版，使用示例项目数据。在会话里打开 **记忆 → Wiki**，即可查看指南的适用条件、验证步骤和引用的笔记。[插件已启用并正在运行的界面](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
+在会话里打开 **记忆 → Wiki**，即可查看指南的适用条件、验证步骤和引用的笔记。[Wiki 运行截图](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-wiki-0.29.0.png) · [插件已启用并正在运行的界面](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/dsh-plugins-0.29.0.png)
 
 ## 安装
 
 需要 DeepSeek Harness 0.2.2-rc.1 或更新版本。使用 Web 命令行时需要 Node 22 或更新版本。
-
-```sh
-dsh plugin --profile web add dsh-cc-dream-memory
-```
 
 如果 `dsh` 不在 PATH 中，可以用 `npx` 安装。
 
