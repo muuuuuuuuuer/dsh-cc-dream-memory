@@ -61,6 +61,26 @@ export const MEMORY_INSTRUCTIONS = [
   'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
 ].join('\n');
 
+/**
+ * The built-in instruction block for one scope setup; shown read-only in the
+ * Memory panel so an empty rules box does not look like "no rules".
+ * @param {{userMemory?:string, agentMemory?:boolean}} [options]
+ * @returns {string}
+ */
+export function memoryInstructions(options = {}) {
+  const globalUser = options.userMemory !== 'project' && options.agentMemory !== true;
+  return globalUser
+    ? MEMORY_INSTRUCTIONS
+    : MEMORY_INSTRUCTIONS
+      .replace('Shared by every project on this machine.', options.agentMemory === true ? 'Private to this subagent.' : 'Stored with this project.')
+      .replace(
+        'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
+        options.agentMemory === true
+          ? 'All notes here are private to this subagent.'
+          : 'All notes here (including user notes) are scoped to this project and its git worktrees.',
+      );
+}
+
 function warn(scope, error) {
   // eslint-disable-next-line no-console
   console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
@@ -111,17 +131,7 @@ export function buildInjectionText(input = {}) {
     lines.push(rulesText);
     lines.push('</rules>');
   }
-  const globalUser = input.userMemory !== 'project' && input.agentMemory !== true;
-  const instructions = globalUser
-    ? MEMORY_INSTRUCTIONS
-    : MEMORY_INSTRUCTIONS
-      .replace('Shared by every project on this machine.', input.agentMemory === true ? 'Private to this subagent.' : 'Stored with this project.')
-      .replace(
-        'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
-        input.agentMemory === true
-          ? 'All notes here are private to this subagent.'
-          : 'All notes here (including user notes) are scoped to this project and its git worktrees.',
-      );
+  const instructions = memoryInstructions(input);
   lines.push('');
   lines.push('<instructions>');
   lines.push(instructions);

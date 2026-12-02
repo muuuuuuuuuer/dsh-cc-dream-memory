@@ -14,10 +14,10 @@ const zh = JSON.parse(await read('locale/zh.json'));
 
 test('package.json carries the public identity', () => {
   assert.equal(pkg.name, 'dsh-cc-dream-memory');
-  assert.equal(pkg.version, '0.30.0');
+  assert.equal(pkg.version, '0.31.0');
   assert.equal(
     pkg.description,
-    'Claude Code-style auto memory and reviewable Dream consolidation for DeepSeek Harness. Community plugin, not affiliated with Anthropic.',
+    'Claude Code-style auto memory for DeepSeek Harness: remembers decisions and fixes across chats, with reviewable Dream consolidation, a sourced project Wiki and Claude Code memory import. Community plugin, not affiliated with Anthropic.',
   );
   for (const keyword of ['dsh-plugin', 'deepseek-harness', 'claude-code', 'claude-code-memory', 'dream']) {
     assert.ok(pkg.keywords.includes(keyword), keyword);

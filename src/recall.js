@@ -165,15 +165,30 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached 
   while (present.length > 0) {
     const overhead = head.length + tail.length + 2 * (present.length - 1)
       + present.reduce((sum, section) => sum + section.header.length + 1, 0);
-    const share = Math.floor((cap - overhead) / present.length);
-    if (present.every(({ body }) => share >= Math.min(body.trim().length, CLIPPED_BODY.length))) {
-      const sections = present.map(({ body, header, item }) => `${header}\n${recallBodyWithinBudget(body, item.match, share, item.applicability)}`);
-      if (Array.isArray(attached)) {
-        attached.push(...present.map(({ item, body }) => ({ item, clipped: body.trim().length > share })));
-      }
-      return `${head}${sections.join('\n\n')}${tail}`;
+    const full = present.map(({ body }) => body.trim().length);
+    const floors = full.map((length) => Math.min(length, CLIPPED_BODY.length));
+    let spare = cap - overhead - floors.reduce((sum, value) => sum + value, 0);
+    if (spare < 0) {
+      present.pop();
+      continue;
     }
-    present.pop();
+    // In selector order, a note gets its whole body when the budget left covers it.
+    const whole = full.map((length, index) => {
+      if (length - floors[index] > spare) return false;
+      spare -= length - floors[index];
+      return true;
+    });
+    // The rest share what is left, in order; each uses only what its excerpt or pointer takes.
+    const sections = present.map(({ body, header, item }, index) => {
+      if (whole[index]) return `${header}\n${body.trim()}`;
+      const text = recallBodyWithinBudget(body, item.match, floors[index] + spare, item.applicability);
+      spare -= Math.max(0, text.length - floors[index]);
+      return `${header}\n${text}`;
+    });
+    if (Array.isArray(attached)) {
+      attached.push(...present.map(({ item }, index) => ({ item, clipped: !whole[index] })));
+    }
+    return `${head}${sections.join('\n\n')}${tail}`;
   }
   return '';
 }

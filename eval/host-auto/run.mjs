@@ -8,7 +8,8 @@ import { resolveDshPaths } from '../dsh-paths.mjs';
 if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before running the live evaluation.');
 const single = process.argv.includes('--one');
 const lifecycle = process.argv.includes('--lifecycle');
-const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle'].includes(arg));
+const hard = process.argv.includes('--hard');
+const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg));
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await fs.mkdir(path.dirname(out), { recursive: true });
@@ -17,6 +18,7 @@ const priorResults = priorPath ? path.resolve(priorPath) : '';
 if (Boolean(priorResults) !== Boolean(priorSandbox)) throw new Error('A recovery needs both prior results.json and the original evaluation sandbox.');
 if (single && priorResults) throw new Error('The single-question run requires fresh extraction.');
 if (single && lifecycle) throw new Error('Choose --one or --lifecycle.');
+if (hard && (single || lifecycle)) throw new Error('--hard runs the full ten-question flow only.');
 if (Boolean(confirmedFile) !== Boolean(lifecycle && priorResults)) throw new Error('A lifecycle recovery needs the exact draft filename an operator reviewed.');
 const root = priorResults ? path.resolve(priorSandbox) : await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-host-auto-'));
 if (priorResults && (!path.basename(root).startsWith('dsh-host-auto-') || path.dirname(root) !== path.resolve(os.tmpdir()))) {
@@ -30,7 +32,7 @@ const bundleDir = path.join(profileDir, 'node_modules', name);
 await fs.mkdir(bundleDir, { recursive: true });
 const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST_AUTO_ROOT: root, CC_HOST_AUTO_OUT: out,
   CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
-  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '' };
+  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: hard ? 'hard' : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });
@@ -73,7 +75,8 @@ child.on('error', (error) => { hostExit = error.message; });
 child.on('exit', (code) => { hostExit = String(code); });
 console.log(`Results: ${out}`);
 try {
-  const deadline = Date.now() + 12 * 60 * 1000;
+  // The hard set replays ten histories, several with tool calls, and runs a full manual Dream.
+  const deadline = Date.now() + (hard ? 50 : 12) * 60 * 1000;
   while (Date.now() < deadline && hostExit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {

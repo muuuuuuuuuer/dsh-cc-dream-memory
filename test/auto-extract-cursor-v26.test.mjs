@@ -253,3 +253,21 @@ test('a backlog longer than the budget is read oldest-first, without losing its 
   }
   assert.equal(cursor(env), 3);
 });
+
+test('an extractor edit that only adds text keeps the index summary', async (t) => {
+  const text = 'Remember a separate project, Halcyon Lite (it is not Halcyon): its production cluster is osprey-lite-2.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'halcyon deployment', type: 'project',
+    description: 'Halcyon: staging kestrel-a, production osprey-12.',
+    content: '- staging cluster: kestrel-a\n- production cluster: osprey-12' });
+  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_read', arguments: { file } }] : call === 2 ? [{ name: 'memory_update', arguments: {
+    file, citations: [{ seq: 1, quote: 'Halcyon Lite (it is not Halcyon)' }],
+    edits: [{ old_text: '- production cluster: osprey-12',
+      content: '- production cluster: osprey-12\n\nThese values apply to Halcyon only, not to Halcyon Lite.' }],
+  } }] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  const note = await env.pctx.store.readEntry(file);
+  assert.match(note.body, /not to Halcyon Lite/);
+  assert.equal(note.frontmatter.description, 'Halcyon: staging kestrel-a, production osprey-12.');
+});

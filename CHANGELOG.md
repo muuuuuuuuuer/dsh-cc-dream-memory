@@ -1,5 +1,15 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.31.0 (2026-12-02)
+
+- A Wiki guide that Dream writes together with an update to a note it cites records the drafted note version, so the guide is recalled as soon as both are adopted. If the note change is rejected, the guide stays held.
+- Dream reading the generated `MEMORY.md` or `wiki_index.md` is no longer a checkpoint conflict. A page created meanwhile still is. A conflicted run records which files conflicted and why.
+- Recall fills its character budget in selector order: a short note keeps its full text and hands the unused space to the next selected note instead of splitting the budget evenly.
+- `memory_save` and `memory_update` drop a new source that does not resolve to a workspace file, such as another note's filename, and warn that notes are linked with `[[name]]` in the body.
+- An extractor edit that only adds text keeps the note's index summary.
+- Settings shows the built-in memory rules (read-only) beside your own additions, and the README explains why the rules box starts empty.
+- The source checkout adds `node eval/host-auto/run.mjs --hard`, a 10-question live DSH demo of facts that appear only in tool output: 0/10 without memory, 3/10 with automatic memory, 9/10 with memory + Dream + Wiki (6/10 under strict exact match). See `eval/host-auto/RESULTS.zh.md`.
+
 ## 0.30.0 (2026-12-02)
 
 - Dream runs without a token cap. It records actual usage and can resume from a saved checkpoint.

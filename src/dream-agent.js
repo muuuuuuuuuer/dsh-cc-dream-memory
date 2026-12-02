@@ -52,6 +52,7 @@ import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { readMetrics } from './metrics.js';
 import { bodyHashOf } from './verification-ledger.js';
+import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 
 const PAGE_CHARS = 8_000;
 const NOTE_LIST_PAGE_SIZE = 12;
@@ -170,6 +171,39 @@ function wikiFieldsFor(args, previous, content, valid, corrections, files) {
   if (typeof args.category === 'string') fields.category = args.category.replace(/\s+/gu, ' ').trim().slice(0, WIKI_CATEGORY_MAX);
   if (typeof args.hub === 'boolean') fields.hub = args.hub;
   return fields;
+}
+
+/**
+ * A wiki page records the live version of each note it quotes. When the same
+ * draft also changes that note, the two are reviewed together, so the page
+ * records the drafted version instead; otherwise the new page would be held as
+ * stale the moment the draft goes live. A version that was already old stays.
+ * Returns whether any page changed.
+ */
+async function refreshDraftedCitations({ store, shadowStore, pages, notes }) {
+  let refreshed = false;
+  for (const file of pages) {
+    await shadowStore._run(async () => {
+      const { target } = await shadowStore._canonicalTarget(file, 'project');
+      const raw = await shadowStore._readContent(target);
+      if (raw === undefined) return;
+      const parsed = parseFrontmatter(raw);
+      const versions = parseSourceVersions(parsed.data.cited_versions);
+      let touched = false;
+      for (const [note, version] of Object.entries(versions)) {
+        if (!notes.has(note) || version !== await store.entryBodyHash(note).catch(() => '')) continue;
+        const drafted = await shadowStore.entryBodyHash(note).catch(() => '');
+        if (!drafted || drafted === version) continue;
+        versions[note] = drafted;
+        touched = true;
+      }
+      if (!touched) return;
+      const citedVersions = Object.entries(versions).map(([note, version]) => `${note}=${version}`);
+      await shadowStore._atomicWrite(target, stringifyFrontmatter({ ...parsed.data, cited_versions: citedVersions }, parsed.body));
+      refreshed = true;
+    });
+  }
+  return refreshed;
 }
 
 /** Return only a small page of redacted note metadata to the worker. */
@@ -944,7 +978,9 @@ export class DreamAgent {
       };
       const failConflict = async (conflicts = []) => {
         const error = 'checkpoint-conflict';
-        await save({ status: 'failed', error, usage: usage ?? {}, finishedAt: Date.now() });
+        // Keep which pages conflicted and why; without them a failed run cannot be diagnosed.
+        await save({ status: 'failed', error, usage: usage ?? {}, finishedAt: Date.now(),
+          conflicts: conflicts.slice(0, 20).map(({ file, reason }) => ({ file: String(file), reason: String(reason) })) });
         await clearShadow(paths).catch(() => {});
         await clearCheckpoint();
         if (automatic) {
@@ -1680,7 +1716,13 @@ export class DreamAgent {
           });
           heldClaims.set(file, unsupportedClaims);
         }
-        if (heldClaims.size > 0) {
+        const refreshed = await refreshDraftedCitations({
+          store,
+          shadowStore,
+          pages: [...diff.added, ...diff.changed].filter(isWikiFile),
+          notes: new Set(diff.changed.filter((file) => !isWikiFile(file))),
+        });
+        if (heldClaims.size > 0 || refreshed) {
           proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence }))
             .map((proof) => heldClaims.has(proof.file) ? { ...proof, heldClaims: heldClaims.get(proof.file) } : proof);
         }

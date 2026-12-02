@@ -490,6 +490,35 @@ test('an unrelated Dream edit keeps a Wiki held until the changed note is actual
   assert.equal(await needsReview(), false);
 });
 
+test('a Wiki page drafted with a change to its cited note stays recallable once both are adopted', async (t) => {
+  for (const rejectNote of [false, true]) {
+    const env = await dreamSetup(t);
+    const { store, state } = env.pctx;
+    const source = 'project_release.md';
+    const file = 'wiki_release.md';
+    env.child(async (invoke) => {
+      await invoke('dream_read_note', { file: 'feedback_testing.md' });
+      const { version } = JSON.parse((await invoke('dream_read_note', { file: source })).split('\n')[0]);
+      const reply = await submit(invoke, [
+        { file: source, op: 'edit', version, old_text: USER, body: `${USER}\n\n${TESTING}`,
+          citations: [noteCite('feedback_testing.md', TESTING)] },
+        page({ citations: [noteCite(source, USER)] }),
+      ]);
+      assert.match(reply, /WROTE wiki_release\.md/u);
+    });
+    const draft = await env.run({ noSessions: true });
+    assert.equal(draft.ready, true, JSON.stringify(draft));
+    const adopted = await env.runtime.switchDream({
+      pctx: env.pctx, runId: draft.runId, confirm: [file, source], ...(rejectNote ? { defer: [source] } : {}),
+    });
+    assert.equal(adopted.ok, true, JSON.stringify(adopted));
+    const { frontmatter } = await store.readEntry(file);
+    const held = await store.wikiNeedsReview(frontmatter.cited, state.snapshot().wikiCorrections, undefined, frontmatter.cited_versions);
+    // Adopted together, the page cites the note as adopted; with the note change rejected, it stays held.
+    assert.equal(held, rejectNote);
+  }
+});
+
 test('the Wiki reader understands old and new session citations', () => {
   assert.deepEqual(parseCited('session:s1#0'), { kind: 'session', id: 's1', seq: 0, value: 'session:s1#0' });
   assert.deepEqual(parseCited('session:s1'), { kind: 'session', id: 's1', value: 'session:s1' });

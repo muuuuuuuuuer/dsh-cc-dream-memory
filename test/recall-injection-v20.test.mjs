@@ -32,3 +32,20 @@ test('the host ledger vouches only for the exact content it recorded', async (t)
   assert.equal(await verifiedPage({ store, scope: 'project', entry, body: `${body}\nVERIFIED: 2026-11-11\nedited` }), false);
   assert.equal(await verifiedPage({ store, scope: 'project', entry: { ...entry, description: 'renamed' }, body }), false);
 });
+
+test('recall gives a short note its text and hands the unused budget to the next selected note', () => {
+  const conventions = `STATUS: current\n- staging target: heron-stg-east\n${'- convention line.\n'.repeat(40)}`;
+  const runLog = `STATUS: current\n# Heron staging runs\n${'- earlier run detail.\n'.repeat(55)}- HERON-503 means cached sc-v7, expected sc-v9.\n`;
+  const guide = `STATUS: current\n# Heron staging troubleshooting\n${'- branch step.\n'.repeat(140)}`;
+  assert.ok(conventions.length < 900 && runLog.length > 1100 && guide.length > 1900, 'an even split would clip the run log');
+  const attached = [];
+  const text = buildRecallText([
+    { file: 'project_conventions.md', body: conventions },
+    { file: 'project_run_log.md', body: runLog },
+    { file: 'wiki_heron.md', body: guide, applicability: 'Heron staging deploy fails.' },
+  ], { maxChars: 3000, attached });
+  assert.ok(text.length <= 3000, String(text.length));
+  assert.match(text, /cached sc-v7, expected sc-v9/u, 'the selected run log arrives whole');
+  assert.match(text, /When to use: Heron staging deploy fails\.\n…\(use memory_read for the rest\)/u);
+  assert.deepEqual(attached.map(({ clipped }) => clipped), [false, false, true]);
+});

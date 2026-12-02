@@ -23,6 +23,7 @@ import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeM
 import { RUN_DIR_RE, dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
+import { memoryInstructions } from './inject.js';
 import { checkSources, encodeSourceVersions } from './sources.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
@@ -1230,9 +1231,10 @@ export function createStatusService(runtime) {
     };
   }
 
-  /** The rules actually injected for this project. */
+  /** The rules actually injected for this project, plus the built-in block sent with them. */
   function rules(pctx) {
-    return normalizeRules(rt.rulesFor(pctx), pctx);
+    const builtin = memoryInstructions({ userMemory: configOf()?.userMemory, agentMemory: pctx?.agentMemory === true });
+    return { ...normalizeRules(rt.rulesFor(pctx), pctx), builtin };
   }
 
   /**

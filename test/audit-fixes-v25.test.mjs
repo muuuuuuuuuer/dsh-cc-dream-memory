@@ -309,3 +309,18 @@ test('a Dream run does not complete a session it never finished', async (t) => {
   const processed = env.pctx.state.snapshot().dreamProcessedSessions.find((item) => item.id === 's1');
   assert.equal(processed, undefined, 'unread session must stay a candidate');
 });
+
+test('Dream reading MEMORY.md is not a conflict; a page created meanwhile still is', async (t) => {
+  const { prepareShadow, shadowConflicts } = await loadModule('../src/dream-shadow.js', {
+    requireExports: ['prepareShadow', 'shadowConflicts'],
+  });
+  const env = await toolsEnv(t, { autoDreamEnabled: false });
+  const store = env.pctx.store;
+  await store.saveEntry({ name: 'Existing', type: 'project', description: 'An existing note', content: 'body', source: { via: 'test' } });
+  const { base } = await prepareShadow({ store, paths: env.pctx.paths, config: env.runtime.config });
+  assert.ok(await store.readEntry('MEMORY.md', 'project').catch(() => null), 'the live index reads like a page');
+  assert.deepEqual(await shadowConflicts({ store, base, files: new Set(['MEMORY.md', 'wiki_index.md']) }), []);
+  const late = await store.saveEntry({ name: 'Late note', type: 'project', description: 'Created meanwhile', content: 'x', source: { via: 'test' } });
+  const conflicts = await shadowConflicts({ store, base, files: new Set(['MEMORY.md', late.file]) });
+  assert.deepEqual(conflicts.map(({ file }) => file), [late.file]);
+});

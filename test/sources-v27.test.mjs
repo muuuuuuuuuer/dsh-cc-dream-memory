@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { checkSources, normalizeSources } from '../src/sources.js';
@@ -43,17 +43,18 @@ test('checkSources: ok, missing, symbol missing, big file unknown, no model call
   assert.deepEqual(await checkSources(root, []), { items: [], broken: [] });
 });
 
-test('memory_save stores sources, warns about a missing one, and memory_update keeps them', async (t) => {
+test('memory_save stores sources, a later deleted one is reported, and memory_update keeps them', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
   await mkdir(path.join(env.workspaceDir, 'src'), { recursive: true });
   await writeFile(path.join(env.workspaceDir, 'src', 'release.js'), 'export const publish = 1;\n');
+  await writeFile(path.join(env.workspaceDir, 'src', 'gone.js'), 'export const old = 1;\n');
   const save = env.definitions.get('memory_save');
   const saved = await save.execute({
     name: 'release-flow', type: 'project', description: 'how releases run', content: 'Releases run through publish.',
     sources: ['src/release.js#publish', 'src/gone.js'],
   }, exec);
   assert.equal(saved.ok, true, JSON.stringify(saved));
-  assert.ok(saved.warnings.some((warning) => /src\/gone\.js: missing/.test(warning)), JSON.stringify(saved.warnings));
+  await rm(path.join(env.workspaceDir, 'src', 'gone.js'));
   const entry = await env.pctx.store.readEntry(saved.file);
   assert.deepEqual(entry.frontmatter.sources, ['src/release.js#publish', 'src/gone.js']);
 
@@ -70,6 +71,26 @@ test('memory_save stores sources, warns about a missing one, and memory_update k
   const cleared = await env.definitions.get('memory_update').execute({ file: saved.file, sources: [] }, exec);
   assert.equal(cleared.ok, true, JSON.stringify(cleared));
   assert.equal((await env.pctx.store.readEntry(saved.file)).frontmatter.sources, undefined);
+});
+
+test('a write does not keep a new source that is missing now, such as another note\'s filename', async (t) => {
+  const env = await toolsEnv(t, { userMemory: 'project' });
+  await writeFile(path.join(env.workspaceDir, 'live.js'), 'export const live = 1;\n');
+  const saved = await env.definitions.get('memory_save').execute({
+    name: 'approver', type: 'project', description: 'release approver', content: 'Tomas approves until 2026-12-15.',
+    sources: ['live.js', 'project_service_ownership.md'],
+  }, exec);
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.deepEqual((await env.pctx.store.readEntry(saved.file)).frontmatter.sources, ['live.js']);
+  assert.ok(saved.warnings.some((warning) => /project_service_ownership\.md not saved \(missing\).*\[\[its-name\]\]/.test(warning)), JSON.stringify(saved.warnings));
+
+  const read = await env.definitions.get('memory_read').execute({ file: saved.file }, exec);
+  const updated = await env.definitions.get('memory_update').execute({
+    file: saved.file, content: 'Tomas approves until 2026-12-15, then Priya.', expectedHash: read.hash, sources: ['gone.md'],
+  }, exec);
+  assert.equal(updated.ok, true, JSON.stringify(updated));
+  assert.deepEqual((await env.pctx.store.readEntry(saved.file)).frontmatter.sources, ['live.js'], 'anchors stay when every new one is unusable');
+  assert.ok(updated.warnings.some((warning) => /gone\.md not saved/.test(warning)), JSON.stringify(updated.warnings));
 });
 
 test('memory_save refuses a source outside the project root', async (t) => {

@@ -1,8 +1,8 @@
 {
   "name": "dsh-cc-dream-memory",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "type": "module",
-  "description": "Claude Code-style auto memory and reviewable Dream consolidation for DeepSeek Harness. Community plugin, not affiliated with Anthropic.",
+  "description": "Claude Code-style auto memory for DeepSeek Harness: remembers decisions and fixes across chats, with reviewable Dream consolidation, a sourced project Wiki and Claude Code memory import. Community plugin, not affiliated with Anthropic.",
   "icon": "icon.svg",
   "exports": {
     ".": "./index.js",
@@ -38,8 +38,8 @@
     "catalog": {
       "category": "tool",
       "summary": {
-        "en": "Claude Code-style auto memory and reviewable Dream consolidation. Plain Markdown, source quotes, undo.",
-        "zh": "Claude Code 式自动记忆和可审阅的 Dream 整理。纯 Markdown，带来源引用，可撤销。"
+        "en": "Claude Code-style auto memory: new chats remember your decisions and fixes. Dream tidies notes for your review, Wiki guides cite sources. Plain Markdown, undo, imports Claude Code memory.",
+        "zh": "Claude Code 式自动记忆：新会话记得你的决定和修法。Dream 整理后由你审阅，Wiki 指南带来源。纯 Markdown，可撤销，可导入 Claude Code 记忆。"
       },
       "capabilities": [
         "tools",
@@ -62,7 +62,15 @@
     "dream",
     "dreaming",
     "claude-code",
-    "claude-code-memory"
+    "claude-code-memory",
+    "deepseek",
+    "agent-memory",
+    "long-term-memory",
+    "llm-memory",
+    "ai-agent",
+    "knowledge-base",
+    "wiki",
+    "markdown"
   ],
   "license": "MIT",
   "author": {

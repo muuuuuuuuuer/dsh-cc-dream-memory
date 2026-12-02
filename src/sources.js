@@ -154,6 +154,23 @@ export async function checkSources(root, sources, { withRevision = false, expect
   return { items, broken: items.filter((item) => item.status !== 'ok' && item.status !== 'unknown') };
 }
 
+/**
+ * Drop anchors a write adds that do not resolve in the workspace now. Such a
+ * note could never pass the recall source check (another note's filename, for
+ * example). Anchors the note already had are kept, so a later deletion is still
+ * reported.
+ * @returns {Promise<{sources:string[]|undefined, dropped:Array<{source:string,status:string}>}>}
+ */
+export async function dropUnresolvedSources(root, requested, known = []) {
+  if (!Array.isArray(requested)) return { sources: requested, dropped: [] };
+  const added = requested.filter((source) => !known.includes(source));
+  const dropped = (await checkSources(root, added)).broken;
+  const skip = new Set(dropped.map(({ source }) => source));
+  const kept = requested.filter((source) => !skip.has(source));
+  // Nothing usable left: leave the note's anchors as they were.
+  return { sources: kept.length === 0 && dropped.length > 0 ? undefined : kept, dropped };
+}
+
 /** One short line naming the broken sources, or ''. */
 export function brokenNote(check) {
   if (!check || check.broken.length === 0) return '';

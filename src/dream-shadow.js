@@ -13,7 +13,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { MemoryStore, WIKI_INDEX_FILE, isWikiFile, mapNoteFiles } from './store.js';
+import { MemoryStore, WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
@@ -185,7 +185,8 @@ export async function diffShadow({ store, shadowStore, base }) {
  */
 export async function shadowConflicts({ store, base, files }) {
   if (files) {
-    return mapNoteFiles([...files], async (file) => {
+    // MEMORY.md and wiki_index.md are generated, not pages: Dream may read them, but they never conflict.
+    return mapNoteFiles([...files].filter(isMemoryNoteFile), async (file) => {
       const live = await store.readEntry(file, 'project').catch(() => null);
       if (!Object.hasOwn(base ?? {}, file)) return live ? { file, reason: 'created while the dream ran' } : undefined;
       if (!live) return { file, reason: 'deleted while the dream ran' };

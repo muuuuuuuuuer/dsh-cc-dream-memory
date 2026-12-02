@@ -181,7 +181,10 @@ test('v7 status: file/rules/saveRules/toggle round-trip', async (t) => {
     return true;
   });
 
-  assert.equal((await env.service.rules(env.pctx)).source, 'default');
+  const defaults = await env.service.rules(env.pctx);
+  assert.equal(defaults.source, 'default');
+  assert.equal(defaults.text, '');
+  assert.match(defaults.builtin, /persistent memory directory/, 'the panel shows the always-sent built-in rules');
   const saved = await env.service.saveRules(env.pctx, 'project', '- V7 PROJECT RULE: verify first');
   assert.equal(saved.source, 'project');
   assert.match(saved.text, /V7 PROJECT RULE/);

@@ -29,7 +29,7 @@ import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
-import { brokenNote, captureSourceVersions, checkSources, normalizeSources, parseSourceVersions } from './sources.js';
+import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, normalizeSources, parseSourceVersions } from './sources.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
@@ -479,11 +479,15 @@ async function locate(runtime, projectContext, file) {
   throw missing;
 }
 
-/** A write receipt that also warns (never blocks) about sources that do not resolve. */
-async function withSourceWarnings(result, root, sources) {
+/** A write receipt that also warns (never blocks) about sources that do not resolve or were not saved. */
+async function withSourceWarnings(result, root, sources, dropped = []) {
   const check = await checkSources(root, sources);
-  if (check.broken.length === 0) return result;
-  return { ...result, warnings: [...(result.warnings ?? []), ...check.broken.map((item) => `source ${item.source}: ${item.status}`)] };
+  const warnings = [
+    ...check.broken.map((item) => `source ${item.source}: ${item.status}`),
+    ...dropped.map((item) => `source ${item.source} not saved (${item.status}): sources are workspace files; link another note with [[its-name]] in the body`),
+  ];
+  if (warnings.length === 0) return result;
+  return { ...result, warnings: [...(result.warnings ?? []), ...warnings] };
 }
 
 /** `sources` parameter: the rules live here, on the parameter, not in the tool description. */
@@ -616,7 +620,7 @@ export function registerTools(ctx, runtime) {
         content: input.content,
       });
       try {
-        const sources = normalizeSources(input.sources);
+        const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, normalizeSources(input.sources));
         // Type user notes belong to the person, not the project: they go to the shared layer.
         if (type === 'user') {
           const user = await userLayer(runtime, projectContext);
@@ -686,7 +690,7 @@ export function registerTools(ctx, runtime) {
           });
         }
         return {
-          ...(await withSourceWarnings(result, projectRoot, sources)),
+          ...(await withSourceWarnings(result, projectRoot, sources, droppedSources)),
           written: true,
           ...scopeNoticeFields(label, projectContext),
           verification,
@@ -738,7 +742,7 @@ export function registerTools(ctx, runtime) {
       let label = 'project';
       const source = sourceOf(exec, 'memory_update');
       try {
-        const sources = normalizeSources(input.sources);
+        const requestedSources = normalizeSources(input.sources);
         let existing = null;
         try {
           // Project store first, then the user store.
@@ -747,6 +751,7 @@ export function registerTools(ctx, runtime) {
           existing = null;
         }
         if (!existing) return { ok: false, error: 'NOT_FOUND', message: `memory file not found: ${input.file}` };
+        const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, requestedSources, existing.frontmatter?.sources ?? []);
         if (existing.frontmatter?.type === WIKI_TYPE) return { ok: false, error: 'WIKI_READONLY', message: WIKI_READONLY_MESSAGE };
         const batch = exec?.extractionEvidence && Array.isArray(input.edits) && input.edits.length > 0;
         if (exec?.extractionEvidence && memoryStatusOf(existing.body) === 'historical') {
@@ -824,7 +829,9 @@ export function registerTools(ctx, runtime) {
         }
         const newBody = edited ? edited.body : input.content;
         // A partially applied proposal must not leave superseded values in the index summary.
-        const description = batch && (heldEdits.length > 0 || !input.description)
+        // Edits that only add text (the replacement keeps old_text) leave the summary as it was.
+        const onlyAdds = appliedEdits.every(({ old_text: old, content }) => content.includes(old.trim()));
+        const description = batch && (heldEdits.length > 0 || (!input.description && !onlyAdds))
           ? appliedEdits.map(({ content }) => content).join(' ').replace(/\s+/gu, ' ').trim().slice(0, 240)
           : input.description;
         const candidate = policyCandidate({
@@ -927,7 +934,7 @@ export function registerTools(ctx, runtime) {
           }
         }
         return {
-          ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources)),
+          ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources, droppedSources)),
           ...advisory,
           written: true,
           ...(batch ? { appliedEdits, heldEdits } : {}),

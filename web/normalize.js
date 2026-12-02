@@ -119,6 +119,7 @@ export function normalizeRules(raw) {
     projectPath: typeof record.projectPath === 'string' ? record.projectPath : '',
     globalPath: typeof record.globalPath === 'string' ? record.globalPath : '',
     maxChars: asNumber(record.maxChars, 0),
+    builtin: typeof record.builtin === 'string' ? record.builtin : '',
     // `warn`-level secret matches come back with the saved rules. Dropping
     // them here made a warned save look clean in the panel.
     warnings: Array.isArray(record.warnings) ? record.warnings.filter((item) => typeof item === 'string') : [],

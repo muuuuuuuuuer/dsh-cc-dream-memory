@@ -286,6 +286,19 @@ export function SettingsTab(props) {
         h('span', { className: 'ccm-pill' }, t('rules.source.' + (['project', 'global'].includes(rules.source) ? rules.source : 'default'))),
       ),
       h('p', { className: 'ccm-card-text' }, t('rules.hint')),
+      rules.builtin
+        ? h(
+            'div',
+            { className: 'ccm-card-body' },
+            h(
+              'button',
+              { type: 'button', className: 'ccm-fold', 'aria-expanded': fold === 'builtin' ? 'true' : 'false', onClick: () => setFold(fold === 'builtin' ? '' : 'builtin') },
+              h('span', { className: 'ccm-chev' + (fold === 'builtin' ? ' is-open' : '') }, icon('chevron', 14)),
+              h('span', { className: 'ccm-spacer', style: { flex: 1 } }, t('rules.builtin')),
+            ),
+            fold === 'builtin' ? h('pre', { className: 'ccm-pre', style: { maxHeight: '16rem', overflow: 'auto' } }, rules.builtin) : null,
+          )
+        : null,
       h(
         'div',
         { className: 'ccm-card-body' },
