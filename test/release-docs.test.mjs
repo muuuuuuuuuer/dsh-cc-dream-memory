@@ -59,13 +59,14 @@ for (const [name, doc] of [['README.md', readme], ['README.zh.md', readmeZh]]) {
 }
 
 const RESULTS = [
-  ['README.md', readme, '## Test results', /not the full 500/],
-  ['README.zh.md', readmeZh, '## 测试结果', /不是完整的 500 题/],
+  ['README.md', readme, '## Test results', /live synthetic test used ten questions/],
+  ['README.zh.md', readmeZh, '## 测试结果', /10 道合成题/],
 ];
 for (const [name, doc, heading, sampleLimit] of RESULTS) {
   test(`${name} reports test results with their limits`, () => {
     assert.ok(doc.includes(`\n${heading}\n`), `${name} needs ${heading}`);
-    assert.match(doc, sampleLimit, 'a 30-question sample must say it is not the full benchmark');
+    assert.match(doc, sampleLimit, 'the README should identify the synthetic sample and its size');
+    assert.ok(doc.includes('eval/wiki-benefit/run.mjs --stress --fake-model'), 'include the offline reproduction command');
   });
 }
 

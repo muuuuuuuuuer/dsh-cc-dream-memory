@@ -227,7 +227,7 @@ for (const [label, name, quote, old, replacement, allowed, cited = quote, timing
     });
     const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
     assert.equal(result.ready, true, result.error);
-    const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId });
+    const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: [file] });
     assert.equal(switched.ok, true, switched.error);
     assert.equal((await env.pctx.store.readEntry(file)).body, after + '\n\n- Superseded: ' + (timing ? before : old));
   });
@@ -261,7 +261,7 @@ test('targeted additions and corrections keep other sections and their independe
   const pending = env.pctx.state.snapshot().shadowPending;
   assert.deepEqual(pending.proofs.map(({ kind }) => kind), ['citation']);
   assert.deepEqual(new Set(pending.evidence.filter((e) => e.verified).map((e) => e.sessionId)), new Set(['s1', 's2']));
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [file] })).ok, true);
   const note = await env.pctx.store.readEntry(file);
   assert.equal(note.frontmatter.description, 'Release notes');
   assert.equal(note.body, 'User prefers tagged releases.\n\nUse pnpm release.\n\n' + history + '\n\n- Superseded: Use make release.');

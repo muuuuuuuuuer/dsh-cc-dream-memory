@@ -409,6 +409,9 @@ test('auto-extract and Dream carry the same recording standard', async (t) => {
 
 test('a Dream change can point at repository files with sources; a bad path is refused', async (t) => {
   const env = await setup(t);
+  const scripts = path.join(env.pctx.paths.projectRoot, 'scripts');
+  await mkdir(scripts, { recursive: true });
+  await writeFile(path.join(scripts, 'release.mjs'), 'export function publish() {}\n');
   const replies = [];
   const change = (sources) => ({ file: 'project_build.md', op: 'write', name: 'Build', type: 'project', body: 'The release build fails when the disk is full.',
     sources, citations: [{ session_id: 's1', seq: 0, quote: 'run the release build for the docs site' }] });

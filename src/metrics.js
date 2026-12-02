@@ -311,6 +311,25 @@ export async function recordRecallTimeout(paths) {
   });
 }
 
+/** Record non-attachment recall outcomes (invalid replies, errors, budget truncations). */
+export async function recordRecallOutcome(paths, { status = '', omittedByBudget = 0 } = {}) {
+  if (!paths) return readMetrics(paths);
+  return mutate(paths, (metrics) => {
+    const recalls = metrics.recalls ?? { count: 0, files: 0, lastAt: 0 };
+    if (status === 'invalid-reply' || status === 'incomplete-reply') {
+      recalls.invalidReplies = nonNegativeInt(recalls.invalidReplies, 0) + 1;
+    } else if (status === 'error' || status === 'no-model') {
+      recalls.errors = nonNegativeInt(recalls.errors, 0) + 1;
+    }
+    if (omittedByBudget > 0) {
+      recalls.budgetTruncated = nonNegativeInt(recalls.budgetTruncated, 0) + 1;
+    }
+    if (status) recalls.lastOutcome = status;
+    metrics.recalls = recalls;
+    return metrics;
+  });
+}
+
 /** Count one "not relevant" action on a recalled file. */
 export async function recordDismissal(paths, file) {
   if (typeof file !== 'string' || file === '') return readMetrics(paths);

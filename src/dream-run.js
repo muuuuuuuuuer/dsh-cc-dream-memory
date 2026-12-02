@@ -219,6 +219,7 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     skipReason: manifest.skipReason,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,
     usage: manifest.usage,
+    ...(manifest.budget ? { budget: manifest.budget } : {}),
     reviewRanges: manifest.reviewRanges,
     errors: manifest.errors ?? [],
   };

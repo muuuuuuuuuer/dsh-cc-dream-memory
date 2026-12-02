@@ -143,7 +143,8 @@ export function registerScheduler(ctx, runtime) {
     if (!readiness.gates.minHours.ok || !canReviewDialogue || ids.length === 0) return;
     const config = runtime.config;
     const preferred = [sessionId, ...ids.slice().reverse().filter((id) => id !== sessionId)].filter((id) => ids.includes(id)).slice(0, 16);
-    const backlog = preferred.filter((id) => snapshot.extractIncomplete?.[id] > (snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1));
+    const backlog = preferred.filter((id) => snapshot.extractIncomplete?.[id] > (snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1)
+      || (snapshot.correctionQueue ?? []).some((item) => item.sessionId === id));
     let topic = null;
     if (preferred.length >= 2) {
       const { sessions } = await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) });

@@ -89,8 +89,8 @@ function decodeScalar(raw) {
   return value;
 }
 
-/** List-valued fields: repo-relative anchors a note depends on, and the sources a wiki page was built from. */
-const LIST_FIELDS = new Set(['sources', 'cited']);
+/** List-valued fields: repo-relative anchors, their recorded fingerprints, and wiki citations. */
+const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions']);
 
 /** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {

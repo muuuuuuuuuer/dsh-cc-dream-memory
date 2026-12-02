@@ -73,6 +73,7 @@ const TRANSPORT_RETRY_DELAY_MS = 1_000;
  *   signal?: AbortSignal,
  *   onUsage?: (usage:object|undefined)=>void,
  *   stopOnRepeat?: boolean,
+ *   finishWithoutTools?: boolean,
  *   isComplete?: ()=>boolean,
  * }} options A null maxTokens leaves the response limit to the provider.
  * @returns {Promise<{text:string, turns:number, toolCalls:Array<object>, usage:object|null, stopped:string}>}
@@ -90,6 +91,7 @@ export async function runToolLoop({
   signal,
   onUsage,
   stopOnRepeat = false,
+  finishWithoutTools = false,
   isComplete,
 } = {}) {
   const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
@@ -107,10 +109,15 @@ export async function runToolLoop({
   const cap = Math.max(1, Math.trunc(Number(maxTurns) || 5));
 
   let previousExchange;
+  let finishNext = false;
 
   while (turns < cap) {
     signal?.throwIfAborted();
     turns += 1;
+    const finalTurn = finishWithoutTools && (finishNext || turns === cap);
+    if (finalTurn) {
+      messages.push({ role: 'user', content: [{ type: 'text', text: 'Give the final answer now using the information already available. If it is insufficient, say what is missing.' }] });
+    }
     // One model turn. A transport failure (dropped connection, gateway error)
     // is retried once; the partial turn is thrown away, so nothing is doubled.
     const streamTurn = async () => {
@@ -121,7 +128,7 @@ export async function runToolLoop({
         ...(maxTokens === null ? {} : { maxTokens }),
         purpose,
         ...(system ? { system } : {}),
-        ...(tools.length > 0 ? { tools } : {}),
+        ...(!finalTurn && tools.length > 0 ? { tools } : {}),
         ...(signal ? { signal } : {}),
         ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
       };
@@ -183,7 +190,12 @@ export async function runToolLoop({
 
     text = assistantText.trim();
     signal?.throwIfAborted();
+    if (finalTurn) return { text, turns, toolCalls: calls, usage, stopped: finishKind || 'incomplete-stream' };
     if (finishKind !== 'stop' && finishKind !== 'tool-calls') {
+      if (finishWithoutTools && text === '') {
+        finishNext = true;
+        continue;
+      }
       return { text, turns, toolCalls: calls, usage, stopped: finishKind || 'incomplete-stream' };
     }
     const toolCalls = [...blocks.values()]
@@ -194,6 +206,10 @@ export async function runToolLoop({
         arguments: argumentsOf(block.arguments),
       }));
     if (toolCalls.length === 0) {
+      if (finishWithoutTools && text === '') {
+        finishNext = true;
+        continue;
+      }
       return { text, turns, toolCalls: calls, usage, stopped: finishKind === 'stop' ? 'stop' : 'incomplete-tool-call' };
     }
 
@@ -236,7 +252,10 @@ export async function runToolLoop({
     if (isComplete?.()) return { text, turns, toolCalls: calls, usage, stopped: 'stop' };
     if (exchange) {
       const hash = exchange.digest('hex');
-      if (previousExchange === hash) return { text, turns, toolCalls: calls, usage, stopped: 'stalled' };
+      if (previousExchange === hash) {
+        if (!finishWithoutTools) return { text, turns, toolCalls: calls, usage, stopped: 'stalled' };
+        finishNext = true;
+      }
       previousExchange = hash;
     }
   }

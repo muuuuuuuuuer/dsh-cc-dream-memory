@@ -446,6 +446,50 @@ test('Dream can replace a missing Wiki source with cited evidence before the pag
   assert.match((await latestIndex()).text, /wiki_release\.md/u);
 });
 
+test('an unrelated Dream edit keeps a Wiki held until the changed note is actually cited', async (t) => {
+  const env = await dreamSetup(t);
+  const { store, paths, state } = env.pctx;
+  const source = 'project_release.md';
+  const file = 'wiki_release.md';
+  await store.writeRawEntry(source, { type: 'project', body: 'Staging uses Pine.' });
+  await writePage(store, 'release', { body: 'Staging uses Pine.\n\nRead the release checklist.', cited: [source] });
+  const entry = () => store.readEntry(file);
+  const needsReview = async () => {
+    const { frontmatter } = await entry();
+    return store.wikiNeedsReview(frontmatter.cited, state.snapshot().wikiCorrections, undefined, frontmatter.cited_versions);
+  };
+  const priorVersion = (await entry()).frontmatter.cited_versions;
+  const raw = await fs.readFile(path.join(paths.memoryDir, source), 'utf8');
+  await fs.writeFile(path.join(paths.memoryDir, source), raw.replace('Pine', 'Rowan'), 'utf8');
+  assert.equal(await needsReview(), true);
+
+  env.child(async (invoke) => {
+    await invoke('dream_read_note', { file: 'feedback_testing.md' });
+    const { version } = JSON.parse((await invoke('dream_read_note', { file })).split('\n')[0]);
+    const reply = await submit(invoke, [{ file, op: 'edit', version, old_text: 'Read the release checklist.',
+      body: TESTING, citations: [noteCite('feedback_testing.md', TESTING)] }]);
+    assert.match(reply, /WROTE wiki_release\.md/u);
+  });
+  const draft = await env.run({ noSessions: true });
+  assert.equal(draft.ready, true, JSON.stringify(draft));
+  const adopted = await env.runtime.switchDream({ pctx: env.pctx, runId: draft.runId, confirm: [file] });
+  assert.equal(adopted.ok, true, JSON.stringify(adopted));
+  assert.equal(await needsReview(), true);
+  assert.ok((await entry()).frontmatter.cited_versions.includes(priorVersion[0]));
+
+  env.child(async (invoke) => {
+    await invoke('dream_read_note', { file: source });
+    const { version } = JSON.parse((await invoke('dream_read_note', { file })).split('\n')[0]);
+    const reply = await submit(invoke, [{ file, op: 'edit', version, old_text: 'Staging uses Pine.',
+      body: 'Staging uses Rowan.', citations: [noteCite(source, 'Staging uses Rowan.')] }]);
+    assert.match(reply, /WROTE wiki_release\.md/u);
+  });
+  const fixed = await env.run({ noSessions: true });
+  assert.equal(fixed.ready, true, JSON.stringify(fixed));
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: fixed.runId, confirm: [file] })).ok, true);
+  assert.equal(await needsReview(), false);
+});
+
 test('the Wiki reader understands old and new session citations', () => {
   assert.deepEqual(parseCited('session:s1#0'), { kind: 'session', id: 's1', seq: 0, value: 'session:s1#0' });
   assert.deepEqual(parseCited('session:s1'), { kind: 'session', id: 's1', value: 'session:s1' });
@@ -507,13 +551,13 @@ test('a confirmed note correction holds its Wiki until a cited revision is adopt
   // A second confirmed correction after preview invalidates the old approval.
   updatedText = 'The release command is npm run ship for production.';
   await correct(updatedText);
-  const stale = await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId });
+  const stale = await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId, confirm: ['wiki_release.md'] });
   assert.equal(stale.error, 'conflict');
   await env.runtime.discardDream({ pctx: env.pctx, runId: first.runId });
 
   const next = await env.run();
   assert.equal(next.ready, true, next.error ?? reply);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: next.runId })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: next.runId, confirm: ['wiki_release.md'] })).ok, true);
   const recalled = (await ask('q2')).messages[1].content[0].text;
   assert.match(recalled, /npm run ship/u);
   assert.doesNotMatch(recalled, /make release/u);

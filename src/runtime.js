@@ -111,6 +111,8 @@ export class MemoryRuntime {
     this.turnState = new Map();
     /** Last event seq each session has already offered to auto-extract. */
     this.extractCursors = new Map();
+    /** Last recall outcome per session for miss/timeout diagnostics. */
+    this._lastRecalls = new Map();
     /** @type {Promise<{paths:object, store:MemoryStore}>|null} the one shared user-memory store */
     this._userContext = null;
     /** @type {Set<(info:{sessionId:string, agent?:object}) => void>} */
@@ -244,7 +246,24 @@ export class MemoryRuntime {
     this.agentPromises.delete(sessionId);
     this.turnState.delete(sessionId);
     this.extractCursors.delete(sessionId);
+    this._lastRecalls.delete(sessionId);
     return this.bySession.delete(sessionId);
+  }
+
+  setLastRecall(sessionId, info) {
+    if (typeof sessionId !== 'string' || sessionId === '' || !info || typeof info !== 'object') return;
+    this._lastRecalls.delete(sessionId);
+    this._lastRecalls.set(sessionId, info);
+    while (this._lastRecalls.size > this.maxSessionCache) {
+      const oldest = this._lastRecalls.keys().next().value;
+      if (oldest === undefined) break;
+      this._lastRecalls.delete(oldest);
+    }
+  }
+
+  getLastRecall(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return null;
+    return this._lastRecalls.get(sessionId) ?? null;
   }
 
   /** Keep the recent files and evidence events a main-agent write already covered. */
@@ -439,7 +458,7 @@ export class MemoryRuntime {
     return this._userContext;
   }
 
-  /** Per-session switches (`use` loads memory and recall, `learn` allows auto-extract and Dream). */
+  /** Per-session switches (`use` loads memory and recall, `learn` allows auto-extract and Dream, `isolate` also blocks tools). */
   sessionFlags(pctx, sessionId) {
     return pctx?.state?.flagsOf?.(sessionId) ?? { use: true, learn: true };
   }

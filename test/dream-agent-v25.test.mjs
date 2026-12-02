@@ -104,7 +104,7 @@ test('agent searches sessions, reads memory on demand, and writes only the shado
   const pending = await shadowStore.readEntry('project_deploy.md');
   assert.ok(pending.body.includes('Use pnpm for installs.'));
 
-  const switched = await env.runtime.switchDream({ pctx: env.pctx });
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, confirm: ['project_deploy.md'] });
   assert.equal(switched.ok, true);
   const applied = await env.pctx.store.readEntry('project_deploy.md');
   assert.ok(applied.body.includes('Use pnpm for installs.'));

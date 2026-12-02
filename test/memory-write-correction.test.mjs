@@ -171,13 +171,14 @@ test('v21 correction: new engineering notes replace the old note with the same l
     description: 'how to install dependencies',
     content: seededBody(),
   });
-  seedUserMessages(env, 'Always use npm ci for dependency commands.');
+  const quote = 'Always use npm ci for dependency commands. Verify with npm ci --ignore-scripts.';
+  seedUserMessages(env, quote);
   await env.definitions.get('memory_read').execute({ file: seed.file }, exec);
   const result = await update(env).execute(
     {
       file: seed.file,
       content: ['Always use npm ci for dependency commands.', '', 'VERIFY: run npm ci --ignore-scripts'].join('\n'),
-      citations: [{ quote: 'Always use npm ci for dependency commands.' }],
+      citations: [{ quote }],
     },
     exec,
   );

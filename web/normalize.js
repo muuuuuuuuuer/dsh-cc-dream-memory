@@ -38,6 +38,10 @@ function normalizeEntry(entry) {
     current: meta.current !== false,
     verified,
     verifiedOutdated: meta.verifiedOutdated === true,
+    verificationKind: typeof meta.verificationKind === 'string'
+      ? meta.verificationKind
+      : (verified ? (verified.source === 'user-explicit' ? 'user-confirmed' : 'quote-found') : 'none'),
+    sourcesStatus: typeof meta.sourcesStatus === 'string' ? meta.sourcesStatus : '',
     // Wiki pages (0.28): the backend sends `verified` as a date string there.
     category: typeof meta.category === 'string' ? meta.category : '',
     hub: meta.hub === true,
@@ -166,8 +170,21 @@ export function normalizeSearch(raw) {
 export function normalizePendingSwitch(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.dir !== 'string' || raw.dir === '') return null;
   const unsupported = Array.isArray(raw.proofs)
-? raw.proofs.filter((item) => item?.kind === 'missing'
-  || (item?.kind === 'citation' && item.unsupportedClaims?.length !== 0)).map((item) => item.file) : [];
+    ? raw.proofs.filter((item) => item?.kind === 'missing'
+      || (item?.kind === 'citation' && (typeof item.highImpact !== 'boolean' || item.unsupportedClaims?.length !== 0)))
+      .map((item) => item.file) : [];
+  const highImpact = Array.isArray(raw.proofs)
+    ? raw.proofs.filter((item) => item?.highImpact === true && typeof item.file === 'string').map((item) => item.file) : [];
+  const impactKinds = Array.isArray(raw.proofs)
+    ? Object.fromEntries(raw.proofs
+      .filter((item) => typeof item?.file === 'string' && Array.isArray(item.impactKinds) && item.impactKinds.length > 0)
+      .map((item) => [item.file, item.impactKinds.filter((k) => typeof k === 'string')]))
+    : {};
+  const claimReviews = Array.isArray(raw.proofs)
+    ? Object.fromEntries(raw.proofs
+      .filter((item) => typeof item?.file === 'string' && Array.isArray(item.claimReviews) && item.claimReviews.length > 0)
+      .map((item) => [item.file, item.claimReviews]))
+    : {};
   const files = Array.isArray(raw.files)
 ? raw.files
     .filter((item) => item && typeof item.file === 'string' && item.file !== '')
@@ -188,6 +205,10 @@ createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
 summary: typeof raw.summary === 'string' ? raw.summary : '',
 runId: typeof raw.runId === 'string' ? raw.runId : '',
 unsupported,
+highImpact,
+impactKinds,
+claimReviews,
+usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : null,
 matchedSources: [...new Set((Array.isArray(raw.evidence) ? raw.evidence : [])
   .filter((entry) => entry?.verified === true && typeof entry.file === 'string').map((entry) => entry.file))],
 // What the human rejected on these pages before, per file.
@@ -252,8 +273,15 @@ export function normalizeDreamTasks(raw) {
   createdAt: asNumber(item.createdAt, 0),
   dreamedAt: asNumber(item.dreamedAt, 0),
   status: typeof item.status === 'string' ? item.status : 'todo',
+  scanned: item.scanned === true,
+  written: item.written === true,
+  reviewed: item.reviewed === true,
 }));
-  return { total: sessions.length, sessions };
+  return {
+    total: sessions.length,
+    counts: raw?.counts && typeof raw.counts === 'object' ? raw.counts : null,
+    sessions,
+  };
 }
 
 export function normalizeStatus(raw) {
@@ -270,6 +298,7 @@ export function normalizeStatus(raw) {
       indexMaxLines: asNumber(config.indexMaxLines, 0),
       indexMaxBytes: asNumber(config.indexMaxBytes, 0),
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
+      dreamTokenBudget: asNumber(config.dreamTokenBudget, 0),
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
       recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
@@ -317,6 +346,9 @@ export function normalizeStatus(raw) {
             sessionsReviewed: asNumber(run.sessionsReviewed, 0),
             sessionsOffered: Array.isArray(run.input?.sessions) ? run.input.sessions.length : asNumber(run.sessionsOffered, 0),
             usage: run.usage && typeof run.usage === 'object' ? run.usage : {},
+            budget: run.budget && typeof run.budget === 'object'
+              ? { limit: asNumber(run.budget.limit, 0), used: asNumber(run.budget.used, 0) }
+              : null,
           }))
       : [],
     // Conversations of this workspace and where Dream stands with each.
@@ -347,9 +379,21 @@ export function normalizeStatus(raw) {
     userMemory: record.userMemory && typeof record.userMemory === 'object'
       ? {
           mode: record.userMemory.mode === 'project' ? 'project' : 'global',
+          memoryDir: typeof record.userMemory.memoryDir === 'string' ? record.userMemory.memoryDir : '',
           entries: Array.isArray(record.userMemory.entries) ? record.userMemory.entries.filter(isEntryLike).map(normalizeEntry) : [],
         }
-      : { mode: config.userMemory === 'project' ? 'project' : 'global', entries: [] },
+      : { mode: config.userMemory === 'project' ? 'project' : 'global', memoryDir: '', entries: [] },
+    session: record.session && typeof record.session === 'object' && typeof record.session.id === 'string'
+      ? {
+          id: record.session.id,
+          use: record.session.use !== false,
+          learn: record.session.learn !== false,
+          isolate: record.session.isolate === true,
+          lastRecall: record.session.lastRecall && typeof record.session.lastRecall === 'object'
+            ? record.session.lastRecall
+            : null,
+        }
+      : null,
     wiki: normalizeWiki(record.wiki, entries),
     state: {
       lastDreamAt: asNumber(stateRecord.lastDreamAt, 0),

@@ -208,6 +208,12 @@ export async function removeVerification(store, scope = 'project', file) {
   });
 }
 
+/** Restore a previously captured verification ledger record (used by Dream undo and full backup import). */
+export async function restoreVerificationRecord({ store, scope = 'project', file, record }) {
+  if (typeof file !== 'string' || file === '' || !isFieldRecord(record)) return null;
+  return writeRecord({ store, scope, file, record });
+}
+
 /**
  * True only when the ledger holds a record whose name, summary and body all
  * match what is about to be injected.

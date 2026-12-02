@@ -63,7 +63,7 @@ test('a sourced correction updates the command and retains its separate staging 
   await pctx.store.writeRawEntry(release, { type: 'project', body: 'Use make release.\n\n' + exception });
   const body = 'Use pnpm release.\n\n' + exception + '\n\n## History\n\n- Superseded: Use make release.';
   const result = await run([read('s1'), ['memory_write', { file: release, body, citations: [{ session_id: 's1', seq: 1, quote }] }]], 'run-sourced-correction');
-  assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).ok, true);
+  assert.equal((await runtime.switchDream({ pctx, runId: result.runId, confirm: [release] })).ok, true);
   const readBack = await definitions.get('memory_read').execute({ file: release }, { agent: { id: 'fresh-session' } });
   assert.match(readBack.body, /Use pnpm release/u);
   assert.match(readBack.body, /Staging still uses npm release/u);

@@ -29,9 +29,10 @@ import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
-import { brokenNote, checkSources, normalizeSources } from './sources.js';
+import { brokenNote, captureSourceVersions, checkSources, normalizeSources, parseSourceVersions } from './sources.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
+import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
 import { recordVerifiedEntry, removeVerification, verifiedPage } from './verification-ledger.js';
 import { composeCorrection, ensureCurrentStatus, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
 
@@ -342,15 +343,28 @@ async function citedBy(runtime, exec, citations) {
   };
 }
 
-const ENV_PATTERNS = [
-  /\b(?:production|prod)\b|生产(?:环境)?/iu,
-  /\b(?:staging|stage|pre[- ]?release)\b|预发布/iu,
-  /\b(?:test(?:ing)? environment|test env|qa)\b|测试环境/iu,
-  /\b(?:development|dev environment|dev env)\b|开发环境/iu,
-];
+function quoteMismatch(cited, claims, file) {
+  return {
+    ...cited.fields,
+    ok: false,
+    written: false,
+    error: 'CORRECTION_EVIDENCE',
+    message: 'Cite a user statement that supports the proposed change.',
+    ...(file ? { existingFile: file } : {}),
+    verification: 'quote-mismatch',
+    citationProblems: [...(cited.fields.citationProblems ?? []), ...claims],
+  };
+}
 
 function recordedBody(body) {
   return stripVerification(currentBody(body)).replace(/^\s*STATUS:\s*current[^\S\n]*\n/iu, '').trim();
+}
+
+function extractionSaveProblem(input, cited) {
+  if (typeof input.content !== 'string' || !cited?.userQuotes?.length) return '';
+  const analysis = analyzeClaimSupport({ before: '', after: input.content, quotes: cited.userQuotes });
+  if (analysis.unsupportedClaims.length === 0) return '';
+  return `Cite a user statement supporting the saved values: ${analysis.unsupportedClaims.join('; ')}`;
 }
 
 function extractionCorrectionProblem(existing, input, cited) {
@@ -365,16 +379,25 @@ function extractionCorrectionProblem(existing, input, cited) {
     return 'Use a shorter old_text containing only the corrected statement. Leave other paragraphs and environments unchanged.';
   }
   if (oldScope.some((rule) => !rule.test(after))) return 'Preserve the environment named in old_text.';
-  const newValues = (text) => new Set((text.match(/`[^`\n]+`|\b\d+(?:\.\d+)*\b/gu) ?? []).map((value) => value.replace(/^`|`$/gu, '')));
+  const newValues = (text) => new Set(extractValueTokens(text).map((value) => value.toLowerCase()));
   const earlier = newValues(old);
-  const changed = [...newValues(after)].filter((value) => !earlier.has(value));
+  const changed = extractValueTokens(after).filter((value) => !earlier.has(value.toLowerCase()));
   const supported = cited.userQuotes.some(({ quote }) => {
     const quoteScope = ENV_PATTERNS.filter((rule) => rule.test(quote));
     if (oldScope.length && quoteScope.length && oldScope.every((rule) => !quoteScope.includes(rule))) return false;
-    const observed = newValues(quote);
-    return changed.every((value) => /^\d+(?:\.\d+)*$/u.test(value) ? observed.has(value) : quote.includes(value));
+    const observedNums = new Set(quote.match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
+    return changed.every((value) => (/^\d+(?:\.\d+)*$/u.test(value)
+      ? observedNums.has(value)
+      : quote.toLowerCase().includes(value.toLowerCase())));
   });
-  return supported ? '' : 'Cite a user statement supporting the replacement value in the same environment. Keep only the corrected statement in content; remove added dates, old values, and annotations the quote does not state.';
+  if (!supported) {
+    return 'Cite a user statement supporting the replacement value in the same environment. Keep only the corrected statement in content; remove added dates, old values, and annotations the quote does not state.';
+  }
+  const analysis = analyzeClaimSupport({ before: old, after, quotes: cited.userQuotes });
+  if (analysis.unsupportedClaims.length > 0) {
+    return `Cite a user statement supporting the replacement value: ${analysis.unsupportedClaims.join('; ')}`;
+  }
+  return '';
 }
 
 /** Resolve the calling agent's project context, or a structured error. */
@@ -405,6 +428,31 @@ async function projectFor(runtime, exec) {
 async function userLayer(runtime, projectContext) {
   const user = await runtime.userContext?.(projectContext);
   return user ? { ...projectContext, ...user } : undefined;
+}
+
+function sessionIsolated(runtime, projectContext, exec) {
+  const sessionId = sessionIdOf(exec);
+  if (sessionId && runtime.sessionFlags?.(projectContext, sessionId)?.isolate === true) {
+    return {
+      ok: false,
+      error: 'session-isolated',
+      message: 'This session is isolated from memory; read and write memory tools are disabled. Run /memory session isolate off to re-enable.',
+    };
+  }
+  return null;
+}
+
+function scopeNoticeFields(label, target) {
+  const sharedAcrossProjects = label === 'user';
+  const scopeDir = String(target?.paths?.memoryDir ?? '');
+  return {
+    scope: label,
+    sharedAcrossProjects,
+    ...(scopeDir ? { scopeDir } : {}),
+    ...(sharedAcrossProjects
+      ? { scopeNotice: `Stored in global user memory (shared across all projects on this machine): ${scopeDir}` }
+      : {}),
+  };
 }
 
 /**
@@ -548,6 +596,8 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
+      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      if (isolated) return isolated;
       let projectContext = resolved.projectContext;
       const projectRoot = projectContext.paths?.projectRoot ?? '';
       let scope = 'project';
@@ -576,12 +626,21 @@ export function registerTools(ctx, runtime) {
           }
         }
         const cited = await citedBy(runtime, exec, input.citations);
+        if (exec?.extractionEvidence) {
+          const problem = extractionSaveProblem(input, cited);
+          if (problem) return { ok: false, error: 'CORRECTION_EVIDENCE', message: problem };
+        }
+        const claimCheck = cited.userHeld
+          ? analyzeClaimSupport({ before: '', after: input.content, quotes: cited.userQuotes })
+          : { unsupportedClaims: [] };
+        if (claimCheck.unsupportedClaims.length > 0) return quoteMismatch(cited, claimCheck.unsupportedClaims);
         // A near-duplicate is reported, not refused: the model decides whether to merge.
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
-        // Words the user wrote make this the current value.
+        // Words the user wrote make this the current value only when the claim matches the quote.
         const writeContent = cited.userHeld ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
         if (hiding) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
+        const sourceVersions = await captureSourceVersions(projectRoot, sources);
         const save = () => projectContext.store.saveEntry({
           scope,
           name: input.name,
@@ -591,6 +650,7 @@ export function registerTools(ctx, runtime) {
           content: writeContent,
           source,
           sources,
+          sourceVersions,
         });
         const result = exec?.extractionEvidence ? await projectContext.store.withWriteTransaction(async () => {
           const citedFiles = runtime.memoryWritesFor?.(sessionIdOf(exec), label, cited.userQuotes.map(({ seq }) => seq)) ?? [];
@@ -626,7 +686,7 @@ export function registerTools(ctx, runtime) {
         return {
           ...(await withSourceWarnings(result, projectRoot, sources)),
           written: true,
-          scope: label,
+          ...scopeNoticeFields(label, projectContext),
           verification,
           ...cited.fields,
           ...advisory,
@@ -668,6 +728,8 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
+      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      if (isolated) return isolated;
       let projectContext = resolved.projectContext;
       const projectRoot = projectContext.paths?.projectRoot ?? '';
       let scope = 'project';
@@ -745,6 +807,10 @@ export function registerTools(ctx, runtime) {
           const problem = extractionCorrectionProblem(existing, input, cited);
           if (problem) return { ok: false, error: 'CORRECTION_EVIDENCE', message: problem, existingFile: existing.file };
         }
+        const claimCheck = cited.userHeld && typeof newBody === 'string'
+          ? analyzeClaimSupport({ before: existing.body, after: newBody, quotes: cited.userQuotes })
+          : { unsupportedClaims: [] };
+        if (claimCheck.unsupportedClaims.length > 0) return quoteMismatch(cited, claimCheck.unsupportedClaims, existing.file);
         // v21: a whole-body replace on the user's own words keeps the previous
         // current value as one `Superseded: ... (until ...)` history line.
         const correction =
@@ -770,6 +836,7 @@ export function registerTools(ctx, runtime) {
           typeof input.name === 'string' &&
           input.name.trim() !== '' &&
           input.name !== existing?.frontmatter?.name;
+        const sourceVersions = await captureSourceVersions(projectRoot, sources, existing.frontmatter);
         if (wantsRename) {
           // Rename + body/description are one store operation: validation runs
           // before any file is touched, so a rejected update cannot leave a
@@ -781,6 +848,7 @@ export function registerTools(ctx, runtime) {
             content: writeContent,
             description: input.description,
             sources,
+            sourceVersions,
             beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
           });
           if (renameResult.oldFile) {
@@ -795,6 +863,7 @@ export function registerTools(ctx, runtime) {
             description: input.description,
             source,
             sources,
+            sourceVersions,
             expectedHash: memoryHash(existing.raw),
           });
         }
@@ -830,7 +899,7 @@ export function registerTools(ctx, runtime) {
           ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources)),
           ...advisory,
           written: true,
-          scope: label,
+          ...scopeNoticeFields(label, projectContext),
           verification,
           ...cited.fields,
           ...(correction?.changed
@@ -941,6 +1010,8 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
+      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      if (isolated) return isolated;
       try {
         // Project store first, then the user store.
         const { ctx: layer, label, entry } = await locate(runtime, resolved.projectContext, input.file);
@@ -961,8 +1032,15 @@ export function registerTools(ctx, runtime) {
         const { raw, ...visible } = entry;
         const corrections = layer.state?.snapshot?.().wikiCorrections;
         const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
-        const held = entry.frontmatter.cited?.length && await layer.store.wikiNeedsReview(entry.frontmatter.cited, corrections);
-        const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources);
+        const modifiedCited = entry.frontmatter.cited_versions
+          ? await layer.store.wikiModifiedSources(entry.frontmatter.cited, entry.frontmatter.cited_versions)
+          : [];
+        const held = entry.frontmatter.cited?.length
+          && await layer.store.wikiNeedsReview(entry.frontmatter.cited, corrections, undefined, entry.frontmatter.cited_versions);
+        const expectedVersions = entry.frontmatter?.source_versions
+          ? parseSourceVersions(entry.frontmatter.source_versions)
+          : undefined;
+        const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources, { expectedVersions });
         return {
           ok: true,
           ...visible,
@@ -973,7 +1051,8 @@ export function registerTools(ctx, runtime) {
           // changelog and `/memory history` rather than coming back as current.
           body: currentBody(entry.body),
           ...(corrected.length ? { wikiCorrectedSources: corrected } : {}),
-          ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note is missing or was corrected; verify the page against current sources before using it.' } : {}),
+          ...(modifiedCited.length ? { wikiModifiedSources: modifiedCited } : {}),
+          ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note is missing, modified on disk, or was corrected; verify the page against current sources before using it.' } : {}),
           status: memoryStatusOf(entry.body),
           ...ageOf(entry),
         };
@@ -1010,6 +1089,8 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
+      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      if (isolated) return isolated;
       try {
         // Project hits and user-layer hits, merged by score and labelled with their scope.
         const user = await userLayer(runtime, resolved.projectContext);

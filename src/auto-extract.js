@@ -16,6 +16,9 @@ import { checkCitations, eventRole, eventText, isInjectedEvent } from './citatio
 import { normalizeForMatch } from './dream-evidence.js';
 import { resolveModel, describeLlmError } from './llm-call.js';
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
+import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.js';
+
+export { isDirectMemoryEvent };
 
 const CONTENT_MAX = 4_000;
 /** Failed tool calls may use at most this much of one extraction window. */
@@ -36,14 +39,11 @@ function oneLine(value, max = DESCRIPTION_MAX) {
   return flat.length > max ? `${flat.slice(0, Math.max(0, max - 1))}…` : flat;
 }
 
-const IMMEDIATE_MEMORY_EN = /(?:^|[.!?]\s*)\s*remember\b|\b(?:please remember|from now on|going forward|for future (?:sessions|runs|tasks)|we (?:decided|agreed|now use)|always (?:use|run)|never (?:use|run))\b|\bcorrection\s*[:：,，]/iu;
-const IMMEDIATE_MEMORY_ZH = /(?:^|[。！？；]\s*)\s*记住|请记住|务必记住|记下来|以后(?:都|默认|统一|用|不要|请|就|保持)|从现在起|今后|纠正一下|更正[:：]|改成了|改用|不是.{1,45}而是/u;
 const SOCIAL_MESSAGE = /^(?:hi|hello|hey|good (?:morning|evening)|thanks|thank you|you're welcome|你好|您好|早上好|晚上好|谢谢|多谢|不客气)[\s.!！。]*$/iu;
 
-export function isDirectMemoryEvent(event) {
-  if (event?.type !== 'user/message' || isInjectedEvent(event) || eventRole(event) !== 'user') return false;
-  const text = eventText(event);
-  return IMMEDIATE_MEMORY_EN.test(text) || IMMEDIATE_MEMORY_ZH.test(text);
+function correctionStatements(text) {
+  const body = text.replace(/^\s*(?:(?:correction\b[^:：\r\n]{0,60}|更正|纠正一下)\s*[:：]\s*|(?:please\s+)?remember(?:\s+that)?\s+|(?:请|务必)?记住\s*[:：]?\s*)/iu, '');
+  return body.split(/[\r\n。！？；!?;]+|\.(?=\s|$)/u).map(normalizeForMatch).filter(Boolean);
 }
 
 const EXTRACT_SYSTEM_PROMPT = [
@@ -52,6 +52,7 @@ const EXTRACT_SYSTEM_PROMPT = [
   'You have memory_read, memory_search, memory_save and memory_update. Use them like the main assistant does:',
   '- Read or search an existing note before writing; update or merge it instead of creating a near-duplicate.',
   '- Corrections first: read the matching note (call memory_read directly if the index names it), then call memory_update. Copy only the smallest unique text containing the wrong value into old_text, preferably one sentence or list item. Give only its current replacement as content. Omit correction dates and old values from the replacement and index description: the host records the old text in the note. Leave adjacent environments and instructions intact.',
+  '- One message can correct multiple rules. Update each corrected passage separately before saving unrelated facts. If the existing description exposes an old value, update it too.',
   MEMORY_SELECTION,
   'If the transcript has no candidate, finish without reading the index entries or calling tools.',
   '- Types: user (role, expertise or durable background), feedback (how the user wants you to work, a correction or confirmed approach), project (goals, decisions, deadlines or run facts absent from the repo), reference (where external information lives). Keep a simple preference to one sentence. Add **Why:** or **How to apply:** only for a stated reason or a non-obvious application the user confirmed.',
@@ -182,6 +183,22 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
     return { ok: false, reason: 'no-user-material', maxSeq };
   }
   const evidenceEvents = new Map(fresh.filter(({ seq }) => userBlocks.has(seq)).map((event) => [event.seq, event]));
+  const corrections = detectExplicitCorrections([...evidenceEvents.values()]);
+  const savedQuotesByEvent = new Map();
+  const queueCorrections = async (incomplete) => {
+    if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return;
+    const stillOpen = corrections.filter(({ seq }) => {
+      if (incomplete) return true;
+      const quotes = savedQuotesByEvent.get(seq) ?? [];
+      // A successful write citing one clause does not cover any other clause.
+      const statements = correctionStatements(eventText(evidenceEvents.get(seq)));
+      return quotes.length === 0 || statements.some((statement) => !quotes.some(({ quote, content }) =>
+        quote.includes(statement) && content.includes(statement)));
+    });
+    for (const item of stillOpen.slice(0, 5)) {
+      await pctx?.state?.noteExplicitCorrection?.({ sessionId, ...item });
+    }
+  };
 
   const model = resolveModel(hostCtx, {
     provider: config.autoExtractProvider,
@@ -275,6 +292,11 @@ ${userIndexText.slice(0, 2_000)}
             pendingWrites.delete(result.file);
             if (result.written === false) return result;
             saved += 1;
+            const content = normalizeForMatch(call.arguments?.content);
+            for (const { seq, quote } of extractionEvidence) {
+              if (!savedQuotesByEvent.has(seq)) savedQuotesByEvent.set(seq, []);
+              savedQuotesByEvent.get(seq).push({ quote: normalizeForMatch(quote), content });
+            }
             results.push({ name: call.arguments?.name ?? call.arguments?.file ?? '', ...result });
           } else if (result?.error !== 'SECRET_DETECTED') {
             pendingWrites.add(target);
@@ -283,6 +305,7 @@ ${userIndexText.slice(0, 2_000)}
         return result;
       },
     });
+    await queueCorrections(loop.stopped !== 'stop' || pendingWrites.size > 0 || saved >= maxItems);
     if (loop.stopped !== 'stop') {
       return { ok: false, reason: loop.stopped, written: saved, model, usage: loop.usage };
     }
@@ -293,7 +316,12 @@ ${userIndexText.slice(0, 2_000)}
     const capped = saved >= maxItems;
     const lastUserSeq = capped ? fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= maxSeq)?.seq : undefined;
     const incompleteAt = capped ? Number(lastUserSeq ?? maxSeq) : undefined;
-    await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, { incompleteAt });
+    const writtenFiles = results.map((item) => item?.file).filter((file) => typeof file === 'string' && file !== '');
+    await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, {
+      incompleteAt,
+      writtenCount: saved,
+      writtenFiles,
+    });
     runtime.extractCursors?.set(sessionId, maxSeq);
     if (saved === 0) return { ok: false, reason: 'no-writes', model, usage: loop.usage, maxSeq };
     return {
@@ -308,6 +336,7 @@ ${userIndexText.slice(0, 2_000)}
       trigger,
     };
   } catch (error) {
+    await queueCorrections(true).catch((error) => warn('queue unfinished correction', error));
     if (controller.signal.aborted) {
       return { ok: false, reason: controller.signal.reason === 'learn-off' ? 'learn-off' : 'timeout', model };
     }

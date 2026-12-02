@@ -4,6 +4,7 @@
  * reads; there is no model call. A source is "broken" when its file is gone,
  * its symbol no longer appears in the file text, or it points outside the root.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -18,6 +19,62 @@ function invalid(message) {
 function isInside(parent, child) {
   const rel = path.relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function hashSnippet(text) {
+  return 'v1:' + createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16);
+}
+
+/**
+ * Fingerprint a source file or symbol region so value edits (e.g. changing
+ * `DEPLOY_REGION = "west"` to `"central"`) are detected even when the file and
+ * symbol name stay intact.
+ */
+export function sourceFingerprint(content, symbol = '') {
+  const normalized = String(content ?? '').replace(/\r\n?/g, '\n');
+  if (symbol === '') return hashSnippet(normalized);
+  const matching = normalized.split('\n')
+    .filter((line) => line.includes(symbol))
+    .map((line) => line.trim());
+  return hashSnippet(matching.join('\n'));
+}
+
+export function parseSourceVersions(list) {
+  const versions = {};
+  for (const item of Array.isArray(list) ? list : []) {
+    if (typeof item !== 'string') continue;
+    const eq = item.lastIndexOf('=');
+    if (eq <= 0) continue;
+    const source = item.slice(0, eq).trim();
+    const version = item.slice(eq + 1).trim();
+    if (source !== '' && version !== '') versions[source] = version;
+  }
+  return versions;
+}
+
+export function encodeSourceVersions(items) {
+  const out = [];
+  const seen = new Set();
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item.source !== 'string' || typeof item.fingerprint !== 'string' || item.fingerprint === '') continue;
+    if (item.status !== 'ok' && item.status !== 'changed') continue;
+    if (seen.has(item.source)) continue;
+    seen.add(item.source);
+    out.push(`${item.source}=${item.fingerprint}`);
+  }
+  return out;
+}
+
+/** Capture new anchors and preserve the baseline of every existing anchor. */
+export async function captureSourceVersions(root, sources, previous) {
+  if (!Array.isArray(sources)) return undefined;
+  const known = new Set(previous?.sources ?? []);
+  const stored = parseSourceVersions(previous?.source_versions);
+  const fresh = await checkSources(root, sources.filter((source) => !known.has(source)));
+  return sources.flatMap((source) => {
+    if (known.has(source)) return Object.hasOwn(stored, source) ? [`${source}=${stored[source]}`] : [];
+    return encodeSourceVersions(fresh.items.filter((item) => item.source === source));
+  });
 }
 
 /** Split `path#symbol` at the first `#`. */
@@ -49,24 +106,33 @@ export function normalizeSources(value) {
   return clean;
 }
 
-/** Check one source: ok | missing | symbol-missing | outside | unknown. */
-async function checkOne(root, source, withRevision) {
+/** Check one source: ok | changed | missing | symbol-missing | outside | unknown. */
+async function checkOne(root, source, withRevision, expectedVersions) {
   const { path: file, symbol } = parseSource(source);
   const target = path.resolve(root, file);
   if (file === '' || path.isAbsolute(file) || !isInside(root, target)) return { source, status: 'outside' };
   let info;
+  let real;
   try {
-    const [real, realRoot] = await Promise.all([fs.realpath(target), fs.realpath(root)]);
-    if (!isInside(realRoot, real)) return { source, status: 'outside' };
+    const [resolved, realRoot] = await Promise.all([fs.realpath(target), fs.realpath(root)]);
+    if (!isInside(realRoot, resolved)) return { source, status: 'outside' };
+    real = resolved;
     info = await fs.stat(real);
   } catch {
     return { source, status: 'missing' };
   }
   const details = withRevision ? { source, revision: `${info.ino}:${info.mtimeMs}:${info.ctimeMs}:${info.size}` } : { source };
-  if (symbol === '' || !info.isFile()) return { ...details, status: 'ok' };
-  if (info.size > MAX_SYMBOL_FILE_BYTES) return { ...details, status: 'unknown' };
+  if (!info.isFile()) return { ...details, status: 'ok' };
+  if (info.size > MAX_SYMBOL_FILE_BYTES) return { ...details, status: symbol === '' ? 'ok' : 'unknown' };
   try {
-    return { ...details, status: (await fs.readFile(target, 'utf8')).includes(symbol) ? 'ok' : 'symbol-missing' };
+    const text = await fs.readFile(real, 'utf8');
+    if (symbol !== '' && !text.includes(symbol)) return { ...details, status: 'symbol-missing' };
+    const fingerprint = sourceFingerprint(text, symbol);
+    const expected = expectedVersions && Object.hasOwn(expectedVersions, source) ? expectedVersions[source] : '';
+    if (expected && expected !== fingerprint) {
+      return { ...details, fingerprint, expectedFingerprint: expected, status: 'changed' };
+    }
+    return { ...details, fingerprint, status: 'ok' };
   } catch {
     return { source, status: 'missing' };
   }
@@ -76,14 +142,15 @@ async function checkOne(root, source, withRevision) {
  * Check every source of one note against the project root.
  * @param {string} root project root (absolute).
  * @param {string[]} sources
- * @param {{withRevision?:boolean}} [options] Include a file revision for maintenance deduplication.
- * @returns {Promise<{items:Array<{source:string,status:string}>, broken:Array<{source:string,status:string}>}>}
+ * @param {{withRevision?:boolean,expectedVersions?:Record<string,string>}} [options] Include file revision or compare against recorded fingerprints.
+ * @returns {Promise<{items:Array<{source:string,status:string,fingerprint?:string}>, broken:Array<{source:string,status:string}>}>}
  */
-export async function checkSources(root, sources, { withRevision = false } = {}) {
+export async function checkSources(root, sources, { withRevision = false, expectedVersions } = {}) {
   const list = Array.isArray(sources) ? sources.slice(0, MAX_SOURCES) : [];
   if (list.length === 0 || typeof root !== 'string' || root === '') return { items: [], broken: [] };
   const base = path.resolve(root);
-  const items = await Promise.all(list.map((source) => checkOne(base, source, withRevision)));
+  const versions = Array.isArray(expectedVersions) ? parseSourceVersions(expectedVersions) : expectedVersions;
+  const items = await Promise.all(list.map((source) => checkOne(base, source, withRevision, versions)));
   return { items, broken: items.filter((item) => item.status !== 'ok' && item.status !== 'unknown') };
 }
 

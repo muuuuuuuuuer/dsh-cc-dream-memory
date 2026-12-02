@@ -13,8 +13,9 @@
  */
 import { DEFAULTS } from './config.js';
 import { archiveCandidates } from './dream-focus.js';
-import { currentBody, isCurrentPage, memoryBodyLines } from './memory-body.js';
+import { currentBody, currentFactsInContext, isCurrentPage, memoryBodyLines } from './memory-body.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
+import { bodyHashOf } from './verification-ledger.js';
 import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile, mapNoteFiles, wikiCategoryGroups } from './store.js';
 
 /** Days after the last cited update before a page is marked `stale`. */
@@ -61,7 +62,7 @@ export function wikiLimits(config) {
  * @param {import('./store.js').MemoryStore} store
  * @param {Iterable<string>} [files]
  * @param {Map<string,string|null>} [known] bodies the caller already read; a file in it is not read again
- * @returns {Promise<{pages:number, chars:number, notesChars:number, bodies:Map<string,string>}>}
+ * @returns {Promise<{pages:number, chars:number, notesChars:number, bodies:Map<string,string>, noteBodies:Map<string,string>}>}
  */
 export async function wikiUsage(store, files, known) {
   const names = [...(files ?? (await store.listEntries('project')).map(({ file }) => file))];
@@ -69,7 +70,19 @@ export async function wikiUsage(store, files, known) {
   const pages = await mapNoteFiles(names.filter(isWikiFile), async (file) => [file, (await read(file)) ?? '']);
   const notes = await mapNoteFiles(names.filter((file) => !isWikiFile(file) && file !== WIKI_INDEX_FILE), async (file) => [file, (await read(file)) ?? '']);
   const chars = (items) => items.reduce((sum, [, body]) => sum + body.length, 0);
-  return { pages: pages.length, chars: chars(pages), notesChars: chars(notes), bodies: new Map(pages) };
+  return { pages: pages.length, chars: chars(pages), notesChars: chars(notes), bodies: new Map(pages), noteBodies: new Map(notes) };
+}
+
+/** Detect copies without guessing whether two differently worded guides mean the same thing. */
+export function duplicateWikiBody(body, { bodies, noteBodies }) {
+  const facts = currentFactsInContext(body).join('\n');
+  if (!facts) return '';
+  for (const entries of [bodies, noteBodies]) {
+    for (const [file, existing] of entries) {
+      if (isCurrentPage(existing) && currentFactsInContext(existing).join('\n') === facts) return file;
+    }
+  }
+  return '';
 }
 
 /** One line the model sees with every submit and in the prompt. */
@@ -201,15 +214,17 @@ export function wikiLinkGraph(bodies, files, broken = new Map()) {
  * @param {{pages:Array<object>, links:object, metrics:object, archiveDays:number, now?:number}} input
  * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'unused'|'broken-link'|'needs-review', detail:string}>}
  */
-export function wikiHealth({ pages, links, broken = new Map(), corrections, files, metrics, archiveDays, now = Date.now() }) {
+export function wikiHealth({ pages, links, broken = new Map(), corrections, files, metrics, archiveDays, modifiedSources = new Map(), now = Date.now() }) {
   const idle = new Map(archiveCandidates(pages, metrics, archiveDays, now).map(({ file, idleDays }) => [file, idleDays]));
   const health = [];
   for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
     const add = (kind, detail) => health.push({ file: page.file, kind, detail });
     const corrected = wikiCorrectionSources(page.cited, corrections);
     const missingSources = files ? wikiNoteSources(page.cited).filter((file) => !files.has(file)) : [];
+    const modified = modifiedSources.get(page.file) ?? [];
     const sourceIssues = [
       corrected.length ? 'Cited notes changed: ' + corrected.join(', ') + '.' : '',
+      modified.length ? 'Cited notes modified on disk: ' + modified.join(', ') + '.' : '',
       missingSources.length ? 'Cited notes missing: ' + missingSources.join(', ') + '.' : '',
     ].filter(Boolean);
     if (sourceIssues.length) add('needs-review', sourceIssues.join(' '));
@@ -266,7 +281,22 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   const { page: pageMaxChars, total: totalMaxChars } = wikiLimits(config);
   const listed = (await store.indexText('project')).split('\n')
     .map((line) => LINKED_FILE_RE.exec(line)?.[1] ?? '').filter((file) => isWikiFile(file));
-  const health = wikiHealth({ pages, links, broken, corrections, files, metrics, archiveDays: config?.archiveHintDays, now });
+  const bodyHashes = new Map();
+  for (const [file, body] of usage.bodies) {
+    if (typeof body === 'string') bodyHashes.set(file, bodyHashOf(body));
+  }
+  const modifiedSources = new Map();
+  for (const page of pages) {
+    if (!page.citedVersions) continue;
+    const changed = [];
+    for (const noteFile of wikiNoteSources(page.cited)) {
+      const expected = page.citedVersions[noteFile];
+      const actual = bodyHashes.get(noteFile) ?? await store.entryBodyHash(noteFile, 'project').catch(() => '');
+      if (expected && actual && expected !== actual) changed.push(noteFile);
+    }
+    if (changed.length > 0) modifiedSources.set(page.file, changed);
+  }
+  const health = wikiHealth({ pages, links, broken, corrections, files, metrics, archiveDays: config?.archiveHintDays, modifiedSources, now });
   return {
     usage,
     pages,

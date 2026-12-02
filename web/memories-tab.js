@@ -1,7 +1,7 @@
 import { ConfirmButton, EmptyState, Field, TRUST_ICONS, TrustBadge, TypeTag, icon } from './ui.js';
 import { MEMORY_TYPES, NOTE_TYPES, STATUS_NAMES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, trustOf, typeStyle, viaLabel } from './model.js';
 import { React, h } from './react.js';
-import { dreamEvidenceRows } from './normalize.js';
+import { asNumber, dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
 import { renderInline, renderMarkdown } from './markdown.js';
 import { isWikiPage, resolveWikiLink } from './wiki-model.js';
@@ -35,6 +35,8 @@ function TrustLine(props) {
     iconName = 'info';
     text = t('detail.unverifiedIndex');
   }
+  if (entry.sourcesStatus === 'checked') lines.push(t('detail.sourcesChecked'));
+  else if (entry.sourcesStatus === 'changed' || entry.sourcesStatus === 'broken') lines.push(t('detail.sourcesChanged'));
   return h(
     'div',
     { className: 'ccm-trustline', 'data-trust': trust },
@@ -199,6 +201,8 @@ export function MemoriesTab(props) {
       content: doc.file.body,
       error: '',
       trusted,
+      sources: Array.isArray(front.sources) ? front.sources : [],
+      recheckSources: false,
       // The version this draft started from; saving it back lets the store
       // refuse to overwrite a page another window changed meanwhile.
       expectedHash: typeof doc.file.expectedHash === 'string' ? doc.file.expectedHash : '',
@@ -222,6 +226,7 @@ export function MemoriesTab(props) {
     if (editor.mode === 'edit') {
       payload.file = editor.file;
       payload.expectedHash = editor.expectedHash;
+      payload.recheckSources = editor.recheckSources;
     }
     let conflict = '';
     const done = await run('save', async () => {
@@ -461,6 +466,14 @@ export function MemoriesTab(props) {
           },
         },
         editor.trusted ? h('div', { className: 'ccm-hint-box' }, t('edit.reverifyHint')) : null,
+        editor.sources?.length > 0 ? h(
+          'div', { className: 'ccm-field' },
+          h('div', { className: 'ccm-help' }, editor.sources.join(' · ')),
+          h('label', { className: 'ccm-checkline' },
+            h('input', { type: 'checkbox', checked: editor.recheckSources, disabled: !idle || Boolean(editor.conflict),
+              onChange: (event) => patchEditor({ recheckSources: event.target.checked, error: '' }) }),
+            t('edit.recheckSources')),
+        ) : null,
         h(
           Field,
           { label: t('edit.name') },
@@ -498,6 +511,9 @@ export function MemoriesTab(props) {
             ),
           ),
           h('span', { className: 'ccm-help' }, t('edit.typeHint.' + editor.type)),
+          editor.type === 'user' && status.userMemory?.mode === 'global'
+            ? h('div', { className: 'ccm-hint-box' }, t('edit.globalUserNotice', { dir: status.userMemory.memoryDir || 'user/' }))
+            : null,
         ),
         h(
           Field,
@@ -532,7 +548,9 @@ export function MemoriesTab(props) {
           latest.frontmatter?.description ? h('div', null, latest.frontmatter.description) : null,
           h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '16rem', overflow: 'auto' } }, latest.body),
           h('button', { type: 'button', className: 'ccm-btn', disabled: !idle,
-            onClick: () => patchEditor({ expectedHash: latest.expectedHash, conflict: false, error: '' }) }, t('edit.reviewedLatest')),
+            onClick: () => patchEditor({ expectedHash: latest.expectedHash, conflict: false, error: '',
+              sources: Array.isArray(latest.frontmatter?.sources) ? latest.frontmatter.sources : [], recheckSources: false }) },
+          t('edit.reviewedLatest')),
         ) : editor.conflict && doc.phase === 'error' ? h('div', { className: 'ccm-inline-error' }, doc.error,
           h('button', { type: 'button', className: 'ccm-btn', disabled: !idle,
             onClick: () => setReloadKey((key) => key + 1) }, t('btn.retry')),
@@ -707,12 +725,42 @@ export function MemoriesTab(props) {
     );
   }
 
+  const recallNotice = (() => {
+    const lr = status.session?.lastRecall;
+    if (!lr || lr.status === 'attached') return null;
+    if (['timeout', 'invalid-reply', 'incomplete-reply', 'no-model', 'error'].includes(lr.status)) {
+      return h('div', { className: 'ccm-banner ccm-banner-error' },
+        icon('alert', 15),
+        h('span', { className: 'ccm-banner-text' }, t('recall.diagFailed', {
+          status: lr.status,
+          offered: asNumber(lr.offered, 0),
+          total: asNumber(lr.totalCandidates, 0),
+        })));
+    }
+    if (lr.status === 'filtered-out' && Array.isArray(lr.filteredSources) && lr.filteredSources.length > 0) {
+      return h('div', { className: 'ccm-banner' },
+        icon('alert', 15),
+        h('span', { className: 'ccm-banner-text' }, t('recall.diagFilteredSources', { files: lr.filteredSources.join(', ') })));
+    }
+    if (asNumber(lr.omittedByBudget, 0) > 0) {
+      return h('div', { className: 'ccm-banner' },
+        icon('info', 15),
+        h('span', { className: 'ccm-banner-text' }, t('recall.diagBudget', {
+          offered: asNumber(lr.offered, 0),
+          total: asNumber(lr.totalCandidates, 0),
+          omitted: asNumber(lr.omittedByBudget, 0),
+        })));
+    }
+    return null;
+  })();
+
   return h(
     'div',
     { className: 'ccm-split' + (detail ? ' has-detail' : ''), onKeyDown },
     h(
       'div',
       { className: 'ccm-listpane' },
+      recallNotice,
       toolbar,
       typeFilters,
       trustFilter ? h('div', { className: 'ccm-filters' }, trustFilter) : null,

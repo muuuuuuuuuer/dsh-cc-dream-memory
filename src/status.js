@@ -19,10 +19,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
-import { exportClaudeMemory, importClaudeMemory } from './import-export.js';
+import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from './import-export.js';
 import { RUN_DIR_RE, dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
+import { checkSources, encodeSourceVersions } from './sources.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
@@ -72,6 +73,7 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoExtractSkipExternal',
   'dreamAllowDelete',
   'dreamMaxTasks',
+  'dreamTokenBudget',
   'wikiPageMaxChars',
   'wikiTotalMaxChars',
   'dreamYieldToSubagents',
@@ -262,7 +264,7 @@ export async function readNoteBodies(store, entries, scope = 'project') {
  * unverified.
  * @returns {Promise<object[]>}
  */
-export async function annotateTrust(store, entries, { scope = 'project', bodies } = {}) {
+export async function annotateTrust(store, entries, { scope = 'project', bodies, projectRoot = '' } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const ledger = await readLedger(store, scope);
   return mapNoteFiles(list, async (entry) => {
@@ -289,12 +291,30 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies 
     const record = ledger.entries[entry.file];
     const trusted = body !== null
       && matchesRecord(record, { name: entry.name, description: entry.description, body });
+    const verificationKind = trusted
+      ? (record.source === 'user-explicit' ? 'user-confirmed' : 'quote-found')
+      : 'none';
+    let sourcesStatus = '';
+    if (projectRoot && Array.isArray(entry.sources) && entry.sources.length > 0) {
+      const expectedVersions = entry.sourceVersions ?? {};
+      const check = await checkSources(projectRoot, entry.sources, { expectedVersions }).catch(() => null);
+      if (check?.items?.length) {
+        if (check.broken.some((item) => item.status === 'changed')) sourcesStatus = 'changed';
+        else if (check.broken.length > 0) sourcesStatus = 'broken';
+        else if (check.items.every((item) => item.status === 'ok' && item.fingerprint && Object.hasOwn(expectedVersions, item.source))) {
+          sourcesStatus = 'checked';
+        }
+        else sourcesStatus = 'unknown';
+      }
+    }
     return {
       ...entry,
       status,
       current: body === null ? true : isCurrentPage(body),
       verified: trusted ? { date: String(record.date ?? ''), source: String(record.source ?? '') } : null,
       verifiedOutdated: Boolean(record) && !trusted,
+      verificationKind,
+      ...(sourcesStatus ? { sourcesStatus } : {}),
     };
   });
 }
@@ -613,7 +633,7 @@ export function createStatusService(runtime) {
    * limits are enforced by the store.
    * @param {object} pctx
    * @param {{file?:string,scope?:string,name?:string,type?:string,
-   *   description?:string,content?:string}} [input]
+   *   description?:string,content?:string,expectedHash?:string,recheckSources?:boolean}} [input]
    */
   async function writeFile(pctx, input = {}) {
     const scope = normalizeScope(input.scope);
@@ -654,6 +674,9 @@ export function createStatusService(runtime) {
       return {
         ok: true,
         file: prefix + result.file,
+        scope: prefix ? 'user' : 'project',
+        sharedAcrossProjects: Boolean(prefix),
+        scopeDir: String(target.paths?.memoryDir ?? ''),
         entry: { ...entry, file: prefix + entry.file },
         created: result.created === true,
         version: result.version,
@@ -691,6 +714,15 @@ export function createStatusService(runtime) {
           ? existing.frontmatter.description
           : '';
     const content = typeof input.content === 'string' ? input.content : existing?.body ?? '';
+    let sourceVersions;
+    if (input.recheckSources === true && existing.frontmatter?.sources?.length > 0) {
+      const sources = existing.frontmatter.sources;
+      const check = await checkSources(pctx.paths?.projectRoot, sources);
+      sourceVersions = encodeSourceVersions(check.items);
+      if (sourceVersions.length !== sources.length) {
+        throw coded('source-unavailable', 'Every source must be available to confirm its current version.');
+      }
+    }
     const result = await store.writeRawEntry(file, {
       scope,
       type,
@@ -698,6 +730,7 @@ export function createStatusService(runtime) {
       description,
       body: content,
       source,
+      sourceVersions,
       // The store compares this under its write lock, so a page changed in
       // another window fails here instead of overwriting the newer text.
       expectedHash,
@@ -718,6 +751,9 @@ export function createStatusService(runtime) {
     return {
       ok: true,
       file: prefix + result.file,
+      scope: prefix ? 'user' : 'project',
+      sharedAcrossProjects: Boolean(prefix),
+      scopeDir: String(target.paths?.memoryDir ?? ''),
       entry: { ...entry, file: prefix + entry.file },
       created: result.created === true,
       version: result.version,
@@ -892,8 +928,17 @@ export function createStatusService(runtime) {
       throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
     }
     const proof = (pending.proofs ?? []).find((item) => item.file === file);
-    return { before, after, evidence: evidenceForFile(pending.evidence, file),
-      unsupportedClaims: proof?.unsupportedClaims ?? [], ...bodyLineChanges(before, after) };
+    return {
+      before,
+      after,
+      evidence: evidenceForFile(pending.evidence, file),
+      unsupportedClaims: proof?.unsupportedClaims ?? [],
+      heldClaims: proof?.heldClaims ?? [],
+      claimReviews: proof?.claimReviews ?? [],
+      highImpact: proof?.highImpact === true,
+      impactKinds: proof?.impactKinds ?? [],
+      ...bodyLineChanges(before, after),
+    };
   }
 
   /**
@@ -917,15 +962,30 @@ export function createStatusService(runtime) {
   }
 
   /**
-   * Import a Claude Code memory directory through `src/import-export.js`.
+   * Import a Claude Code memory directory or full plugin backup through `src/import-export.js`.
    * @param {object} pctx
-   * @param {{sourceDir?:string,path?:string}} [request]
+   * @param {{sourceDir?:string,path?:string,format?:'auto'|'claude'|'full',overwrite?:boolean}} [request]
    */
   async function importMemory(pctx, request = {}) {
     const store = requireStore(pctx);
     const sourceDir = String(request?.sourceDir ?? request?.path ?? '').trim();
     if (sourceDir === '') throw coded('invalid-path', 'a source directory path is required');
-    const result = await importClaudeMemory({ paths: pctx.paths, sourceDir, store });
+    const requestedFormat = String(request?.format ?? 'auto').toLowerCase();
+    if (!['auto', 'claude', 'full'].includes(requestedFormat)) {
+      throw coded('invalid-format', 'format must be "auto", "claude", or "full"');
+    }
+    const format = requestedFormat === 'auto' ? await detectImportFormat(sourceDir) : requestedFormat;
+    const user = format === 'full' ? await rt.userContext?.(pctx) : null;
+    const result = format === 'full'
+      ? await importFullBackup({
+        paths: pctx.paths,
+        sourceDir,
+        store,
+        userStore: user?.store,
+        state: pctx.state,
+        overwrite: request?.overwrite === true,
+      })
+      : await importClaudeMemory({ paths: pctx.paths, sourceDir, store });
     if (result && result.ok === false) {
       throw coded(
         typeof result.error === 'string' ? result.error : 'import-failed',
@@ -943,7 +1003,11 @@ export function createStatusService(runtime) {
     invalidateAll('import');
     return {
       ok: true,
+      format,
       imported,
+      ...(Array.isArray(result?.wikiImported) ? { wikiImported: result.wikiImported } : {}),
+      ...(Array.isArray(result?.userImported) ? { userImported: result.userImported } : {}),
+      ...(result?.rulesRestored !== undefined ? { rulesRestored: result.rulesRestored } : {}),
       skipped: Array.isArray(result?.skipped) ? result.skipped : [],
       errors: Array.isArray(result?.errors) ? result.errors : [],
       sourceDir: typeof result?.sourceDir === 'string' ? result.sourceDir : sourceDir,
@@ -951,16 +1015,29 @@ export function createStatusService(runtime) {
   }
 
   /**
-   * Export this project's memory into a Claude Code layout through
+   * Export this project's memory into a Claude Code layout or full plugin backup through
    * `src/import-export.js`.
    * @param {object} pctx
-   * @param {{targetDir?:string,path?:string}} [request]
+   * @param {{targetDir?:string,path?:string,format?:'claude'|'full'}} [request]
    */
   async function exportMemory(pctx, request = {}) {
     const store = requireStore(pctx);
     const targetDir = String(request?.targetDir ?? request?.path ?? '').trim();
     if (targetDir === '') throw coded('invalid-path', 'a target directory path is required');
-    const result = await exportClaudeMemory({ paths: pctx.paths, targetDir, store });
+    const format = String(request?.format ?? 'claude').toLowerCase();
+    if (!['claude', 'full'].includes(format)) {
+      throw coded('invalid-format', 'format must be "claude" or "full"');
+    }
+    const user = format === 'full' ? await rt.userContext?.(pctx) : null;
+    const result = format === 'full'
+      ? await exportFullBackup({
+        paths: pctx.paths,
+        targetDir,
+        store,
+        userStore: user?.store,
+        state: pctx.state,
+      })
+      : await exportClaudeMemory({ paths: pctx.paths, targetDir, store });
     if (result && result.ok === false) {
       throw coded(
         typeof result.error === 'string' ? result.error : 'export-failed',
@@ -970,10 +1047,13 @@ export function createStatusService(runtime) {
     const exportedFiles = Array.isArray(result?.exported) ? result.exported : [];
     return {
       ok: true,
+      format,
       // The HTTP contract reports a count; the file list rides along for the UI.
       exported: exportedFiles.length,
       exportedFiles,
-      targetDir,
+      ...(Array.isArray(result?.wikiExported) ? { wikiExported: result.wikiExported } : {}),
+      ...(Array.isArray(result?.userExported) ? { userExported: result.userExported } : {}),
+      targetDir: format === 'full' && typeof result?.targetDir === 'string' && result.targetDir !== '' ? result.targetDir : targetDir,
       rules: result?.rules === true,
     };
   }
@@ -1013,7 +1093,7 @@ export function createStatusService(runtime) {
     // Every note body is read once here and shared by the trust marks and the wiki overview.
     const bodies = await readNoteBodies(store, entries);
     const [trustedEntries, health, userEntries] = await Promise.all([
-      annotateTrust(store, entries, { bodies }).catch(() => entries),
+      annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.projectRoot }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
       user ? annotateTrust(user.store, await user.store.listEntries('project')) : [],
     ]);
@@ -1063,7 +1143,10 @@ export function createStatusService(runtime) {
         entries: userEntries,
       },
       archive: { days: Number(config.archiveHintDays) || 60, candidates: archive },
-      ...(sessionId === '' ? {} : { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId) } }),
+      ...(sessionId === '' ? {} : (() => {
+        const lastRecall = rt.getLastRecall?.(sessionId);
+        return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId), ...(lastRecall ? { lastRecall } : {}) } };
+      })()),
       state: stateView,
       dreamRuns,
       ...(dreamTasks === undefined ? {} : { dreamTasks }),
@@ -1111,15 +1194,15 @@ export function createStatusService(runtime) {
     return { ok: true, dismissed: true, file, scope, sessionId };
   }
 
-  /** Switch one per-session flag: `use` (load and recall memory) or `learn` (auto-extract and Dream). */
+  /** Switch one per-session flag: `use` (auto load/recall), `learn` (auto extract/Dream), or `isolate` (also blocks tools). */
   async function setSessionFlag(pctx, request = {}) {
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
     if (sessionId === '') throw coded('invalid-id', 'a session id is required');
-    if (request.key !== 'use' && request.key !== 'learn') throw coded('invalid-name', 'flag must be use or learn');
+    if (!['use', 'learn', 'isolate'].includes(request.key)) throw coded('invalid-name', 'flag must be use, learn, or isolate');
     if (typeof request.value !== 'boolean') throw coded('invalid-kind', 'value must be true or false');
     await pctx.state.setSessionFlag(sessionId, request.key, request.value);
     // A frozen snapshot only rebuilds on an explicit user action: this is one.
-    if (request.key === 'use') rt.invalidateInjection(sessionId, 'manual');
+    if (request.key === 'use' || request.key === 'isolate') rt.invalidateInjection(sessionId, 'manual');
     return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
   }
 
@@ -1197,6 +1280,8 @@ export function createStatusService(runtime) {
     const action = String(options.action ?? 'start').toLowerCase();
     const agent = options.agent ?? pctx?.agent;
     const runId = String(options.runId ?? '');
+    const parsedBudget = Number(options.tokenBudget);
+    const tokenBudget = Number.isFinite(parsedBudget) && parsedBudget >= 0 ? Math.trunc(parsedBudget) : undefined;
     const launch = {
       agent,
       sessionId: options.sessionId,
@@ -1205,6 +1290,7 @@ export function createStatusService(runtime) {
       reason: options.reason || '',
       focus: typeof options.focus === 'string' ? options.focus : '',
       noSessions: options.noSessions === true,
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     };
     /** A started run's `done` promise stays in-process. */
     const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
@@ -1218,7 +1304,8 @@ export function createStatusService(runtime) {
         return launched(started);
       }
       case 'resume': {
-        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true });
+        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true,
+          ...(tokenBudget !== undefined ? { tokenBudget } : {}) });
         if (options.wait === true && started.done) return { ok: true, result: lossless(await started.done) };
         return launched(started);
       }

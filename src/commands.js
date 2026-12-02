@@ -15,7 +15,7 @@ const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference'])
 /** Fast membership check for the supported frontmatter types. */
 const TYPE_SET = new Set(MEMORY_TYPES);
 
-const MEMORY_HINT = '[search <query> | dream [action] | undo | session [use|learn on|off] | import <path> | export <path>]';
+const MEMORY_HINT = '[search <query> | dream [action] | undo | session [use|learn|isolate on|off] | import <path> | export <path>]';
 const DREAM_HINT = 'run|status|estimate|resume|cancel|diff|switch|discard';
 /** Notes this similar to a /remember are listed for the user to compare. */
 const RELATED_SIMILARITY = 0.35;
@@ -29,19 +29,50 @@ const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>
  * @param {string} verb command verb (`import`, `export`)
  * @returns {string}
  */
-function rawArgumentAfter(rawInput, verb) {
+function parsePathAndFlags(rawInput, verb) {
   const raw = typeof rawInput === 'string' ? rawInput : '';
   const match = new RegExp(`(?:^|\\s)${verb}\\s+`, 'u').exec(raw);
-  if (match === null) return '';
+  if (match === null) return { path: '', format: '', overwrite: false };
   let rest = raw.slice(match.index + match[0].length).trim();
+  let format = '';
+  let overwrite = false;
+  // Consume leading flags before the path.
+  for (;;) {
+    const fmt = /^--format=(auto|claude|full)(?=\s|$)/iu.exec(rest);
+    if (fmt) {
+      format = fmt[1].toLowerCase();
+      rest = rest.slice(fmt[0].length).trim();
+      continue;
+    }
+    const ow = /^--overwrite(?=\s|$)/iu.exec(rest);
+    if (ow) {
+      overwrite = true;
+      rest = rest.slice(ow[0].length).trim();
+      continue;
+    }
+    break;
+  }
   const quote = rest[0];
+  let pathArg = '';
   if (quote === '"' || quote === "'") {
     const end = rest.indexOf(quote, 1);
-    return (end > 0 ? rest.slice(1, end) : rest.slice(1)).trim();
+    pathArg = (end > 0 ? rest.slice(1, end) : rest.slice(1)).trim();
+    rest = end > 0 ? rest.slice(end + 1).trim() : '';
+  } else {
+    const flagIndex = rest.search(/\s+--/u);
+    if (flagIndex >= 0) {
+      pathArg = rest.slice(0, flagIndex).trim();
+      rest = rest.slice(flagIndex).trim();
+    } else {
+      pathArg = rest.trim();
+      rest = '';
+    }
   }
-  const flagIndex = rest.search(/\s+--/u);
-  if (flagIndex >= 0) rest = rest.slice(0, flagIndex);
-  return rest.trim();
+  // Consume trailing flags after the path.
+  const trailingFmt = /(?:^|\s)--format=(auto|claude|full)(?=\s|$)/iu.exec(rest);
+  if (trailingFmt && !format) format = trailingFmt[1].toLowerCase();
+  if (/(?:^|\s)--overwrite(?=\s|$)/iu.test(rest)) overwrite = true;
+  return { path: pathArg, format, overwrite };
 }
 
 function warn(scope, error) {
@@ -364,7 +395,20 @@ export function registerCommands(ctx, runtime) {
       `plugin: ${config.enabled ? 'enabled' : 'disabled'}   auto memory: ${config.autoMemoryEnabled ? 'ON' : 'OFF'}   auto dream: ${config.autoDreamEnabled ? 'ON' : 'OFF'}`,
       `index: ${index.lines} lines, ${formatBytes(index.bytes)}${index.overflow ? ' (over budget)' : ''}   notes: ${status.entries.length}`,
     ];
-    if (session) lines.push(`this conversation: use ${session.use ? 'ON' : 'OFF'}, learn ${session.learn ? 'ON' : 'OFF'}`);
+    if (session) {
+      const isolateText = session.isolate ? ', isolate ON (tools blocked)' : '';
+      lines.push(`this conversation: use ${session.use ? 'ON' : 'OFF'} (auto inject/recall), learn ${session.learn ? 'ON' : 'OFF'} (auto extract/Dream)${isolateText}`);
+      if (session.lastRecall) {
+        const lr = session.lastRecall;
+        const extra = [
+          lr.offered ? `offered ${lr.offered}/${lr.totalCandidates}` : '',
+          lr.omittedByBudget ? `budget omitted ${lr.omittedByBudget}` : '',
+          lr.filteredSources?.length ? `skipped changed sources: ${lr.filteredSources.join(', ')}` : '',
+          lr.reason && lr.status !== 'attached' ? `reason: ${lr.reason}` : '',
+        ].filter(Boolean).join(', ');
+        lines.push(`last recall: ${lr.status}${extra ? ` (${extra})` : ''}`);
+      }
+    }
     if (archive?.candidates?.length) {
       lines.push(`archive candidates: ${archive.candidates.slice(0, 8).map(({ file }) => file).join(', ')}`);
     }
@@ -375,42 +419,45 @@ export function registerCommands(ctx, runtime) {
     return ok(lines.join('\n'));
   }
 
-  /** `/memory import <path>`: import a Claude Code memory directory. */
+  /** `/memory import [--format=auto|claude|full] [--overwrite] <path>`: import memory or a full plugin backup. */
   async function memoryImport(invocation) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    const sourceDir = rawArgumentAfter(invocation?.rawInput, 'import');
-    if (sourceDir === '') return fail('usage: /memory import <path-to-claude-memory-dir>');
+    const { path: sourceDir, format, overwrite } = parsePathAndFlags(invocation?.rawInput, 'import');
+    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full] [--overwrite] <path>');
     const pctx = await requireProject(invocation);
     let result;
     try {
-      result = await service.importMemory(pctx, { sourceDir });
+      result = await service.importMemory(pctx, { sourceDir, ...(format ? { format } : {}), overwrite });
     } catch (error) {
       return fail(`memory import: ${errorText(error)}`);
     }
     invalidate(invocation);
     const lines = [
-      `imported ${result.imported.length} file(s) from ${result.sourceDir}`,
+      `imported ${result.imported.length} file(s) from ${result.sourceDir}${result.format === 'full' ? ' (full backup)' : ''}`,
       `skipped: ${result.skipped.length}   errors: ${result.errors.length}`,
     ];
+    if (result.wikiImported?.length) lines.push(`wiki pages: ${result.wikiImported.length}`);
+    if (result.userImported?.length) lines.push(`user notes: ${result.userImported.length}`);
     if (result.skipped.length > 0) {
       lines.push(`skipped files: ${result.skipped.slice(0, 5).map((item) => item?.file ?? item).join(', ')}`);
     }
     return ok(lines.join('\n'));
   }
 
-  /** `/memory export <path>`: export into a Claude Code memory layout. */
+  /** `/memory export [--format=claude|full] <path>`: export into Claude Code layout or a full plugin backup. */
   async function memoryExport(invocation) {
-    const targetDir = rawArgumentAfter(invocation?.rawInput, 'export');
-    if (targetDir === '') return fail('usage: /memory export <target-dir>');
+    const { path: targetDir, format } = parsePathAndFlags(invocation?.rawInput, 'export');
+    if (targetDir === '') return fail('usage: /memory export [--format=claude|full] <target-dir>');
     const pctx = await requireProject(invocation);
     let result;
     try {
-      result = await service.exportMemory(pctx, { targetDir });
+      result = await service.exportMemory(pctx, { targetDir, ...(format ? { format } : {}) });
     } catch (error) {
       return fail(`memory export: ${errorText(error)}`);
     }
-    return ok(`exported ${result.exported} file(s) to ${result.targetDir}${result.rules ? ' (rules included)' : ''}`);
+    const formatNote = result.format === 'full' ? ' [full backup]' : '';
+    return ok(`exported ${result.exported} file(s)${formatNote} to ${result.targetDir}${result.rules ? ' (rules included)' : ''}`);
   }
 
   async function memoryUndo(invocation) {
@@ -481,6 +528,7 @@ export function registerCommands(ctx, runtime) {
           focus: typeof flags.focus === 'string' ? flags.focus : '',
           // `--memory-only` tidies the saved pages and reads no conversation.
           noSessions: flags['memory-only'] === true,
+          ...(flags.budget !== undefined ? { tokenBudget: Number(flags.budget) } : {}),
         });
       } catch (error) {
         return fail(`dream run: ${errorText(error)}`);
@@ -536,8 +584,10 @@ export function registerCommands(ctx, runtime) {
       }
       const proof = (pending.proofs ?? []).find((item) => item.file === file);
       const lines = [`dream diff: ${file}`];
-      const sourced = proof && proof.kind !== 'missing' && (proof.kind !== 'citation' || proof.unsupportedClaims?.length === 0);
+      const sourced = proof && proof.kind !== 'missing' && (proof.kind !== 'citation'
+        || (typeof proof.highImpact === 'boolean' && proof.unsupportedClaims?.length === 0));
       lines.push(sourced ? `source: ${proof.kind}` : 'source: needs direct confirmation (apply with --confirm)');
+      if (proof?.highImpact) lines.push(`high-impact change (${proof.impactKinds?.join(', ') || 'review needed'}): apply with --confirm`);
       for (const item of detail.removedLines ?? []) lines.push(`- ${item.text}`);
       for (const item of detail.addedLines ?? []) lines.push(`+ ${item.text}`);
       for (const item of detail.evidence ?? []) {
@@ -545,6 +595,7 @@ export function registerCommands(ctx, runtime) {
         for (const claim of item.claims ?? []) lines.push(`  supports: ${claim}`);
       }
       for (const claim of detail.unsupportedClaims) lines.push(`requires confirmation: ${claim}`);
+      for (const claim of detail.heldClaims ?? []) lines.push(`left out of this draft: ${claim}`);
       for (const item of pending.rejectedBefore?.[file] ?? []) lines.push(`rejected before: ${item}`);
       return ok(lines.join('\n'));
     }
@@ -553,7 +604,7 @@ export function registerCommands(ctx, runtime) {
       try {
         // `--reject a.md,b.md` keeps those files as they are; the rest is applied.
         // `--defer` leaves files out without remembering a rejection; `--confirm`
-        // accepts files without a checked source after you read their diff.
+        // accepts files that require explicit review after you read their diff.
         const list = (value) => (typeof value === 'string' ? value.split(',').map((file) => file.trim()).filter(Boolean) : []);
         const reject = list(flags.reject);
         response = await service.dream(pctx, {
@@ -688,6 +739,8 @@ usage: /memory dream ${DREAM_HINT}`);
         : 'pending';
       const lines = [`saved memory: ${typeof saved?.file === 'string' ? saved.file : name}`];
       lines.push(`type: ${typeof saved?.type === 'string' ? saved.type : type}   name: ${typeof saved?.name === 'string' ? saved.name : name}`);
+      if (user) lines.push(`scope: global user memory (shared across all projects) — ${target.paths.memoryDir}`);
+      else lines.push(`scope: project memory — ${target.paths.memoryDir}`);
       if (typeof saved?.version === 'string' && saved.version !== '') lines.push(`version: ${saved.version}`);
       lines.push(
         verification === 'recorded'
@@ -710,22 +763,28 @@ usage: /memory dream ${DREAM_HINT}`);
     }
   }
 
-  /** `/memory session [status | use on|off | learn on|off]`: per-conversation switches. */
+  /** `/memory session [status | use on|off | learn on|off | isolate on|off]`: per-conversation switches. */
   async function memorySession(invocation, args) {
     const sessionId = invocation?.agent?.id;
     if (typeof sessionId !== 'string' || sessionId === '') return fail('session: there is no active conversation');
     const [sub = 'status', value] = args.map((item) => String(item).toLowerCase());
-    const usage = 'usage: /memory session [status | use on|off | learn on|off]';
+    const usage = 'usage: /memory session [status | use on|off | learn on|off | isolate on|off]';
     const pctx = await requireProject(invocation);
     if (sub !== 'status') {
-      if (!['use', 'learn'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
+      if (!['use', 'learn', 'isolate'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
       await service.setSessionFlag(pctx, { sessionId, key: sub, value: value === 'on' });
     }
     const flags = runtime.sessionFlags(pctx, sessionId);
-    return ok([
-      `use memory: ${flags.use ? 'ON' : 'OFF'}   (OFF: this conversation loads no memory and recalls nothing)`,
-      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (OFF: no auto-extract and Dream skips it; memory_save still works)`,
-    ].join('\n'));
+    const isolated = flags.isolate === true;
+    const lines = [
+      `use memory: ${flags.use ? 'ON' : 'OFF'}   (auto only: ON/OFF controls prompt index injection and automatic recall; agent tools stay available unless isolate is ON)`,
+      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (auto only: OFF stops auto-extract and Dream; memory_save still works unless isolate is ON)`,
+      `isolate this session: ${isolated ? 'ON' : 'OFF'}   (ON: blocks automatic inject/recall/extract/Dream AND blocks memory_read, memory_search, memory_save, memory_update tools)`,
+    ];
+    if (!flags.use && !flags.learn && !isolated) {
+      lines.push('note: auto-use and auto-learn are both OFF, but foreground memory tools remain enabled. Run `/memory session isolate on` for full memory isolation.');
+    }
+    return ok(lines.join('\n'));
   }
 
   async function handleMemory(invocation) {
@@ -886,7 +945,7 @@ function formatDreamSwitch(result) {
     lines.push(`dream switch: not switched (${errorText(result.error || result.reason || 'unknown')})`);
     if (result.error === 'wiki-links' && result.message) lines.push(result.message);
     if (result.error === 'evidence-required' && Array.isArray(result.files)) {
-      lines.push(`no checked source for: ${result.files.join(', ')}`);
+      lines.push(`explicit review required for: ${result.files.join(', ')}`);
       lines.push('Read each diff with /memory dream diff <file>, then add --confirm <file,...> to accept it, --defer to leave it for later, or --reject to turn it down.');
     }
     if (Array.isArray(result.conflicts) && result.conflicts.length > 0) {

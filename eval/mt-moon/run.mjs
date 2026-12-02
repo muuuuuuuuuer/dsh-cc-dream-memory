@@ -125,7 +125,15 @@ async function runCase(testCase, runRoot) {
     const pending = pctx.state.snapshot().shadowPending;
     evidence = (pending?.evidence ?? []).map(({ file, sessionId, seq, role, source, memoryFile, verified }) => ({ file, sessionId, seq, role, source, memoryFile, verified }));
     let switched = null;
-    if (result.ready) switched = await runtime.switchDream({ pctx, runId: result.runId });
+    if (result.ready) {
+      const confirm = [];
+      const defer = [];
+      for (const proof of pending?.proofs ?? []) {
+        if (proof.kind === 'missing' || proof.unsupportedClaims?.length > 0) defer.push(proof.file);
+        else if (proof.highImpact || proof.requiresExplicitReview) confirm.push(proof.file);
+      }
+      switched = await runtime.switchDream({ pctx, runId: result.runId, confirm, defer });
+    }
     await runtime.drain?.();
     children = host.childStats;
     const usageAfter = apiUsage();

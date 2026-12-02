@@ -1,7 +1,7 @@
 {
-  "frozenAt": "2026-11-26T16:14:03.031Z",
+  "frozenAt": "2026-12-02T04:15:06.066Z",
   "harnessContract": "v16",
-  "pluginVersion": "0.28.0",
+  "pluginVersion": "0.29.0",
   "target": {
     "profile": "cc-memory-eval",
     "model": "profile default (deepseek-flash)",

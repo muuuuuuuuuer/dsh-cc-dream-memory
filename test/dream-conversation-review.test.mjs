@@ -166,7 +166,10 @@ for (const supported of [true, false]) {
       assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
       assert.equal((await env.pctx.store.readEntry(file)).body, quote);
     } else {
-      assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
+      const blocked = await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.error, 'evidence-required');
+      assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [file] })).ok, true);
       assert.equal((await env.pctx.store.readEntry(file)).body, 'Staging deploys use yarn.');
     }
     assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);

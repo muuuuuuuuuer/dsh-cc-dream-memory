@@ -6,9 +6,8 @@
  * owns what happens to that copy: the human either switches to it or throws it
  * away, and a switch can be undone from the backup taken right before it.
  *
- * There is no per-page review step. A run ends with a pending copy and a
- * file-level diff; adopting it is one explicit action, exactly like upstream
- * dream, where a run produces a new store the human then uses or discards.
+ * A run ends with a pending copy and a file-level diff. The reviewer can
+ * confirm, defer or reject each change before applying the selected pages.
  */
 
 import crypto from 'node:crypto';
@@ -17,7 +16,7 @@ import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
 import { recordDream } from './metrics.js';
-import { matchesRecord, readLedger, recordVerification, removeVerification } from './verification-ledger.js';
+import { matchesRecord, readLedger, recordVerification, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
 import { RUN_DIR_RE, readRunManifest } from './dream-run.js';
 import {
   clearShadow,
@@ -151,7 +150,7 @@ export class DreamEngine {
    * `reject` or `defer`. A rejected file stays as it is, and the change it
    * proposed is remembered so a later Dream does not propose it again. A
    * deferred file also stays as it is but nothing is remembered: it may come
-   * back. A passed change without a checked source applies only when it is in
+   * back. A high-impact change or a change without checked claim support applies only when it is in
    * `confirm`, which the reviewer sends after reading that file's diff; the
    * run id and the page revisions still bind the decision to those exact bytes.
    * Rejecting every file is the same as {@link discardShadow} with a rejection.
@@ -213,7 +212,8 @@ export class DreamEngine {
       const sources = boundEvidence.filter((item) => item.file === file);
       return sources.length > 0 ? sources.flatMap((item) => item.sessionId ? [item.sessionId] : item.source === 'agent-memory' ? [item.memoryFile] : []) : originOf(file);
     };
-    const deferredSources = deferredFiles.map(sourcesOf);
+    const heldFiles = passed.filter(({ file }) => proofs.get(file)?.heldClaims?.length > 0).map(({ file }) => file);
+    const deferredSources = [...deferredFiles, ...heldFiles].map(sourcesOf);
     const heldSessions = new Set(deferredSources.flat());
     const settledReads = deferredSources.includes(null) ? []
       : (pending.reviewRecords ?? []).filter(({ id }) => !heldSessions.has(id));
@@ -229,22 +229,26 @@ export class DreamEngine {
     const sourced = ({ file, action }) => {
       const proof = proofs.get(file);
       return proof?.action === action && (['preserved', 'description'].includes(proof.kind)
-        || (proof.kind === 'citation' && proof.unsupportedClaims?.length === 0));
+        || (proof.kind === 'citation' && typeof proof.highImpact === 'boolean' && proof.unsupportedClaims?.length === 0));
     };
-    const unsupported = passed.filter((item) => {
+    const unconfirmed = passed.filter((item) => {
       const proof = proofs.get(item.file);
       // A confirmation needs a proof record to bind the reviewed bytes to.
-      return !sourced(item) && !(confirmed.has(item.file) && proof?.action === item.action);
+      if (proof?.action !== item.action) return true;
+      const required = !sourced(item) || proof.requiresExplicitReview === true || proof.highImpact === true;
+      return required && !confirmed.has(item.file);
     });
-    if (unsupported.length > 0) return { ok: false, error: 'evidence-required',
-      files: unsupported.map(({ file }) => file),
-      message: 'Reject, defer, or confirm after reading the diff, the changes without checked sources: ' + unsupported.map(({ file }) => file).join(', ') };
+    if (unconfirmed.length > 0) return { ok: false, error: 'evidence-required',
+      files: unconfirmed.map(({ file }) => file),
+      message: 'Review and explicitly confirm, defer, or reject: ' + unconfirmed.map(({ file }) => file).join(', ') };
     const confirmedWithoutSource = passed.filter((item) => !sourced(item)).map(({ file }) => file);
     const passedFiles = new Set(passed.map((item) => item.file));
     const appliedSources = passed.map(({ file }) => sourcesOf(file));
     const appliedSessions = new Set(appliedSources.flat());
     const undoReads = appliedSources.includes(null) ? settledReads : settledReads.filter(({ id }) => appliedSessions.has(id));
     const rejectedFiles = changedFiles.filter((file) => rejected.has(file));
+    const priorLedger = await readLedger(store, 'project').catch(() => ({ entries: {} }));
+    const priorVerification = Object.fromEntries(passed.map(({ file }) => [file, priorLedger.entries?.[file] ?? null]));
     const result = await commitShadow({
       store,
       shadowStore,
@@ -268,6 +272,7 @@ export class DreamEngine {
           stamp, backupDir, counts, files: passed, summary: pending.summary,
           sessions: undoReads.map(({ id }) => id), runId: pending.runId, confirmedWithoutSource,
           evidence: evidence.filter((item) => passedFiles.has(item.file)),
+          priorVerification,
         });
         // Settlement is the last step under the write transaction. A failed
         // state write must restore the same pages and index as a failed copy.
@@ -283,7 +288,9 @@ export class DreamEngine {
     // A page whose final revision cites words the user wrote is recorded the
     // same way a tool write with such a citation is. Best-effort: the switch
     // already happened.
-    for (const { file } of passed) {
+    for (const item of passed) {
+      if (!sourced(item)) continue;
+      const { file } = item;
       const revision = proofs.get(file)?.revision;
       if (!revision || revision === 'removed'
         || !boundEvidence.some((item) => item.file === file && item.role === 'user' && item.revision === revision)) continue;
@@ -454,19 +461,32 @@ export class DreamEngine {
     const touched = new Set([...rewritten, ...removed, ...created]);
     await store.writeIndex(mergeIndexText(await store.indexText('project'), backupIndex, touched), 'project');
     await store.refreshIndex('project');
-    // Remove verification records added by the undone Dream so restored or
-    // later-recreated files are not falsely flagged as "Edited since verified".
+    // Restore verification records from before the undone Dream switch so prior
+    // verified notes keep their user/citation approval while newly added entries
+    // are removed cleanly.
     try {
-      const ledger = await readLedger(store, 'project');
-      for (const name of trashed) {
-        if (Object.hasOwn(ledger.entries, name)) await removeVerification(store, 'project', name);
-      }
-      for (const name of rewritten) {
-        const record = ledger.entries[name];
-        if (!record || record.source !== 'user-citation') continue;
-        const entry = await store.readEntry(name, 'project').catch(() => null);
-        if (!entry || !matchesRecord(record, { name: entry.frontmatter.name, description: entry.frontmatter.description, body: entry.body })) {
-          await removeVerification(store, 'project', name);
+      if (meta.priorVerification && typeof meta.priorVerification === 'object') {
+        for (const name of new Set([...restored, ...trashed])) {
+          if (!Object.hasOwn(meta.priorVerification, name)) continue;
+          const prev = meta.priorVerification[name];
+          if (prev && typeof prev === 'object') {
+            await restoreVerificationRecord({ store, scope: 'project', file: name, record: prev });
+          } else {
+            await removeVerification(store, 'project', name);
+          }
+        }
+      } else {
+        const ledger = await readLedger(store, 'project');
+        for (const name of trashed) {
+          if (Object.hasOwn(ledger.entries, name)) await removeVerification(store, 'project', name);
+        }
+        for (const name of rewritten) {
+          const record = ledger.entries[name];
+          if (!record || record.source !== 'user-citation') continue;
+          const entry = await store.readEntry(name, 'project').catch(() => null);
+          if (!entry || !matchesRecord(record, { name: entry.frontmatter.name, description: entry.frontmatter.description, body: entry.body })) {
+            await removeVerification(store, 'project', name);
+          }
         }
       }
     } catch {
@@ -523,6 +543,7 @@ async function writeSwitchMeta(store, paths, payload) {
     // Changes the reviewer accepted after reading the diff, without a checked source.
     confirmedWithoutSource: Array.isArray(payload.confirmedWithoutSource) ? payload.confirmedWithoutSource : [],
     evidence: payload.evidence,
+    ...(payload.priorVerification ? { priorVerification: payload.priorVerification } : {}),
     backupDir,
     hashes,
   }, null, 2)}\n`);

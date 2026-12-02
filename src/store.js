@@ -30,6 +30,7 @@ import { currentBody, currentFactLines, isCurrentPage } from './memory-body.js';
 import { tokenize } from './policy.js';
 import { readMetrics } from './metrics.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
+import { parseSourceVersions } from './sources.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -286,14 +287,25 @@ function sourcesOf(data) {
   return Array.isArray(data?.sources) ? data.sources.filter((item) => typeof item === 'string' && item !== '') : [];
 }
 
+/** The `source_versions` list of one parsed frontmatter bag (empty when absent). */
+export function sourceVersionsOf(data) {
+  return Array.isArray(data?.source_versions)
+    ? data.source_versions.filter((item) => typeof item === 'string' && item !== '')
+    : [];
+}
+
 /** The wiki-only frontmatter of one parsed bag: category, hub flag, last verified day and cited sources. */
-function wikiFieldsOf(data) {
+export function wikiFieldsOf(data) {
   const verified = cleanInline(data?.verified);
+  const citedVersions = Array.isArray(data?.cited_versions)
+    ? data.cited_versions.filter((item) => typeof item === 'string' && item !== '')
+    : [];
   return {
     category: cleanInline(data?.category).slice(0, WIKI_CATEGORY_MAX),
     hub: cleanInline(data?.hub) === 'true',
     verified: /^\d{4}-\d{2}-\d{2}$/u.test(verified) ? verified : '',
     cited: Array.isArray(data?.cited) ? data.cited.filter((item) => typeof item === 'string' && item !== '') : [],
+    ...(citedVersions.length > 0 ? { citedVersions } : {}),
   };
 }
 
@@ -1147,19 +1159,51 @@ export class MemoryStore {
     const maxBytes =
       Number.isFinite(maxBytesValue) && maxBytesValue > 0 ? Math.trunc(maxBytesValue) : fallbackBytes;
     let text = await this.indexText(normalized);
-    if (limits.wikiCorrections !== undefined) {
-      const lines = splitLines(text);
-      const files = [...new Set(lines.map(referencedFile).filter((file) => isWikiFile(file) && MEMORY_FILE_RE.test(file)))];
-      const held = new Set(await mapNoteFiles(files, async (file) => {
-        const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
-        return await this.wikiNeedsReview(entry?.cited, limits.wikiCorrections) ? file : undefined;
-      }));
-      if (held.size > 0) text = lines.filter((line) => !held.has(referencedFile(line))).join('\n') + '\n';
+    const lines = splitLines(text);
+    const files = [...new Set(lines.map(referencedFile).filter(isMemoryNoteFile))];
+    const replacements = new Map(await mapNoteFiles(files, async (file) => {
+      const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
+      if (!entry) return undefined;
+      if (isWikiFile(file) && limits.wikiCorrections !== undefined
+        && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions)) return [file, ''];
+      // The prompt index is cached for the session, while source files can
+      // change independently. Keep its link and let memory_read check the note.
+      return entry.sources?.length > 0 ? [file, `- [Source-linked note](${file}) — check the current source before using.`] : undefined;
+    }));
+    if (replacements.size > 0) {
+      text = lines.flatMap((line) => {
+        const replacement = replacements.get(referencedFile(line));
+        return replacement === '' ? [] : [replacement ?? line];
+      }).join('\n') + '\n';
     }
     return buildIndexHead(text, maxLines, maxBytes, limits.usage);
   }
 
-  async wikiNeedsReview(cited, corrections, knownSources) {
+  async entryBodyHash(file, scope = 'project') {
+    const normalized = normalizeScope(scope);
+    const { target } = await this._canonicalTarget(file, normalized);
+    const raw = await this._readContent(target);
+    if (raw === undefined) return '';
+    return bodyHashOf(parseFrontmatter(raw).body);
+  }
+
+  async wikiModifiedSources(cited, citedVersions, knownHashes) {
+    const expected = Array.isArray(citedVersions) ? parseSourceVersions(citedVersions) : (citedVersions ?? {});
+    const entries = Object.entries(expected);
+    if (entries.length === 0) return [];
+    const wanted = new Set(wikiNoteSources(cited));
+    const modified = [];
+    for (const [file, version] of entries) {
+      if (!wanted.has(file) || !version) continue;
+      const currentHash = knownHashes?.has(file)
+        ? knownHashes.get(file)
+        : await this.entryBodyHash(file, 'project').catch(() => '');
+      if (currentHash && currentHash !== version) modified.push(file);
+    }
+    return modified;
+  }
+
+  async wikiNeedsReview(cited, corrections, knownSources, citedVersions) {
     if (wikiCorrectionSources(cited, corrections).length > 0) return true;
     const missing = await mapNoteFiles(wikiNoteSources(cited).filter((file) => !knownSources?.has(file)), async (file) => {
       try {
@@ -1169,7 +1213,12 @@ export class MemoryStore {
         return file;
       }
     });
-    return missing.length > 0;
+    if (missing.length > 0) return true;
+    if (citedVersions) {
+      const modified = await this.wikiModifiedSources(cited, citedVersions);
+      if (modified.length > 0) return true;
+    }
+    return false;
   }
 
   /**
@@ -1214,6 +1263,7 @@ export class MemoryStore {
     const type = MEMORY_TYPES.includes(cleanInline(data.type)) ? cleanInline(data.type) : typeFromFile(file);
     // `wikiVerified`, not `verified`: the status payload already uses that name for the user-confirmed ledger.
     const wiki = type === WIKI_TYPE ? wikiFieldsOf(data) : undefined;
+    const sourceVersions = sourceVersionsOf(data);
     return {
       file,
       name: normalizeName(data.name) || stripExtension(file),
@@ -1223,8 +1273,15 @@ export class MemoryStore {
       created: cleanInline(data.created),
       sourceSession: cleanInline(data.source_session),
       via: cleanInline(data.via),
-      ...(wiki ? { category: wiki.category, hub: wiki.hub, wikiVerified: wiki.verified, cited: wiki.cited } : {}),
+      ...(wiki ? {
+        category: wiki.category,
+        hub: wiki.hub,
+        wikiVerified: wiki.verified,
+        cited: wiki.cited,
+        ...(wiki.citedVersions ? { citedVersions: parseSourceVersions(wiki.citedVersions) } : {}),
+      } : {}),
       ...(sourcesOf(data).length > 0 ? { sources: sourcesOf(data) } : {}),
+      ...(sourceVersions.length > 0 ? { sourceVersions: parseSourceVersions(sourceVersions) } : {}),
       bytes: byteLength(raw),
       lines: countLines(raw),
     };
@@ -1257,7 +1314,17 @@ export class MemoryStore {
         source_session: meta.sourceSession,
         via: meta.via,
         ...(meta.sources ? { sources: meta.sources } : {}),
-        ...(meta.type === WIKI_TYPE ? { ...wikiFieldsOf(parsed.data) } : {}),
+        ...(sourceVersionsOf(parsed.data).length > 0 ? { source_versions: sourceVersionsOf(parsed.data) } : {}),
+        ...(meta.type === WIKI_TYPE ? (() => {
+          const wiki = wikiFieldsOf(parsed.data);
+          return {
+            category: wiki.category,
+            hub: wiki.hub,
+            verified: wiki.verified,
+            cited: wiki.cited,
+            ...(wiki.citedVersions ? { cited_versions: wiki.citedVersions } : {}),
+          };
+        })() : {}),
       },
       body: parsed.body,
       raw,
@@ -1296,7 +1363,7 @@ export class MemoryStore {
    *   preserveCreatedAbsence?:boolean}} input
    * @returns {string} memory file text
    */
-  _composeFrontmatter({ name, description, type, modified, body, existing, source, sources, wiki, preserveCreatedAbsence = false }) {
+  _composeFrontmatter({ name, description, type, modified, body, existing, source, sources, sourceVersions, wiki, preserveCreatedAbsence = false }) {
     const src = normalizeSource(source);
     const prior = existing && typeof existing === 'object' ? existing : {};
     const hadProvenance =
@@ -1307,7 +1374,11 @@ export class MemoryStore {
     const fields = { name, description, type, modified };
     // `sources` survives edits that do not name it; an empty list clears it.
     const keptSources = sources === undefined ? sourcesOf(prior) : sources;
-    if (keptSources.length > 0) fields.sources = keptSources;
+    if (keptSources.length > 0) {
+      fields.sources = keptSources;
+      const keptVersions = sourceVersions === undefined ? sourceVersionsOf(prior) : sourceVersions;
+      if (Array.isArray(keptVersions) && keptVersions.length > 0) fields.source_versions = keptVersions;
+    }
     if (type === WIKI_TYPE) {
       // A page keeps its category, hub flag and provenance across rewrites; `wiki` replaces what it names.
       const kept = { ...wikiFieldsOf(prior), ...(wiki ?? {}) };
@@ -1316,6 +1387,7 @@ export class MemoryStore {
       if (kept.hub === true) fields.hub = 'true';
       if (kept.verified) fields.verified = kept.verified;
       if (Array.isArray(kept.cited) && kept.cited.length > 0) fields.cited = kept.cited;
+      if (Array.isArray(kept.citedVersions) && kept.citedVersions.length > 0) fields.cited_versions = kept.citedVersions;
     }
     if (wantsProvenance) {
       // `created` is the first-write timestamp: a creation gets one, an update
@@ -1476,6 +1548,7 @@ export class MemoryStore {
         existing,
         source: input.source,
         sources: input.sources,
+        sourceVersions: input.sourceVersions,
       });
       // v12: keep the replaced version before overwriting an existing memory.
       if (!created) await this._recordHistory(file, await this._readText(target));
@@ -1575,6 +1648,7 @@ export class MemoryStore {
         existing: parsed.data,
         source: changes.source,
         sources: changes.sources,
+        sourceVersions: changes.sourceVersions,
       });
       // v12: keep the previous version before it is replaced.
       await this._recordHistory(name, raw);
@@ -1665,6 +1739,7 @@ export class MemoryStore {
         existing: parsed.data,
         source: options.source,
         sources: options.sources,
+        sourceVersions: options.sourceVersions,
       });
       if (!sameFile) await options.beforeRelink?.(oldFile, newFile);
       await this._recordHistory(oldFile, raw);
@@ -1756,8 +1831,19 @@ export class MemoryStore {
             ? `${newFile}${source.correction ? `#${source.correction}` : ''}`
             : value;
         });
+        const citedVersions = Array.isArray(parsed.data.cited_versions)
+          ? parsed.data.cited_versions.map((item) => {
+            const eq = typeof item === 'string' ? item.lastIndexOf('=') : -1;
+            if (eq > 0 && item.slice(0, eq).trim() === oldFile) return `${newFile}=${item.slice(eq + 1).trim()}`;
+            return item;
+          })
+          : undefined;
         if (cited?.some((value, i) => value !== parsed.data.cited[i])) {
-          next = stringifyFrontmatter({ ...parsed.data, cited: [...new Set(cited)] }, parsed.body);
+          next = stringifyFrontmatter({
+            ...parsed.data,
+            cited: [...new Set(cited)],
+            ...(citedVersions ? { cited_versions: citedVersions } : {}),
+          }, parsed.body);
         }
       }
       if (next === raw) continue;
@@ -1773,7 +1859,7 @@ export class MemoryStore {
    * `MEMORY.md` index line is maintained like any other write.
    * @param {string} file topic file name.
    * @param {{scope?:'project',type?:string,name?:string,description?:string,
-   *   body?:string,content?:string}} [input]
+   *   body?:string,content?:string,createOnly?:boolean}} [input]
    * @param {{preview?:boolean,onMutate?:()=>void}} [options] Preview skips disk changes. The callback runs before the first mutation.
    * @returns {Promise<object>} SaveResult
    */
@@ -1786,6 +1872,9 @@ export class MemoryStore {
       }
       if (fileName === WIKI_INDEX_FILE) throw wikiReadonlyError();
       const existingRaw = await this._readText(target);
+      if (input.createOnly === true && existingRaw !== undefined) {
+        throw memoryError('ALREADY_EXISTS', `memory already exists: ${fileName}`);
+      }
       // Editor baselines: compare under the store's write lock so a page changed
       // in another window fails here instead of being overwritten.
       assertExpectedHash(existingRaw, input.expectedHash, fileName);
@@ -1810,6 +1899,22 @@ export class MemoryStore {
       const created = existingRaw === undefined;
       const scan = this._scanContent(`${name}\n${description}\n${body}`);
       const modified = new Date().toISOString();
+      let wikiInput = input.wiki;
+      if (type === WIKI_TYPE && wikiInput?.citedVersions === undefined) {
+        const effectiveCited = wikiInput?.cited ?? wikiFieldsOf(existingData ?? {}).cited;
+        const noteSources = wikiNoteSources(effectiveCited);
+        if (noteSources.length > 0) {
+          const pairs = await Promise.all(noteSources.map(async (noteFile) => {
+            const noteTarget = path.join(this._scopeDir(scope), noteFile);
+            const noteRaw = await this._readText(noteTarget);
+            if (noteRaw === undefined) return '';
+            const hash = bodyHashOf(parseFrontmatter(noteRaw).body);
+            return hash ? `${noteFile}=${hash}` : '';
+          }));
+          const citedVersions = pairs.filter(Boolean);
+          if (citedVersions.length > 0) wikiInput = { ...(wikiInput ?? {}), citedVersions };
+        }
+      }
       const raw = this._composeFrontmatter({
         name,
         description,
@@ -1819,7 +1924,8 @@ export class MemoryStore {
         existing: existingData,
         source: input.source,
         sources: input.sources,
-        wiki: input.wiki,
+        sourceVersions: input.sourceVersions,
+        wiki: wikiInput,
         preserveCreatedAbsence: true,
       });
       if (preview) return { file: fileName, raw, body, frontmatter: { name, type, description } };
@@ -2159,7 +2265,7 @@ export class MemoryStore {
     const knownSources = options.wikiCorrections === undefined ? undefined : new Set(entries.map(({ file }) => file));
     const candidates = all.filter(({ type }) => typeFilter === '' || type === typeFilter);
     const hits = await mapNoteFiles(candidates, async (meta) => {
-      if (knownSources && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources)) return undefined;
+      if (knownSources && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions)) return undefined;
       let raw;
       try {
         raw = await this._readContent(path.join(dir, meta.file));

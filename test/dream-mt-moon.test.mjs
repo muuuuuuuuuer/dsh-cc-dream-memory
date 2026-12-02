@@ -129,7 +129,7 @@ for (const testCase of cases) {
     const { evidence } = env.pctx.state.snapshot().shadowPending;
     assert.deepEqual(evidence.map(({ sessionId, seq, role, verified }) => [sessionId, seq, role, verified]).sort(),
       fix.citations.map(({ session, seq, role }) => [session, seq, role, true]).sort());
-    assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+    assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: [fix.file] })).ok, true);
     const after = await readAll(env.pctx.store);
     const score = scoreCase(testCase, { before, after });
     assert.deepEqual(score.checks.filter(({ ok }) => !ok), [], JSON.stringify(after));

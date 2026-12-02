@@ -154,6 +154,10 @@ export function createBackend({ api, sessionId, connection }) {
     };
   }
 
+  async function setSessionFlag(key, value) {
+    return post('/session-flags', { key, value: Boolean(value) });
+  }
+
   /** POST /dream: estimate, start, resume, status, cancel, switch, discard, undo. */
   async function dream(action, options = {}) {
     const body = { action };
@@ -165,6 +169,9 @@ export function createBackend({ api, sessionId, connection }) {
     if (Array.isArray(options.defer) && options.defer.length > 0) body.defer = options.defer;
     if (Array.isArray(options.confirm) && options.confirm.length > 0) body.confirm = options.confirm;
     if (options.noSessions === true) body.noSessions = true;
+    if (Number.isFinite(Number(options.tokenBudget)) && Number(options.tokenBudget) >= 0) {
+      body.tokenBudget = Math.trunc(Number(options.tokenBudget));
+    }
     return (await post('/dream', body)).result;
   }
 
@@ -210,6 +217,7 @@ export function createBackend({ api, sessionId, connection }) {
     if (payload && typeof payload.expectedHash === 'string' && payload.expectedHash !== '') {
       body.expectedHash = payload.expectedHash;
     }
+    if (payload?.recheckSources === true) body.recheckSources = true;
     return post('/file', body);
   }
 
@@ -243,6 +251,7 @@ export function createBackend({ api, sessionId, connection }) {
     saveRules,
     resetRules,
     toggle,
+    setSessionFlag,
     dream,
     deleteFile,
     backups,

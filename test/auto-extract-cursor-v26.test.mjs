@@ -69,6 +69,44 @@ test('a loop cut off by the turn cap keeps the cursor', async (t) => {
   assert.equal(cursor(env), undefined);
 });
 
+test('a partially saved correction remains queued when extraction hits its turn cap', async (t) => {
+  const text = 'Correction for release: staging deploys to Pine. The weekly freeze moved from Friday 18:00 UTC to Thursday 20:00 UTC.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_save', arguments: {
+    name: 'staging release target', type: 'project', description: 'Staging deploys to Pine',
+    content: 'Staging deploys to Pine.', citations: [{ seq: 1, quote: 'staging deploys to Pine' }],
+  } }] : [{ name: 'memory_search', arguments: { query: 'freeze' } }]);
+  const result = await run(env);
+  assert.equal(result.reason, 'max-turns');
+  assert.equal(result.written, 1);
+  assert.equal(cursor(env), undefined);
+  const [correction] = env.pctx.state.snapshot().correctionQueue;
+  assert.equal(correction.seq, 1);
+  assert.match(correction.snippet, /Thursday 20:00 UTC/u);
+});
+
+test('normal completion queues a multi-part correction until all statements were saved', async (t) => {
+  const target = 'Staging deploys to Pine.';
+  const freeze = 'The weekly freeze starts Thursday 20:00 UTC.';
+  const text = `Correction for release: ${target} ${freeze}`;
+  for (const complete of [false, true]) {
+    const env = await extractEnv(t, [userEvent(1, text)]);
+    const save = (name, content, quote) => ({ name: 'memory_save', arguments: {
+      name, type: 'project', description: name, content, citations: [{ seq: 1, quote }],
+    } });
+    scriptModel(env, (call) => call === 1 ? [
+      save('staging release target', target, text),
+      ...(complete ? [save('weekly release freeze', freeze, freeze)] : []),
+    ] : []);
+    const result = await run(env);
+    assert.equal(result.written, complete ? 2 : 1);
+    assert.equal(cursor(env), 1);
+    const queue = env.pctx.state.snapshot().correctionQueue;
+    assert.equal(queue.length, complete ? 0 : 1);
+    if (!complete) assert.match(queue[0].snippet, /Thursday 20:00 UTC/u);
+  }
+});
+
 test('a backlog longer than the budget is read oldest-first, without losing its head', async (t) => {
   const first = `FIRST ${'a'.repeat(1_400)}`;
   const second = `SECOND ${'b'.repeat(1_400)}`;

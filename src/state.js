@@ -62,6 +62,10 @@ function emptyState() {
     extractSeqs: {},
     extractOffsets: {},
     extractIncomplete: {},
+    // Sessions where auto-extract actually wrote or updated at least one note.
+    extractWrittenSessions: {},
+    // Explicit user corrections that auto-extract skipped or could not write.
+    correctionQueue: [],
     // v0.24: note files whose body the user corrected in a live session since
     // the last Dream switch; the automatic Dream's focus list.
     correctedFiles: [],
@@ -149,7 +153,11 @@ function normalize(raw) {
   state.lastDreamSkipReason = typeof raw.lastDreamSkipReason === 'string' ? raw.lastDreamSkipReason : '';
   state.sessionFlags = Object.fromEntries(
     Object.entries(raw.sessionFlags && typeof raw.sessionFlags === 'object' && !Array.isArray(raw.sessionFlags) ? raw.sessionFlags : {})
-      .map(([id, flags]) => [id, { ...(flags?.use === false ? { use: false } : {}), ...(flags?.learn === false ? { learn: false } : {}) }])
+      .map(([id, flags]) => [id, {
+        ...(flags?.use === false ? { use: false } : {}),
+        ...(flags?.learn === false ? { learn: false } : {}),
+        ...(flags?.isolate === true ? { isolate: true } : {}),
+      }])
       .filter(([id, flags]) => id !== '' && Object.keys(flags).length > 0),
   );
   state.recallDismissals = Object.fromEntries(
@@ -173,6 +181,23 @@ function normalize(raw) {
   state.extractOffsets = Object.fromEntries(Object.entries(raw.extractOffsets ?? {}).filter(([id, position]) =>
     Object.hasOwn(state.extractSeqs, id) && Number.isSafeInteger(position?.seq)
       && position.seq > state.extractSeqs[id] && Number.isSafeInteger(position.offset) && position.offset > 0));
+  state.extractWrittenSessions = raw.extractWrittenSessions && typeof raw.extractWrittenSessions === 'object' && !Array.isArray(raw.extractWrittenSessions)
+    ? Object.fromEntries(
+      Object.entries(raw.extractWrittenSessions)
+        .filter(([id, info]) => id !== '' && info && typeof info === 'object' && Number(info.count) > 0)
+        .slice(-MAX_SESSIONS)
+        .map(([id, info]) => [id, {
+          count: Math.max(1, Math.trunc(Number(info.count) || 1)),
+          lastSeq: Math.max(0, Math.trunc(Number(info.lastSeq) || 0)),
+          files: Array.isArray(info.files) ? info.files.filter((f) => typeof f === 'string').slice(0, 20) : [],
+        }]),
+    )
+    : {};
+  state.correctionQueue = Array.isArray(raw.correctionQueue)
+    ? raw.correctionQueue
+      .filter((item) => item && typeof item === 'object' && typeof item.sessionId === 'string' && item.sessionId !== '')
+      .slice(-100)
+    : [];
   state.shadowPending = raw.shadowPending && typeof raw.shadowPending === 'object'
     && typeof raw.shadowPending.dir === 'string' && raw.shadowPending.dir !== ''
     ? { ...raw.shadowPending }
@@ -403,7 +428,7 @@ export class ProjectState {
   }
 
   /** Persist one session's extraction cursor (max event seq already processed). */
-  async noteExtractSeq(sessionId, seq, nextOffset, { incompleteAt } = {}) {
+  async noteExtractSeq(sessionId, seq, nextOffset, { incompleteAt, writtenCount = 0, writtenFiles = [] } = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') return;
     const value = Math.max(0, Math.trunc(Number(seq) || 0));
     await this._mutate((state) => {
@@ -418,14 +443,48 @@ export class ProjectState {
       if (Number.isSafeInteger(incompleteAt) && incompleteAt >= 0) {
         state.extractIncomplete[sessionId] = Math.max(state.extractIncomplete[sessionId] ?? 0, Math.min(incompleteAt, value));
       }
+      if (Number(writtenCount) > 0) {
+        state.extractWrittenSessions = state.extractWrittenSessions && typeof state.extractWrittenSessions === 'object'
+          ? state.extractWrittenSessions : {};
+        const prev = state.extractWrittenSessions[sessionId] ?? { count: 0, lastSeq: 0, files: [] };
+        state.extractWrittenSessions[sessionId] = {
+          count: prev.count + Math.trunc(Number(writtenCount)),
+          lastSeq: Math.max(prev.lastSeq, value),
+          files: [...new Set([...prev.files, ...(Array.isArray(writtenFiles) ? writtenFiles.filter((f) => typeof f === 'string') : [])])].slice(-20),
+        };
+      }
       const keys = Object.keys(state.extractSeqs);
       if (keys.length > MAX_SESSIONS) {
         for (const key of keys.slice(0, keys.length - MAX_SESSIONS)) {
           delete state.extractSeqs[key];
           delete offsets[key];
           delete state.extractIncomplete[key];
+          delete state.extractWrittenSessions?.[key];
         }
       }
+    });
+  }
+
+  async noteExplicitCorrection({ sessionId, seq = 0, topic = 'general-correction', note = '', snippet = '' } = {}) {
+    if (typeof sessionId !== 'string' || sessionId === '') return;
+    const safeSeq = Math.max(0, Math.trunc(Number(seq) || 0));
+    const safeTopic = typeof topic === 'string' && topic !== '' ? topic : 'general-correction';
+    const id = `${sessionId}:${safeSeq}:${safeTopic}`;
+    await this._mutate((state) => {
+      const queue = Array.isArray(state.correctionQueue) ? state.correctionQueue : [];
+      if (queue.some((item) => item.id === id)) return;
+      state.correctionQueue = [
+        ...queue,
+        {
+          id,
+          sessionId,
+          seq: safeSeq,
+          topic: safeTopic,
+          ...(typeof note === 'string' && note !== '' ? { note } : {}),
+          snippet: String(snippet ?? '').slice(0, 180),
+          createdAt: Date.now(),
+        },
+      ].slice(-100);
     });
   }
 
@@ -448,7 +507,11 @@ export class ProjectState {
   /** Publish a terminal result and its covered input in the same state write. */
   async completeDreamRun(outcome, reads, maintenance = []) {
     await this._mutate((state) => {
-      if (reads.length > 0) applyDreamCoverage(state, new Set(), reads);
+      if (reads.length > 0) {
+        const coveredIds = new Set();
+        applyDreamCoverage(state, coveredIds, reads);
+        state.correctionQueue = (state.correctionQueue ?? []).filter((item) => !coveredIds.has(item.sessionId));
+      }
       recordDreamMaintenance(state, maintenance);
       recordRunOutcome(state, outcome);
     });
@@ -461,7 +524,11 @@ export class ProjectState {
       if (!pending || pending.runId !== runId) throw new Error('pending Dream changed before settlement');
       const settleAll = ['applied', 'rejected'].includes(decision) && Array.isArray(pending.reviewRecords);
       const settled = reads ?? (settleAll ? pending.reviewRecords : []);
-      if (settled.length > 0) applyDreamCoverage(state, new Set(), settled);
+      if (settled.length > 0) {
+        const coveredIds = new Set();
+        applyDreamCoverage(state, coveredIds, settled);
+        state.correctionQueue = (state.correctionQueue ?? []).filter((item) => !coveredIds.has(item.sessionId));
+      }
       if (decision === 'deferred' || decision === 'partially-applied') {
         const consumed = new Set(settled.map(({ id }) => id));
         const held = (pending.reviewRecords ?? []).filter(({ id }) => !consumed.has(id));
@@ -605,18 +672,54 @@ export class ProjectState {
   /** The per-session switches of one session (`true` = on, the default). */
   flagsOf(sessionId) {
     const stored = this.state.sessionFlags?.[sessionId] ?? {};
+    if (stored.isolate === true) return { use: false, learn: false, isolate: true };
     return { use: stored.use !== false, learn: stored.learn !== false };
   }
 
-  /** Switch one session's `use` or `learn`; the on value drops the record. */
+  /** Whether this session is fully isolated from memory tools as well as automatic features. */
+  isSessionIsolated(sessionId) {
+    return this.state.sessionFlags?.[sessionId]?.isolate === true;
+  }
+
+  /** Switch one session's `use`, `learn`, or `isolate`; default values drop the record. */
   async setSessionFlag(sessionId, key, value) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !['use', 'learn'].includes(key)) return;
+    if (typeof sessionId !== 'string' || sessionId === '' || !['use', 'learn', 'isolate'].includes(key)) return;
     await this._mutate((state) => {
       const flags = { ...(state.sessionFlags[sessionId] ?? {}) };
-      if (value === false) flags[key] = false;
-      else delete flags[key];
+      if (key === 'isolate') {
+        if (value === true) flags.isolate = true;
+        else delete flags.isolate;
+      } else if (value === false) {
+        flags[key] = false;
+      } else {
+        delete flags[key];
+      }
       delete state.sessionFlags[sessionId];
       if (Object.keys(flags).length > 0) state.sessionFlags = { ...state.sessionFlags, [sessionId]: flags };
+    });
+  }
+
+  /** Restore backup metadata (wikiCorrections, correctedFiles) after a full backup import. */
+  async restoreBackupState({ wikiCorrections, correctedFiles, correctionVersions } = {}) {
+    await this._mutate((state) => {
+      if (wikiCorrections && typeof wikiCorrections === 'object') {
+        for (const [file, version] of Object.entries(wikiCorrections)) {
+          if (file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version)) {
+            state.wikiCorrections = { ...state.wikiCorrections, [file]: version };
+          }
+        }
+      }
+      if (Array.isArray(correctedFiles)) {
+        const merged = [...new Set([...state.correctedFiles, ...correctedFiles.filter((f) => typeof f === 'string' && f !== '')])].slice(-MAX_CORRECTED);
+        state.correctedFiles = merged;
+        if (correctionVersions && typeof correctionVersions === 'object') {
+          for (const file of merged) {
+            if (typeof correctionVersions[file] === 'string' && correctionVersions[file] !== '') {
+              state.correctionVersions = { ...state.correctionVersions, [file]: correctionVersions[file] };
+            }
+          }
+        }
+      }
     });
   }
 }

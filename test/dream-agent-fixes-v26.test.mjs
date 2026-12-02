@@ -67,7 +67,7 @@ test('a write without type or description keeps the page metadata', async (t) =>
   script(env, [[{ name: 'memory_write', arguments: { file: styleFile, body: 'Keep answers short. Use bullet lists.', citations: [{ session_id: 's1', seq: 1, quote: 'Use bullet lists.' }] } }]]);
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-meta' });
   assert.equal(result.ready, true);
-  const switched = await env.runtime.switchDream({ pctx: env.pctx });
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, confirm: [styleFile] });
   assert.equal(switched.ok, true);
   const page = await env.pctx.store.readEntry(styleFile);
   assert.equal(page.frontmatter.type, 'feedback');

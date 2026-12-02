@@ -363,12 +363,12 @@ test('a deduplication can remove a source without a quote only while the destina
   duplicate();
   assert.equal((await dream(env)).ready, true);
   await env.pctx.store.updateEntry(dest.file, { content: 'The other note was corrected.' });
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).error, 'conflict');
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, confirm: [a.file] })).error, 'conflict');
   assert.equal(await body(env, a.file), 'Retain this fact.');
   await env.runtime.discardDream({ pctx: env.pctx });
   await env.pctx.store.updateEntry(dest.file, { content: 'Retain this fact.' });
   duplicate();
   assert.equal((await dream(env)).ready, true);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, confirm: [a.file] })).ok, true);
   await assert.rejects(env.pctx.store.readEntry(a.file), { code: 'NOT_FOUND' });
 });

@@ -117,7 +117,9 @@ export function TrustBadge(props) {
   const label =
     trust === 'stale'
       ? props.t(STATUS_NAMES.includes(props.entry.status) ? 'status.' + props.entry.status : 'trust.stale')
-      : props.t('trust.' + trust);
+      : trust === 'verified'
+        ? props.t(props.entry?.verified?.source === 'user-explicit' ? 'trust.userConfirmed' : 'trust.quoteFound')
+        : props.t('trust.' + trust);
   return h('span', { className: 'ccm-trust', 'data-trust': trust }, icon(TRUST_ICONS[trust], 11), label);
 }
 

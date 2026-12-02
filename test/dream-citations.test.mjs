@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { checkCitation } from '../src/citation.js';
+import { analyzeClaimSupport } from '../src/dream-evidence.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
 test('Dream citations require an explicit sequence even when the quote occurs at seq 0', async () => {
@@ -61,6 +62,108 @@ async function setup(t, sessions = { s1: [event(0, 'user/message', USER)] }, con
 }
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
+
+test('Dream holds a reversed rule and an environment move expressed by a heading', async (t) => {
+  const negative = 'Never use pnpm publish.';
+  const staging = 'Staging uses pnpm release.';
+  const env = await setup(t, { s1: [event(0, 'user/message', negative), event(1, 'user/message', staging)] });
+  await env.pctx.store.writeRawEntry('project_publish.md', { type: 'project', body: negative });
+  await env.pctx.store.writeRawEntry('wiki_release.md', { description: 'When releasing', body: '## Staging\nUse pnpm release.' });
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    await submit(invoke, [
+      note({ file: 'project_publish.md', body: 'Use pnpm publish.', citations: [cite(0, 'Use pnpm publish.')] }),
+      { file: 'wiki_release.md', op: 'write', body: '## Production\nUse pnpm release.', citations: [cite(1, staging)] },
+    ]);
+  });
+  const run = await env.run();
+  assert.equal(run.ready, true, run.error);
+  const proofs = new Map(env.pending().proofs.map((proof) => [proof.file, proof]));
+  assert.ok(proofs.get('project_publish.md').impactKinds.includes('rule-reversal'));
+  assert.match(proofs.get('project_publish.md').unsupportedClaims.join(), /opposite rule/u);
+  assert.ok(proofs.get('wiki_release.md').impactKinds.includes('scope-change'));
+  assert.match(proofs.get('wiki_release.md').unsupportedClaims.join(), /different environment/u);
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId });
+  assert.equal(switched.error, 'evidence-required');
+  assert.equal((await env.pctx.store.readEntry('project_publish.md')).body, negative);
+  assert.match((await env.pctx.store.readEntry('wiki_release.md')).body, /## Staging/u);
+});
+
+test('claim support links values to their own environment inside a multi-environment quote', () => {
+  const quotes = [{ quote: 'Staging uses Pine. Production uses Aurora-Prod.' }];
+  assert.match(analyzeClaimSupport({ after: 'Production uses Pine.', quotes }).unsupportedClaims.join(), /Pine/u);
+  assert.deepEqual(analyzeClaimSupport({ after: 'Staging uses Pine.', quotes }).unsupportedClaims, []);
+  const format = analyzeClaimSupport({ before: '## Notes\nUse pnpm release.', after: '## Targets\nUse pnpm release.', quotes });
+  assert.equal(format.highImpact, false);
+  assert.deepEqual(format.unsupportedClaims, []);
+  const brace = { quote: 'Wait for tcp:1937 before running webhook tests.' };
+  const success = { quote: 'pnpm test:ci-webhook then passed.' };
+  const after = 'Wait for `tcp:1937` before running webhook tests. `pnpm test:ci-webhook` then passed.';
+  assert.deepEqual(analyzeClaimSupport({ after, quotes: [brace, success] }).unsupportedClaims, []);
+});
+
+test('claim checks ignore Markdown and use the bound tool exit status', async () => {
+  const quote = 'Aurora staging deploys to Pine. The old publish action was rejected.';
+  const item = event(1, 'tool/result', quote + '\n[exit code: 12]');
+  const { evidence } = await checkCitation({ session_id: 's1', seq: 1, quote }, {
+    session: () => new Map([[1, item]]),
+  });
+  assert.equal(evidence.exitCode, 12);
+  const before = 'Staging deploys to Cherry.';
+  const after = '1. Targets: Aurora staging deploys to Pine. The old publish action was rejected (exit 12).';
+  assert.deepEqual(analyzeClaimSupport({ before, after, quotes: [evidence] }).unsupportedClaims, []);
+  assert.match(analyzeClaimSupport({ before, after: after.replace('exit 12', 'exit 27'), quotes: [evidence] }).unsupportedClaims.join(' '), /exit 27/u);
+  assert.match(analyzeClaimSupport({ before, after: after.replace('to Pine', 'to Elm'), quotes: [evidence] }).unsupportedClaims.join(' '), /Elm/u);
+  const original = 'Cedar tests wait for tcp:1937 before starting.';
+  const reworded = '2. The single-worker fixture is listening. Waiting for tcp:1937 is part of the fix.';
+  const quotes = [{ quote: original }];
+  assert.deepEqual(analyzeClaimSupport({ after: reworded, quotes }).unsupportedClaims, []);
+  assert.match(analyzeClaimSupport({ before: reworded, after: reworded.replace('1937', '1940'), quotes }).unsupportedClaims.join(' '), /1940/u);
+});
+
+test('a Dream keeps an independent verified paragraph and holds the unsupported paragraph', async (t) => {
+  const staging = 'Staging target is Pine.';
+  const production = 'Production uses `npm run prod`.';
+  const env = await setup(t, { s1: [event(0, 'user/message', staging), event(1, 'user/message', production)] });
+  const file = 'project_release.md';
+  await env.pctx.store.writeRawEntry(file, { type: 'project', description: 'Staging target is Cherry.',
+    body: 'Staging target is Cherry.\n\n' + production });
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    await submit(invoke, [note({ body: staging + '\n\nProduction uses `pnpm run ship-prod`.',
+      description: 'New production command ship-prod.', citations: [cite(0, staging), cite(1, production)] })]);
+  });
+  const result = await env.run();
+  assert.equal(result.ready, true, result.error);
+  const [proof] = env.pending().proofs;
+  assert.deepEqual(proof.unsupportedClaims, []);
+  assert.match(proof.heldClaims.join(' '), /ship-prod/u);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).error, 'evidence-required');
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: [file] })).ok, true);
+  const entry = await env.pctx.store.readEntry(file);
+  assert.ok(entry.body.startsWith(staging + '\n\n' + production));
+  assert.doesNotMatch(entry.body, /ship-prod/u);
+  assert.doesNotMatch(entry.frontmatter.description, /Cherry|ship-prod/u);
+  assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
+});
+
+test('Dream retains transcript evidence when a newly proposed repository anchor is missing', async (t) => {
+  const env = await setup(t);
+  const { writeFile } = await import('node:fs/promises');
+  const actual = 'release-guide.md';
+  await writeFile(path.join(env.workspaceDir, actual), 'Production guide.');
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    const response = await submit(invoke, [note({ sources: [actual, 'missing-output.json'], citations: [cite(0, USER)] })]);
+    assert.match(response, /unavailable new source anchors omitted: missing-output\.json/u);
+  });
+  const result = await env.run();
+  assert.equal(result.ready, true, result.error);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+  const { frontmatter } = await env.pctx.store.readEntry('project_release.md');
+  assert.deepEqual(frontmatter.sources, [actual]);
+  assert.equal(frontmatter.source_versions.length, 1);
+});
 
 test('a citation whose quote is in a user event is recorded with its role', async (t) => {
   const env = await setup(t);
@@ -310,7 +413,7 @@ test('deterministic end to end: purpose, index and suspects in the prompt, paged
   assert.deepEqual(env.pending().reviewRecords.map(({ id, seq, complete }) => [id, seq, complete]), [['s1', 2, true]]);
   // Nothing is live until the human switches; then undo restores the page.
   assert.match((await env.pctx.store.readEntry('project_old_release.md')).body, /make release/u);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['project_old_release.md'] })).ok, true);
   assert.match((await env.pctx.store.readEntry('project_old_release.md')).body, /^Production uses pnpm release\./u);
   assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
   assert.match((await env.pctx.store.readEntry('project_old_release.md')).body, /make release/u);

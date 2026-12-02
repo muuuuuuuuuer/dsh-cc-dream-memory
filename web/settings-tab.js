@@ -15,6 +15,16 @@ export function SettingsTab(props) {
 
   const toggle = (key, value) =>
     run('toggle', () => backend.toggle({ [key]: value }), { success: t('notice.toggled') });
+  const toggleSession = (key, value) =>
+    run('toggle', () => backend.setSessionFlag(key, value), { success: t('notice.toggled') });
+  const session = status.session;
+  const sessionSwitches = session
+    ? [
+        ['use', 'settings.sessionUse', 'settings.sessionUseHint', session.use, session.isolate],
+        ['learn', 'settings.sessionLearn', 'settings.sessionLearnHint', session.learn, session.isolate],
+        ['isolate', 'settings.sessionIsolate', 'settings.sessionIsolateHint', session.isolate, false],
+      ]
+    : [];
   const switches = [
     ['enabled', 'settings.enabled', 'settings.enabledHint', config.enabled, false],
     ['autoMemoryEnabled', 'settings.autoMemory', 'settings.autoMemoryHint', config.autoMemoryEnabled, !config.enabled],
@@ -231,6 +241,40 @@ export function SettingsTab(props) {
         ),
       ),
     ),
+    session
+      ? h(
+          React.Fragment,
+          null,
+          h(
+            'div',
+            { className: 'ccm-section' },
+            h('span', { className: 'ccm-section-title' }, t('settings.sessionTitle')),
+            h('span', { className: 'ccm-card-sub' }, t('settings.sessionHint')),
+          ),
+          h(
+            'section',
+            { className: 'ccm-card' },
+            sessionSwitches.map(([key, name, hint, value, blocked]) =>
+              h(
+                'div',
+                { key, className: 'ccm-setting' },
+                h(
+                  'div',
+                  { className: 'ccm-setting-text' },
+                  h('div', { className: 'ccm-setting-name' }, t(name)),
+                  h('div', { className: 'ccm-setting-hint' }, t(hint)),
+                ),
+                h(Switch, {
+                  checked: value,
+                  label: t(name),
+                  disabled: !idle || readOnly || blocked,
+                  onChange: (next) => toggleSession(key, next),
+                }),
+              ),
+            ),
+          ),
+        )
+      : null,
     loadingCard,
     h(
       'section',

@@ -234,6 +234,7 @@ export function createHttpHandler({ runtime, token }) {
         runId: typeof body.runId === 'string' ? body.runId : '',
         focus: body.focus,
         noSessions: body.noSessions === true,
+        ...(body.tokenBudget !== undefined ? { tokenBudget: body.tokenBudget } : {}),
         reject: Array.isArray(body.reject) ? body.reject : [],
         defer: Array.isArray(body.defer) ? body.defer : [],
         confirm: Array.isArray(body.confirm) ? body.confirm : [],
@@ -523,6 +524,16 @@ export function createHttpHandler({ runtime, token }) {
           return sendJson(res, 200, await service.dismissRecall(projectContext, body));
         } catch (error) {
           return sendCoded(res, error, 'dismiss-failed');
+        }
+      }
+      if (route === '/session-flags' && method === 'POST') {
+        const body = await readBody(req);
+        const projectContext = await resolveProject(body.sessionId);
+        if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
+        try {
+          return sendJson(res, 200, await service.setSessionFlag(projectContext, body));
+        } catch (error) {
+          return sendCoded(res, error, 'session-flag-failed');
         }
       }
       if (route === '/dream' && method === 'POST') {

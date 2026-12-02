@@ -46,7 +46,7 @@ test('memories-only Dream can delete a page contradicted by another current page
   assert.equal(pending.ready, true);
   const proof = env.pctx.state.snapshot().shadowPending.proofs.find((item) => item.file === stale.file);
   assert.equal(proof.kind, 'citation');
-  const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId });
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, confirm: [stale.file] });
   assert.equal(switched.ok, true, JSON.stringify(switched));
   await assert.rejects(env.pctx.store.readEntry(stale.file));
 });
@@ -178,4 +178,26 @@ test('a transport failure in one Dream turn is retried once', async () => {
   });
   assert.equal(calls, 2);
   assert.equal(result.text, 'DONE');
+});
+
+test('a bounded answer can finish without tools after a successful read', async () => {
+  const requests = [];
+  const llm = { stream(request) {
+    requests.push({ tools: request.tools, messages: structuredClone(request.messages) });
+    if (request.tools?.length) return streamOf([
+      { type: 'block-end', block: { type: 'tool-call', id: 'read-1', name: 'memory_read', arguments: {} } },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ]);
+    return streamOf([{ type: 'text-delta', text: 'The answer is Pine.' }, { type: 'finish', reason: { kind: 'stop' } }]);
+  } };
+  const result = await runToolLoop({
+    ctx: { get: () => llm }, model: { provider: 'p', model: 'm' }, prompt: 'What is the target?',
+    tools: [{ name: 'memory_read' }], executeTool: async () => ({ body: 'The target is Pine.' }),
+    maxTurns: 2, finishWithoutTools: true,
+  });
+  assert.equal(result.text, 'The answer is Pine.');
+  assert.equal(result.stopped, 'stop');
+  assert.equal(result.toolCalls.length, 1);
+  assert.equal(requests[1].tools, undefined);
+  assert.match(JSON.stringify(requests[1].messages), /The target is Pine/u);
 });

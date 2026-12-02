@@ -60,6 +60,47 @@ async function setup(t, config = {}) {
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
 
+test('a scoped Wiki run rejects ordinary writes and can repair an unsupported draft', async (t) => {
+  const env = await setup(t);
+  env.child(async (invoke) => {
+    await invoke('dream_read_note', { file: 'project_release.md' });
+    const citation = [noteCite('project_release.md', USER)];
+    const outside = await submit(invoke, [{ file: 'project_extra.md', op: 'write', body: USER, citations: citation }]);
+    assert.match(outside, /may propose Wiki pages only/u);
+
+    const draft = await submit(invoke, [page({ body: 'The release command is `npm run release` for production.', citations: citation })]);
+    assert.match(draft, /needs claim review/u);
+    assert.match(draft, /Submit done: true again/u);
+
+    const { version } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
+    const repaired = await submit(invoke, [page({ version, body: 'For production, the release command is pnpm release.', citations: citation })]);
+    assert.match(repaired, /Call structured_output/u);
+    assert.doesNotMatch(repaired, /needs claim review/u);
+  });
+  const result = await env.run({ noSessions: true, proposalScope: 'wiki' });
+  assert.equal(result.ready, true, result.error);
+  assert.deepEqual(env.pending().files, [{ file: 'wiki_release.md', action: 'added' }]);
+  assert.deepEqual(env.pending().proofs[0].unsupportedClaims, []);
+});
+
+test('Dream reuses an ordinary note or existing guide when a new page only copies it', async (t) => {
+  const env = await setup(t);
+  const handbook = page();
+  await env.pctx.store.writeRawEntry(handbook.file, { description: handbook.description, body: handbook.body });
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    const copiedNote = await submit(invoke, [page({ file: 'wiki_copy_of_note.md', body: '- ' + USER })]);
+    assert.match(copiedNote, /reuse project_release\.md/u);
+    const copiedGuide = await submit(invoke, [page({ file: 'wiki_copy_of_guide.md', body: handbook.body })]);
+    assert.match(copiedGuide, /reuse wiki_release\.md/u);
+    assert.match(await submit(invoke, []), /Call structured_output/u);
+  });
+  const result = await env.run();
+  assert.equal(result.skipReason, 'nothing-new', JSON.stringify(result));
+  await assert.rejects(env.live('wiki_copy_of_note.md'), { code: 'NOT_FOUND' });
+  await assert.rejects(env.live('wiki_copy_of_guide.md'), { code: 'NOT_FOUND' });
+});
+
 test('Dream writes a cited wiki page; the index leads with it; switch and undo carry it', async (t) => {
   const env = await setup(t);
   const replies = [];
@@ -149,6 +190,7 @@ test('an edit that drops a link unblocks deleting the note in a later call', asy
       file: 'wiki_ops.md', op: 'edit', version,
       old_text: 'Release facts live in [[project_release]].',
       body: 'Release facts live in the ops runbook.',
+      description: 'Open the ops runbook when preparing a production release.',
       citations: [cite(0, USER)],
     }], { done: false }));
     replies.push(await submit(invoke, [
@@ -160,6 +202,8 @@ test('an edit that drops a link unblocks deleting the note in a later call', asy
   assert.match(replies[0], /^WROTE wiki_ops\.md/u);
   assert.match(replies[1], /^DELETED project_release\.md/u);
   assert.ok(env.pending().files.some(({ file, action }) => file === 'project_release.md' && action === 'removed'));
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['project_release.md'] })).ok, true);
+  assert.equal((await env.live('wiki_ops.md')).frontmatter.description, 'Open the ops runbook when preparing a production release.');
 });
 
 test('an edit that drops a link and the delete it unblocks apply in one call', async (t) => {
@@ -262,7 +306,7 @@ test('rejecting the page keeps the note it absorbed: they are one decision', asy
 
 test('a note moved into a page leaves the index on switch and comes back on undo', async (t) => {
   const { env, result } = await movedNote(t);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['project_release.md'] })).ok, true);
   await assert.rejects(env.live('project_release.md'), { code: 'NOT_FOUND' });
   assert.equal((await env.live('wiki_release.md')).frontmatter.type, 'wiki');
   const index = await env.pctx.store.indexText();
@@ -281,7 +325,7 @@ test('wiki page and total sizes are capped and the usage comes back with every s
     await invoke('dream_read_session', { session_id: 's1' });
     replies.push(await submit(invoke, [page({ body: body(600) })], { done: false }));
     replies.push(await submit(invoke, [page({ body: body(400) })], { done: false }));
-    replies.push(await submit(invoke, [page({ file: 'wiki_deploy.md', name: 'Deploy', description: 'Deploys', body: body(400) })], { done: false }));
+    replies.push(await submit(invoke, [page({ file: 'wiki_deploy.md', name: 'Deploy', description: 'Deploys', body: body(400).replace('Release', 'Deploys') })], { done: false }));
     // A page may shrink, and a smaller page fits the budget.
     replies.push(await submit(invoke, [page({ file: 'wiki_deploy.md', name: 'Deploy', description: 'Deploys', body: body(200) })]));
   });
@@ -437,15 +481,35 @@ test('recall can select a wiki page and attaches its body within autoRecallMaxCh
   const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'How do I cut a release?' }], source: { kind: 'user' } }];
   const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
   assert.match(prompts[0], /- \[wiki\] wiki_release\.md \(updated [^)]*\): How releases are cut/u);
-  assert.match(systems[0], /A \[wiki\] page synthesizes several notes/u);
+  assert.match(systems[0], /A \[wiki\] page is a project handbook entry/u);
   const text = decision.messages[1].content[0].text;
   assert.match(text, /## project\/wiki_release\.md|## wiki_release\.md/u);
+  assert.match(text, /When to use: How releases are cut/u);
   assert.match(text, /Release rule: run pnpm release\./u);
   assert.ok(text.length <= 1500, `attached ${text.length} chars`);
   // The pure pieces agree.
   const entries = await env.pctx.store.listEntries('project', { currentOnly: true });
   assert.match(recallManifest(entries).text, /\[wiki\] wiki_release\.md/u);
   assert.ok(buildRecallText([{ file: 'wiki_release.md', body }], { maxChars: 1500 }).length <= 1500);
+});
+
+test('guide recall keeps the use condition alongside a match in the manifest and clipped attachment', () => {
+  const description = 'Use this during Cedar CI triage when a failed stream suite leaves retained sockets at the normal worker count.';
+  const relevant = 'Check retained sockets after the stream suite.';
+  const entry = {
+    file: 'wiki_cedar_ci.md', type: 'wiki', description,
+    facts: [{ line: 0, paragraphStart: 0, text: relevant }], bodyTerms: new Set(['w:retained', 'w:sockets']),
+  };
+  const manifest = recallManifest([entry], { query: 'retained sockets' });
+  assert.ok(manifest.text.includes(description));
+  assert.ok(manifest.text.includes(relevant));
+  const body = relevant + '\nException: a single-worker run does not verify CI.\n\n' + 'More context. '.repeat(150);
+  const text = buildRecallText([{ file: entry.file, applicability: description, body, match: manifest.files.get(entry.file) }], { maxChars: 650 });
+  assert.ok(text.includes(description));
+  assert.ok(text.includes(relevant));
+  assert.match(text, /single-worker run does not verify CI/u);
+  assert.match(text, /use memory_read for the rest/u);
+  assert.ok(text.length <= 650);
 });
 
 test('link helpers: file names with or without .md, and a bare slug for a wiki page', () => {

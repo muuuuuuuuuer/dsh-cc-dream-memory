@@ -105,7 +105,7 @@ test('concurrent steps for the same user message share a selector attempt', asyn
   assert.deepEqual(decisions.map(({ messages }) => messages.length).sort(), [1, 2]);
 });
 
-test('a truncated selector reply is discarded without retrying', async (t) => {
+test('a truncated selector reply is discarded after one bounded retry', async (t) => {
   const { env, agentCtx, file } = await modelRecallEnv(t);
   let calls = 0;
   env.host.services.llm.stream = () => {
@@ -116,7 +116,21 @@ test('a truncated selector reply is discarded without retrying', async (t) => {
     ]);
   };
   assert.equal((await agentCtx.preStep([userMessage('Cloud Run')])).messages.length, 1);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
+});
+
+test('a complete retry can recover a truncated selection', async (t) => {
+  const { env, agentCtx, file } = await modelRecallEnv(t);
+  const budgets = [];
+  env.host.services.llm.stream = ({ maxTokens }) => {
+    budgets.push(maxTokens);
+    return budgets.length === 1
+      ? streamOf([{ type: 'text-delta', text: '{"selected_memories":[' }, { type: 'finish', reason: { kind: 'length' } }])
+      : reply(JSON.stringify({ selected_memories: [file] }));
+  };
+  const { messages } = await agentCtx.preStep([userMessage('Cloud Run')]);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(budgets, [700, 1800]);
 });
 
 test('the recall deadline releases the turn even when the stream ignores abort', { timeout: 2000 }, async (t) => {

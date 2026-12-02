@@ -85,7 +85,8 @@ test('undo after a switch restores changed and removed pages and trashes added o
     { name: 'memory_delete', arguments: { file: 'project_old.md', citations: deletion } },
   ]]);
   assert.equal((await dream(env, 'run-undo')).ready, true);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, confirm: ['project_old.md', 'project_deploy.md'] });
+  assert.equal(switched.ok, true, JSON.stringify(switched));
   assert.equal(await exists(file(env, 'project_old.md')), false);
   assert.equal(await exists(file(env, 'project_ci.md')), true);
 
@@ -110,7 +111,7 @@ test('undo refuses when a page Dream changed was edited after the switch', async
   const env = await dreamEnv(t);
   script(env, [[{ name: 'memory_write', arguments: { file: 'project_deploy.md', body: 'Use pnpm release.', citations: correction } }]]);
   await dream(env, 'run-undo-conflict');
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, confirm: ['project_deploy.md'] })).ok, true);
   await env.pctx.store.updateEntry('project_deploy.md', { content: 'Human rewrite after the switch.' });
   const undone = await env.runtime.undoLastDream(env.pctx);
   assert.equal(undone.ok, false);
@@ -121,7 +122,7 @@ test('undo refuses to overwrite a removed page that was recreated after the swit
   const env = await dreamEnv(t);
   script(env, [[{ name: 'memory_delete', arguments: { file: 'project_old.md', citations: deletion } }]]);
   await dream(env, 'run-undo-recreated');
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, confirm: ['project_old.md'] })).ok, true);
   await env.pctx.store.saveEntry({ name: 'Old', type: 'project', description: 'Written again by hand', content: 'new text', source: { via: 'test' } });
   const undone = await env.runtime.undoLastDream(env.pctx);
   assert.equal(undone.ok, false);

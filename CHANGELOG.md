@@ -1,5 +1,14 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.29.0 (2026-12-01)
+
+- **Evidence-aware Dream review.** Review distinguishes a located quote, the user's confirmation of a note and a check against current repository files. A rule reversal or scope change requires explicit confirmation. The checker keeps the original clause around shortened quotes, checks values against the right environment, and uses the cited tool's exit status. Dream can propose an independently supported paragraph while holding the disputed change. Switch and undo preserve the corresponding verification records.
+- **Wiki project handbook.** Guides cover recurring tasks, with applicability, the next action, exceptions, verification and links to sources. Dream avoids copying existing notes or guides. A source change keeps a guide out of automatic recall until a revision cites current evidence. An unrelated edit keeps the old source version.
+- **Recall and isolation.** Candidate selection considers note bodies and common query variants. Clipped guides retain applicability when it fits. Truncated selector output gets one retry within the turn's deadline. Session isolation blocks memory tools and stops an in-flight selection from attaching.
+- **Full backup and restore.** Export versioned snapshots with project notes, Wiki pages, source versions, verification records, rules and the configured user layer. Default imports preserve local notes, including filenames that differ only by case on Windows. An explicit replacement restores the backup's source metadata.
+- **Extraction and run recovery.** Incomplete multi-part corrections stay eligible for Dream. A configured Dream token budget can pause a run and resume it from its checkpoint.
+- **Testing.** The source checkout includes the three-group Wiki evaluation. It records proposed and accepted guides, actual recall and reads, and answers awaiting a valid verdict. The full ten-question run and the later three-question Wiki check are reported separately.
+
 ## 0.28.0 (2026-12-01)
 
 - Explicit requests and corrections can trigger extraction after the turn. Other dialogue is checked every three turns or after 60 seconds idle by default. A write needs a user quote from the current excerpt, and corrections replace the affected passage. Hitting the write limit records incomplete coverage for Dream.

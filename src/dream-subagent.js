@@ -45,7 +45,7 @@ const submitSchema = {
           op: { type: 'string', enum: ['write', 'add', 'edit', 'delete'], description: 'write creates a file or replaces a whole page. add inserts a fact into an EXISTING note. edit replaces one passage in an EXISTING note and saves the old passage in history. delete removes a note.' },
           name: { type: 'string' },
           type: { type: 'string', enum: ['project', 'feedback', 'reference', 'user', 'wiki'], description: 'wiki only for files named wiki_<slug>.md.' },
-          description: { type: 'string' },
+          description: { type: 'string', description: 'One-line index entry. For a Wiki guide, name the task or symptom that should make the reader open it.' },
           category: { type: 'string', maxLength: 40, description: 'Wiki pages only: the topic group the page is listed under in wiki_index.md. Keep one name per topic.' },
           hub: { type: 'boolean', description: 'Wiki pages only: true for an entry page that is always listed in MEMORY.md and counts as linked.' },
           body: { type: 'string', description: 'Required for add (new fact only), edit (replacement passage), and write (complete page).' },
