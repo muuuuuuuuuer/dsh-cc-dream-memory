@@ -123,18 +123,24 @@ export function registerScheduler(ctx, runtime) {
         return;
       }
     }
-    const snapshot = projectContext.state.snapshot();
+    let snapshot = projectContext.state.snapshot();
     const deferred = new Set(snapshot.dreamDeferredSessions.map(({ id }) => id));
     const ids = snapshot.sessionsSince.map(({ id }) => id)
       .filter((id) => !deferred.has(id) && projectContext.state.flagsOf(id).learn !== false);
-    const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions]);
+    const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions, snapshot.recallSourceChecks, snapshot.correctionQueue]);
     if (scanReady || focusInputs.get(key) !== inputs) {
       focusInputs.set(key, inputs);
       await projectContext.state.noteScan();
-      const focus = await buildFocus(projectContext);
+      const focus = await buildFocus(projectContext, { onUse: true, sessionQuery: query });
+      if (focus.settledCorrections.length > 0) {
+        await projectContext.state.settleExtractCorrections(focus.settledCorrections);
+        snapshot = projectContext.state.snapshot();
+      }
       if (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0)) {
+        const correctionSessions = canReviewDialogue ? focus.correctionSessions.slice(0, runtime.config.dreamMaxTasks) : [];
         const run = await runtime.startDream(projectContext, {
-          trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance, noSessions: true, sessionId,
+          trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance,
+          noSessions: correctionSessions.length === 0, reviewSessionIds: correctionSessions, sessionId,
         });
         observeDream(projectContext, run);
         return;
@@ -146,23 +152,27 @@ export function registerScheduler(ctx, runtime) {
     const backlog = preferred.filter((id) => snapshot.extractIncomplete?.[id] > (snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1)
       || (snapshot.correctionQueue ?? []).some((item) => item.sessionId === id));
     let topic = null;
-    if (preferred.length >= 2) {
-      const { sessions } = await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) });
+    const previous = snapshot.dreamProcessedSessions.filter(({ id, partial }) => !partial && !ids.includes(id) && !deferred.has(id)
+      && projectContext.state.flagsOf(id).learn !== false).sort((a, b) => b.at - a.at).slice(0, 8);
+    const recent = new Set(preferred);
+    if (preferred.length + previous.length >= 2) {
+      const { sessions } = await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set([...preferred, ...previous.map(({ id }) => id)]) });
       const candidates = await Promise.all(sessions.map(async ({ id }) => {
+        const lookback = !recent.has(id);
         const after = snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1;
         const dismissals = snapshot.recallDismissals?.[id] ?? [];
         const key = JSON.stringify([projectContext.paths.projectDir, id]);
         const activity = snapshot.sessionsSince.find((item) => item.id === id);
-        const revision = JSON.stringify([activity?.turns, activity?.lastActivityAt, after, dismissals]);
+        const revision = JSON.stringify([activity?.turns, activity?.lastActivityAt, after, dismissals, lookback]);
         const cached = topicCache.get(key);
-        if (cached?.revision === revision) return { id, keys: cached.keys };
+        if (cached?.revision === revision) return { id, lookback, keys: cached.keys };
         try {
-          const keys = dreamTopicSignals((await query.readSession(id))?.events, dismissals, after);
+          const keys = dreamTopicSignals((await query.readSession(id))?.events, dismissals, after, { lookback });
           topicCache.set(key, { revision, keys });
           if (topicCache.size > 128) topicCache.delete(topicCache.keys().next().value);
-          return { id, keys };
+          return { id, lookback, keys };
         } catch {
-          return { id, keys: new Map() };
+          return { id, lookback, keys: new Map() };
         }
       }));
       topic = selectDreamTopic(candidates, config.dreamMaxTasks);
@@ -177,7 +187,7 @@ export function registerScheduler(ctx, runtime) {
       if (dialogueReady && (scanReady || snapshot.lastDreamSkipReason !== reason)) await projectContext.state.markSkipped(reason);
       return;
     }
-    const reason = topic ? 'recurring-topic' : backlog.length ? 'extraction-backlog' : 'single-session-review';
+    const reason = topic?.verified ? 'verified-workflow' : topic ? 'recurring-topic' : backlog.length ? 'extraction-backlog' : 'single-session-review';
     const run = await runtime.startDream(projectContext, {
       trigger: 'auto', reason, focus: topic?.focus ?? (backlog.length ? 'Check the listed sessions for durable facts missed when extraction hit its write limit.' : ''),
       reviewSessionIds, noSessions: false, sessionId,
@@ -227,7 +237,9 @@ export function registerScheduler(ctx, runtime) {
       .then(async (result) => {
         await state.markExtractResult({
           ok: result?.ok === true,
-          reason: result?.incomplete ? 'write-limit' : result?.ok === true ? String(result?.mode ?? 'ok') : String(result?.reason ?? 'failed'),
+          reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),
+          written: result?.written,
+          incomplete: result?.incomplete === true || (result?.ok === false && result?.written > 0),
         });
       })
       .catch(async (error) => {

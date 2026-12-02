@@ -412,7 +412,7 @@ test('client: Dream estimates first, then starts the run the user saw', async ()
   const { tree } = ui.render();
   const text = collectText(tree);
   assert.match(text, /12[,.]?345/);
-  assert.match(text, /20[,.]?000/);
+  assert.doesNotMatch(text, /20[,.]?000|token budget/i);
   assert.match(text, /input/i);
   const confirmation = findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Start the dream run');
   assert.ok(confirmation, 'the estimate unlocks the paid action');

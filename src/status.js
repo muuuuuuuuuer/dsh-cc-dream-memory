@@ -73,7 +73,6 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoExtractSkipExternal',
   'dreamAllowDelete',
   'dreamMaxTasks',
-  'dreamTokenBudget',
   'wikiPageMaxChars',
   'wikiTotalMaxChars',
   'dreamYieldToSubagents',
@@ -98,6 +97,8 @@ export const STATE_FIELDS = Object.freeze([
   'consecutiveFailures',
   'lastExtractAt',
   'lastExtractReason',
+  'lastExtractWritten',
+  'lastExtractIncomplete',
   'lastDreamSkipReason',
   'correctedFiles',
   'counters',
@@ -1099,6 +1100,8 @@ export function createStatusService(runtime) {
     ]);
     const snapshot = pctx?.state?.snapshot() ?? {};
     const stateView = pick(snapshot, STATE_FIELDS);
+    stateView.settledCorrectionCount = snapshot.settledCorrections?.length ?? 0;
+    stateView.openCorrectionCount = snapshot.correctionQueue?.length ?? 0;
     const metricsView = buildMetricsView(metricsSummary(rawMetrics, { topLimit: 5 }));
     const archive = archiveCandidates(entries, rawMetrics, config.archiveHintDays);
     const wiki = (await wikiOverview({ store, entries, bodies, metrics: rawMetrics, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
@@ -1280,8 +1283,6 @@ export function createStatusService(runtime) {
     const action = String(options.action ?? 'start').toLowerCase();
     const agent = options.agent ?? pctx?.agent;
     const runId = String(options.runId ?? '');
-    const parsedBudget = Number(options.tokenBudget);
-    const tokenBudget = Number.isFinite(parsedBudget) && parsedBudget >= 0 ? Math.trunc(parsedBudget) : undefined;
     const launch = {
       agent,
       sessionId: options.sessionId,
@@ -1290,7 +1291,6 @@ export function createStatusService(runtime) {
       reason: options.reason || '',
       focus: typeof options.focus === 'string' ? options.focus : '',
       noSessions: options.noSessions === true,
-      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     };
     /** A started run's `done` promise stays in-process. */
     const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
@@ -1304,8 +1304,7 @@ export function createStatusService(runtime) {
         return launched(started);
       }
       case 'resume': {
-        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true,
-          ...(tokenBudget !== undefined ? { tokenBudget } : {}) });
+        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true });
         if (options.wait === true && started.done) return { ok: true, result: lossless(await started.done) };
         return launched(started);
       }

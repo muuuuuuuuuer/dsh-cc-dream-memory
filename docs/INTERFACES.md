@@ -335,7 +335,7 @@ async function exec(line) {
 ```js
 async startDream(pctx, options)
 async dream({ pctx, agent, trigger, reason, focus, noSessions, runId, resume }): Promise<DreamRunResult>
-async estimateDream(pctx, { noSessions }): Promise<{ estimatedTokens, limit, rough, costMode }>
+async estimateDream(pctx, { noSessions }): Promise<{ estimatedTokens, rough, sessions, units }>
 async pendingSwitch(pctx): Promise<null | { dir, createdAt, runId, counts, files }>
 async switchDream({ agent }): Promise<{ ok, backupDir?, counts?, error?, conflicts? }>
 async discardDream({ agent }): Promise<{ ok, error? }>

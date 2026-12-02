@@ -20,15 +20,13 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 录屏使用公开 npm 版插件和 DeepSeek Flash，在 DSH Web 实际运行。[高清录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## 0.29.0 的主要更新
+## 0.30.0 的主要更新
 
-- **Dream 按证据审阅。** 界面区分「找到原文」「用户确认」和「已对照当前来源」。一份笔记里有存疑陈述时，有独立证据的段落可以单独处理。反转规则或改动适用范围需要明确确认。采纳前会备份，采纳后可以撤销。
-- **Wiki 成为项目手册。** 常见任务需要综合多份记录时，Dream 按任务创建指南，写清适用条件、步骤、例外和验证方式。来源变化后，相关指南退出自动召回。改动无关段落不会清除待复核状态。
-- **召回能看到结果和原因。** 候选排序同时看正文和常见同义表达。正文裁剪时尽量带上适用条件，选择器输出截断会在原时限内重试一次。开启会话隔离也能阻止进行中的召回把笔记附进聊天。
-- **完整备份和安全恢复。** 快照包含项目笔记、Wiki、来源版本、核验记录、规则和所配置的全局用户记忆。默认导入保留本地同名文件，Windows 上仅大小写不同也不会覆盖。显式覆盖时按备份恢复来源信息。
-- **未完成的工作可继续。** 同一条消息有多项更正时，自动抽取遗漏的部分留给 Dream 复查。Dream 达到配置的 token 预算后可以暂停，并从检查点继续。
+- **更正先结清。** 新值已经落盘时可以本地结清。Dream 会追查仍使用旧值的现行笔记，也可以打开原会话，补查自动抽取遗漏的更正。
+- **用到时再核对来源。** 选中的记忆或 Wiki 指南来源变动时，聊天会提示先核实。选择器返回空结果时，唯一的精确标识仍可触发召回。
+- **跨会话整理经验。** Dream 可以对照一次失败和另一会话里的成功验证，提出包含适用范围、踩坑和验证结果的经验笔记，供审阅后召回。运行记录实际用量，支持从检查点恢复。
 
-[完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0290-2026-12-01)
+[完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0300-2026-12-02)
 
 ## DeepSeek Harness 运行截图
 
@@ -44,12 +42,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-如需指定本版，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.29.0`。
+如需指定本版，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.30.0`。
 
 桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴这个 GitHub 发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.29.0/dsh-cc-dream-memory-0.29.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.30.0/dsh-cc-dream-memory-0.30.0.tgz
 ```
 
 启用插件，重启 DeepSeek Harness，然后新建会话。
@@ -63,9 +61,17 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.29.0/ds
 
 记忆保存在本机的 `$DSH_HOME/cc-memory/`。启用模型功能时，召回会把候选片段发给所配置的模型服务，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
 
+### 查看 Dream 维护状态
+
+- 在 **Dream** 或 `/memory status` 查看最近结清的更正和待处理项。新值落盘、旧值归档后，插件会在启动复查前确认是否还有现行笔记在同一环境中使用旧值。
+- 一轮对话选中某条记忆或 Wiki 指南时，自动召回会核对它记录的依据。依据变化或无法确认时，聊天会提示先核对。长期没用过的记忆在符合当前任务时仍可召回。
+- 启用自动 Dream 后，新一轮对话可以触发复盘，串起不同会话里的失败尝试和后续验证。Dream 可以提出一条包含适用条件、踩过的坑、操作步骤和验证结果的项目记忆。采纳后，相似任务可以自动召回它。
+
 ## 测试结果
 
-三组共用同一份抽取快照，使用 DeepSeek Flash 回答同样的 10 道合成题。
+本版用真实 DSH 验证了漏写恢复、来源变动提示，以及 Dream 笔记经显式审阅采纳后在新会话中的自动召回。报告也记录了抽取和召回仍会出现的波动。[宿主实测与复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#dream-维护改动后的宿主定向复测)
+
+0.29.0 的三组测试共用同一份抽取快照，使用 DeepSeek Flash 回答同样的 10 道合成题。
 
 | 指标 | 普通笔记 | 普通笔记 + Dream | 普通笔记 + Dream + Wiki |
 |---|---:|---:|---:|
@@ -77,7 +83,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.29.0/ds
 
 完整评测中，两页 Wiki 均被暂缓。修复最后一项引文误判后，用同一批普通笔记定向复测，**采纳 2 页，答对 3/3**。其中两题自动召回 Wiki，三题都主动打开了指南。[逐题结果与评测范围](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
 
-发布 CI 在 Windows 和 Ubuntu 上使用 Node 22、24 均通过。[CI 运行结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
+0.29.0 发布 CI 在 Windows 和 Ubuntu 上使用 Node 22、24 均通过。[CI 运行结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
 
 在源码仓库根目录运行以下命令。
 

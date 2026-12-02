@@ -25,6 +25,7 @@ const RECALL_CSS = `
 .ccm-recall-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
 .ccm-recall-action:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}
 .ccm-recall-error{margin-top:2px;color:var(--dsw-alias-state-error-primary)}
+.ccm-recall-source-check{margin:4px 8px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 `;
 
 /** The text of a user message's content blocks. */
@@ -43,6 +44,12 @@ export function parseRecall(text) {
     const body = source.slice(match.index + match[0].length, end).replace(/<\/system-reminder>\s*$/u, '').trim();
     return { scope: match[1], file: match[2], body };
   });
+}
+
+export function parseRecallWarnings(text) {
+  // The host writes the warning before the first note, never into a note body.
+  const prefix = String(text ?? '').split(/^## (?:project|user)\//mu, 1)[0];
+  return /^Check memory sources: (.+)$/mu.exec(prefix)?.[1].split(', ') ?? [];
 }
 
 /** Chat event definition: claims the recall message so Chat does not draw it as generic injected context. */
@@ -84,9 +91,10 @@ function RecallRow(props) {
   const backend = resolveBackend(props);
   const text = props.node && props.node.data ? props.node.data.text : '';
   const items = React.useMemo(() => parseRecall(text), [text]);
+  const warnings = React.useMemo(() => parseRecallWarnings(text), [text]);
   const [open, setOpen] = React.useState(false);
   const [marks, setMarks] = React.useState({});
-  if (items.length === 0) return null;
+  if (items.length === 0 && warnings.length === 0) return null;
 
   const dismiss = async (item) => {
     const key = item.scope + '/' + item.file;
@@ -104,13 +112,14 @@ function RecallRow(props) {
     'div',
     { className: 'ccm-recall', 'data-cc-memory-recall': '1' },
     h('style', null, RECALL_CSS),
-    h(
+    warnings.length ? h('div', { className: 'ccm-recall-source-check', role: 'status' }, t('recall.checkSources', { files: warnings.join(', ') })) : null,
+    items.length ? h(
       'button',
       { type: 'button', className: 'ccm-recall-head', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen(!open) },
       h('span', { className: 'ccm-recall-title' }, title + ':'),
       h('span', { className: 'ccm-recall-files' }, items.map((item) => item.file).join(' · ')),
       h('span', { className: 'ccm-recall-caret', 'aria-hidden': 'true' }, '›'),
-    ),
+    ) : null,
     open
       ? h(
         'div',

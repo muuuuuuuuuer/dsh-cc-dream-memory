@@ -752,13 +752,10 @@ export class DreamAgent {
     const tasks = Math.max(1, candidates.length);
     const chars = tasks * ESTIMATE_TASK_CHARS + String(await pctx.store.indexText('project') || '').length;
     const estimatedTokens = Math.ceil(chars / 4);
-    const limit = this.config.dreamTokenBudget || 0;
     return {
       estimatedTokens,
       inputChars: chars,
       turns: tasks,
-      limit,
-      budgetExceeded: limit > 0 && estimatedTokens > limit,
       rough: true,
       sessions: candidates.length,
       units: tasks,
@@ -797,12 +794,12 @@ export class DreamAgent {
       && Number(rawSeq) >= candidate.bounds.lastSeq
       && !extractOffsets?.[candidate.id];
     return `- ${candidate.id} | ${date} | ${candidate.bounds.all.size} events, ${chars} chars, ${failed} failed tool results | ${preview}`
-      + (candidate.lookback ? ` | already reviewed; offered because ${named.join(', ')} came from it` : '')
+      + (candidate.lookback ? (named.length ? ` | already reviewed; offered because ${named.join(', ')} came from it` : ' | already reviewed; offered as prior evidence') : '')
       + (autoExtracted ? ' | already auto-extracted' : '')
       + (incomplete ? ' | auto-extract hit its write limit; check dialogue for missed durable facts' : '');
   }
 
-  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, agent, sessionId, reviewSessionIds, tokenBudget, proposalScope = '' } = {}) {
+  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, agent, sessionId, reviewSessionIds, proposalScope = '' } = {}) {
     const startedAt = Date.now();
     const config = this.config;
     const base = {
@@ -856,12 +853,6 @@ export class DreamAgent {
       if (!resume && previous) return finish({ ok: false, error: 'run-id-in-use' });
       const previousTotal = totalTokensOf(previous?.usage) ?? 0;
       let usage = checkpoint ? (previousTotal >= (totalTokensOf(checkpoint.usage) ?? 0) ? previous.usage : checkpoint.usage) : null;
-      const parsedBudget = Number(tokenBudget);
-      const activeBudget = Number.isFinite(parsedBudget) && parsedBudget >= 0
-        ? Math.trunc(parsedBudget)
-        : (checkpoint && previous?.skipReason === 'budget-reached' && config.dreamTokenBudget > 0)
-          ? (totalTokensOf(usage) ?? 0) + config.dreamTokenBudget
-          : (config.dreamTokenBudget || 0);
       if (checkpoint) {
         noSessions = previous.parameters?.noSessions === true;
         focus = previous.parameters?.focus ?? '';
@@ -895,6 +886,7 @@ export class DreamAgent {
       }
       let manifest = shapeManifest({
         ...previous,
+        budget: undefined,
         budgetLimit: undefined,
         budgetSpent: undefined,
         runId,
@@ -966,7 +958,7 @@ export class DreamAgent {
         await writeRunManifest(runDir, manifest);
         await state.markDreamStart?.();
         const capturedAt = checkpoint?.capturedAt ?? Date.now();
-        const suspects = await buildSuspects(pctx, config).catch((error) => {
+        const suspects = await buildSuspects(pctx, { onUse: automatic }).catch((error) => {
           warn('suspect list', error);
           return [];
         });
@@ -987,7 +979,11 @@ export class DreamAgent {
             ...selection, wanted: sessionIds ? new Set(sessionIds) : null,
           });
           if (sessionIds) {
-            if (inventory) candidates = candidatesOf({ ...selection, inventory, sessionIds }).slice(0, checkpoint ? sessionIds.length : config.dreamMaxTasks);
+            if (inventory) {
+              candidates = candidatesOf({ ...selection, inventory, sessionIds, lookbackReviewed: manifest.reason === 'verified-workflow' })
+                .slice(0, checkpoint ? sessionIds.length : config.dreamMaxTasks);
+              if (!checkpoint) for (const item of candidates) if (item.lookback) lookbackIds.add(item.id);
+            }
           } else {
             const cap = config.dreamMaxTasks;
             // Suspect source sessions get up to half the slots, or the single
@@ -1043,7 +1039,7 @@ export class DreamAgent {
             });
         });
         let offered = reviewable.filter((item) => !settled.includes(item));
-        if (!checkpoint && automatic && offered.length > 1) {
+        if (!checkpoint && automatic && manifest.reason !== 'verified-workflow' && offered.length > 1) {
           let budgetEvents = 0;
           const kept = [];
           for (const item of offered) {
@@ -1200,32 +1196,9 @@ export class DreamAgent {
           if (resume && config.dreamYieldToSubagents) await this.runtime.subagents.idle(loopSignal);
           const agentOptions = model ? { provider: model.provider, model: model.model } : undefined;
           const priorUsage = usage;
-          const childController = new AbortController();
-          const childSignal = AbortSignal.any([loopSignal, childController.signal]);
-          const BUDGET_SENTINEL = Object.assign(new Error('dream token budget reached'), { code: 'DREAM_BUDGET_REACHED' });
-          let pausedByBudget = false;
           let workerId;
-
-          const checkBudget = async () => {
-            const used = totalTokensOf(usage) ?? 0;
-            if (activeBudget > 0) {
-              await save({ usage: usage ?? {}, budget: { limit: activeBudget, used } });
-              if (used >= activeBudget && !pausedByBudget) {
-                pausedByBudget = true;
-                settleReady();
-                settleNotes();
-                await checkpointNow();
-                childController.abort(BUDGET_SENTINEL);
-                return true;
-              }
-            } else if (used > 0) {
-              await save({ usage: usage ?? {} });
-            }
-            return pausedByBudget;
-          };
-
           const refreshUsage = async () => {
-            if (!workerId) return false;
+            if (!workerId) return;
             try {
               const snapshot = await untilAborted(this.ctx.get('sessionQuery')?.readSession?.(workerId), loopSignal);
               let total = null;
@@ -1237,7 +1210,6 @@ export class DreamAgent {
             } catch {
               loopSignal.throwIfAborted();
             }
-            return checkBudget();
           };
 
           // Where the child has read each session to, counted from the first
@@ -1248,7 +1220,6 @@ export class DreamAgent {
           const firstSeq = (item) => (item.lookback ? 0 : (item.readSeq ?? -1) + 1);
           const pageKey = ({ session_id, from_seq, limit, mode }) => JSON.stringify([session_id, from_seq, limit, mode ?? 'work']);
           const readSession = async (args) => {
-            if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
             const item = readable.find(({ id }) => id === args.session_id);
             if (!item) return 'ERROR: session_id is not one of the offered sessions';
             if (args.from_seq !== undefined && !(Number.isSafeInteger(args.from_seq) && args.from_seq >= 0)) return 'ERROR: from_seq must be a non-negative integer';
@@ -1520,38 +1491,14 @@ export class DreamAgent {
             },
             signal: loopSignal,
           }) : null;
-          const wrappedSearch = search ? {
-            ...search,
-            searchSessions: async (args, exec) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return search.searchSessions(args, exec);
-            },
-            searchEvents: async (args, exec) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return search.searchEvents(args, exec);
-            },
-            readEvent: async (args, exec) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return search.readEvent(args, exec);
-            },
-          } : null;
           const tools = dreamWorkerTools({
-            search: wrappedSearch,
+            search,
             readSession,
             sessionDelivered,
-            readNote: async (args) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return readNote(args);
-            },
+            readNote,
             noteDelivered,
-            listNotes: async (args) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return listDreamNotes(shadowStore, noteFiles, args);
-            },
-            submit: async (args, exec) => {
-              if (await refreshUsage()) return 'ERROR: token budget reached; pausing run for resume';
-              return submit(args, exec);
-            },
+            listNotes: (args) => listDreamNotes(shadowStore, noteFiles, args),
+            submit,
           });
 
           const titles = await sessionTitles(sessionQuery, readable.map(({ id }) => id));
@@ -1618,31 +1565,19 @@ export class DreamAgent {
               : '',
           ].filter(Boolean).join('\n\n');
 
-          let childOut;
-          try {
-            childOut = await runDreamChild({
-              subagents: delegation.subagents,
-              tracker: this.runtime.subagents,
-              parent: delegation.parent,
-              cwd: shadowDirOf(paths),
-              prompt,
-              tools,
-              onChildId: (id) => { workerId = id; },
-              agentOptions,
-              signal: childSignal,
-            });
-          } catch (error) {
-            if (pausedByBudget && !loopSignal.aborted) {
-              return { turns: submissions, stopped: 'budget-reached' };
-            }
-            throw error;
-          }
-          const { result } = childOut;
+          const { result } = await runDreamChild({
+            subagents: delegation.subagents,
+            tracker: this.runtime.subagents,
+            parent: delegation.parent,
+            cwd: shadowDirOf(paths),
+            prompt,
+            tools,
+            onChildId: (id) => { workerId = id; },
+            agentOptions,
+            signal: loopSignal,
+          });
           if (rollbackFailure) throw rollbackFailure;
           await refreshUsage();
-          if (pausedByBudget) {
-            return { turns: submissions, stopped: 'budget-reached' };
-          }
           settleReady();
           settleNotes();
           const stopped = result?.stopReason !== 'completed'
@@ -1651,11 +1586,9 @@ export class DreamAgent {
           return { turns: submissions, stopped };
         };
         const loop = await runChild();
-        const usedTokens = totalTokensOf(usage) ?? 0;
         // The run record keeps what the run actually used, whatever its outcome.
         await save({
           usage: usage ?? {},
-          ...(activeBudget > 0 ? { budget: { limit: activeBudget, used: usedTokens } } : {}),
           turns: loop.turns,
           writeDiagnostics: [...writeDiagnostics],
           models: { agent: model ? `${model.provider}/${model.model}` : 'subagent' },
@@ -1666,30 +1599,6 @@ export class DreamAgent {
         });
         loopSignal.throwIfAborted();
 
-        if (loop.stopped === 'budget-reached') {
-          await checkpointNow().catch((error) => warn('budget checkpoint', error));
-          const budget = { limit: activeBudget, used: usedTokens };
-          await save({
-            status: 'paused',
-            stage: 'budget',
-            skipReason: 'budget-reached',
-            error: '',
-            usage: usage ?? {},
-            budget,
-            finishedAt: Date.now(),
-          });
-          await clearShadow(paths).catch(() => {});
-          return finish({
-            ok: true,
-            status: 'paused',
-            paused: true,
-            resumable: true,
-            skipReason: 'budget-reached',
-            reason: 'budget-reached',
-            usage,
-            budget,
-          });
-        }
         // A failed child only leaves previously checkpointed work; the run can resume.
         if (loop.stopped !== 'stop') return pause(loop.stopped);
         if (work.size > 0 && uncheckedWrites) return pause('unchecked-draft');

@@ -149,7 +149,7 @@ test('the automatic Dream still offers active dialogue after auto-extract has ad
   assert.equal(starts[0].focus, '');
 });
 
-test('automatic maintenance below the dialogue threshold skips isolated edits and runs for cross-note or broken targets', async (t) => {
+test('automatic maintenance below the dialogue threshold waits until a broken source is selected for recall', async (t) => {
   // An isolated correction without siblings, wiki pages or broken anchors waits for dialogue Dream.
   const isolated = await schedulerEnv(t, { minSessions: 5 });
   const plain = await isolated.env.pctx.store.saveEntry({ name: 'port', type: 'project', content: 'Port 3000.' });
@@ -162,12 +162,17 @@ test('automatic maintenance below the dialogue threshold skips isolated edits an
   await isolated.env.runtime.drain();
   assert.deepEqual(isolated.starts, []);
 
-  // A broken source anchor (or wiki-correction / similar sibling) bypasses minSessions and leaves dialogue for later.
+  // A selected note with a broken anchor bypasses minSessions and leaves dialogue for later.
   const { env, starts } = await schedulerEnv(t, { minSessions: 5 });
   const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', content: 'Port 3000.', sources: ['missing-file.js'] });
   env.host.services.sessionQuery.filterSessions = async () => {
     assert.fail('do not look up dialogue below the dialogue threshold');
   };
+  turnEnd(env);
+  await env.runtime.drain();
+  assert.deepEqual(starts, []);
+  const { revision } = await env.pctx.store.readEntry(saved.file);
+  await env.pctx.state.noteRecallSourceCheck(saved.file, revision, true);
   turnEnd(env);
   await waitFor(() => starts.length === 1);
   assert.equal(starts[0].noSessions, true);

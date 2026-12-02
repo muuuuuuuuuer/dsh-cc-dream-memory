@@ -26,7 +26,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
-import { currentBody, currentFactLines, isCurrentPage } from './memory-body.js';
+import { currentBody, currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
 import { tokenize } from './policy.js';
 import { readMetrics } from './metrics.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
@@ -888,6 +888,7 @@ export class MemoryStore {
     const meta = this._entryMeta(name, parsed, raw);
     meta.bytes = info.size;
     meta.revision = revision;
+    if (memoryStatusOf(parsed.body) === 'historical') meta.historical = true;
     let recall;
     if (currentOnly) {
       recall = null;
@@ -1164,6 +1165,7 @@ export class MemoryStore {
     const replacements = new Map(await mapNoteFiles(files, async (file) => {
       const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
       if (!entry) return undefined;
+      if (entry.historical) return [file, ''];
       if (isWikiFile(file) && limits.wikiCorrections !== undefined
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions)) return [file, ''];
       // The prompt index is cached for the session, while source files can

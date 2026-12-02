@@ -74,6 +74,16 @@ export function eventRole(event) {
   return 'tool';
 }
 
+function linkedToolCall(event, events) {
+  if (event?.type !== 'tool/result') return undefined;
+  const id = toolCallIdOf(event);
+  if (id === '') return undefined;
+  for (const other of events.values()) {
+    if (other?.type === 'tool/call' && other.seq < event.seq && toolCallIdOf(other) === id && !isInjectedEvent(other)) return other;
+  }
+  return undefined;
+}
+
 /** Identify the producer of a tool event, including results that only name a call ID. */
 function toolOrigin(event, events) {
   const data = event?.data ?? {};
@@ -82,13 +92,16 @@ function toolOrigin(event, events) {
   const names = [data.name, data.toolName, data.message?.toolName];
   const memoryTool = names.find(isMemoryToolName);
   if (memoryTool) return memoryTool;
-  const id = toolCallIdOf(event);
-  if (id !== '') {
-    for (const other of events.values()) {
-      if (other?.type === 'tool/call' && toolCallIdOf(other) === id && other.data?.name) return textOf(other.data.name);
-    }
+  return textOf(linkedToolCall(event, events)?.data?.name) || names.find((name) => typeof name === 'string' && name !== '') || '';
+}
+
+function commandOf(call) {
+  let args = call?.data?.arguments;
+  if (typeof args === 'string' && args.startsWith('{')) {
+    try { args = JSON.parse(args); } catch { return ''; }
   }
-  return names.find((name) => typeof name === 'string' && name !== '') ?? '';
+  const command = typeof args === 'string' ? args : textOf(args?.command ?? args?.cmd);
+  return command.length <= 2048 && scanSecrets(command).matches.length === 0 ? command.trim().replace(/\s+/gu, ' ') : '';
 }
 
 /**
@@ -134,9 +147,11 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
   if (!events) return { problem: `session ${sessionId} was not offered` };
   const hold = (event) => {
     const exitCode = event.type === 'tool/result' ? toolResultExitCode(event) : undefined;
+    const toolCommand = commandOf(linkedToolCall(event, events));
     return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role: eventRole(event),
       ...citationContext(eventText(event), wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
+      ...(toolCommand ? { toolCommand } : {}),
       ...(Number.isSafeInteger(event.time) ? { eventTime: event.time } : {}) } };
   };
   if (given || requireSeq) {

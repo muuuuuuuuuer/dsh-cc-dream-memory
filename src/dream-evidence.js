@@ -12,6 +12,7 @@
  */
 
 import { currentBody, currentFactLines, stripVerification } from './memory-body.js';
+import { localDate } from './dream-session-text.js';
 import { memoryHash, replacePassage } from './write-review.js';
 
 export const ENV_PATTERNS = [
@@ -20,6 +21,10 @@ export const ENV_PATTERNS = [
   /\b(?:test(?:ing)? environment|test env|qa)\b|测试环境/iu,
   /\b(?:development|dev environment|dev env)\b|开发环境/iu,
 ];
+
+const ISO_DATE = /(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])/gu;
+const OBSERVATION_WORDS = /\b(?:observed|recorded|returned|reported|printed|exited|ran|result|verbatim|evidence covers|(?:failed|passing|successful|earlier|later) run)\b|报告|返回|输出|观察|观测|实测|记录/iu;
+const DATE_RULE_WORDS = /\b(?:deadline|due date|scheduled|effective|expires?|freeze)\b|截止|生效|计划于|冻结/iu;
 
 const NON_VALUE_CAPITALIZED = new Set([
   'the', 'this', 'that', 'these', 'those', 'when', 'where', 'while', 'which', 'what',
@@ -49,7 +54,9 @@ const NARROWING_RE = /\b(?:only|except|unless|applies when|exception|staging|sta
 const BROADENING_RE = /\b(?:all|every|always|any|global|everywhere|across all)\b|所有|全部|一律|总是|全局/iu;
 const NORMATIVE_RULE_RE = /\b(?:never|must|always|do not|don't|avoid|forbid|require|required|prohibit|only)\b|禁止|不要|必须|不能|不得|切勿|务必|仅/iu;
 const DEFAULT_CHANGE_CUE_RE = /\b(?:default|defaults|always use|set to|switch(?:ed)? to|change[sd]? to|uses?)\b|默认|改为|换成|使用|用/iu;
-const EXIT_CODE_RE = /\b(?:exit(?:s|ed)?(?:\s+with)?(?:\s+code)?)[\s:=]+(-?\d+)\b/giu;
+const EXIT_CODE_RE = /\b(?:exit(?:s|ed)?(?:\s+with)?(?:\s+code)?)[\s:=]+(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
+const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
+const STEP_REFERENCE = /\b(?:see|repeat|return to|go (?:back )?to|follow) step \d+\b|(?:见|重复|返回|回到)第?\s*\d+\s*步/giu;
 const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
 
 /** Compare text ignoring case, whitespace, markdown and punctuation. */
@@ -80,16 +87,22 @@ export function extractValueTokens(text) {
     const key = clean.toLowerCase();
     if (!seen.has(key)) seen.set(key, clean);
   };
-  for (const m of input.matchAll(/`([^`\n]+)`/gu)) add(m[1]);
-  for (const m of input.matchAll(EXIT_CODE_RE)) add(`exit ${m[1]}`);
-  const withoutExitCodes = input.replace(EXIT_CODE_RE, ' ');
-  for (const m of withoutExitCodes.matchAll(/\b\d{1,2}:\d{2}\b|\b\d+(?:\.\d+)*\b/gu)) add(m[0]);
+  const exits = [...input.matchAll(EXIT_CODE_RE)];
+  for (const m of input.matchAll(/`([^`\n]+)`/gu)) {
+    if (exits.some((exit) => exit.index < m.index && exit.index + exit[0].length > m.index)) continue;
+    const marker = EXIT_MARKER_RE.exec(m[1].trim());
+    add(marker ? `exit ${marker[1]}` : m[1]);
+  }
+  for (const m of exits) add(`exit ${m[1]}`);
+  for (const m of input.matchAll(ISO_DATE)) add(m[0]);
+  const freeNumbers = input.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').replace(STEP_REFERENCE, ' ');
+  for (const m of freeNumbers.matchAll(/\b\d{1,2}:\d{2}\b|\b\d+(?:\.\d+)*\b/gu)) add(m[0]);
   for (const m of input.matchAll(/"([^"\s]{1,60})"|'([^'\s]{1,60})'|「([^」\s]{1,60})」|『([^』\s]{1,60})』/gu)) {
     add(m[1] ?? m[2] ?? m[3] ?? m[4]);
   }
   for (const m of input.matchAll(/(?<![\w-])--[a-z][a-z0-9-]+\b/gu)) add(m[0]);
   for (const m of input.matchAll(/\b[A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+\b/gu)) {
-    if (/[_A-Z0-9]/u.test(m[0])) add(m[0]);
+    if (/[_0-9]/u.test(m[0]) || /[A-Z]/u.test(m[0].slice(1))) add(m[0]);
   }
   for (const m of input.matchAll(/\b(?:[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}[A-Za-z0-9]*)\b/gu)) {
     if (!NON_VALUE_CAPITALIZED.has(m[0].toLowerCase())) add(m[0]);
@@ -179,16 +192,29 @@ function environmentHeadingChanges(before, after) {
   });
 }
 
-function quoteMatchesValue(evidence, token) {
+function quoteMatchesValue(evidence, token, claim) {
   const raw = String(evidence?.quote ?? '');
   const needle = String(token ?? '');
   if (needle === '') return true;
   const exit = /^exit (-?\d+)$/u.exec(needle);
   if (exit) return evidence.exitCode === Number(exit[1])
     || [...raw.matchAll(EXIT_CODE_RE)].some((match) => match[1] === exit[1]);
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(needle)) {
+    // Dates printed in the transcript come from the host event, not the quote.
+    // A timestamp can date an observation. Deadlines and other rules still
+    // need the actual date in the source text.
+    if ([...raw.matchAll(ISO_DATE)].some(([date]) => date === needle)) return true;
+    if (evidence.verified !== true || !['user', 'tool-result'].includes(evidence.role) || localDate(evidence.eventTime) !== needle) return false;
+    return splitEvidenceClauses(claim).some((clause) => clause.includes(needle)
+      && OBSERVATION_WORDS.test(clause) && !DATE_RULE_WORDS.test(clause));
+  }
   if (/^\d+(?:\.\d+)*$/u.test(needle)) {
-    const nums = new Set(raw.match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
+    const nums = new Set(raw.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
     return nums.has(needle);
+  }
+  if (evidence.verified === true && evidence.role === 'tool-result' && evidence.toolCommand) {
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    if (new RegExp(`(?<![\w./-])${escaped}(?![\w./-])`, 'iu').test(evidence.toolCommand)) return true;
   }
   if (raw.toLowerCase().includes(needle.toLowerCase())) return true;
   const normToken = normalizeForMatch(needle);
@@ -214,6 +240,7 @@ function isSubstantiveLine(text) {
   if (trimmed === '' || /^#{1,6}\s+/u.test(trimmed)) return false;
   if (/^STATUS:\s*[a-z-]+$/iu.test(trimmed)) return false;
   if (/^\[\[[^\]]+\]\]$/u.test(trimmed)) return false;
+  if (/^(?:`{3,}|~{3,})[\w.-]*$/u.test(trimmed)) return false;
   return true;
 }
 
@@ -314,7 +341,7 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
       const afterTokens = extractValueTokens(item.claim);
       const introduced = afterTokens.filter((v) => !beforeTokens.has(v.toLowerCase()));
       if (introduced.length > 0) {
-        const missing = introduced.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token)));
+        const missing = introduced.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token, item.claim)));
         if (missing.length > 0) {
           supported = false;
           reason = `unsupported-value:${missing.join(',')}`;
@@ -329,7 +356,7 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
         const comparableQuotes = candidateQuotes.filter((q) => extractValueTokens(q.quote).length > 0
           && (lineSimilarity(item.claim, q.quote) >= 0.25 || (envScopesOf(item.claim).length > 0 && envScopesOf(q.quote).length > 0)));
         if (comparableQuotes.length > 0) {
-          const missing = claimValues.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token)));
+          const missing = claimValues.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token, item.claim)));
           if (missing.length > 0) {
             supported = false;
             reason = `unsupported-value:${missing.join(',')}`;

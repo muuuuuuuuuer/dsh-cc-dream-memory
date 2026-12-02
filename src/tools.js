@@ -637,9 +637,11 @@ export function registerTools(ctx, runtime) {
         // A near-duplicate is reported, not refused: the model decides whether to merge.
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value only when the claim matches the quote.
-        const writeContent = cited.userHeld ? ensureCurrentStatus(input.content) : input.content;
+        const historical = Boolean(exec?.extractionEvidence) && memoryStatusOf(input.content) === 'historical'
+          && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
+        const writeContent = cited.userHeld && !historical ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
-        if (hiding) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
+        if (hiding && !historical) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
         const sourceVersions = await captureSourceVersions(projectRoot, sources);
         const save = () => projectContext.store.saveEntry({
           scope,
@@ -657,7 +659,7 @@ export function registerTools(ctx, runtime) {
           const candidates = new Set([...citedFiles, ...(advisory.candidates ?? []).map(({ file }) => file)]);
           for (const file of candidates) {
             const note = await projectContext.store.readEntry(file, scope).catch(() => undefined);
-            if (note?.frontmatter.type === type && isCurrentPage(note.body)
+            if (note?.frontmatter.type === type && isCurrentPage(note.body) === !historical
               && recordedBody(note.body) === recordedBody(writeContent)) {
               return { ok: true, unchanged: true, written: false, file: note.file, scope: label };
             }
@@ -669,7 +671,7 @@ export function registerTools(ctx, runtime) {
         let verification = 'not-applicable';
         if (typeof result?.file === 'string' && result.file !== '') {
           await recordWrite(projectContext.paths, result.file);
-          if (cited.userHeld) {
+          if (cited.userHeld && !historical) {
             verification = await recordExplicitVerification({
               store: projectContext.store,
               scope,
@@ -746,10 +748,14 @@ export function registerTools(ctx, runtime) {
         }
         if (!existing) return { ok: false, error: 'NOT_FOUND', message: `memory file not found: ${input.file}` };
         if (existing.frontmatter?.type === WIKI_TYPE) return { ok: false, error: 'WIKI_READONLY', message: WIKI_READONLY_MESSAGE };
+        const batch = exec?.extractionEvidence && Array.isArray(input.edits) && input.edits.length > 0;
+        if (exec?.extractionEvidence && memoryStatusOf(existing.body) === 'historical') {
+          return { ok: false, error: 'HISTORICAL_NOTE', message: 'Preserve this historical note. Save the user’s current decision in a separate note.' };
+        }
         const currentHash = memoryHash(existing.raw);
         const seenHash = readsFor(exec).get(readHashKey(exec, projectContext, existing.file));
         const wantedHash = typeof input.expectedHash === 'string' && input.expectedHash !== '' ? input.expectedHash : seenHash;
-        if (!wantedHash && input.delete !== true && typeof input.content === 'string') {
+        if (!wantedHash && input.delete !== true && (batch || typeof input.content === 'string')) {
           return { ok: false, error: 'READ_REQUIRED', message: 'Read this memory before replacing its body.' };
         }
         if (wantedHash && wantedHash !== currentHash) {
@@ -778,7 +784,29 @@ export function registerTools(ctx, runtime) {
         }
         // One passage of the body: the replaced text stays in History.
         let edited = null;
-        if (typeof input.old_text === 'string' && input.old_text !== '') {
+        const cited = await citedBy(runtime, exec, input.citations);
+        const appliedEdits = [];
+        const heldEdits = [];
+        if (batch) {
+          let body = existing.body;
+          for (const [index, edit] of input.edits.entries()) {
+            const old = edit?.old_text;
+            const content = edit?.content;
+            const problem = typeof old !== 'string' || !old.trim() || typeof content !== 'string' || !content.trim()
+              ? 'Each edit needs a nonempty old_text and content.' : extractionCorrectionProblem(existing, edit, cited);
+            const original = problem ? null : replacePassage(existing.body, old, content);
+            const replacement = original?.body ? replacePassage(body, old, content) : original;
+            if (problem || replacement?.error) {
+              heldEdits.push({ index, reason: problem || 'old_text must match one independent passage from memory_read.' });
+            } else if (replacement?.body) {
+              body = replacement.body;
+              appliedEdits.push(edit);
+            }
+          }
+          if (appliedEdits.length === 0) return { ok: heldEdits.length === 0, written: false,
+            file: existing.file, ...(heldEdits.length > 0 ? { error: 'CORRECTION_EVIDENCE', heldEdits } : { unchanged: true }) };
+          edited = { body };
+        } else if (typeof input.old_text === 'string' && input.old_text !== '') {
           if (typeof input.content !== 'string') {
             return { ok: false, error: 'INVALID_ARGUMENT', message: 'old_text needs content: the text that replaces it' };
           }
@@ -795,15 +823,18 @@ export function registerTools(ctx, runtime) {
           if (edited.unchanged) return { ok: true, written: false, unchanged: true, file: existing.file, scope: label };
         }
         const newBody = edited ? edited.body : input.content;
+        // A partially applied proposal must not leave superseded values in the index summary.
+        const description = batch && (heldEdits.length > 0 || !input.description)
+          ? appliedEdits.map(({ content }) => content).join(' ').replace(/\s+/gu, ' ').trim().slice(0, 240)
+          : input.description;
         const candidate = policyCandidate({
           name: typeof input.name === 'string' && input.name.trim() !== '' ? input.name : existing?.frontmatter?.name,
           type: existing?.frontmatter?.type,
           description:
-            input.description === undefined ? existing?.frontmatter?.description : input.description,
+            description === undefined ? existing?.frontmatter?.description : description,
           content: newBody === undefined ? existing?.body : newBody,
         });
-        const cited = await citedBy(runtime, exec, input.citations);
-        if (exec?.extractionEvidence) {
+        if (exec?.extractionEvidence && !batch) {
           const problem = extractionCorrectionProblem(existing, input, cited);
           if (problem) return { ok: false, error: 'CORRECTION_EVIDENCE', message: problem, existingFile: existing.file };
         }
@@ -846,7 +877,7 @@ export function registerTools(ctx, runtime) {
             source,
             expectedHash: memoryHash(existing.raw),
             content: writeContent,
-            description: input.description,
+            description,
             sources,
             sourceVersions,
             beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
@@ -860,7 +891,7 @@ export function registerTools(ctx, runtime) {
           result = await projectContext.store.updateEntry(existing.file, {
             scope,
             content: writeContent,
-            description: input.description,
+            description,
             source,
             sources,
             sourceVersions,
@@ -871,7 +902,7 @@ export function registerTools(ctx, runtime) {
         let verification = 'not-applicable';
         if (typeof result?.file === 'string' && result.file !== '') {
           await recordWrite(projectContext.paths, result.file);
-          if (cited.userHeld && (typeof input.content === 'string' || keepsVerification)) {
+          if (cited.userHeld && (typeof newBody === 'string' || keepsVerification)) {
             verification = await recordExplicitVerification({
               store: projectContext.store,
               scope,
@@ -899,6 +930,7 @@ export function registerTools(ctx, runtime) {
           ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources)),
           ...advisory,
           written: true,
+          ...(batch ? { appliedEdits, heldEdits } : {}),
           ...scopeNoticeFields(label, projectContext),
           verification,
           ...cited.fields,

@@ -7,6 +7,8 @@ import { isLowSignalAutoExtracted } from '../src/dream-agent.js';
 import { buildFocus, buildSuspects } from '../src/dream-focus.js';
 import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage } from '../src/dream-session-text.js';
 import { MEMORY_SELECTION } from '../src/rules.js';
+import { attachRecall } from '../src/recall.js';
+import { dreamTopicSignals, selectDreamTopic } from '../src/dream-topics.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { mountDreamFixture, playDreamTasks, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 
@@ -235,6 +237,129 @@ test('a scheduled recurring-topic Dream only offers its selected source sessions
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id).sort(), ['a', 'b']);
 });
 
+test('automatic Dream compares prior failure and new verification, then recalls the adopted procedure', async (t) => {
+  const command = 'node scripts/check-release.js --env staging';
+  const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false, minSessions: 5, minHours: 0 }, {
+    failed: { events: [
+      msg(0, 'user', 'Check the staging release. The cached manifest may be stale.'),
+      toolCall(1, 'x', 'bash', { command }),
+      toolResult(2, 'x', 'Stale manifest detected.\n[exit code: 17]'),
+    ] },
+    verified: { events: [
+      msg(3, 'user', 'For staging, regenerate the manifest before the release check.'),
+      toolCall(4, 'y', 'bash', { command }),
+      toolResult(5, 'y', 'Staging manifest verified.\n[exit code: 0]'),
+    ] },
+    unrelated: { events: [msg(0, 'user', 'Investigate server port 2000.')] },
+  });
+  const live = { id: 'verified', session: { header: { id: 'verified', cwd: env.workspaceDir } } };
+  env.host.services.agents = { get: (id) => id === live.id ? live : undefined, list: () => [live] };
+  await env.pctx.state.completeDreamRun({ runId: 'earlier', status: 'done' }, [{ id: 'failed', seq: 2, complete: true }]);
+  const file = 'project_staging_release_check.md';
+  let evidence;
+  env.setChild(async (_task, invoke) => {
+    const prior = await invoke('dream_read_session', { session_id: 'failed', mode: 'work' });
+    const current = await invoke('dream_read_session', { session_id: 'verified', mode: 'work' });
+    evidence = [prior, current];
+    const reply = await invoke('dream_submit', { done: false, changes: [{
+      file, op: 'write', type: 'project', name: 'Staging release check',
+      body: `Staging only. A stale manifest causes the release check to fail.\nFor staging, regenerate the manifest before the release check.\nRun \`${command}\`. Successful verification reports “Staging manifest verified.”`,
+      citations: [
+        { session_id: 'failed', seq: 2, quote: 'Stale manifest detected.' },
+        { session_id: 'verified', seq: 3, quote: 'For staging, regenerate the manifest before the release check.' },
+        { session_id: 'verified', seq: 4, quote: command },
+        { session_id: 'verified', seq: 5, quote: 'Staging manifest verified.' },
+      ],
+    }] });
+    assert.match(reply, /^WROTE/u);
+    return { stopReason: 'completed', output: [], structured: { done: true, changes: [] } };
+  });
+  const scheduler = registerScheduler(env.host, env.runtime);
+  t.after(scheduler);
+  env.host.emit('session/event', { id: 'verified', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
+  await env.runtime.drain();
+  const pending = env.pctx.state.snapshot().shadowPending;
+  assert.ok(pending, JSON.stringify({ run: await env.runtime.dreamRun(env.pctx), prompts: env.prompts.map((prompt) => prompt.slice(-1000)),
+    error: env.pctx.state.snapshot().lastError, skip: env.pctx.state.snapshot().lastDreamSkipReason }));
+  assert.match(env.prompts[0], /later successful check.*staging.*pitfall/u);
+  assert.doesNotMatch(env.prompts[0], /^- unrelated \|/mu);
+  assert.match(evidence[0], /exit code: 17/u);
+  assert.match(evidence[1], /exit code: 0/u);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, confirm: [file] })).ok, true);
+
+  let onRecall;
+  const agentCtx = { on: (_event, callback) => { onRecall = callback; return () => {}; } };
+  env.runtime.forAgent = async () => env.pctx;
+  env.host.services.llm.stream = () => streamOf([
+    { type: 'text-delta', text: JSON.stringify({ selected_memories: [file] }) },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]);
+  attachRecall({ agent: { id: 'new-chat' }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
+  const messages = [{ role: 'user', id: 'next', content: [{ type: 'text', text: 'How do I verify the staging release manifest?' }], source: { kind: 'user' } }];
+  const next = await onRecall({ messages }, async () => ({ kind: 'enter', messages }));
+  assert.match(next.messages.at(-1).content[0].text, /project\/project_staging_release_check[.]md/u);
+  assert.match(next.messages.at(-1).content[0].text, /Staging manifest verified/u);
+});
+
+test('verified workflow selection keeps environment and chronology and ignores assistant assertions', () => {
+  const signals = (id, events, after) => ({ id, lookback: after !== undefined,
+    keys: dreamTopicSignals(events, [], after, { lookback: after !== undefined }) });
+  const runCheck = (seq, environment, exit) => [
+    toolCall(seq, 'check', 'bash', { command: `node scripts/check-release.js --env ${environment}` }),
+    toolResult(seq + 1, 'check', `[exit code: ${exit}]`),
+  ];
+  const failed = signals('failed', runCheck(5, 'staging', 17), 6);
+  const production = signals('wrong-env', runCheck(7, 'production', 0));
+  const tooEarly = signals('wrong-order', runCheck(1, 'staging', 0));
+  const claimed = signals('claim', [msg(7, 'assistant', 'Fixed. The staging check passed.')]);
+  const verified = signals('verified', runCheck(7, 'staging', 0));
+  assert.notEqual(selectDreamTopic([failed, production, tooEarly, claimed], 5)?.verified, true);
+  assert.deepEqual(selectDreamTopic([failed, production, tooEarly, verified], 5)?.ids, ['failed', 'verified']);
+});
+
+test('scheduler settles a legacy correction with a committed result without starting Dream', async (t) => {
+  const correction = '更正：staging 路由改为 snow-v3。只回复收到，不要调用工具。';
+  const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false }, {
+    release: { events: [msg(1, 'user', correction), msg(2, 'assistant', '收到。')] },
+  });
+  const note = await env.pctx.store.saveEntry({ name: 'Release route', type: 'project',
+    content: 'STATUS: current\nStaging route: snow-v3.\n\n## History\n- Superseded: Staging route: snow-v1.' });
+  await env.pctx.state.noteCorrected(note.file, { confirmed: true });
+  await env.pctx.state.noteExtractSeq('release', 2, undefined, { incompleteAt: 1, writtenCount: 1, writtenFiles: [note.file] });
+  await env.pctx.state.noteExplicitCorrection({ sessionId: 'release', seq: 1, topic: 'deploy-env', snippet: correction });
+  let starts = 0;
+  const startDream = env.runtime.startDream.bind(env.runtime);
+  env.runtime.startDream = (...args) => { starts += 1; return startDream(...args); };
+  t.after(registerScheduler(env.host, env.runtime));
+  env.host.emit('session/event', { id: 'release', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
+  await env.runtime.drain();
+  const state = env.pctx.state.snapshot();
+  assert.equal(state.extractIncomplete.release, undefined);
+  assert.equal(state.correctionQueue.length, 0);
+  assert.equal(state.settledCorrections.length, 1);
+  assert.equal(starts, 0);
+});
+
+test('targeted Dream opens the cited user session for genuinely missed corrections', async (t) => {
+  const correction = 'Correction: staging route is snow-v3.';
+  const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false }, {
+    actual: { events: [msg(1, 'user', correction)] },
+    excluded: { events: [msg(1, 'user', 'This session stays private.')] },
+  });
+  await env.pctx.state.noteExplicitCorrection({ sessionId: 'actual', seq: 1, snippet: correction });
+  await env.pctx.state.noteExplicitCorrection({ sessionId: 'excluded', seq: 1, snippet: 'This session stays private.' });
+  await env.pctx.state.setSessionFlag('excluded', 'learn', false);
+  const starts = [];
+  env.runtime.startDream = async (_pctx, options) => { starts.push(options); return { started: false }; };
+  t.after(registerScheduler(env.host, env.runtime));
+  env.host.emit('session/event', { id: 'trigger', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
+  await env.runtime.drain();
+  assert.equal(starts[0].reason, 'targeted-maintenance');
+  assert.equal(starts[0].noSessions, false);
+  assert.deepEqual(starts[0].reviewSessionIds, ['actual']);
+  assert.doesNotMatch(starts[0].focus, /session stays private/u);
+});
+
 test('automatic Dream offers a capped extraction window to the worker', async (t) => {
   const env = await dreamEnv(t, { autoExtract: true }, {
     capped: { createdAt: Date.UTC(2026, 10, 1), events: [msg(1, 'user', 'Staging uses dataset Birch.')] },
@@ -266,11 +391,13 @@ test('automatic Dream does NOT locally settle when tools, dismissals, suspects, 
   await eDismiss.run({ trigger: 'auto' });
   assert.equal(eDismiss.starts.length, 1);
 
-  // (c) suspect sourceSession
+  // (c) the source session of a note whose selected recall needs checking
   const eSuspect = await dreamEnv(t, { autoExtract: true });
-  await eSuspect.pctx.store.writeRawEntry('project_bad.md', {
+  const bad = await eSuspect.pctx.store.writeRawEntry('project_bad.md', {
     name: 'Bad', type: 'project', body: 'Broken anchor.', sources: ['missing-file.js'], source: { sessionId: 's1' },
   });
+  const { revision } = await eSuspect.pctx.store.readEntry(bad.file);
+  await eSuspect.pctx.state.noteRecallSourceCheck(bad.file, revision, true);
   await eSuspect.pctx.state.noteExtractSeq('s1', 1);
   await eSuspect.run({ trigger: 'auto' });
   assert.equal(eSuspect.starts.length, 1);
@@ -356,7 +483,7 @@ test('candidatesOf and Offered sessions prioritize dismissals and failures ahead
 
 // ------------------------------------------------ 3. Split correctedFiles
 
-test('buildFocus and buildSuspects skip isolated confirmed corrections and propagate to similar siblings or Wiki pages', async (t) => {
+test('buildFocus and buildSuspects reserve follow-up for active superseded values or affected Wiki pages', async (t) => {
   // Case A: unconfirmed correction enters focus and suspects
   const envA = await toolsEnv(t);
   const noteA = await envA.pctx.store.saveEntry({
@@ -384,20 +511,26 @@ test('buildFocus and buildSuspects skip isolated confirmed corrections and propa
   const suspectsB = await buildSuspects(envB.pctx, envB.runtime.config);
   assert.deepEqual(suspectsB, []);
 
-  // Case C: confirmed correction WITH a similar sibling note enters focus with propagation hint
+  // Case C: only the active sibling with the old value in the same environment qualifies.
   const envC = await toolsEnv(t);
   const noteC1 = await envC.pctx.store.saveEntry({
     name: 'atlas release deploy', type: 'project', description: 'Atlas production release deploy command',
-    content: 'Use pnpm atlas-release.',
+    content: 'STATUS: current\nProduction: use snow-v3.\n\n## History\n- Superseded: Production: use snow-v1.',
   });
   const noteC2 = await envC.pctx.store.saveEntry({
     name: 'atlas release command', type: 'project', description: 'Atlas production release deploy script',
-    content: 'Use npm atlas-release.',
+    content: 'Production: use snow-v1.',
   });
   await envC.pctx.state.noteCorrected(noteC1.file, { confirmed: true });
+  const stage = await envC.pctx.store.saveEntry({ name: 'atlas staging', type: 'project', content: 'Staging: use snow-v1.' });
+  const historical = await envC.pctx.store.saveEntry({ name: 'atlas old', type: 'project', content: 'STATUS: historical\nProduction: use snow-v1.' });
+  const warning = await envC.pctx.store.saveEntry({ name: 'atlas warning', type: 'project', content: 'Production: never use snow-v1.' });
+  const similar = await envC.pctx.store.saveEntry({ name: 'atlas release guide', type: 'project',
+    description: 'Atlas production release deploy command', content: 'Production: use snow-v4.' });
   const focusC = await buildFocus(envC.pctx, envC.runtime.config);
   assert.deepEqual(focusC.files, [{ file: noteC1.file, reason: 'corrected' }]);
-  assert.match(focusC.text, new RegExp(`user confirmed a correction here; check similar note\\(s\\) \\(${noteC2.file}\\) for stale copies`, 'u'));
+  assert.ok(focusC.text.includes(`current notes still using a superseded value: ${noteC2.file}`), focusC.text);
+  for (const { file } of [stage, historical, warning, similar]) assert.ok(!focusC.text.includes(file), focusC.text);
   const suspectsC = await buildSuspects(envC.pctx, envC.runtime.config);
   assert.deepEqual(suspectsC.map((s) => s.file), [noteC1.file]);
 

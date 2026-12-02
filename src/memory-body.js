@@ -133,7 +133,7 @@ export function currentBody(body) {
 }
 
 /** Statuses whose pages are history, not a value the user relies on now. */
-export const CURRENTNESS_EXCLUDED = ['stale', 'superseded', 'disputed', 'review-needed', 'retired'];
+export const CURRENTNESS_EXCLUDED = ['stale', 'superseded', 'disputed', 'review-needed', 'retired', 'historical'];
 
 /**
  * The page-level status marker Dream v2 writes; a page without one is current.
@@ -141,12 +141,18 @@ export const CURRENTNESS_EXCLUDED = ['stale', 'superseded', 'disputed', 'review-
  * @returns {string}
  */
 export function memoryStatusOf(body) {
+  let status;
   for (const { line, fenced } of memoryBodyLines(body)) {
     if (fenced) continue;
+    if (HISTORY_HEADING_RE.test(line.trim())) break;
     const match = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
-    if (match) return match[1].toLowerCase();
+    if (match) {
+      const value = match[1].toLowerCase();
+      // Older extraction can prepend current above a historical marker. The archive marker wins.
+      if (status === undefined || (status === 'current' && value === 'historical')) status = value;
+    } else if (status !== undefined && line.trim() !== '') break;
   }
-  return 'current';
+  return status ?? 'current';
 }
 
 /**

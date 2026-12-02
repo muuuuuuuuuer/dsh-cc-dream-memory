@@ -8,8 +8,51 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { checkCitation } from '../src/citation.js';
-import { analyzeClaimSupport } from '../src/dream-evidence.js';
+import { analyzeClaimSupport, extractValueTokens } from '../src/dream-evidence.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+
+test('the cited event timestamp supports an observation date and leaves deadlines to the source text', async () => {
+  const quote = 'Staging release check returned POLLEN_GATE_READY.';
+  const today = '2026-12-02';
+  const event = { seq: 1, type: 'tool/result', time: new Date(2026, 11, 2, 12).getTime(),
+    data: { message: { role: 'tool', content: [{ type: 'text', text: quote }] } } };
+  const { evidence } = await checkCitation({ session_id: 'test', seq: 1, quote }, { session: () => new Map([[1, event]]) });
+  assert.deepEqual(extractValueTokens(today), [today]);
+  const verify = (after, citation = evidence) => analyzeClaimSupport({ after, quotes: [citation] }).unsupportedClaims;
+  const observed = `Staging release check returned POLLEN_GATE_READY, observed: on ${today}.`;
+  assert.deepEqual(verify(observed), []);
+  assert.deepEqual(verify(`Staging observed result on ${today}: POLLEN_GATE_READY.`), []);
+  assert.deepEqual(verify(`- ${today}: the staging release check returned POLLEN_GATE_READY.`), []);
+  assert.deepEqual(verify(`On ${today}, after regenerating the staging manifest, the check printed POLLEN_GATE_READY.`), []);
+  assert.deepEqual(verify(`Evidence covers staging on ${today}: POLLEN_GATE_READY.`), []);
+  assert.match(verify(observed.replace(today, '2026-12-03'))[0], /unsupported|quote does not support/u);
+  assert.match(verify(`Staging release deadline is ${today}; release check returned POLLEN_GATE_READY.`)[0], /quote does not support/u);
+  assert.match(verify(`- ${today}: staging release deadline. The check returned POLLEN_GATE_READY.`)[0], /quote does not support/u);
+  assert.match(verify(observed, { ...evidence, verified: false })[0], /quote does not support/u);
+  assert.deepEqual(verify(['```text', quote, '```'].join('\n')), []);
+});
+
+test('a cited result carries only its linked command and uses exit codes as exit codes', async () => {
+  const quote = 'Staging Pollen manifest is stale: POLLEN_GATE_STALE.';
+  const command = 'node ops/check-pollen-manifest.mjs --env staging';
+  const events = new Map([
+    [0, { seq: 0, type: 'tool/call', data: { name: 'bash', toolCallId: 'other', arguments: { command: 'node ops/unrelated.mjs' } } }],
+    [1, { seq: 1, type: 'tool/call', data: { name: 'bash', toolCallId: 'check', arguments: { command } } }],
+    [2, { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'check',
+      content: [{ type: 'text', text: quote + '\n[exit code: 17]' }] } } }],
+  ]);
+  const { evidence } = await checkCitation({ session_id: 'test', seq: 2, quote }, { session: () => events });
+  assert.equal(evidence.toolCommand, command);
+  const unsupported = (after) => analyzeClaimSupport({ after, quotes: [evidence] }).unsupportedClaims;
+  assert.deepEqual(unsupported(`Run \`${command}\`. POLLEN_GATE_STALE with non-zero exit (17 observed) means the staging manifest is stale. Repeat step 1.`), []);
+  assert.deepEqual(unsupported('Staging returned POLLEN_GATE_STALE and `[exit code: 17]`.'), []);
+  assert.deepEqual(unsupported('3. Re-run the exact staging command when POLLEN_GATE_STALE appears.'), []);
+  for (const code of ['**17**', '_17_', '`17`']) {
+    assert.deepEqual(unsupported(`Staging returned POLLEN_GATE_STALE with exit code ${code}.`), []);
+  }
+  assert.match(unsupported('Staging POLLEN_GATE_STALE is verified by `node ops/unrelated.mjs`.')[0], /unrelated[.]mjs/u);
+  assert.match(unsupported('Staging POLLEN_GATE_STALE means the retention count is 17.')[0], /quote does not support: 17/u);
+});
 
 test('Dream citations require an explicit sequence even when the quote occurs at seq 0', async () => {
   const quote = 'Release needs the smoke suite.';

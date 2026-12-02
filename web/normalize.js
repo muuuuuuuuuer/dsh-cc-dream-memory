@@ -298,7 +298,6 @@ export function normalizeStatus(raw) {
       indexMaxLines: asNumber(config.indexMaxLines, 0),
       indexMaxBytes: asNumber(config.indexMaxBytes, 0),
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
-      dreamTokenBudget: asNumber(config.dreamTokenBudget, 0),
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
       recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
@@ -346,9 +345,6 @@ export function normalizeStatus(raw) {
             sessionsReviewed: asNumber(run.sessionsReviewed, 0),
             sessionsOffered: Array.isArray(run.input?.sessions) ? run.input.sessions.length : asNumber(run.sessionsOffered, 0),
             usage: run.usage && typeof run.usage === 'object' ? run.usage : {},
-            budget: run.budget && typeof run.budget === 'object'
-              ? { limit: asNumber(run.budget.limit, 0), used: asNumber(run.budget.used, 0) }
-              : null,
           }))
       : [],
     // Conversations of this workspace and where Dream stands with each.
@@ -410,8 +406,12 @@ export function normalizeStatus(raw) {
         : asNumber(stateRecord.sessionsSince, 0),
       counters: stateRecord.counters && typeof stateRecord.counters === 'object' ? stateRecord.counters : {},
       lastExtractAt: asNumber(stateRecord.lastExtractAt, 0),
+      lastExtractWritten: asNumber(stateRecord.lastExtractWritten, 0),
+      lastExtractIncomplete: stateRecord.lastExtractIncomplete === true,
       lastExtractReason:
         typeof stateRecord.lastExtractReason === 'string' ? stateRecord.lastExtractReason : '',
+      settledCorrectionCount: asNumber(stateRecord.settledCorrectionCount, 0),
+      openCorrectionCount: asNumber(stateRecord.openCorrectionCount, 0),
     },
     changelogTail: typeof record.changelogTail === 'string' ? record.changelogTail : '',
     trashCount: asNumber(record.trashCount, 0),

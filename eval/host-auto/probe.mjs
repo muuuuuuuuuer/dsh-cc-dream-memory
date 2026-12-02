@@ -1,0 +1,398 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createMemoryPlugin } from '../../index.js';
+import { VERSION } from '../../src/meta.js';
+import { listRunManifests } from '../../src/dream-run.js';
+import { buildPaths } from '../../src/paths.js';
+import { checkSources, encodeSourceVersions } from '../../src/sources.js';
+import { questions, history, questionPrompt, grade } from './fixture.mjs';
+
+export const inject = ['tools', 'systemPrompt', 'sessionController', 'sessionQuery', 'agents', 'agentDefaultModel'];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const runFile = promisify(execFile);
+const usageFields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'totalTokens'];
+const progress = (text) => console.log(`[host-auto] ${text}`);
+const workRoot = process.env.CC_HOST_AUTO_ROOT;
+const out = process.env.CC_HOST_AUTO_OUT;
+const previousPath = process.env.CC_HOST_AUTO_PREVIOUS;
+const single = process.env.CC_HOST_AUTO_ONE === '1';
+const lifecycle = process.env.CC_HOST_AUTO_LIFECYCLE === '1';
+const confirmedFile = process.env.CC_HOST_AUTO_CONFIRM;
+
+async function write(name, value) {
+  const target = path.join(out, name);
+  const temporary = `${target}.tmp`;
+  await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
+  await fs.rename(temporary, target);
+}
+
+async function noteSnapshot(project) {
+  const entries = (await project.store.listEntries('project')).sort((a, b) => a.file.localeCompare(b.file));
+  const notes = await Promise.all(entries.map(async ({ file }) => [file, (await project.store.readEntry(file, 'project')).raw]));
+  return { sha256: createHash('sha256').update(JSON.stringify(notes)).digest('hex'), notes: Object.fromEntries(notes) };
+}
+
+async function until(check, timeout, describe) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await sleep(250);
+  }
+  throw new Error(describe);
+}
+
+function message(event) { return event.data?.message ?? event.data; }
+function content(row) { return (row?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text); }
+
+export function apply(ctx) {
+  const config = { memoryRoot: path.join(workRoot, previousPath && !lifecycle ? `memory-retry-${randomUUID()}` : 'memory'), userMemory: 'project', autoExtractIdleMs: 1800,
+    autoDreamEnabled: false, minHours: 0, minSessions: 5, scanThrottleMs: 1000, recallTimeoutMs: 8000,
+    dreamMaxTasks: 5 };
+  const plugin = createMemoryPlugin(ctx, config);
+  const timer = setTimeout(() => {
+    run(ctx, plugin.runtime, config)
+      .then(() => write('done.json', { complete: true }))
+      .catch((error) => write('done.json', { complete: false, error: error?.stack ?? String(error) }));
+  }, 600);
+  ctx.effect(() => () => { clearTimeout(timer); void plugin.dispose(); });
+}
+
+async function run(ctx, runtime, config) {
+  const ctl = ctx.get('sessionController');
+  const query = ctx.get('sessionQuery');
+  const model = ctx.get('agentDefaultModel').currentSelection();
+  if (!model?.model) throw new Error('The isolated DSH profile did not resolve a model.');
+  const selected = single ? questions.filter(({ id }) => id === '04') : questions;
+  const report = { dsh: process.env.CC_HOST_AUTO_DSH, plugin: VERSION, model, settings: {
+    autoExtractIdleMs: config.autoExtractIdleMs, recallTimeoutMs: config.recallTimeoutMs, autoDreamMinHours: config.minHours,
+    autoDreamMinSessions: config.minSessions,
+  }, questions: selected, history: [], trials: [] };
+  const prior = previousPath ? JSON.parse(await fs.readFile(previousPath, 'utf8')) : null;
+  const save = () => write('results.json', report);
+  await save();
+  const dirs = { A: path.join(workRoot, 'empty'), B: path.join(workRoot, 'auto-memory'), C: path.join(workRoot, 'source') };
+  for (const cwd of Object.values(dirs)) {
+    await fs.mkdir(path.join(cwd, 'ops'), { recursive: true });
+    await fs.writeFile(path.join(cwd, 'ops', 'queue-check.mjs'), '// Fictional path anchor. The workspace has no incident answers.\n');
+  }
+  if (prior && !lifecycle) {
+    if (prior.history?.length !== history.length || !prior.baseline?.sha256 || prior.history.some(({ tools }) => tools.length)) {
+      throw new Error('Previous run has no uncontaminated automatic extraction snapshot.');
+    }
+    const previousMemory = buildPaths({ memoryRoot: path.join(workRoot, 'memory'), workspaceDir: dirs.B });
+    const retryMemory = buildPaths({ memoryRoot: config.memoryRoot, workspaceDir: dirs.C });
+    await fs.mkdir(path.dirname(retryMemory.projectDir), { recursive: true });
+    await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
+    report.history = prior.history;
+    report.recovery = { baseSha256: prior.baseline.sha256, reusedNativeHistory: true };
+  }
+  const source = await runtime.storeFor(dirs.C);
+  const beforeDream = await runtime.storeFor(dirs.B);
+  const projectOf = { A: await runtime.storeFor(dirs.A), B: beforeDream, C: source };
+  async function create(cwd, allowedTool) {
+    const { sessionId } = await ctl.create({ cwd, agentPreset: 'standard' });
+    const resolved = await ctl.resolveAgent(sessionId);
+    if (!resolved.agent) throw new Error('DSH could not attach an agent to the evaluation session.');
+    // Restrict only the foreground DSH agent. Auto-extract still uses its actual tool definitions,
+    // and Dream creates its own scoped worker with production restrictions.
+    resolved.agent.ctx.get('tools').restrict({ allow: allowedTool ? [allowedTool] : [] });
+    const prompt = resolved.agent.ctx.get('systemPrompt');
+    resolved.agent.ctx.effect(() => prompt.context({ name: 'host-auto-eval-no-tools', order: 1_000_000,
+      text: allowedTool ? `The only available foreground tool is ${allowedTool}. Use it when requested, exactly once, then report what it returned.`
+        : 'This session has no model-callable tools. Any earlier instructions to call a memory tool do not apply in this session. Never emit a tool call, simulated tool call or DSML text. Reply directly using the user message and memory already present in context.' }), 'host-auto-eval: restrict foreground tools');
+    return sessionId;
+  }
+  const events = async (id) => (await query.readSession(id))?.events ?? [];
+
+  async function turn(sessionId, text) {
+    const endBefore = (await events(sessionId)).filter(({ type }) => type === 'turn/end').at(-1)?.seq ?? -1;
+    const startedAt = Date.now();
+    await ctl.prompt({ sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(30_000));
+    const all = await until(async () => {
+      const rows = (await events(sessionId)).filter(({ seq }) => seq > endBefore);
+      return rows.some(({ type }) => type === 'turn/end') ? rows : null;
+    }, 65_000, `No durable turn completion for ${sessionId}`);
+    const assistants = all.filter(({ type }) => type === 'assistant/message').map(message);
+    const recalled = all.filter((row) => row.type === 'user/message' && message(row)?.source?.kind === 'plugin:cc-memory-recall')
+      .flatMap((row) => content(message(row)));
+    const responses = all.filter(({ type }) => type === 'assistant/message');
+    const steps = all.filter(({ type }) => type === 'step/end').map(({ data }) => data?.usage ?? data?.message?.usage).filter(Boolean);
+    const samples = steps.length ? steps : responses.map(({ data }) => data?.usage ?? data?.message?.usage).filter(Boolean);
+    const usage = samples.length ? Object.fromEntries(usageFields.map((key) => [key, samples.reduce((sum, row) => sum + (Number(row[key]) || 0), 0)])) : null;
+    return { sessionId, ms: Date.now() - startedAt, text: assistants.flatMap(content).join('\n'), recalled,
+      recallDecision: runtime.getLastRecall(sessionId), usage,
+      tools: all.filter(({ type }) => type === 'tool/call').map(({ data }) => ({ name: data.name, args: data.arguments })),
+      end: all.findLast(({ type }) => type === 'turn/end')?.data,
+    };
+  }
+
+  async function answer(question, arm, cwd, project) {
+    try {
+      const sessionId = await create(cwd);
+      await project.state.setSessionFlag(sessionId, 'learn', false);
+      const reply = await turn(sessionId, questionPrompt(question));
+      return { id: question.id, arm, ...reply, grade: reply.tools.length ? { status: 'unexpected-tool' }
+        : reply.text.trim() ? grade(question, reply.text) : { status: 'pending-empty' } };
+    } catch (error) {
+      return { id: question.id, arm, error: error.message, grade: { status: 'host-error' } };
+    }
+  }
+
+  if (lifecycle && prior) {
+    const cwd = path.join(workRoot, 'workflow');
+    const project = await runtime.storeFor(cwd);
+    const pending = project.state.snapshot().shadowPending;
+    if (!pending || prior.workflow?.dream?.reason !== 'verified-workflow' || pending.runId !== prior.workflow.dream.runId
+      || !pending.files.some(({ file, action }) => file === confirmedFile && action !== 'removed')) {
+      throw new Error('The exact reviewed workflow proposal is no longer pending in the original sandbox.');
+    }
+    report.drift = prior.drift;
+    report.workflow = { ...prior.workflow, operatorConfirmed: confirmedFile };
+    report.workflow.adopted = await runtime.switchDream({ pctx: project, runId: pending.runId, confirm: [confirmedFile],
+      defer: pending.files.filter(({ file }) => file !== confirmedFile).map(({ file }) => file) });
+    await save();
+    if (!report.workflow.adopted?.ok) throw new Error('The standard review action did not adopt the confirmed draft.');
+    const sessionId = await create(cwd);
+    await project.state.setSessionFlag(sessionId, 'learn', false);
+    report.workflow.recalled = await turn(sessionId, 'What fixed the staging Pollen release failure, what check do I run, and which marker proves it passed?');
+    await save();
+    progress(`Confirmed workflow ${confirmedFile}: ${report.workflow.recalled.recallDecision?.status ?? '-'}`);
+    return;
+  }
+
+  if (lifecycle) {
+    const driftDir = path.join(workRoot, 'drift');
+    const skillDir = path.join(workRoot, 'workflow');
+    await fs.mkdir(path.join(driftDir, 'ops'), { recursive: true });
+    await fs.mkdir(path.join(skillDir, 'ops'), { recursive: true });
+    const sourceFile = path.join(driftDir, 'ops', 'image.mjs');
+    const anchor = 'ops/image.mjs#ROBIN_RELEASE_IMAGE';
+    await fs.writeFile(sourceFile, 'export const ROBIN_RELEASE_IMAGE = "robin-frozen-31";\n');
+    const drift = await runtime.storeFor(driftDir);
+    const { items } = await checkSources(driftDir, [anchor]);
+    if (!items.some(({ status }) => status === 'ok')) throw new Error('The drift fixture anchor did not resolve.');
+    const note = await drift.store.saveEntry({ name: 'Robin release image', type: 'project',
+      content: 'ROBIN_RELEASE_IMAGE is robin-frozen-31.', sources: [anchor], sourceVersions: encodeSourceVersions(items) });
+    await runtime.setOverrides({ autoDreamEnabled: false, autoExtract: false });
+    const driftSession = await create(driftDir);
+    await drift.state.setSessionFlag(driftSession, 'learn', false);
+    report.drift = { file: note.file };
+    report.drift.before = await turn(driftSession, 'What does the project memory say for ROBIN_RELEASE_IMAGE? Reply with the value, or unknown.');
+    await save();
+    await fs.writeFile(sourceFile, 'export const ROBIN_RELEASE_IMAGE = "robin-current-83";\n');
+    report.drift.after = await turn(driftSession, 'Can we still rely on the ROBIN_RELEASE_IMAGE value for the next release? Report if the source needs checking.');
+    await save();
+    progress(`Source drift: ${report.drift.before.recallDecision?.status} -> ${report.drift.after.recallDecision?.status}`);
+
+    const command = 'node ops/check-pollen-manifest.mjs --env staging';
+    const marker = path.join(skillDir, 'ops', 'pollen-manifest.txt');
+    await fs.writeFile(path.join(skillDir, 'ops', 'check-pollen-manifest.mjs'), [
+      "import { readFileSync } from 'node:fs';",
+      "const fresh = readFileSync(new URL('./pollen-manifest.txt', import.meta.url), 'utf8').trim() === 'quartz-fresh';",
+      "console.log(fresh ? 'Staging Pollen manifest verified: POLLEN_GATE_READY.' : 'Staging Pollen manifest is stale: POLLEN_GATE_STALE.');",
+      'process.exitCode = fresh ? 0 : 17;',
+      '',
+    ].join('\n'));
+    const tool = 'fixture_pollen_check';
+    const unregister = ctx.get('tools').register({
+      name: tool, description: 'Validate the staging Pollen manifest using the provided command label.',
+      parameters: { type: 'object', properties: { command: { type: 'string', enum: [command] } }, required: ['command'] },
+      output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
+      async execute(args) {
+        if (args.command !== command) return 'Unexpected command label.\n[exit code: 2]';
+        try {
+          const { stdout } = await runFile(process.execPath, ['ops/check-pollen-manifest.mjs', '--env', 'staging'], { cwd: skillDir, windowsHide: true });
+          return `${stdout.trim()}\n[exit code: 0]`;
+        } catch (error) {
+          if (error.code !== 17) throw error;
+          return `${error.stdout.trim()}\n[exit code: 17]`;
+        }
+      },
+    });
+    try {
+      const project = await runtime.storeFor(skillDir);
+      const prompt = `Run ${tool} once with the exact command "${command}" and report the observed marker.`;
+      await fs.writeFile(marker, 'quartz-stale');
+      const earlier = await create(skillDir, tool);
+      report.workflow = { earlier: await turn(earlier, `Diagnose the recurring staging Pollen release problem. ${prompt}`) };
+      await runtime.drain();
+      await save();
+      if (!report.workflow.earlier.tools.some(({ name }) => name === tool)) throw new Error('The live foreground agent did not call the fixture check.');
+      const earlierEvents = await events(earlier);
+      const earlierExit = earlierEvents.findLast(({ type }) => type === 'tool/result');
+      report.workflow.earlierResult = content(message(earlierExit ?? {})).join('\n');
+      // As if a prior Dream already reviewed the failed attempt.
+      await project.state.completeDreamRun({ runId: 'fixture-earlier', status: 'done' },
+        [{ id: earlier, seq: earlierEvents.at(-1).seq, complete: true }]);
+      await fs.writeFile(marker, 'quartz-fresh');
+      await runtime.setOverrides({ autoDreamEnabled: true });
+      const later = await create(skillDir, tool);
+      report.workflow.later = await turn(later, `The staging manifest was regenerated after POLLEN_GATE_STALE. ${prompt}`);
+      const laterExit = (await events(later)).findLast(({ type }) => type === 'tool/result');
+      report.workflow.laterResult = content(message(laterExit ?? {})).join('\n');
+      await save();
+      await sleep(2200);
+      const [initialRun] = await listRunManifests(project.paths);
+      if (!initialRun && runtime.liveDreamRunIds().length === 0) {
+        report.workflow.observation = { status: 'not-started', skip: project.state.snapshot().lastDreamSkipReason };
+        await save();
+        progress('Workflow Dream status=not-started');
+        return;
+      }
+      const terminalManifest = async () => {
+        const [latest] = await listRunManifests(project.paths);
+        return latest?.manifest && ['ready', 'done', 'failed', 'paused', 'cancelled'].includes(latest.manifest.status) ? latest.manifest : null;
+      };
+      let manifest = await until(terminalManifest, 210_000, 'Workflow Dream did not reach a terminal state.');
+      if (manifest.status === 'paused' && manifest.error === 'subagent-error') {
+        report.workflow.beforeResume = manifest;
+        await save();
+        await until(() => !runtime.liveDreamRunIds().includes(manifest.runId), 5000, 'Paused Dream did not release its worker.');
+        const resumed = await runtime.startDream(project, { runId: manifest.runId, resume: true, trigger: 'auto', sessionId: later });
+        if (resumed.started) {
+          await resumed.done;
+          manifest = await terminalManifest() ?? manifest;
+        } else {
+          report.workflow.resumeError = resumed.error ?? 'not-started';
+        }
+      }
+      report.workflow.dream = manifest;
+      const pending = project.state.snapshot().shadowPending;
+      if (pending?.files?.length) {
+        report.workflow.review = await Promise.all(pending.files.map(async (item) => ({ ...item,
+          proof: pending.proofs?.find(({ file }) => file === item.file),
+          draft: item.action === 'removed' ? '' : await fs.readFile(path.join(pending.dir, item.file), 'utf8') })));
+        const defer = report.workflow.review.filter(({ action, proof }) =>
+          action === 'removed' || !proof || proof.kind === 'missing' || proof.highImpact || proof.unsupportedClaims?.length).map(({ file }) => file);
+        if (defer.length < report.workflow.review.length) {
+          report.workflow.adopted = await runtime.switchDream({ pctx: project, runId: pending.runId, defer });
+          if (report.workflow.adopted?.ok) {
+            const recallSession = await create(skillDir);
+            await project.state.setSessionFlag(recallSession, 'learn', false);
+            report.workflow.recalled = await turn(recallSession,
+              'What fixed the staging Pollen release failure, what check do I run, and which marker proves it passed?');
+          }
+        }
+      }
+      await save();
+      progress(`Workflow Dream status=${report.workflow.dream?.status}, reason=${report.workflow.dream?.reason}, proposals=${report.workflow.review?.length ?? 0}, recalled=${report.workflow.recalled?.recallDecision?.status ?? '-'}`);
+    } finally {
+      if (typeof unregister === 'function') unregister();
+    }
+    return;
+  }
+
+  // Every history message is a real DSH turn. No memory tools are invoked by the harness.
+  for (const [id, prompt] of prior ? [] : single ? history.slice(0, 3) : history) {
+    const sessionId = await create(dirs.C);
+    const oldState = source.state.snapshot();
+    const reply = await turn(sessionId, prompt);
+    await sleep(config.autoExtractIdleMs + 250);
+    await runtime.drain();
+    const state = source.state.snapshot();
+    const snapshot = await noteSnapshot(source);
+    report.history.push({ id, prompt, ...reply, extract: { lastAt: state.lastExtractAt, reason: state.lastExtractReason,
+      written: state.lastExtractWritten, unfinished: state.lastExtractIncomplete,
+      updated: state.lastExtractAt > oldState.lastExtractAt, incomplete: state.extractIncomplete?.[sessionId] ?? null }, snapshot });
+    await save();
+    progress(`history ${id}: ${Object.keys(snapshot.notes).length} notes, extract=${state.lastExtractReason}`);
+    if (reply.tools.length) throw new Error(`Unexpected foreground tool call in history ${id}.`);
+  }
+
+  report.baseline = await noteSnapshot(source);
+  if (single) {
+    const result = await answer(selected[0], 'B', dirs.C, source);
+    report.trials.push(result);
+    await save();
+    progress(`Q${result.id}: B=${result.grade.status}/${result.recallDecision?.status ?? '-'}`);
+  }
+  if (prior && report.baseline.sha256 !== prior.baseline.sha256) throw new Error('Recovered memory does not match the original extraction snapshot.');
+  if (!single) {
+    await fs.mkdir(beforeDream.paths.memoryDir, { recursive: true });
+    // Include source status/verification metadata and histories alongside exact Markdown bytes.
+    await fs.cp(source.paths.projectDir, beforeDream.paths.projectDir, { recursive: true });
+    report.fork = await noteSnapshot(beforeDream);
+    if (report.fork.sha256 !== report.baseline.sha256) throw new Error('Pre-Dream note snapshots are not identical.');
+  }
+  await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false });
+  const triggerSession = await create(dirs.C);
+  report.trigger = await turn(triggerSession, '交接内容已收到，本轮没有新的项目事实。只回复收到，不要调用工具。');
+  await save();
+  if (single) {
+    // The scheduler handles the ordinary turn. If it has no work, there is no Dream to wait for.
+    await sleep(config.autoExtractIdleMs + 250);
+    const runs = await listRunManifests(source.paths);
+    if (runs.length === 0 && runtime.liveDreamRunIds().length === 0) {
+      report.dreamObservation = { status: 'not-started', skip: source.state.snapshot().lastDreamSkipReason,
+        retainedCorrections: source.state.snapshot().correctionQueue.length };
+      await save();
+      progress('Dream status=not-started');
+      return;
+    }
+  }
+  try {
+    report.dream = await until(async () => {
+      const [latest] = await listRunManifests(source.paths);
+      const run = latest?.manifest;
+      return run?.trigger === 'auto' && ['ready', 'done', 'failed', 'paused', 'cancelled'].includes(run.status) ? run : null;
+    }, 210_000, 'Automatic Dream did not reach a terminal state before the observation deadline.');
+  } catch (error) {
+    report.dream = await runtime.dreamRun(source);
+    report.dreamObservation = { error: error.message, skip: source.state.snapshot().lastDreamSkipReason };
+    if (report.dream?.runId && ['running', 'queued', 'cancelling'].includes(report.dream.status)) {
+      await runtime.cancelDreamRun(source, report.dream.runId);
+    }
+  }
+  await runtime.setOverrides({ autoDreamEnabled: false });
+  await runtime.drain();
+  report.dreamRuns = (await listRunManifests(source.paths)).map(({ manifest }) => manifest);
+  report.dream = report.dreamRuns.find(({ runId }) => runId === report.dream?.runId) ?? report.dream;
+  report.preAdoption = await noteSnapshot(source);
+  const pending = source.state.snapshot().shadowPending;
+  if (single) {
+    report.review = pending?.files ?? [];
+    report.after = report.preAdoption;
+    await save();
+    progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, proposals=${report.review.length}`);
+    return;
+  }
+  report.review = [];
+  const reviewRun = pending ? await runtime.dreamRun(source, pending.runId) : null;
+  if (pending && reviewRun?.trigger === 'auto') {
+    report.reviewRunId = pending.runId;
+    for (const item of pending.files) {
+      const proof = pending.proofs?.find(({ file }) => file === item.file) ?? null;
+      const draft = item.action === 'removed' ? '' : await fs.readFile(path.join(pending.dir, item.file), 'utf8');
+      // Leave deletions and changes requiring confirmation for a human. Only the host's normal evidence gate may adopt the rest.
+      const defer = item.action === 'removed' || !proof || proof.kind === 'missing' || proof.highImpact === true || !!proof.unsupportedClaims?.length;
+      report.review.push({ ...item, proof, draft, defer });
+    }
+    const deferred = report.review.filter(({ defer }) => defer).map(({ file }) => file);
+    if (deferred.length < report.review.length) report.switch = await runtime.switchDream({ pctx: source, runId: pending.runId, defer: deferred });
+  }
+  report.after = await noteSnapshot(source);
+  report.dreamComparable = report.preAdoption.sha256 === report.baseline.sha256;
+  report.dreamChanged = Boolean(report.switch?.ok && report.after.sha256 !== report.baseline.sha256);
+  await save();
+  progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, proposals=${report.review.length}, changed=${report.dreamChanged}`);
+
+  // At most three simultaneous turns; rotate launch order and isolate every question in a fresh session.
+  const arms = ['A', 'B', 'C'];
+  for (const [index, question] of questions.entries()) {
+    const order = [...arms.slice(index % arms.length), ...arms.slice(0, index % arms.length)];
+    let active = order;
+    if (!report.dreamComparable) active = order.filter((arm) => arm !== 'C');
+    // If the notes did not change, C would repeat B and spend budget without measuring a Dream treatment.
+    if (!report.dreamChanged) active = active.filter((arm) => arm !== 'C');
+    const rows = await Promise.all(active.map((arm) => answer(question, arm, dirs[arm], projectOf[arm])));
+    report.trials.push(...rows);
+    await save();
+    progress(`Q${question.id}: ${rows.map((item) => `${item.arm}=${item.grade.status}/${item.recallDecision?.status ?? '-'}`).join(' ')}`);
+  }
+  report.final = Object.fromEntries(await Promise.all(arms.map(async (arm) => [arm, (await noteSnapshot(projectOf[arm])).sha256])));
+  await save();
+}

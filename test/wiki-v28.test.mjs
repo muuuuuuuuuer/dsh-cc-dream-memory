@@ -531,8 +531,11 @@ test('a confirmed note correction holds its Wiki until a cited revision is adopt
     const messages = [{ role: 'user', id, content: [{ type: 'text', text: 'What is the production release command?' }], source: { kind: 'user' } }];
     return onStep({ messages }, async () => ({ kind: 'enter', messages }));
   };
-  assert.equal((await ask('q1')).messages.length, 1);
-  assert.doesNotMatch(selectors.at(-1), /wiki_release[.]md/u);
+  const firstRecall = await ask('q1');
+  assert.equal(firstRecall.messages.length, 2);
+  assert.match(firstRecall.messages[1].content[0].text, /Check memory sources: wiki_release[.]md/u);
+  assert.doesNotMatch(firstRecall.messages[1].content[0].text, /make release/u);
+  assert.match(selectors.at(-1), /wiki_release[.]md/u);
 
   let reply;
   let updatedText = USER;

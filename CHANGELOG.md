@@ -1,5 +1,16 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.30.0 (2026-12-02)
+
+- Dream runs without a token cap. It records actual usage and can resume from a saved checkpoint.
+- Background extraction can apply several separately cited edits in one write. Saved edits are recorded even if the extractor stops early, and explicitly historical notes stay out of current answers.
+- A failed recall selector can fall back to one strong literal match. A unique exact identifier can also recover an empty selection. The selector prioritizes the requested field and environment when several notes share a topic.
+- Dream checks committed corrections before launching maintenance and follows up on active notes that still use a superseded value. The Dream tab and status command show recent settlements and outstanding corrections.
+- Automatic recall checks the sources of selected notes and guides, and warns in chat if their sources changed or cannot be confirmed. Inactivity alone leaves a note eligible for recall.
+- Automatic Dream prioritizes a failed attempt paired with a later successful check from a different session. It can bring back an earlier reviewed session as evidence and propose a reusable procedure with scope, pitfalls and verification.
+- Committed corrections recognize field headings and whole identifiers in note lists. Dream evidence can use verified event metadata for observation dates and paired tool commands. Step references are treated as document structure.
+- Interrupted first-pass extraction retains unfinished work across a restart. Targeted Dream can read the original sessions for missed corrections.
+
 ## 0.29.0 (2026-12-01)
 
 - **Evidence-aware Dream review.** Review distinguishes a located quote, the user's confirmation of a note and a check against current repository files. A rule reversal or scope change requires explicit confirmation. The checker keeps the original clause around shortened quotes, checks values against the right environment, and uses the cited tool's exit status. Dream can propose an independently supported paragraph while holding the disputed change. Switch and undo preserve the corresponding verification records.

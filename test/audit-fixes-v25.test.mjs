@@ -200,7 +200,7 @@ test('auto-extract never forwards a delete to memory_update', async (t) => {
   const update = calls.find((item) => item.name === 'memory_update');
   assert.ok(update, 'memory_update should be executed');
   assert.equal(update.args.delete, undefined);
-  assert.equal(update.args.expectedHash, 'read-version');
+  assert.equal(update.args.expectedHash, undefined, 'the extractor binds edits to its actual memory_read version');
   assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1, 'cursor should persist in project state');
 });
 

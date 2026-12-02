@@ -20,15 +20,13 @@ After setup, import two sample Cedar CI records into a demo workspace and ask wh
 
 Recorded with the published npm package and DeepSeek Flash in DSH Web. [Full-size recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## What’s new in 0.29.0
+## What’s new in 0.30.0
 
-- **Review Dream changes with their evidence.** The diff distinguishes a matching source quote, user confirmation and a check against current repository files. An unsupported claim can be held separately when the rest of an existing note has an independent, supported edit. Reversing a rule or changing its scope requires explicit confirmation. A switch is backed up and can be undone.
-- **Use Wiki as a project handbook.** Dream writes a guide for a recurring task that draws on several records. Find it by when it applies, then follow the steps, exceptions and verification. Source changes hold a guide out of automatic recall. Editing another part of the guide no longer clears that hold.
-- **Recall the relevant passage and see what happened.** Candidate selection also uses note text and common query variants. Recall keeps applicability and caveats with a clipped passage when they fit, and retries truncated selector output once within the original deadline. Turning on session isolation also blocks a selection already in flight.
-- **Back up and restore plugin data.** Full snapshots include project notes, Wiki, source versions, verification records, rules and the configured global user layer. The default import preserves existing files, including case-only name collisions on Windows. Explicit replacement uses the backup's source metadata.
-- **Keep unfinished work visible.** When auto-extract saves only part of a user correction, the rest remains eligible for Dream. A Dream with a token budget can pause and resume from its checkpoint.
+- **Finish corrections before starting Dream.** Committed corrections can settle locally. Dream follows up on active copies of a superseded value and can open the original conversation when extraction missed a correction.
+- **Check sources when a note is about to be used.** If the source of a selected note or Wiki guide changed, chat shows a verification warning. A unique exact identifier can recover an empty recall selection.
+- **Learn from repeated work.** Dream can pair a failed check with a later success in another conversation. It proposes a procedure with its scope, pitfalls and verification results for review and later recall. Runs record actual usage and can resume from a checkpoint.
 
-[Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0290-2026-12-01)
+[Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0300-2026-12-02)
 
 ## Running in DeepSeek Harness
 
@@ -44,12 +42,12 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To request this version explicitly, use `dsh plugin --profile web add dsh-cc-dream-memory@0.29.0`.
+To request this version explicitly, use `dsh plugin --profile web add dsh-cc-dream-memory@0.30.0`.
 
 In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste this GitHub release archive URL.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.29.0/dsh-cc-dream-memory-0.29.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.30.0/dsh-cc-dream-memory-0.30.0.tgz
 ```
 
 Enable the plugin, restart DeepSeek Harness and open a new chat.
@@ -63,9 +61,17 @@ Enable the plugin, restart DeepSeek Harness and open a new chat.
 
 Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, recall sends candidate text and Dream sends selected session and note text to the configured provider. Automatic Dream is off by default.
 
+### Check memory maintenance
+
+- Open **Dream** or run `/memory status` to see recent settled corrections and outstanding work. When an edit is committed and the old value is archived, the plugin checks for active notes that still use that value in the same environment before starting follow-up.
+- When a later turn selects a note or Wiki guide, automatic recall checks its recorded sources. If a source changed or cannot be confirmed, the chat shows a warning before the note can affect the answer. Notes can remain usable even after a long gap.
+- With automatic Dream enabled, a new turn can bring an earlier failure and a later successful check together across sessions. Dream can propose a note with when the procedure applies, what went wrong, what to do and how to verify it. After adoption, the note is eligible for recall in similar tasks.
+
 ## Test results
 
-The live synthetic test used ten questions, a shared extraction snapshot and DeepSeek Flash.
+The latest host checks exercised correction recovery, source-change warnings and a Dream procedure recalled after explicit review. The report records the remaining extraction and recall variation. [Live DSH checks and reproduction](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#dream-维护改动后的宿主定向复测)
+
+The 0.29.0 live synthetic test used ten questions, a shared extraction snapshot and DeepSeek Flash.
 
 | Metric | Notes only | Notes + Dream | Notes + Dream + Wiki |
 |---|---:|---:|---:|
@@ -77,7 +83,7 @@ The live synthetic test used ten questions, a shared extraction snapshot and Dee
 
 Both guides were deferred in the full run. After the last citation fix, a separate check on the same ordinary notes accepted **2 guides** and answered **3/3** selected questions. Two received Wiki text automatically and all three opened a guide. [Per-question results and evaluation scope](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
 
-Release CI passed on Windows and Ubuntu with Node 22 and 24. [CI results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
+The 0.29.0 release CI passed on Windows and Ubuntu with Node 22 and 24. [CI results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/46809054986)
 
 Run these commands from the source checkout.
 

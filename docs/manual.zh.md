@@ -59,7 +59,7 @@ $DSH_HOME/cc-memory/
 | 维度 | 官方（2026-11） | 本插件（v23） |
 |---|---|---|
 | 写入时机 | 每轮 query loop 后 forked agent 自动抽取，主 agent 已写则跳过，5-turn 预算 | `autoExtract` 默认开：主线 `turn/end`、本 turn 主 agent 写过则跳过、默认每 3 个 turn 一次、进程内 5-turn 工具循环，只读游标之后的转写；写入直接过 `memory_save` 门 |
-| 召回 | 每轮一次 Sonnet selector，最多自动附 5 个主题文件 | `recallMode:'model'`：按标题、简介和当前正文搜候选，再由模型从清单最多选 5 篇，实际附加受 `autoRecallMaxFiles`（默认 3）限制。超时或失败时跳过本轮召回。 |
+| 召回 | 每轮一次 Sonnet selector，最多自动附 5 个主题文件 | `recallMode:'model'`：按标题、简介和当前正文搜候选，再由模型从清单最多选 5 篇，实际附加受 `autoRecallMaxFiles`（默认 3）限制。选择失败时，仅在有唯一的强字面匹配时附上一条记忆。 |
 | 系统提示 | 完整 auto-memory 段：类型+scope、保存/不保存清单、Why/How、漂移核验 | 19 行紧凑手册：四类型、保存/不保存、Why/How、绝对日期、推荐前核验；无 team |
 | 子代理记忆 | 子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并 | 单一 `subagentMemory`：`off` 不注入/不可写，`shared` 项目库读写，`own` 用 `agents/<preset>/memory`（`agentMemoryPresets` 可限制）；无快照合并 |
 | 团队记忆 | `team/` + 服务器同步 + secret scanner | 无 |
@@ -379,7 +379,7 @@ node scripts/verify.mjs
 完整清单见 [ARCHITECTURE §5.6](ARCHITECTURE.md#56-与-claude-code-auto-memory-的对照)。实现层面最值得记住的是：
 
 - 自动抽取默认开启：主线每 N 个 `turn/end` 后，在进程内跑一次最多 5 turn 的工具循环（`memory_read/search/save/update`），只读上次游标之后的转写，写入直接过 `memory_save` 门。官方是每轮 query loop 后的 forked agent；插件不创建 live Agent/session，工具结果和轮数都有硬上限。
-- 召回默认由模型选择器执行，每轮附加条数受 `autoRecallMaxFiles` 限制。失败或超时则本轮跳过自动召回。
+- 召回默认由模型选择器执行，每轮附加条数受 `autoRecallMaxFiles` 限制。选择器失败或超时时，可回退到唯一的强字面匹配，例如现行笔记中明确出现的故障编号。并列和弱匹配不附加。
 - 子代理默认不注入（与官方一致）；`subagentMemory:'own'` 时带 `agentPreset` 的子代理有独立的 `agents/<preset>/memory`，只注入/只写自己的目录，但没有官方的 `memory` frontmatter、user/project/local 三种 scope 与快照合并。
 - 没有团队记忆（`team/` 服务器同步、secret scanner、团队 scope 规则）与 `autoMemoryDirectory`/每项目开关；只有全局 `memoryRoot`/`projectId`。
 - Dream 由宿主子智能体执行（0.25）。每轮复用一个子智能体，按页读取脱敏来源并逐段提交草稿。Dream 页列出本工作区各对话的整理状态。审阅时能看到改动对应的 `session #seq — quote` 证据，最终由人切换、放弃或撤销。

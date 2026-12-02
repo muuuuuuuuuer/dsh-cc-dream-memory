@@ -727,7 +727,7 @@ export function MemoriesTab(props) {
 
   const recallNotice = (() => {
     const lr = status.session?.lastRecall;
-    if (!lr || lr.status === 'attached') return null;
+    if (!lr) return null;
     if (['timeout', 'invalid-reply', 'incomplete-reply', 'no-model', 'error'].includes(lr.status)) {
       return h('div', { className: 'ccm-banner ccm-banner-error' },
         icon('alert', 15),
@@ -737,11 +737,12 @@ export function MemoriesTab(props) {
           total: asNumber(lr.totalCandidates, 0),
         })));
     }
-    if (lr.status === 'filtered-out' && Array.isArray(lr.filteredSources) && lr.filteredSources.length > 0) {
+    if (Array.isArray(lr.filteredSources) && lr.filteredSources.length > 0) {
       return h('div', { className: 'ccm-banner' },
         icon('alert', 15),
         h('span', { className: 'ccm-banner-text' }, t('recall.diagFilteredSources', { files: lr.filteredSources.join(', ') })));
     }
+    if (lr.status === 'attached') return null;
     if (asNumber(lr.omittedByBudget, 0) > 0) {
       return h('div', { className: 'ccm-banner' },
         icon('info', 15),

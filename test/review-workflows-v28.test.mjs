@@ -6,7 +6,7 @@ import { attachRecall } from '../src/recall.js';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { callHttp, httpEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 
-test('deleting a corrected source leaves its cited Wiki out of index and recall', async (t) => {
+test('deleting a corrected source holds its Wiki contents and warns when recall selects it', async (t) => {
   const env = await toolsEnv(t);
   const { store, state } = env.pctx;
   const service = env.mods.status.createStatusService(env.runtime);
@@ -25,7 +25,10 @@ test('deleting a corrected source leaves its cited Wiki out of index and recall'
   attachRecall({ agent: { id: 'probe' }, agentCtx: { on(_event, handler) { onStep = handler; } },
     runtime: env.runtime, config: () => env.runtime.config });
   const messages = [{ id: 'q', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How do we ship?' }] }];
-  assert.equal((await onStep({ messages }, async () => ({ kind: 'enter', messages }))).messages.length, 1);
+  const decision = await onStep({ messages }, async () => ({ kind: 'enter', messages }));
+  assert.equal(decision.messages.length, 2);
+  assert.match(decision.messages[1].content[0].text, /Check memory sources: wiki_ship[.]md/u);
+  assert.doesNotMatch(decision.messages[1].content[0].text, /Run make ship/u);
   assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind, detail }) =>
     file === 'wiki_ship.md' && kind === 'needs-review' && /missing/u.test(detail)));
   await store.writeRawEntry('project_ship.md', { type: 'project', body: 'Use a different command.' });

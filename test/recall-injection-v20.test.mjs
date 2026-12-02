@@ -18,7 +18,7 @@ test('recall excludes superseded/stale notes and carries exceptions', () => {
   assert.match(text, /feedback_route/);
   assert.doesNotMatch(text, /feedback_old/);
   assert.match(text, /APPLIES WHEN: changing a route registration\nVERIFY: hit the real entry point\nEXCEPTION: trailing slash is legal/);
-  assert.match(text, /Superseded, stale and disputed notes are excluded/);
+  assert.match(text, /Match each fact to its stated field and environment/);
 });
 
 test('the host ledger vouches only for the exact content it recorded', async (t) => {

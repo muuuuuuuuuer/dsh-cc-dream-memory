@@ -1,6 +1,6 @@
 /**
  * Model-backed recall (v23): a cheap selector call chooses up to five topic
- * files from the manifest. There is no lexical fallback.
+ * files from the manifest. Strong literal matches survive a selector failure.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,10 +80,47 @@ test('the selector sees recent tool use so tool docs do not crowd out the answer
   assert.match(prompt, /memory_read/);
 });
 
-test('an invalid selector reply attaches nothing (no second ranker)', async (t) => {
+test('an invalid selector reply with only a broad topic match attaches nothing', async (t) => {
   const { agentCtx } = await modelRecallEnv(t, { __reply: 'not json at all' });
   const decision = await agentCtx.preStep([userMessage('把服务部署到 cloud run 要注意什么')]);
   assert.equal(decision.messages.length, 1);
+});
+
+test('a timed-out recall attaches the unique current diagnostic match', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { recallTimeoutMs: 100 });
+  await env.pctx.store.saveEntry({ name: 'old worker diagnosis', type: 'project',
+    content: 'STATUS: current\nSTATUS: historical — replaced\nDRAIN-417: close before drain.' });
+  await env.pctx.store.saveEntry({ name: 'worker diagnosis', type: 'project',
+    content: 'DRAIN-417: wait for queue.drain() before closing the worker.' });
+  env.host.services.llm.stream = async function* ({ signal }) {
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+  };
+  const { messages } = await agentCtx.preStep([userMessage('Juniper CI 再次出现 DRAIN-417，怎么修？')]);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1].content[0].text, /wait for queue\.drain/u);
+  assert.doesNotMatch(messages[1].content[0].text, /close before drain/u);
+  assert.equal(env.runtime.getLastRecall('session-1').reason, 'timeout');
+  await env.runtime.drain();
+});
+
+test('fallback abstains when an identifier matches two equally relevant notes', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { __reply: 'malformed reply' });
+  await env.pctx.store.saveEntry({ name: 'staging diagnosis', type: 'project', content: 'DRAIN-417 in staging: run the staging check.' });
+  await env.pctx.store.saveEntry({ name: 'production diagnosis', type: 'project', content: 'DRAIN-417 in production: ask the operator.' });
+  const { messages } = await agentCtx.preStep([userMessage('DRAIN-417 怎么处理？')]);
+  assert.equal(messages.length, 1);
+  assert.equal(env.runtime.getLastRecall('session-1').status, 'invalid-reply');
+  await env.runtime.drain();
+});
+
+test('an empty selector result can recover a unique exact identifier without broad recall', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  await env.pctx.store.saveEntry({ name: 'worker diagnosis', type: 'project', content: 'DRAIN-417: drain the queue before closing the worker.' });
+  const exact = await agentCtx.preStep([userMessage('DRAIN-417 怎么处理？')]);
+  assert.match(exact.messages[1]?.content[0].text, /drain the queue/u);
+  const broad = await agentCtx.preStep([{ ...userMessage('Worker problem'), id: 'u2' }]);
+  assert.equal(broad.messages.length, 1);
+  await env.runtime.drain();
 });
 
 test('recall uses the latest typed message even after a long earlier request', async (t) => {

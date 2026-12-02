@@ -234,7 +234,6 @@ export function createHttpHandler({ runtime, token }) {
         runId: typeof body.runId === 'string' ? body.runId : '',
         focus: body.focus,
         noSessions: body.noSessions === true,
-        ...(body.tokenBudget !== undefined ? { tokenBudget: body.tokenBudget } : {}),
         reject: Array.isArray(body.reject) ? body.reject : [],
         defer: Array.isArray(body.defer) ? body.defer : [],
         confirm: Array.isArray(body.confirm) ? body.confirm : [],

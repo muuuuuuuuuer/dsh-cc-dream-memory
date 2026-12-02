@@ -134,7 +134,7 @@ test('five unrelated sessions do not launch auto Dream', async (t) => {
   assert.equal(env.pctx.state.snapshot().lastDreamSkipReason, 'no-recurring-topic');
 });
 
-test('a new Wiki correction can start targeted maintenance during the dialogue cooldown', async (t) => {
+test('a corrected Wiki can start targeted maintenance on use during the dialogue cooldown', async (t) => {
   const env = await setup(t, { autoExtract: false, autoDreamEnabled: true });
   await env.pctx.store.writeRawEntry('project_release.md', { type: 'project', body: 'New release command.' });
   await env.pctx.store.writeRawEntry('wiki_release.md', { body: 'Old release command.', wiki: { cited: ['project_release.md'] } });
@@ -149,6 +149,11 @@ test('a new Wiki correction can start targeted maintenance during the dialogue c
     return { started: true, done: Promise.resolve({ ready: true }) };
   };
   env.turn('corrected', [user(1, 'New release command.')]);
+  await env.runtime.drain();
+  assert.equal(launches.length, 0);
+  const wiki = await env.pctx.store.readEntry('wiki_release.md');
+  await env.pctx.state.noteRecallSourceCheck(wiki.file, wiki.revision, true);
+  env.turn('release', [user(1, 'What is the release command?')]);
   await env.runtime.drain();
   assert.equal(launches[0]?.reason, 'targeted-maintenance');
   assert.equal(launches[0].noSessions, true);

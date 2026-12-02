@@ -223,6 +223,7 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
   });
   assert.equal(afterCheck.items[0].status, 'changed');
   assert.equal(afterCheck.broken.length, 1);
+  assert.equal((await buildFocus(env.pctx, { onUse: true })).bypassMinSessions, false);
 
   env.host.services.llm = {
     stream: () => streamOf([
@@ -236,12 +237,14 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
   attachRecall({ agent: { id: 'sess-drift', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
   const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'What is DEPLOY_REGION?' }], source: { kind: 'user' } }];
   const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  assert.equal(decision.messages.length, 1, 'drifted source note must not be attached into next turn');
+  assert.equal(decision.messages.length, 2, 'the current turn receives a warning about the drifted note');
+  assert.ok(decision.messages[1].content[0].text.includes(`Check memory sources: ${note.file}`));
+  assert.doesNotMatch(decision.messages[1].content[0].text, /DEPLOY_REGION is west/u);
   const lastRecall = env.runtime.getLastRecall('sess-drift');
   assert.equal(lastRecall.status, 'filtered-out');
   assert.deepEqual(lastRecall.filteredSources, [note.file]);
 
-  const focus = await buildFocus(env.pctx, env.config);
+  const focus = await buildFocus(env.pctx, { onUse: true });
   assert.equal(focus.bypassMinSessions, true);
   assert.match(focus.text, /src\/deploy\.js#DEPLOY_REGION" reported changed/u);
 
@@ -257,6 +260,7 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
   });
   assert.equal(check.items[0].status, 'ok');
   assert.equal((await service.status(env.pctx)).entries.find(({ file }) => file === note.file).sourcesStatus, 'checked');
+  assert.equal((await buildFocus(env.pctx, { onUse: true })).bypassMinSessions, false);
 });
 
 test('direct disk edit of a cited Markdown note flags Wiki page for review in wikiHealth and buildFocus', async (t) => {

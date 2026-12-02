@@ -14,6 +14,7 @@ import { runToolLoop } from './tool-loop.js';
 import { MEMORY_SELECTION } from './rules.js';
 import { checkCitations, eventRole, eventText, isInjectedEvent } from './citation.js';
 import { normalizeForMatch } from './dream-evidence.js';
+import { committedCorrectionEvidence, correctionCovered } from './correction-coverage.js';
 import { resolveModel, describeLlmError } from './llm-call.js';
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
 import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.js';
@@ -41,18 +42,14 @@ function oneLine(value, max = DESCRIPTION_MAX) {
 
 const SOCIAL_MESSAGE = /^(?:hi|hello|hey|good (?:morning|evening)|thanks|thank you|you're welcome|你好|您好|早上好|晚上好|谢谢|多谢|不客气)[\s.!！。]*$/iu;
 
-function correctionStatements(text) {
-  const body = text.replace(/^\s*(?:(?:correction\b[^:：\r\n]{0,60}|更正|纠正一下)\s*[:：]\s*|(?:please\s+)?remember(?:\s+that)?\s+|(?:请|务必)?记住\s*[:：]?\s*)/iu, '');
-  return body.split(/[\r\n。！？；!?;]+|\.(?=\s|$)/u).map(normalizeForMatch).filter(Boolean);
-}
-
 const EXTRACT_SYSTEM_PROMPT = [
   'You maintain durable memory for an assistant working in this workspace after one conversation turn.',
   '',
   'You have memory_read, memory_search, memory_save and memory_update. Use them like the main assistant does:',
   '- Read or search an existing note before writing; update or merge it instead of creating a near-duplicate.',
   '- Corrections first: read the matching note (call memory_read directly if the index names it), then call memory_update. Copy only the smallest unique text containing the wrong value into old_text, preferably one sentence or list item. Give only its current replacement as content. Omit correction dates and old values from the replacement and index description: the host records the old text in the note. Leave adjacent environments and instructions intact.',
-  '- One message can correct multiple rules. Update each corrected passage separately before saving unrelated facts. If the existing description exposes an old value, update it too.',
+  '- When one message corrects several passages of the same note, send them in one memory_update call using edits: [{old_text, content}, ...]. Copy each old_text from memory_read. Cite each changed value. Omit expectedHash: the extractor uses the exact version from memory_read.',
+  '- Correct existing current notes before saving unrelated facts. If an old value is archived, leave that note alone and save the new decision in a current note. When the user explicitly asks to remember old or retired facts, save them separately as STATUS: historical even when they no longer apply. Keep them out of current notes. If the current description exposes an old value, update it too.',
   MEMORY_SELECTION,
   'If the transcript has no candidate, finish without reading the index entries or calling tools.',
   '- Types: user (role, expertise or durable background), feedback (how the user wants you to work, a correction or confirmed approach), project (goals, decisions, deadlines or run facts absent from the repo), reference (where external information lives). Keep a simple preference to one sentence. Add **Why:** or **How to apply:** only for a stated reason or a non-obvious application the user confirmed.',
@@ -73,10 +70,18 @@ function toolsFrom(runtime) {
     const definition = map.get(name);
     if (!definition || typeof definition !== 'object') continue;
     if (typeof definition.name !== 'string' || typeof definition.parameters !== 'object') continue;
+    const parameters = name === 'memory_update' ? { ...definition.parameters, properties: {
+      ...definition.parameters.properties,
+      edits: { type: 'array', description: 'Independent edits to the same memory. Use instead of top-level old_text and content.',
+        items: { type: 'object', required: ['old_text', 'content'], properties: {
+          old_text: { type: 'string', description: 'Exact unique passage copied from memory_read.' },
+          content: { type: 'string', description: 'Replacement for this passage only.' },
+        } } },
+    } } : definition.parameters;
     tools.push({
       name: definition.name,
       description: String(definition.description ?? ''),
-      parameters: definition.parameters,
+      parameters,
     });
   }
   return tools;
@@ -120,6 +125,7 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, ex
     exec = execFor(agent, sessionId, true);
     // Auto-extraction may update a note; it must never delete one.
     delete args.delete;
+    delete args.expectedHash;
   } else {
     exec = execFor(agent, sessionId);
   }
@@ -185,20 +191,38 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   const evidenceEvents = new Map(fresh.filter(({ seq }) => userBlocks.has(seq)).map((event) => [event.seq, event]));
   const corrections = detectExplicitCorrections([...evidenceEvents.values()]);
   const savedQuotesByEvent = new Map();
-  const queueCorrections = async (incomplete) => {
-    if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return;
-    const stillOpen = corrections.filter(({ seq }) => {
-      if (incomplete) return true;
-      const quotes = savedQuotesByEvent.get(seq) ?? [];
-      // A successful write citing one clause does not cover any other clause.
-      const statements = correctionStatements(eventText(evidenceEvents.get(seq)));
-      return quotes.length === 0 || statements.some((statement) => !quotes.some(({ quote, content }) =>
-        quote.includes(statement) && content.includes(statement)));
-    });
+  const previousWrites = pctx.state?.snapshot?.().extractWrittenSessions?.[sessionId];
+  let userContext;
+  for (const { seq } of corrections) {
+    const request = eventText(evidenceEvents.get(seq));
+    const projectFiles = runtime.memoryWritesFor?.(sessionId, 'project', [seq]) ?? [];
+    const userFiles = runtime.memoryWritesFor?.(sessionId, 'user', [seq]) ?? [];
+    if (previousWrites?.lastSeq >= seq) projectFiles.push(...previousWrites.files);
+    if (userFiles.length) userContext ??= await runtime.userContext?.(pctx);
+    const evidence = await Promise.all([
+      committedCorrectionEvidence(pctx.store, projectFiles, request),
+      committedCorrectionEvidence(userContext?.store, userFiles, request),
+    ]);
+    if (evidence.some((items) => items.length)) savedQuotesByEvent.set(seq, evidence.flat());
+  }
+  const coveredCorrections = () => corrections.filter(({ seq }) =>
+    correctionCovered(eventText(evidenceEvents.get(seq)), savedQuotesByEvent.get(seq) ?? []));
+  const queueCorrections = async () => {
+    if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return false;
+    const settled = coveredCorrections();
+    const covered = new Set(settled.map(({ seq }) => seq));
+    const stillOpen = corrections.filter(({ seq }) => !covered.has(seq));
+    await pctx?.state?.settleExtractCorrections?.(settled.map((item) => ({ sessionId, ...item })));
     for (const item of stillOpen.slice(0, 5)) {
       await pctx?.state?.noteExplicitCorrection?.({ sessionId, ...item });
     }
+    return covered.size > 0 && covered.size === userBlocks.size;
   };
+  if (savedQuotesByEvent.size === userBlocks.size && await queueCorrections()) {
+    await pctx.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
+    runtime.extractCursors?.set(sessionId, maxSeq);
+    return { ok: true, reason: 'already-committed', written: 0, maxSeq };
+  }
 
   const model = resolveModel(hostCtx, {
     provider: config.autoExtractProvider,
@@ -291,11 +315,12 @@ ${userIndexText.slice(0, 2_000)}
             pendingWrites.delete(key);
             pendingWrites.delete(result.file);
             if (result.written === false) return result;
+            if (result.heldEdits?.length) pendingWrites.add(result.file ?? key);
             saved += 1;
-            const content = normalizeForMatch(call.arguments?.content);
+            const content = result.appliedEdits?.map((edit) => edit.content).join('\n') ?? call.arguments?.content ?? '';
             for (const { seq, quote } of extractionEvidence) {
               if (!savedQuotesByEvent.has(seq)) savedQuotesByEvent.set(seq, []);
-              savedQuotesByEvent.get(seq).push({ quote: normalizeForMatch(quote), content });
+              savedQuotesByEvent.get(seq).push({ quote, content });
             }
             results.push({ name: call.arguments?.name ?? call.arguments?.file ?? '', ...result });
           } else if (result?.error !== 'SECRET_DETECTED') {
@@ -305,23 +330,20 @@ ${userIndexText.slice(0, 2_000)}
         return result;
       },
     });
-    await queueCorrections(loop.stopped !== 'stop' || pendingWrites.size > 0 || saved >= maxItems);
-    if (loop.stopped !== 'stop') {
-      return { ok: false, reason: loop.stopped, written: saved, model, usage: loop.usage };
-    }
-    if (pendingWrites.size > 0) {
-      return { ok: false, reason: 'write-incomplete', written: saved, model, usage: loop.usage };
-    }
     if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off', written: saved };
-    const capped = saved >= maxItems;
-    const lastUserSeq = capped ? fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= maxSeq)?.seq : undefined;
-    const incompleteAt = capped ? Number(lastUserSeq ?? maxSeq) : undefined;
+    const covered = await queueCorrections();
+    const failure = covered ? '' : loop.stopped !== 'stop' ? loop.stopped : pendingWrites.size > 0 ? 'write-incomplete' : '';
+    const capped = saved >= maxItems && !covered;
+    const lastUserSeq = fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= maxSeq)?.seq;
+    const incompleteAt = capped || failure ? Number(lastUserSeq ?? maxSeq) : undefined;
     const writtenFiles = results.map((item) => item?.file).filter((file) => typeof file === 'string' && file !== '');
     await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, {
+      advance: !failure,
       incompleteAt,
       writtenCount: saved,
       writtenFiles,
     });
+    if (failure) return { ok: false, reason: failure, incomplete: true, written: saved, results, model, usage: loop.usage };
     runtime.extractCursors?.set(sessionId, maxSeq);
     if (saved === 0) return { ok: false, reason: 'no-writes', model, usage: loop.usage, maxSeq };
     return {
@@ -334,14 +356,19 @@ ${userIndexText.slice(0, 2_000)}
       usage: loop.usage,
       turns: loop.turns,
       trigger,
+      ...(covered && loop.stopped !== 'stop' ? { stopReason: loop.stopped } : {}),
     };
   } catch (error) {
-    await queueCorrections(true).catch((error) => warn('queue unfinished correction', error));
+    await queueCorrections().catch((error) => warn('queue unfinished correction', error));
+    if (saved > 0 && pctx?.state?.flagsOf?.(sessionId)?.learn !== false) {
+      await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, { advance: false, incompleteAt: maxSeq,
+        writtenCount: saved, writtenFiles: results.map(({ file }) => file).filter(Boolean) }).catch((stateError) => warn('record partial extraction', stateError));
+    }
     if (controller.signal.aborted) {
-      return { ok: false, reason: controller.signal.reason === 'learn-off' ? 'learn-off' : 'timeout', model };
+      return { ok: false, reason: controller.signal.reason === 'learn-off' ? 'learn-off' : 'timeout', written: saved, model };
     }
     warn('auto-extract model', error);
-    return { ok: false, reason: describeLlmError(error), model };
+    return { ok: false, reason: describeLlmError(error), written: saved, model };
   } finally {
     clearTimeout(timer);
   }

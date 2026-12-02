@@ -404,7 +404,7 @@ export function registerCommands(ctx, runtime) {
           lr.offered ? `offered ${lr.offered}/${lr.totalCandidates}` : '',
           lr.omittedByBudget ? `budget omitted ${lr.omittedByBudget}` : '',
           lr.filteredSources?.length ? `skipped changed sources: ${lr.filteredSources.join(', ')}` : '',
-          lr.reason && lr.status !== 'attached' ? `reason: ${lr.reason}` : '',
+          lr.reason ? (lr.status === 'attached' ? `literal fallback after ${lr.reason}` : `reason: ${lr.reason}`) : '',
         ].filter(Boolean).join(', ');
         lines.push(`last recall: ${lr.status}${extra ? ` (${extra})` : ''}`);
       }
@@ -413,6 +413,12 @@ export function registerCommands(ctx, runtime) {
       lines.push(`archive candidates: ${archive.candidates.slice(0, 8).map(({ file }) => file).join(', ')}`);
     }
     if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab or via /memory dream diff <file>.');
+    if (state.lastExtractReason) {
+      lines.push(`last extraction: ${state.lastExtractReason}, ${state.lastExtractWritten ?? 0} written${state.lastExtractIncomplete ? ' (unfinished)' : ''}`);
+    }
+    if (state.settledCorrectionCount || state.openCorrectionCount) {
+      lines.push(`Memory corrections: ${state.settledCorrectionCount ?? 0} recently settled, ${state.openCorrectionCount ?? 0} awaiting follow-up`);
+    }
     if (state.lastError) lines.push(`last Dream error: ${state.lastError}`);
     for (const warning of status.health?.warnings?.slice(0, 6) ?? []) lines.push(`warning: ${warning}`);
     lines.push(`Commands: /memory ${MEMORY_HINT}`, `          /remember ${REMEMBER_HINT}`);
@@ -528,7 +534,6 @@ export function registerCommands(ctx, runtime) {
           focus: typeof flags.focus === 'string' ? flags.focus : '',
           // `--memory-only` tidies the saved pages and reads no conversation.
           noSessions: flags['memory-only'] === true,
-          ...(flags.budget !== undefined ? { tokenBudget: Number(flags.budget) } : {}),
         });
       } catch (error) {
         return fail(`dream run: ${errorText(error)}`);

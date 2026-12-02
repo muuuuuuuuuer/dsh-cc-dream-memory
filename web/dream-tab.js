@@ -11,7 +11,7 @@ const TASK_LEFT = new Set(['new', 'partial', 'todo']);
 const TASK_LIMIT = 12;
 
 /** Which conversations of this workspace Dream has reviewed, as a bar and a list. */
-function DreamTasksCard({ tasks, error, t }) {
+function DreamTasksCard({ tasks, error, t, settled, open }) {
   const [filter, setFilter] = React.useState('all');
   const [all, setAll] = React.useState(false);
   const sessions = tasks?.sessions ?? [];
@@ -32,6 +32,7 @@ function DreamTasksCard({ tasks, error, t }) {
       h('span', { className: 'ccm-card-title' }, t('tasks.title')),
       h('span', { className: 'ccm-spacer' }),
       total > 0 ? h('span', { className: 'ccm-row-time' }, t('tasks.summary', { done: counts.done, total, left })) : null),
+    settled || open ? h('p', { className: 'ccm-card-text' }, t('tasks.correctionSummary', { settled, open })) : null,
     tasks === null
       ? h('p', { className: 'ccm-card-text' }, error ? errorText(error, t) : t('detail.loading'))
       : total === 0
@@ -85,7 +86,6 @@ export function DreamTab(props) {
   const [coverage, setCoverage] = React.useState({ tasks: null, error: null });
   const state = status.state;
   const config = status.config;
-  const [budgetInput, setBudgetInput] = React.useState(() => (config.dreamTokenBudget > 0 ? String(config.dreamTokenBudget) : ''));
   const pending = state.pendingSwitch;
   const idle = busy === '';
   const canRun = !readOnly && config.enabled && config.autoMemoryEnabled;
@@ -165,7 +165,7 @@ export function DreamTab(props) {
     const done = await run('estimate', async () => {
       const result = await backend.dream('estimate', { noSessions: memoryOnly });
       if (!result || result.rough !== true || !Number.isFinite(result.estimatedTokens) ||
-          result.estimatedTokens < 0 || !Number.isFinite(result.limit) || result.limit < 0) {
+          result.estimatedTokens < 0) {
         throw new Error(t('tidy.estimateUnavailable'));
       }
       return result;
@@ -175,9 +175,7 @@ export function DreamTab(props) {
 
   const startDream = async () => {
     setEstimate(null);
-    const parsedBudget = Number(budgetInput);
-    const tokenBudget = Number.isFinite(parsedBudget) && parsedBudget > 0 ? Math.trunc(parsedBudget) : undefined;
-    const started = await run('start', () => backend.dream('start', { focus, noSessions: memoryOnly, ...(tokenBudget !== undefined ? { tokenBudget } : {}) }), {
+    const started = await run('start', () => backend.dream('start', { focus, noSessions: memoryOnly }), {
       check: (result) => (result && result.ok === false ? result.error || 'failed' : ''),
       refresh: false,
     });
@@ -315,19 +313,9 @@ export function DreamTab(props) {
               ? h('p', { className: 'ccm-card-text ccm-note-error' }, t('tidy.runCheckpointUnavailable'))
               : shownRun.error ? h('p', { className: 'ccm-card-text ccm-note-error' }, String(shownRun.error)) : null,
         shownRun.resumable ? h('p', { className: 'ccm-card-text' }, t('tidy.runCheckpoint', { n: shownRun.checkpointed || 0 })) : null,
-        runStatus === 'paused' && shownRun.skipReason === 'budget-reached' && shownRun.budget
-          ? h('p', { className: 'ccm-card-text ccm-note-warn' }, t('tidy.runBudgetPaused', {
-            used: asNumber(shownRun.budget.used, 0).toLocaleString(),
-            limit: asNumber(shownRun.budget.limit, 0).toLocaleString(),
-          }))
-          : null,
-        (asNumber(shownRun.usage?.totalTokens, 0) > 0 || asNumber(shownRun.budget?.limit, 0) > 0)
-          ? h('p', { className: 'ccm-help', style: { margin: '4px 16px' } }, asNumber(shownRun.budget?.limit, 0) > 0
-            ? t('tidy.runUsageBudget', {
-              used: asNumber(shownRun.budget?.used ?? shownRun.usage?.totalTokens, 0).toLocaleString(),
-              limit: asNumber(shownRun.budget.limit, 0).toLocaleString(),
-            })
-            : t('tidy.runUsage', { tokens: asNumber(shownRun.usage?.totalTokens, 0).toLocaleString() }))
+        asNumber(shownRun.usage?.totalTokens, 0) > 0
+          ? h('p', { className: 'ccm-help', style: { margin: '4px 16px' } },
+            t('tidy.runUsage', { tokens: asNumber(shownRun.usage.totalTokens, 0).toLocaleString() }))
           : null,
         running ? h('div', { className: 'ccm-card-body' }, h('div', { className: 'ccm-progress' })) : null,
         running || shownRun.resumable || runStatus === 'cancelled' || runStatus === 'failed'
@@ -564,22 +552,6 @@ export function DreamTab(props) {
         )
       : null,
     canRun && memoryOnly ? h('p', { className: 'ccm-help', style: { margin: 0 } }, t('tidy.memoryOnlyHint')) : null,
-    canRun
-      ? h(
-          Field,
-          { label: t('tidy.budgetLabel') },
-          h('input', {
-            className: 'ccm-input',
-            type: 'number',
-            min: 0,
-            step: 1000,
-            value: budgetInput,
-            disabled: !idle || running,
-            placeholder: t('tidy.budgetPlaceholder'),
-            onChange: (event) => setBudgetInput(event.target.value),
-          }),
-        )
-      : null,
     estimating ? h('div', { className: 'ccm-progress', style: { maxWidth: 520 } }) : null,
     estimate
       ? h(
@@ -588,9 +560,7 @@ export function DreamTab(props) {
           h(
             'p',
             { className: 'ccm-hero-text', style: { margin: 0 } },
-            estimate.limit > 0
-              ? t('tidy.estimateLine', { tokens: formatNumber(estimate.estimatedTokens), limit: formatNumber(estimate.limit) })
-              : t('tidy.estimateNoLimit', { tokens: formatNumber(estimate.estimatedTokens) }),
+            t('tidy.estimateNoLimit', { tokens: formatNumber(estimate.estimatedTokens) }),
           ),
           h(
             'div',
@@ -642,6 +612,7 @@ export function DreamTab(props) {
       )
     : null;
 
-  const tasksCard = h(DreamTasksCard, { tasks: status.dreamTasks ?? coverage.tasks, error: coverage.error, t });
+  const tasksCard = h(DreamTasksCard, { tasks: status.dreamTasks ?? coverage.tasks, error: coverage.error, t,
+    settled: state.settledCorrectionCount, open: state.openCorrectionCount });
   return h(React.Fragment, null, runCard, resultCard, tasksCard, hero, historyCard);
 }

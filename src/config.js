@@ -54,7 +54,6 @@ export const DEFAULTS = Object.freeze({
   /** Most tasks one Dream worker processes per run; the rest wait for the next run. */
   dreamMaxTasks: 10,
   /** Optional token budget for one Dream run (0 = unlimited). */
-  dreamTokenBudget: 0,
   /** Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit). */
   wikiPageMaxChars: 8_000,
   wikiTotalMaxChars: 0,
@@ -159,7 +158,6 @@ export function resolveConfig(raw, { env } = {}) {
     dreamAllowDelete: bool(input.dreamAllowDelete, DEFAULTS.dreamAllowDelete),
     dreamMaxFileChars: integer(input.dreamMaxFileChars, DEFAULTS.dreamMaxFileChars, { min: 1000, max: 500_000 }),
     dreamMaxTasks: integer(input.dreamMaxTasks, DEFAULTS.dreamMaxTasks, { min: 1, max: 20 }),
-    dreamTokenBudget: integer(input.dreamTokenBudget, DEFAULTS.dreamTokenBudget, { min: 0, max: 50_000_000 }),
     dreamYieldToSubagents: bool(input.dreamYieldToSubagents, DEFAULTS.dreamYieldToSubagents),
     wikiPageMaxChars: integer(input.wikiPageMaxChars, DEFAULTS.wikiPageMaxChars, { min: 500, max: 100_000 }),
     // 0 means no total limit; a limit below one useful page is raised to 500.

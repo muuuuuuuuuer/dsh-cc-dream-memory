@@ -2,7 +2,7 @@
  * Tests for Audit Items 5, 6 & 7:
  * - Differently worded Chinese polishing corrections trigger shared Dream topic signal
  * - Separate `scanned` / `written` / `reviewed` coverage & correctionQueue blocking silent settlement
- * - `dreamTokenBudget` pauses Dream run cleanly and preserves checkpoint for resume
+ * - legacy token-budget settings do not interrupt Dream
  * - Dream undo restores previous `.verification.json` entry
  * - Full backup export/import round-trips sources, source_versions, Wiki pages, verification ledger, rules & user layer
  */
@@ -103,7 +103,7 @@ test('auto-extract 0-write explicit correction enqueues into correctionQueue and
   assert.equal(cov.counts.reviewed, 0);
 });
 
-test('dreamTokenBudget pauses Dream run with checkpoint and resumes to completion', async (t) => {
+test('Dream finishes past a legacy token budget and still records actual usage', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: false, dreamTokenBudget: 150 });
   const sessions = {
     s1: [userEvent(0, 'Production deploys run pnpm deploy:prod.')],
@@ -128,28 +128,21 @@ test('dreamTokenBudget pauses Dream run with checkpoint and resumes to completio
       runCount += 1;
       const invoke = mountDreamFixture(env.host, spec);
       const result = (async () => {
-        if (runCount === 1) {
-          await invoke('dream_read_session', { session_id: 's1' });
-          await invoke('dream_submit', {
-            changes: [{
-              file: 'project_prod.md',
-              op: 'write',
-              name: 'prod-deploy',
-              type: 'project',
-              description: 'Production deploy uses pnpm deploy:prod',
-              body: 'Production deploys run pnpm deploy:prod.',
-              citations: [{ session_id: 's1', seq: 0, quote: 'Production deploys run pnpm deploy:prod.' }],
-            }],
-            done: false,
-          });
-          // Simulate host recording 200 tokens (> 150 budget) before second session is read
-          usageByChild.set(spec.childId, { inputTokens: 160, outputTokens: 40, totalTokens: 200 });
-          await invoke('dream_read_session', { session_id: 's2' });
-          return { stopReason: 'completed', output: [], structured: { finished: true } };
-        }
-        // Resumed child finishes remaining session s2
+        await invoke('dream_read_session', { session_id: 's1' });
+        await invoke('dream_submit', {
+          changes: [{
+            file: 'project_prod.md',
+            op: 'write',
+            name: 'prod-deploy',
+            type: 'project',
+            description: 'Production deploy uses pnpm deploy:prod',
+            body: 'Production deploys run pnpm deploy:prod.',
+            citations: [{ session_id: 's1', seq: 0, quote: 'Production deploys run pnpm deploy:prod.' }],
+          }],
+          done: false,
+        });
+        usageByChild.set(spec.childId, { inputTokens: 160, outputTokens: 40, totalTokens: 200 });
         await invoke('dream_read_session', { session_id: 's2' });
-        usageByChild.set(spec.childId, { inputTokens: 80, outputTokens: 20, totalTokens: 100 });
         await invoke('dream_submit', {
           changes: [{
             file: 'project_staging.md',
@@ -168,15 +161,12 @@ test('dreamTokenBudget pauses Dream run with checkpoint and resumes to completio
     },
   };
 
-  const first = await env.runtime.dream({ pctx: env.pctx, agent: parent, force: true });
-  assert.equal(first.status, 'paused');
-  assert.equal(first.paused, true);
-  assert.equal(first.resumable, true);
-  assert.equal(first.skipReason, 'budget-reached');
-  assert.equal(first.budget.limit, 150);
-
-  const resumed = await env.runtime.dream({ pctx: env.pctx, agent: parent, runId: first.runId, resume: true, force: true });
-  assert.equal(resumed.ready, true, JSON.stringify(resumed));
+  const result = await env.runtime.dream({ pctx: env.pctx, agent: parent, force: true, tokenBudget: 100 });
+  assert.equal(result.ready, true, JSON.stringify(result));
+  assert.equal(runCount, 1);
+  const status = await env.runtime.dreamRun(env.pctx, result.runId);
+  assert.equal(status.usage.totalTokens, 200);
+  assert.equal(status.budget, undefined);
   const pending = env.pctx.state.snapshot().shadowPending;
   assert.ok(pending.files.some((f) => f.file === 'project_prod.md'));
   assert.ok(pending.files.some((f) => f.file === 'project_staging.md'));

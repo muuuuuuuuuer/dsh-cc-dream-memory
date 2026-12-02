@@ -169,9 +169,6 @@ export function createBackend({ api, sessionId, connection }) {
     if (Array.isArray(options.defer) && options.defer.length > 0) body.defer = options.defer;
     if (Array.isArray(options.confirm) && options.confirm.length > 0) body.confirm = options.confirm;
     if (options.noSessions === true) body.noSessions = true;
-    if (Number.isFinite(Number(options.tokenBudget)) && Number(options.tokenBudget) >= 0) {
-      body.tokenBudget = Math.trunc(Number(options.tokenBudget));
-    }
     return (await post('/dream', body)).result;
   }
 

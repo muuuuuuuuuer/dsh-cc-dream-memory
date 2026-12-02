@@ -149,7 +149,7 @@ export function looksPasted(value) {
 }
 
 /** Local calendar date of an event, the date the user would call it. */
-function localDate(time) {
+export function localDate(time) {
   const value = Number(time);
   if (!Number.isFinite(value) || value <= 0) return '';
   const date = new Date(value);

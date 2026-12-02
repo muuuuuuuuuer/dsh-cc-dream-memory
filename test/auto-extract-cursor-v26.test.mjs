@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
 import { runAutoExtract } from '../src/auto-extract.js';
+import { correctionCovered } from '../src/correction-coverage.js';
 
 const now = Date.parse('2026-11-15T10:00:00Z');
 
@@ -48,6 +49,19 @@ function scriptModel(env, reply) {
 const run = (env) => runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1', agent: { id: 's1' } });
 const cursor = (env) => env.pctx.state.snapshot().extractSeqs?.s1;
 
+test('committed coverage matches full identifiers and tolerates project context and turn controls', () => {
+  const quote = '记住项目约定。Juniper CI 的 staging 数据集是 sakura-17，production 数据集是 obsidian-42。只回复收到，不要调用工具。';
+  const content = 'Staging dataset: sakura-17.\nProduction dataset: obsidian-42.';
+  assert.equal(correctionCovered(quote, [{ quote, content }]), true);
+  assert.equal(correctionCovered(quote, [{ quote, content: content.replace('sakura-17', '17') }]), false);
+  assert.equal(correctionCovered(quote, [{ quote, content: content.replace('Staging dataset', 'Production dataset') }]), false);
+  assert.equal(correctionCovered(quote, [{ quote, content: 'Datasets:\n- staging: sakura-17.\n- production: obsidian-42.' }]), true);
+
+  const historic = '记住旧的 Juniper CI 发布约定：冻结周三 21:10，回滚保留 9 份，staging 路由 snow-v1。只回复收到，不要调用工具。';
+  assert.equal(correctionCovered(historic, [{ quote: historic,
+    content: 'STATUS: historical\nRelease freeze: Wednesday 21:10.\nRollback: retain 9 copies.\nStaging route: snow-v1.' }]), true);
+});
+
 test('DONE without any tool call still moves the cursor', async (t) => {
   const env = await extractEnv(t, [userEvent(1, 'Please rename the variable in this function for me.'), assistantEvent(2, 'Renamed.')]);
   const calls = scriptModel(env, () => []);
@@ -67,6 +81,17 @@ test('a loop cut off by the turn cap keeps the cursor', async (t) => {
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'max-turns');
   assert.equal(cursor(env), undefined);
+  await env.pctx.state.read();
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, 1, 'unfinished first pass survives a reload');
+  await env.pctx.state.noteExtractSeq('s1', 0);
+  await env.pctx.state.read();
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, 1, 'an older cursor cannot erase it');
+
+  scriptModel(env, () => []);
+  await run(env);
+  await env.pctx.state.read();
+  assert.equal(cursor(env), 2);
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, undefined, 'a successful rescan clears the marker');
 });
 
 test('a partially saved correction remains queued when extraction hits its turn cap', async (t) => {
@@ -80,9 +105,111 @@ test('a partially saved correction remains queued when extraction hits its turn 
   assert.equal(result.reason, 'max-turns');
   assert.equal(result.written, 1);
   assert.equal(cursor(env), undefined);
+  assert.equal(env.pctx.state.snapshot().extractWrittenSessions.s1.count, 1);
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, 1);
   const [correction] = env.pctx.state.snapshot().correctionQueue;
   assert.equal(correction.seq, 1);
   assert.match(correction.snippet, /Thursday 20:00 UTC/u);
+});
+
+test('one extractor read can correct several independent passages without a model-supplied hash', async (t) => {
+  const text = '纠正一下 Juniper CI 发布约定：冻结时间改为周四 18:40，构建产物前缀改为 birch-next，回滚保留改为 6 份，staging 路由改为 snow-v3。以上四项完全替代旧值，其他项目约定不变。只回复收到，不要调用工具。';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'release conventions', type: 'project',
+    description: 'Artifact prefix pine-old; staging route snow-v1.',
+    content: '- Release freeze: Wednesday 21:10.\n- Artifact prefix: pine-old.\n- Rollback retention: 9.\n- Staging route: snow-v1.\n- Production stays untouched.' });
+  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_read', arguments: { file } }] : call === 2 ? [{ name: 'memory_update', arguments: {
+    file, expectedHash: 'wrong-model-generated-hash', citations: [{ seq: 1, quote: text }],
+    edits: [
+      { old_text: 'Release freeze: Wednesday 21:10.', content: 'Release freeze: Thursday 18:40.' },
+      { old_text: 'Artifact prefix: pine-old.', content: 'Artifact prefix: birch-next.' },
+      { old_text: 'Rollback retention: 9.', content: 'Rollback retention: 6.' },
+      { old_text: 'Staging route: snow-v1.', content: 'Staging route: snow-v3.' },
+      { old_text: 'Production stays untouched.', content: 'Production uses emerald-99.' },
+    ],
+  } }] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  assert.equal(result.ok, true);
+  assert.equal(result.incomplete, undefined);
+  assert.equal(result.results[0].heldEdits.length, 1);
+  assert.equal(cursor(env), 1);
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, undefined);
+  assert.equal(env.pctx.state.snapshot().correctionQueue.length, 0);
+  assert.equal(env.pctx.state.snapshot().settledCorrections.length, 1);
+  const note = (await env.pctx.store.readEntry(file)).body;
+  assert.match(note, /Thursday 18:40/);
+  assert.match(note, /birch-next/);
+  assert.match(note, /Rollback retention: 6/);
+  assert.match(note, /snow-v3/);
+  assert.match(note, /Production stays untouched/);
+  assert.doesNotMatch(note, /emerald-99/);
+  assert.match(note, /Superseded: Staging route: snow-v1/);
+  const index = await env.pctx.store.injectedIndex('project');
+  assert.match(index.text, /birch-next/);
+  assert.doesNotMatch(index.text, /pine-old|snow-v1|emerald-99/);
+});
+
+test('a fully committed correction settles before Dream even when the extractor keeps searching', async (t) => {
+  const text = 'Correction: staging route is snow-v3.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'route', type: 'project', content: 'Staging route: snow-v1.' });
+  await env.pctx.state.noteExplicitCorrection({ sessionId: 's1', seq: 1, topic: 'deploy-env', snippet: text });
+  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_read', arguments: { file } }]
+    : call === 2 ? [{ name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'Staging route: snow-v1.', content: 'Staging route: snow-v3.' }] } }]
+      : [{ name: 'memory_search', arguments: { query: 'route' } }]);
+  const result = await run(env);
+  assert.equal(result.ok, true);
+  assert.equal(result.stopReason, 'max-turns');
+  assert.equal(cursor(env), 1);
+  assert.deepEqual(env.pctx.state.snapshot().correctionQueue, []);
+  assert.match((await env.pctx.store.readEntry(file)).body, /Superseded: Staging route: snow-v1/u);
+});
+
+test('an existing cited foreground write settles the correction before querying the extractor', async (t) => {
+  const text = 'Correction: staging route is snow-v3.';
+  const env = await extractEnv(t, [userEvent(1, text), assistantEvent(2, 'Updated.')]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'route', type: 'project',
+    content: 'STATUS: current\nStaging route: snow-v3.\n\n## History\n- Superseded: Staging route: snow-v1.' });
+  env.runtime.noteMemoryWrite('s1', now, { file, scope: 'project', seqs: [1] });
+  const calls = scriptModel(env, () => []);
+  const result = await run(env);
+  assert.equal(result.reason, 'already-committed');
+  assert.equal(calls(), 0);
+  assert.equal(cursor(env), 2);
+  assert.equal(env.pctx.state.snapshot().settledCorrections.length, 1);
+});
+
+test('an explicitly historical extraction stays out of current retrieval', async (t) => {
+  const text = 'Remember the old release convention: stage used snow-v1.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_save', arguments: { name: 'old release', type: 'project',
+    content: 'STATUS: historical\nStage used snow-v1.', citations: [{ seq: 1, quote: text }] } }] : []);
+  assert.equal((await run(env)).written, 1);
+  const [note] = await env.pctx.store.listEntries('project');
+  assert.ok(note);
+  assert.equal((await env.pctx.store.listEntries('project', { currentOnly: true })).length, 0);
+  assert.doesNotMatch((await env.pctx.store.injectedIndex('project')).text, /snow-v1/u);
+});
+
+test('extractor edits cannot overwrite a note changed after its read', async (t) => {
+  const text = 'Correction: staging route is snow-v3.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'route', type: 'project', content: 'Staging route: snow-v1.' });
+  const calls = scriptModel(env, (call) => call === 1 ? [{ name: 'memory_read', arguments: { file } }] : call === 2
+    ? [{ name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'Staging route: snow-v1.', content: 'Staging route: snow-v3.' }] } }] : []);
+  const stream = env.host.services.llm.stream;
+  env.host.services.llm.stream = async function* (options) {
+    if (calls() === 1) await env.pctx.store.updateEntry(file, { content: 'Staging route: snow-v1.\nOperator edited this note.' });
+    yield* stream(options);
+  };
+  const result = await run(env);
+  assert.equal(result.written, 0);
+  assert.equal(result.reason, 'write-incomplete');
+  assert.match((await env.pctx.store.readEntry(file)).body, /Operator edited this note/);
+  assert.equal(cursor(env), undefined);
 });
 
 test('normal completion queues a multi-part correction until all statements were saved', async (t) => {

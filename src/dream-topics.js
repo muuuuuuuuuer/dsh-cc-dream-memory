@@ -1,4 +1,5 @@
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
+import { ENV_PATTERNS } from './dream-evidence.js';
 import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { scanSecrets } from './secrets.js';
 
@@ -62,14 +63,15 @@ const MAX_EVENTS = 600;
 const MAX_KEYS = 80;
 const PATH = /(?:[\p{L}\w.-]+[\\/])+[\p{L}\w.-]+\.[\w-]{1,12}/gu;
 const GENERIC = /^(?:git (?:status|diff|log)|(?:npm|pnpm|yarn) (?:test|install)|ls|pwd)(?:\s|$)/iu;
+const OBSERVED = 'observed:';
 
 function add(keys, key, evidence) {
-  if (!key || key.length > 180 || (keys.size >= MAX_KEYS && !keys.has(key)) || scanSecrets(key).matches.length > 0) return;
+  if (!key || key.length > (key.startsWith(OBSERVED) ? 480 : 180) || (keys.size >= MAX_KEYS && !keys.has(key)) || scanSecrets(key).matches.length > 0) return;
   keys.set(key, Math.max(keys.get(key) ?? 0, evidence));
 }
 
 /** Represent one session by repeatable, project-specific anchors and evidence strength. */
-export function dreamTopicSignals(events, dismissals, after = -1) {
+export function dreamTopicSignals(events, dismissals, after = -1, { lookback = false } = {}) {
   const keys = new Map();
   const records = (Array.isArray(events) ? events : []).slice(-MAX_EVENTS);
   const calls = new Map();
@@ -84,10 +86,14 @@ export function dreamTopicSignals(events, dismissals, after = -1) {
       }
       const command = (typeof args === 'string' ? args : args?.command ?? args?.cmd);
       const id = toolCallIdOf(event) || event.data?.id;
-      if (id && typeof command === 'string') calls.set(id, command.trim().replace(/\s+/gu, ' '));
+      if (id && typeof command === 'string') {
+        const directory = args?.cwd ?? args?.workdir ?? '';
+        calls.set(id, { name, command: command.trim().replace(/\s+/gu, ' '), directory });
+      }
     }
-    if (Number.isSafeInteger(event.seq) && event.seq <= after) continue;
+    const newEvent = !Number.isSafeInteger(event.seq) || event.seq > after;
     if (event.type === 'user/message' && eventRole(event) === 'user') {
+      if (!newEvent) continue;
       const text = eventText(event).slice(0, 4000);
       const direct = isDirectMemoryEvent(event);
       const correction = direct || isExplicitCorrectionText(text);
@@ -96,13 +102,34 @@ export function dreamTopicSignals(events, dismissals, after = -1) {
         for (const theme of topicThemesOf(text)) add(keys, 'topic:' + theme, 2);
       }
     } else if (event.type === 'tool/result') {
-      const command = calls.get(toolCallIdOf(event));
-      if (!command) continue;
+      const call = calls.get(toolCallIdOf(event));
+      if (!call?.command) continue;
+      const { command, name, directory } = call;
       // An exit status or host error is evidence. A tool call alone only records intent.
       const failed = countFailedToolResults([event]) > 0;
       if (!failed && toolResultExitCode(event) !== 0) continue;
-      if (!GENERIC.test(command)) add(keys, 'command:' + command, failed ? 2 : 1);
-      for (const file of command.match(PATH) ?? []) add(keys, 'path:' + file.replaceAll('\\', '/'), failed ? 2 : 1);
+      const specific = !GENERIC.test(command);
+      const files = (command.match(PATH) ?? []).map((file) => file.replaceAll('\\', '/'));
+      if (newEvent) {
+        if (specific) add(keys, 'command:' + command, failed ? 2 : 1);
+        for (const file of files) add(keys, 'path:' + file, failed ? 2 : 1);
+      }
+      if (!newEvent && !(lookback && failed)) continue;
+      const time = Number(event.time) || Date.parse(event.time);
+      if (!Number.isFinite(time) || time <= 0) continue;
+      const environments = ENV_PATTERNS.flatMap((test, index) => test.test(command) ? [index] : []);
+      const explicitEnvironments = [...command.matchAll(/(?:--env(?:ironment)?(?:\s+|=)|\b(?:NODE_ENV|DEPLOY_ENV)=)["']?([\w-]+)/giu)]
+        .map((match) => match[1].toLowerCase()).sort();
+      const scope = JSON.stringify([name, String(directory).replaceAll('\\', '/'), environments, explicitEnvironments]);
+      const outcome = failed ? 'failure' : 'success';
+      // Exact commands are strong anchors. File matches also need the same
+      // executable, so a successful read cannot stand in for a failed check.
+      const executable = command.split(/\s+/u, 1)[0];
+      const anchors = files.map((file) => [`path:${file}`, executable]);
+      if (specific) anchors.unshift([`command:${command}`, '']);
+      for (const [anchor, action] of anchors) {
+        add(keys, OBSERVED + JSON.stringify([anchor, action, scope, outcome]), time);
+      }
     }
   }
   for (const ref of dismissals ?? []) {
@@ -115,11 +142,39 @@ export function dreamTopicSignals(events, dismissals, after = -1) {
 export function selectDreamTopic(sessions, limit) {
   if (limit < 2) return null;
   const groups = new Map();
-  for (const { id, keys } of sessions) {
+  const observations = new Map();
+  for (const { id, keys, lookback } of sessions) {
     for (const [key, strength] of keys) {
+      if (key.startsWith(OBSERVED)) {
+        const [anchor, action, scope, outcome] = JSON.parse(key.slice(OBSERVED.length));
+        if (lookback && outcome === 'success') continue;
+        const match = JSON.stringify([anchor, action, scope]);
+        if (!observations.has(match)) observations.set(match, { anchor, failure: [], success: [] });
+        observations.get(match)[outcome].push({ id, time: strength });
+        continue;
+      }
+      if (lookback) continue;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push({ id, strength });
     }
+  }
+  const verified = [];
+  for (const { anchor, failure, success } of observations.values()) {
+    for (const pass of success) {
+      const fail = failure.filter((item) => item.id !== pass.id && item.time < pass.time)
+        .sort((a, b) => b.time - a.time)[0];
+      if (fail) verified.push({ anchor, fail, pass });
+    }
+  }
+  verified.sort((a, b) => Number(b.anchor.startsWith('command:')) - Number(a.anchor.startsWith('command:'))
+    || b.pass.time - a.pass.time || b.fail.time - a.fail.time || a.anchor.localeCompare(b.anchor));
+  const tried = verified[0];
+  if (tried) {
+    return {
+      ids: [tried.fail.id, tried.pass.id],
+      verified: true,
+      focus: `Find the reusable procedure behind this failed attempt and later successful check: ${JSON.stringify(tried.anchor)}. Compare both sessions and confirm they address the same problem and scope. If supported, propose one searchable project note with when to use it, the pitfall, the working steps, and the exact verification command and observed result. Cite the failed and successful work and any conditions they establish. Add a repository source only when you can verify that it exists and supports the procedure. A zero exit code establishes only the outcome of that command. Keep dates in the evidence unless they affect applicability. Leave one-turn instructions and unsupported causal explanations out of the procedure.`,
+    };
   }
   const ranked = [...groups.entries()].filter(([, items]) => items.length >= 2 && items.filter(({ strength }) => strength > 0).length >= 2)
     .map(([key, items]) => ({ key, items, score: items.reduce((sum, { strength }) => sum + strength, 0) }))

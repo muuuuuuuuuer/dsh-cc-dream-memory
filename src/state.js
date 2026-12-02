@@ -57,6 +57,8 @@ function emptyState() {
     consecutiveFailures: 0,
     lastExtractAt: 0,
     lastExtractReason: '',
+    lastExtractWritten: 0,
+    lastExtractIncomplete: false,
     // Per-session extraction cursors survive a Host restart. The in-memory
     // runtime map is only the fast path.
     extractSeqs: {},
@@ -66,6 +68,8 @@ function emptyState() {
     extractWrittenSessions: {},
     // Explicit user corrections that auto-extract skipped or could not write.
     correctionQueue: [],
+    settledCorrections: [],
+    recallSourceChecks: {},
     // v0.24: note files whose body the user corrected in a live session since
     // the last Dream switch; the automatic Dream's focus list.
     correctedFiles: [],
@@ -127,9 +131,11 @@ function normalize(raw) {
     'lastDreamSessions',
     'lastDreamOps',
     'lastExtractAt',
+    'lastExtractWritten',
   ]) {
     state[key] = Number(state[key]) || 0;
   }
+  state.lastExtractIncomplete = raw.lastExtractIncomplete === true;
   state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt ?? state.lastDreamAt) || 0;
   for (const key of [
     'lastDreamSummary',
@@ -177,7 +183,7 @@ function normalize(raw) {
     )
     : {};
   state.extractIncomplete = Object.fromEntries(Object.entries(raw.extractIncomplete ?? {}).filter(([id, seq]) =>
-    Object.hasOwn(state.extractSeqs, id) && Number.isSafeInteger(seq) && seq >= 0 && seq <= state.extractSeqs[id]));
+    id !== '' && Number.isSafeInteger(seq) && seq >= 0).slice(-MAX_SESSIONS));
   state.extractOffsets = Object.fromEntries(Object.entries(raw.extractOffsets ?? {}).filter(([id, position]) =>
     Object.hasOwn(state.extractSeqs, id) && Number.isSafeInteger(position?.seq)
       && position.seq > state.extractSeqs[id] && Number.isSafeInteger(position.offset) && position.offset > 0));
@@ -198,6 +204,10 @@ function normalize(raw) {
       .filter((item) => item && typeof item === 'object' && typeof item.sessionId === 'string' && item.sessionId !== '')
       .slice(-100)
     : [];
+  state.settledCorrections = Array.isArray(raw.settledCorrections)
+    ? raw.settledCorrections.filter((item) => typeof item?.id === 'string' && Number.isFinite(item.at)).slice(-100) : [];
+  state.recallSourceChecks = Object.fromEntries(Object.entries(raw.recallSourceChecks ?? {})
+    .filter(([file, revision]) => file.endsWith('.md') && typeof revision === 'string').slice(-MAX_MAINTENANCE));
   state.shadowPending = raw.shadowPending && typeof raw.shadowPending === 'object'
     && typeof raw.shadowPending.dir === 'string' && raw.shadowPending.dir !== ''
     ? { ...raw.shadowPending }
@@ -420,15 +430,17 @@ export class ProjectState {
     });
   }
 
-  async markExtractResult({ ok = false, reason = '' } = {}) {
+  async markExtractResult({ ok = false, reason = '', written = 0, incomplete = false } = {}) {
     await this._mutate((state) => {
       state.lastExtractReason = String(reason).slice(0, 200);
-      if (ok) state.lastExtractAt = Date.now();
+      state.lastExtractWritten = Math.max(0, Math.trunc(Number(written) || 0));
+      state.lastExtractIncomplete = incomplete === true;
+      if (ok || state.lastExtractWritten > 0) state.lastExtractAt = Date.now();
     });
   }
 
   /** Persist one session's extraction cursor (max event seq already processed). */
-  async noteExtractSeq(sessionId, seq, nextOffset, { incompleteAt, writtenCount = 0, writtenFiles = [] } = {}) {
+  async noteExtractSeq(sessionId, seq, nextOffset, { advance = true, incompleteAt, writtenCount = 0, writtenFiles = [] } = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') return;
     const value = Math.max(0, Math.trunc(Number(seq) || 0));
     await this._mutate((state) => {
@@ -436,12 +448,18 @@ export class ProjectState {
       if (value < Number(state.extractSeqs[sessionId] ?? 0)) return;
       const offsets = state.extractOffsets;
       const previous = offsets[sessionId];
+      const previousCursor = state.extractSeqs[sessionId] ?? -1;
       if (nextOffset && previous?.seq === nextOffset.seq && previous.offset > nextOffset.offset) return;
-      if (nextOffset) offsets[sessionId] = nextOffset;
-      else delete offsets[sessionId];
-      state.extractSeqs[sessionId] = value;
+      if (advance) {
+        if (nextOffset) offsets[sessionId] = nextOffset;
+        else delete offsets[sessionId];
+        state.extractSeqs[sessionId] = value;
+      }
       if (Number.isSafeInteger(incompleteAt) && incompleteAt >= 0) {
         state.extractIncomplete[sessionId] = Math.max(state.extractIncomplete[sessionId] ?? 0, Math.min(incompleteAt, value));
+      } else if (advance && !nextOffset && state.extractIncomplete[sessionId] > previousCursor && state.extractIncomplete[sessionId] <= value) {
+        // A retry covered an earlier failure that had not advanced the cursor.
+        delete state.extractIncomplete[sessionId];
       }
       if (Number(writtenCount) > 0) {
         state.extractWrittenSessions = state.extractWrittenSessions && typeof state.extractWrittenSessions === 'object'
@@ -472,7 +490,7 @@ export class ProjectState {
     const id = `${sessionId}:${safeSeq}:${safeTopic}`;
     await this._mutate((state) => {
       const queue = Array.isArray(state.correctionQueue) ? state.correctionQueue : [];
-      if (queue.some((item) => item.id === id)) return;
+      if (queue.some((item) => item.id === id) || state.settledCorrections.some((item) => item.id === id)) return;
       state.correctionQueue = [
         ...queue,
         {
@@ -485,6 +503,41 @@ export class ProjectState {
           createdAt: Date.now(),
         },
       ].slice(-100);
+    });
+  }
+
+  async settleExtractCorrections(items) {
+    if (!items.length) return;
+    await this._mutate((state) => {
+      const now = Date.now();
+      const completed = new Map(state.settledCorrections.map((item) => [item.id, item]));
+      const ids = new Set();
+      for (const { id: queuedId, sessionId, seq, topic } of items) {
+        const id = queuedId ?? `${sessionId}:${seq}:${topic}`;
+        ids.add(id);
+        if (!completed.has(id)) completed.set(id, { id, at: now });
+      }
+      state.settledCorrections = [...completed.values()].slice(-100);
+      state.correctionQueue = state.correctionQueue.filter(({ id }) => !ids.has(id));
+      for (const { sessionId, seq } of items) {
+        if (state.extractIncomplete[sessionId] === seq && !state.correctionQueue.some((item) => item.sessionId === sessionId)) {
+          delete state.extractIncomplete[sessionId];
+        }
+      }
+    });
+  }
+
+  async noteRecallSourceCheck(file, revision, needed) {
+    if (!file || !revision || (needed ? this.state.recallSourceChecks[file] === revision : !this.state.recallSourceChecks[file])) return;
+    await this._mutate((state) => {
+      if (needed) {
+        const checks = new Map(Object.entries(state.recallSourceChecks));
+        checks.delete(file);
+        checks.set(file, revision);
+        state.recallSourceChecks = Object.fromEntries([...checks].slice(-MAX_MAINTENANCE));
+      } else if (state.recallSourceChecks[file] === revision) {
+        delete state.recallSourceChecks[file];
+      }
     });
   }
 
