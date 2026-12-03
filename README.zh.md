@@ -25,16 +25,14 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 录屏使用公开 npm 版插件和 DeepSeek Flash，在 DSH Web 实际运行。[高清录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## 0.31.0 的主要更新
+## 0.32.0 的主要更新
 
-- **Dream 把工具输出变成答案。** 在真实 DSH 里跑 10 道答案只出现在早先工具输出里的题：无记忆答对 0 题，自动记忆 3 题，记忆 + Dream + Wiki 9 题。[测试结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md#dream-演示10-道难题)
-- **Wiki 指南审阅后即可用。** Dream 写的指南和它所引用笔记的更新一起采纳后，指南马上能被召回。以前会被当作「来源已变」挡住。
-- **召回留住更多有用内容。** 短笔记用不完的篇幅让给下一条选中的笔记，被截成「请读全文」指针的笔记更少。
-- **Dream 误报冲突更少。** 读过自动生成的 `MEMORY.md` 索引不再让运行以冲突中止。
-- **内置记忆规则可见。** **记忆 → 设置 → 记忆规则** 可展开查看始终生效的内置规则（只读）。
-- **保存时跳过不存在的来源。** 把笔记文件名或不存在的路径当作来源时，会丢弃该来源并给出提示，不再存成失效来源。
+- **Dream 提案独立排队。** Wiki 与同时修改的引用笔记一起审阅。旧提案等待确认时，新运行仍可整理其他主题。
+- **Dream 启动时带入更少上下文。** 宿主有 `minimal` 预设时优先使用，折叠重复的只读探查，并预加载小会话的精简记录。需要精确证据时仍可回读原始事件。[成本实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md#dream-成本与推理档位实验)
+- **召回改进了中文问法和精确错误码。** 候选保留更完整的简介，长笔记可以送达多段互补摘录，失败兜底能识别 Wiki 与被引用笔记的关系。
+- **显式纠正能更早拿到相关笔记。** 抽取开始时可带上最相关的现行笔记，无工具调用的短确认可跳过抽取。
 
-[完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0310-2026-12-02)
+[完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
 
 ## DeepSeek Harness 运行截图
 
@@ -50,12 +48,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-如需指定本版，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.31.0`。
+0.32.0 上架 npm 后，可用 `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0` 安装指定版本。
 
-桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴这个 GitHub 发布包地址。
+桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`。0.32.0 发布到 GitHub 后，也可粘贴下方的发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.31.0/dsh-cc-dream-memory-0.31.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
 ```
 
 启用插件，重启 DeepSeek Harness，然后新建会话。
@@ -72,9 +70,10 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.31.0/ds
 
 ### 查看 Dream 维护状态
 
+- 在「记忆 → 设置 → Dream 模型」可以跟随会话模型，也可以为 Dream 指定 DSH 已配置的模型和该模型支持的推理深度。设置保存后用于所有项目新启动的手动和自动 Dream。
 - 在 **Dream** 或 `/memory status` 查看最近结清的更正和待处理项。新值落盘、旧值归档后，插件会在启动复查前确认是否还有现行笔记在同一环境中使用旧值。
 - 一轮对话选中某条记忆或 Wiki 指南时，自动召回会核对它记录的依据。依据变化或无法确认时，聊天会提示先核对。长期没用过的记忆在符合当前任务时仍可召回。
-- 启用自动 Dream 后，新一轮对话可以触发复盘，串起不同会话里的失败尝试和后续验证。Dream 可以提出一条包含适用条件、踩过的坑、操作步骤和验证结果的项目记忆。采纳后，相似任务可以自动召回它。
+- 启用自动 Dream 后，出现有工具结果支持的恢复或显式纠错，可在该轮结束时立即启动 Dream。Dream 可以结合相关会话，提出一条包含适用条件、踩过的坑、操作步骤和验证结果的项目记忆。采纳后，相似任务可以自动召回它。
 
 ## 常见问题
 
@@ -114,9 +113,35 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.31.0/ds
 
 \* 评分脚本按精确匹配判分。Q01–Q03 中 Dream 组给出的命令正确，只是多写了后续部署步骤或说明，脚本计错，人工复核后按答对计入。按严格精确匹配，Dream 组为 6/10、字段 20/24，另外两组不变。剩下的一题是 Dream 只记下了较早一次成功的 build，没记最近一次。Dream 运行一次用时 102 秒，记录 430,074 token，其中 398,464 为缓存命中。[逐题结果、修复记录与复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#难题组--10-道--hard)
 
+### Dream 成本与推理档位实验
+
+两组 Dream 实验都在 DSH Web `0.2.2-rc.5` 上用 DeepSeek Flash 跑同一套 10 道 Heron 合成题，每种设置各跑一次。费用只计 Dream，按 DeepSeek 公布的 Flash 高峰价估算，每百万 token 分别为未命中输入 $0.30、缓存命中输入 $0.006、输出 $1.20。[DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)
+
+**Dream 输入压缩。** 前后两次均使用高档推理，分别生成宿主历史和抽取快照。
+
+| Dream 设置 | 总 token | 未命中 / 缓存命中输入 | 输出 | 耗时 | 估算费用 | 严格题数 / 字段 |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.31.0 标准预设 | 430,074 | 14,119 / 398,464 | 17,491 | 102.3 秒 | $0.02762 | 6/10 · 20/24 |
+| 0.32.0 最小预设 + 预加载精简记录 | 181,027 | 10,494 / 145,152 | 25,381 | 142.5 秒 | $0.03448 | 6/10 · 20/24 |
+
+输入降 62.3%，总 token 降 57.9%。输出增 45.1%，耗时多了 40.1 秒，估算费用增 24.8%。人工复核从 9/10 到 8/10，后一轮漏掉一个退出码。
+
+**固定输入比较 Dream 推理档位。** 两次共用最小预设、同一份原生会话事件和同一份 Dream 前的笔记。档位只作用于 Dream 子代理。
+
+| Dream 推理 | 总 token | 未命中 / 缓存命中输入 | 输出 | 耗时 | 估算费用 | 严格题数 / 字段 |
+|---|---:|---:|---:|---:|---:|---:|
+| 高 | 133,917 | 11,195 / 103,936 | 18,786 | 100.7 秒 | $0.02653 | 5/10 · 18/24 |
+| 低 | 105,965 | 20,153 / 71,808 | 14,004 | 91.5 秒 | $0.02328 | 6/10 · 18/24 |
+
+低档少用 20.9% 的总 token 和 25.5% 的输出 token。该轮遇到子代理错误后恢复，耗时包含这次恢复。低档漏掉 Q08 的两个缓存版本字段，两档都没记住 Q10 最近一次成功的 build。
+
+**召回选择器推理。** 另做一次配对 API 实验，两档各 38 次调用，时限 4 秒。关闭思考后，召回钩子 P50/P95 从 1455/4016 ms 降到 797/1072 ms，超时从 3/38 降到 0/38，平均输出从 139.6 降到 19.2 token。正例严格附加从 27/30 到 30/30，字段送达从 56/58 到 58/58。两档均为 0/4 负例误召，并拦截 2/2 来源漂移。这组实验评分到主代理收到的证据为止。
+
+首轮高档缓存命中为 93.7%，关闭思考为 7.3%，两轮合计估算费用分别为 $0.00919 和 $0.01996。第二轮两档缓存命中分别为 93.7% 和 94.1%，估算费用分别为 $0.00467 和 $0.00190。上述档位均为实验参数。[Dream 详细结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#0320-dream-成本与推理档位) · [Dream 复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md) · [召回复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
+
 ### 其他测试
 
-本版用真实 DSH 验证了漏写恢复、来源变动提示，以及 Dream 笔记经显式审阅采纳后在新会话中的自动召回。报告也记录了抽取和召回仍会出现的波动。[宿主实测与复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#dream-维护改动后的宿主定向复测)
+真实 DSH 宿主定向复测覆盖了漏写恢复、来源变动提示，以及 Dream 笔记经显式审阅采纳后在新会话中的自动召回。报告也记录了抽取和召回仍会出现的波动。[宿主实测与复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#dream-维护改动后的宿主定向复测)
 
 0.29.0 的三组测试共用同一份抽取快照，使用 DeepSeek Flash 回答同样的 10 道合成题。
 

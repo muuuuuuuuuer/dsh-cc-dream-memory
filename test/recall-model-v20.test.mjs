@@ -15,20 +15,123 @@ const userMessage = (text) => ({ role: 'user', id: 'u1', content: [{ type: 'text
 
 function fakeAgentCtx() {
   const handlers = [];
+  const events = new Set();
   return {
     on(event, handler) {
+      if (event === 'session/event') {
+        events.add(handler);
+        return () => events.delete(handler);
+      }
       assert.equal(event, 'agent/pre-step');
       handlers.push(handler);
       return () => handlers.splice(handlers.indexOf(handler), 1);
     },
-    async preStep(messages, base = { kind: 'enter', messages: [...messages] }, signal = new AbortController().signal) {
+    emit(sessionId, event) {
+      for (const handler of events) handler({ id: sessionId }, event);
+    },
+    async preStep(messages, base = { kind: 'enter', messages: [...messages] }, signal = new AbortController().signal, position = {}) {
       const run = (index) => (index < handlers.length
-        ? handlers[index]({ messages, signal }, () => run(index + 1))
+        ? handlers[index]({ messages, signal, ...position }, () => run(index + 1))
         : Promise.resolve(base));
       return run(0);
     },
   };
 }
+
+test('one later recall follows an actual new failure in the same native turn', async (t) => {
+  const { env, agentCtx, calls } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  await env.pctx.store.saveEntry({ name: 'Heron staging recovery', type: 'project',
+    content: '## Staging\n\nHERON-503: refresh the manifest before retrying.\nException: use only in staging.' });
+  const step = (step, messages = [], turn = 3) => agentCtx.preStep(messages, undefined, undefined, { turn, step });
+  const deliver = (id, text, { tool = 'pwsh', turn = 3, session = 'session-1' } = {}) => {
+    agentCtx.emit(session, { type: 'tool/call', data: { id, name: tool, turn } });
+    agentCtx.emit(session, { type: 'tool/result', data: { turn, message: { toolCallId: id, role: 'tool',
+      content: [{ type: 'text', text }] } } });
+  };
+  await step(9, [userMessage('Diagnose the deployment in staging.')]);
+  deliver('ok', 'HERON-503 appears in the checklist.\n[exit code: 0]');
+  deliver('old', 'HERON-503\n[exit code: 17]', { turn: 2 });
+  deliver('elsewhere', 'HERON-503\n[exit code: 17]', { session: 'other-session' });
+  deliver('memory', 'HERON-503\n[exit code: 17]', { tool: 'memory_read' });
+  assert.equal((await step(10)).messages.length, 0);
+  assert.equal(calls.length, 1);
+  deliver('new', 'Environment: staging\nError: HERON-503\nPrivate raw diagnostic detail.\n[exit code: 17]');
+  const next = await step(11);
+  assert.equal(next.messages.length, 1);
+  assert.equal(next.messages[0].source.kind, RECALL_SOURCE_KIND);
+  assert.match(next.messages[0].content[0].text, /Recent tool failure.*\n[\s\S]*refresh the manifest/u);
+  assert.match(next.messages[0].content[0].text, /use only in staging/u);
+  assert.doesNotMatch(next.messages[0].content[0].text, /use memory_read for the rest/u);
+  assert.equal(env.runtime.getLastRecall('session-1').trigger, 'tool-failure');
+  assert.equal(calls.length, 2);
+  const prompt = calls[1].messages.flatMap((message) => message.content).map((block) => block.text).join('\n');
+  assert.match(prompt, /Recent tool failure \(observed data\):\nHERON-503 exit code 17 pwsh staging/u);
+  assert.doesNotMatch(prompt, /Private raw diagnostic detail/u);
+
+  deliver('repeated', 'ERROR: HERON-504\n[exit code: 18]');
+  assert.equal((await step(12)).messages.length, 0);
+  assert.equal(calls.length, 2);
+  await step(13, [{ ...userMessage('Diagnose the production deployment.'), id: 'u2' }], 4);
+  deliver('prod', 'Environment: production\nHERON-503\n[exit code: 17]', { turn: 4 });
+  assert.equal((await step(14, [], 4)).messages.length, 0, 'a staging-only remedy stays out of production');
+  assert.equal(calls.length, 3, 'the known out-of-scope candidate does not reach the selector');
+  await env.runtime.drain();
+});
+
+test('an exit status without a diagnostic identifier requires a matching memory passage', async (t) => {
+  const { env, agentCtx, calls } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  const note = await env.pctx.store.saveEntry({ name: 'Queue worker verification', type: 'project',
+    content: 'When the worker check reports exit code 42, reconnect the queue before verifying again.' });
+  const emitFailure = (turn, exitCode) => {
+    const id = `tool-${turn}`;
+    agentCtx.emit('session-1', { type: 'tool/call', data: { id, turn, name: 'pwsh' } });
+    agentCtx.emit('session-1', { type: 'tool/result', data: { turn, message: { toolCallId: id,
+      content: [{ type: 'text', text: `[exit code: ${exitCode}]` }] } } });
+  };
+  const preStep = (messages, turn, step) => agentCtx.preStep(messages, undefined, undefined, { turn, step });
+  await preStep([userMessage('Check the worker.')], 1, 1);
+  emitFailure(1, 2);
+  assert.equal((await preStep([], 1, 2)).messages.length, 0);
+  assert.equal(calls.length, 1);
+  await preStep([{ ...userMessage('Check the worker again.'), id: 'u2' }], 2, 3);
+  env.host.services.llm.stream = (options) => {
+    calls.push(options);
+    return reply(JSON.stringify({ selected_memories: [note.file] }));
+  };
+  emitFailure(2, 42);
+  const supported = await preStep([], 2, 4);
+  assert.match(supported.messages[0]?.content[0].text, /reconnect the queue/u);
+  assert.equal(calls.length, 3);
+  await env.runtime.drain();
+});
+
+test('a tight failure reminder delivers the full matching procedure instead of spending its room on repeated headers', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  const procedure = [
+    '## Heron staging manifest cache recovery',
+    '',
+    'Memory kind: procedure',
+    'Observation: HERON-503 is a stale staging manifest. Run `heron release --env staging --rebuild-manifest`. '
+      + 'The staging audit recorded that the manifest was rebuilt in the same workspace. '.repeat(8).trimEnd(),
+    'Applies when: staging returns HERON-503.',
+    'Verify with: `heron release --env staging --check`.',
+  ].join('\n');
+  const note = await env.pctx.store.saveEntry({ name: 'Heron staging manifest cache recovery', type: 'project', content: procedure });
+  await agentCtx.preStep([userMessage('Check the staging release.')], undefined, undefined, { turn: 1, step: 1 });
+  env.host.services.llm.stream = () => reply(JSON.stringify({ selected_memories: [note.file] }));
+  agentCtx.emit('session-1', { type: 'tool/call', data: { id: 'heron-check', name: 'pwsh', turn: 1 } });
+  agentCtx.emit('session-1', { type: 'tool/result', data: { turn: 1, message: {
+    toolCallId: 'heron-check', content: [{ type: 'text', text: 'Error: HERON-503\n[exit code: 17]' }],
+  } } });
+  const result = await agentCtx.preStep([], undefined, undefined, { turn: 1, step: 2 });
+  const text = result.messages[0]?.content[0]?.text ?? '';
+  assert.ok(text.length <= 1200);
+  assert.match(text, /Recent tool failure/u, JSON.stringify(env.runtime.getLastRecall('session-1')));
+  assert.match(text, /--rebuild-manifest/u);
+  assert.match(text, /Applies when: staging returns HERON-503/u);
+  assert.match(text, /Verify with: `heron release --env staging --check`/u);
+  await env.runtime.drain();
+});
 
 function reply(text) {
   return streamOf([{ type: 'text-delta', text }, { type: 'finish', reason: { kind: 'stop' } }]);
@@ -251,7 +354,7 @@ test('a selected file is attached once per session', async (t) => {
   assert.equal(calls.length, 1, 'the same user turn does not call the selector again');
 });
 
-test('the selector runs once per user turn, not once per model step', async (t) => {
+test('steps without newly failed tools do not repeat the opening selector', async (t) => {
   const { agentCtx, calls } = await modelRecallEnv(t);
   const assistant = {
     role: 'assistant',

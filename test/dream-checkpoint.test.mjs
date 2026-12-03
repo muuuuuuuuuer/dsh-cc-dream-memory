@@ -45,13 +45,17 @@ async function pause(env, runId, firstTurn = [
 test('a new host resumes the same run and retains its saved analysis and draft', async (t) => {
   const env = await setup(t);
   const runId = 'run-durable-checkpoint';
+  const originalModel = { provider: 'original', model: 'organizer', reasoningEffort: 'high' };
+  await env.runtime.setOverrides({ dreamAnalyzerProvider: 'original', dreamAnalyzerModel: 'organizer', dreamReasoningEffort: 'high' });
   const paused = await pause(env, runId);
   assert.equal(paused.status, 'paused');
+  assert.deepEqual(env.host.dreamStarts.at(-1).agentOptions, originalModel);
   await assert.rejects(env.pctx.store.readEntry(file), { code: 'NOT_FOUND' });
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
 
   const runtime = new MemoryRuntime(env.host, env.config);
   t.after(runtime.subagents.attach(env.host));
+  await runtime.setOverrides({ dreamAnalyzerProvider: 'new', dreamAnalyzerModel: 'fast', dreamReasoningEffort: 'off' });
   const pctx = await runtime.storeFor(env.workspaceDir);
   pctx.agent = env.host.dreamParent;
   const prompts = [];
@@ -69,6 +73,7 @@ test('a new host resumes the same run and retains its saved analysis and draft',
   const resumed = await runtime.dream({ pctx, force: true, runId, resume: true });
   assert.equal(resumed.runId, runId);
   assert.equal(resumed.ready, true);
+  assert.deepEqual(env.host.dreamStarts.at(-1).agentOptions, originalModel);
   // Only the unfinished session gets a new child.
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /session_id=s2/u);

@@ -25,7 +25,8 @@ import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { memoryInstructions } from './inject.js';
 import { checkSources, encodeSourceVersions } from './sources.js';
-import { shadowPathsOf } from './dream-shadow.js';
+import { mergeIndexText, shadowPathsOf } from './dream-shadow.js';
+import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
@@ -56,7 +57,9 @@ export const CONFIG_FIELDS = Object.freeze([
   'enabled',
   'autoMemoryEnabled',
   'autoDreamEnabled',
+  'dreamAnalyzerProvider',
   'dreamAnalyzerModel',
+  'dreamReasoningEffort',
   'indexMaxLines',
   'indexMaxBytes',
   'autoRecallMaxFiles',
@@ -100,6 +103,7 @@ export const STATE_FIELDS = Object.freeze([
   'lastExtractReason',
   'lastExtractWritten',
   'lastExtractIncomplete',
+  'extractDaily',
   'lastDreamSkipReason',
   'correctedFiles',
   'counters',
@@ -116,6 +120,8 @@ export const TOGGLE_FIELDS = Object.freeze([
 
 /** Error codes that are caller mistakes (HTTP maps them to 400). */
 export const BAD_REQUEST_CODES = Object.freeze([
+  'invalid-dream-model',
+  'invalid-dream-effort',
   'invalid-kind',
   'wiki-readonly',
   'WIKI_LINKS',
@@ -266,7 +272,7 @@ export async function readNoteBodies(store, entries, scope = 'project') {
  * unverified.
  * @returns {Promise<object[]>}
  */
-export async function annotateTrust(store, entries, { scope = 'project', bodies, projectRoot = '' } = {}) {
+export async function annotateTrust(store, entries, { scope = 'project', bodies, projectRoot = '', recallOutcomes } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const ledger = await readLedger(store, scope);
   return mapNoteFiles(list, async (entry) => {
@@ -309,6 +315,16 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
         else sourcesStatus = 'unknown';
       }
     }
+    const outcomeRow = recallOutcomes?.[entry.file];
+    const outcomes = outcomeRow && outcomeRow.revision && outcomeRow.revision === entry.revision
+      && (outcomeRow.helped > 0 || outcomeRow.executed > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0)
+      ? {
+        helped: Number(outcomeRow.helped) || 0,
+        executed: Number(outcomeRow.executed) || 0,
+        failed: Number(outcomeRow.failed) || 0,
+        contradicted: Number(outcomeRow.contradicted) || 0,
+      }
+      : null;
     return {
       ...entry,
       status,
@@ -317,6 +333,7 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       verifiedOutdated: Boolean(record) && !trusted,
       verificationKind,
       ...(sourcesStatus ? { sourcesStatus } : {}),
+      ...(outcomes ? { outcomes } : {}),
     };
   });
 }
@@ -913,23 +930,34 @@ export function createStatusService(runtime) {
 
   async function dreamDiff(pctx, runId, file) {
     const store = requireStore(pctx);
-    const pending = pctx.state.snapshot().shadowPending;
-    if (!pending || !runId || pending.runId !== runId) {
+    await pctx.state.read?.();
+    const target = runId && pendingDreamTarget(pctx.state.snapshot(), runId);
+    if (!target) {
       throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
     }
+    const { batch: pending, group } = target;
     const change = pending.files?.find((item) => item.file === file);
-    if (file !== 'MEMORY.md' && !change) {
+    if (file !== 'MEMORY.md' && (!change || (group && !group.files.includes(file)))) {
       throw coded('no-file', 'This file is not part of the pending Dream.');
     }
-    const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths), getConfig: configOf });
+    const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, pending.dir), getConfig: configOf });
     const raw = async (from) => (await from.readEntry(file, 'project')).raw;
-    const [before, after] = await Promise.all(file === 'MEMORY.md'
+    const [before, draft] = await Promise.all(file === 'MEMORY.md'
       ? [store.indexText('project'), copy.indexText('project')]
-      : [change.action === 'added' ? '' : raw(store), change.action === 'removed' ? '' : raw(copy)]);
-    if (pctx.state.snapshot().shadowPending?.runId !== runId) {
+      : [change.action === 'added' ? '' : raw(store).catch((error) => {
+        if (error?.code !== 'NOT_FOUND') throw error;
+        return '';
+      }), change.action === 'removed' ? '' : raw(copy)]);
+    const after = file === 'MEMORY.md' && pending.groups?.length
+      ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file))) : draft;
+    const proof = (pending.proofs ?? []).find((item) => item.file === file);
+    if (pending.groups?.length && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
+      throw coded('stale-dream', 'The reviewed draft changed. Refresh the Memory page.');
+    }
+    await pctx.state.read?.();
+    if (!pendingDreamTarget(pctx.state.snapshot(), runId)) {
       throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
     }
-    const proof = (pending.proofs ?? []).find((item) => item.file === file);
     return {
       before,
       after,
@@ -1094,13 +1122,14 @@ export function createStatusService(runtime) {
     ]);
     // Every note body is read once here and shared by the trust marks and the wiki overview.
     const bodies = await readNoteBodies(store, entries);
+    const snapshot = pctx?.state?.snapshot() ?? {};
     const [trustedEntries, health, userEntries] = await Promise.all([
-      annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.projectRoot }).catch(() => entries),
+      annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.projectRoot, recallOutcomes: snapshot.recallOutcomes }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
       user ? annotateTrust(user.store, await user.store.listEntries('project')) : [],
     ]);
-    const snapshot = pctx?.state?.snapshot() ?? {};
     const stateView = pick(snapshot, STATE_FIELDS);
+    stateView.dreamProposals = pendingProposalViews(snapshot);
     stateView.settledCorrectionCount = snapshot.settledCorrections?.length ?? 0;
     stateView.openCorrectionCount = snapshot.correctionQueue?.length ?? 0;
     const metricsView = buildMetricsView(metricsSummary(rawMetrics, { topLimit: 5 }));
@@ -1271,6 +1300,46 @@ export function createStatusService(runtime) {
     }
     const overrides = await target.setOverrides(clean);
     return { overrides, config: pick(target.config, TOGGLE_FIELDS) };
+  }
+
+  async function dreamModels() {
+    const llm = rt.ctx?.get?.('llm');
+    if (!llm?.listProviders || !llm?.listModels) return [];
+    const routes = await llm.listProviders();
+    const listings = await Promise.allSettled(routes.map(async ({ id, name }) =>
+      (await llm.listModels(id)).map((model) => ({ provider: id, providerName: name, model: model.id, name: model.name }))));
+    return listings.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
+  }
+
+  async function dreamEfforts(provider, model) {
+    if (!provider || !model) throw coded('invalid-dream-model', 'Choose a Dream model and its provider.');
+    const llm = rt.ctx?.get?.('llm');
+    if (!llm?.resolveModelInfo) {
+      if ((await dreamModels()).some((item) => item.provider === provider && item.model === model)) return [];
+      throw coded('invalid-dream-model', 'This model is unavailable in the host.');
+    }
+    let info;
+    try {
+      info = await llm.resolveModelInfo(provider, model);
+    } catch (error) {
+      throw coded('invalid-dream-model', error?.message || 'This model is unavailable in the host.');
+    }
+    return (info?.reasoning?.efforts ?? []).map(({ id, name }) => ({ id, name }));
+  }
+
+  async function saveDreamModel(patch) {
+    const { provider, model, reasoningEffort } = patch ?? {};
+    if (typeof provider !== 'string' || typeof model !== 'string' || Boolean(provider.trim()) !== Boolean(model.trim())) {
+      throw coded('invalid-dream-model', 'Choose a Dream model and its provider, or use the conversation model.');
+    }
+    if (typeof reasoningEffort !== 'string') throw coded('invalid-dream-effort', 'Choose a listed reasoning effort or use the default.');
+    const route = { dreamAnalyzerProvider: provider.trim(), dreamAnalyzerModel: model.trim(), dreamReasoningEffort: reasoningEffort.trim() };
+    const efforts = route.dreamAnalyzerProvider ? await dreamEfforts(route.dreamAnalyzerProvider, route.dreamAnalyzerModel) : [];
+    if (route.dreamReasoningEffort && !efforts.some(({ id }) => id === route.dreamReasoningEffort)) {
+      throw coded('invalid-dream-effort', 'The selected model does not offer this reasoning effort.');
+    }
+    await rt.setOverrides(route);
+    return route;
   }
 
   /**
@@ -1503,6 +1572,9 @@ export function createStatusService(runtime) {
     rules,
     saveRules,
     toggle,
+    dreamModels,
+    dreamEfforts,
+    saveDreamModel,
     dream,
     deleteFile,
     backups,

@@ -30,6 +30,7 @@ import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
 import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, normalizeSources, parseSourceVersions } from './sources.js';
+import { evaluateApplicability, memoryUseRules } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
@@ -1032,11 +1033,12 @@ export function registerTools(ctx, runtime) {
   register({
     name: 'memory_read',
     description:
-      'Read one memory file; superseded values are not included.',
+      'Read memory. Check applicability before reuse.',
     parameters: {
       type: 'object',
       properties: {
         file: { type: 'string', description: 'Memory file name, e.g. user_role.md.' },
+        context: { type: 'string' },
       },
       required: ['file'],
       additionalProperties: false,
@@ -1061,11 +1063,13 @@ export function registerTools(ctx, runtime) {
         if (hashes.size > 4096) hashes.delete(hashes.keys().next().value);
         // v23: one read is one read. The counters share a single best-effort
         // block and never hold the reply: the model already has the body.
-        Promise.resolve()
-          .then(async () => {
-            await recordRead(layer.paths, entry.file, sessionIdOf(exec));
-          })
-          .catch((error) => warn('read metrics', error));
+        if (!(exec?.internal && exec.prefetch)) {
+          Promise.resolve()
+            .then(async () => {
+              await recordRead(layer.paths, entry.file, sessionIdOf(exec));
+            })
+            .catch((error) => warn('read metrics', error));
+        }
         // `raw` is the whole file, History included; returning it would hand the
         // model the superseded values that `body` leaves out.
         const { raw, ...visible } = entry;
@@ -1080,10 +1084,26 @@ export function registerTools(ctx, runtime) {
           ? parseSourceVersions(entry.frontmatter.source_versions)
           : undefined;
         const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources, { expectedVersions });
+        const applicability = evaluateApplicability(memoryUseRules(entry.body), {
+          query: typeof input.context === 'string' ? input.context.slice(0, 4000) : '',
+          current: isCurrentPage(entry.body), sourceChanged: Boolean(held || check.broken.length),
+        });
+        const outcomeRow = label === 'project' ? layer.state?.snapshot?.().recallOutcomes?.[entry.file] : null;
+        const outcomes = outcomeRow && outcomeRow.revision === entry.revision
+          && (outcomeRow.helped > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0 || outcomeRow.executed > 0)
+          ? {
+            helped: outcomeRow.helped ?? 0,
+            executed: outcomeRow.executed ?? 0,
+            failed: outcomeRow.failed ?? 0,
+            contradicted: outcomeRow.contradicted ?? 0,
+          }
+          : null;
         return {
           ok: true,
           ...visible,
           scope: label,
+          applicability,
+          ...(outcomes ? { outcomes } : {}),
           ...(check.items.length > 0 ? { sourcesCheck: check.items, ...(check.broken.length > 0 ? { sourcesNote: brokenNote(check) } : {}) } : {}),
           hash: memoryHash(raw),
           // A read answers "what holds now". Old values stay in the file, the

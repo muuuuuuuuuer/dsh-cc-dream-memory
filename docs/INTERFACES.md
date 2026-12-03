@@ -36,6 +36,7 @@
   lockTtlMs: 3600000,
   dreamAnalyzerProvider: '',        // 与 dreamAnalyzerModel 成对；都填才指定模型
   dreamAnalyzerModel: '',
+  dreamReasoningEffort: '',         // 空值使用默认档位，非空为模型提供方声明的档位
   dreamAllowDelete: true,
   dreamMaxTasks: 10,        // 子智能体 Dream：一次最多提供几个候选会话，其余留给下次
   wikiPageMaxChars: 8000,   // wiki 页面（Dream 专写）：单页字符上限

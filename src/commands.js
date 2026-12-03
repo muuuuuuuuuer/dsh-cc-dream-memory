@@ -4,6 +4,7 @@ import { createStatusService, recordUserConfirmedSave } from './status.js';
 import { ensureCurrentStatus } from './write-review.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { loadPolicyEntries, policyCandidate } from './tools.js';
+import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
 
 /** Root command names, also accepted by `parseCommandLine` with a leading slash. */
 const MEMORY_NAME = 'memory';
@@ -416,6 +417,11 @@ export function registerCommands(ctx, runtime) {
     if (state.lastExtractReason) {
       lines.push(`last extraction: ${state.lastExtractReason}, ${state.lastExtractWritten ?? 0} written${state.lastExtractIncomplete ? ' (unfinished)' : ''}`);
     }
+    const lastExtractDay = Object.entries(state.extractDaily ?? {}).at(-1);
+    if (lastExtractDay) {
+      const [day, stats] = lastExtractDay;
+      lines.push(`Extraction (${day} UTC): ${stats.attempts} attempts, ${stats.maxTurns} turn-cap stops (${stats.maxTurnsWithoutWrites} without writes), ${stats.explicitOpen}/${stats.explicitRequests} explicit requests left incomplete across attempts.`);
+    }
     if (state.settledCorrectionCount || state.openCorrectionCount) {
       lines.push(`Memory corrections: ${state.settledCorrectionCount ?? 0} recently settled, ${state.openCorrectionCount ?? 0} awaiting follow-up`);
     }
@@ -504,15 +510,17 @@ export function registerCommands(ctx, runtime) {
     if (sub === 'status' && !positional[1] && typeof flags.run !== 'string') {
       const status = await service.status(pctx, { sessionId: invocation?.agent?.id });
       const pending = status.state.shadowPending;
-      const files = pending?.files ?? [];
+      const proposals = status.state.dreamProposals ?? [];
       const lines = [
         'dream status',
         `auto dream: ${status.config.autoDreamEnabled ? 'ON' : 'OFF'}`,
         `last dream: ${formatTime(status.state.lastDreamAt)}`,
-        `pending dream result: ${pending ? `${files.length} file(s)` : 'none'}`,
+        `pending dream proposals: ${proposals.length}`,
       ];
-      for (const item of files) lines.push(`  - ${item.action}: ${item.file}`);
-      if (pending) lines.push('Review with /memory dream diff <file>, then /memory dream switch or /memory dream discard.');
+      for (const proposal of proposals) {
+        lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
+      }
+      if (pending) lines.push('Review with /memory dream diff <file> --run <proposal>, then /memory dream switch --run <proposal> or /memory dream discard --run <proposal>.');
       if (status.state.lastError) lines.push(`last error: ${status.state.lastError}`);
       if (status.dreamRuns?.[0]) lines.push(formatDreamRunStatus(status.dreamRuns[0]));
       lines.push('Start with /memory dream run [--focus <text>] [--memory-only].');
@@ -523,6 +531,7 @@ export function registerCommands(ctx, runtime) {
       const wait = flags.wait === true;
       const resumeId = sub === 'resume' ? positional[1] : '';
       if (sub === 'resume' && !resumeId) return fail('usage: /memory dream resume <runId> [--wait]');
+      if (flags.micro !== undefined) return fail('Use /memory dream run [--wait]. Immediate Dream runs start automatically when auto Dream is enabled.');
       let response;
       try {
         response = await service.dream(pctx, {
@@ -578,12 +587,18 @@ export function registerCommands(ctx, runtime) {
     if (sub === 'diff') {
       // Read one pending change before deciding on it (needed for --confirm).
       const file = positional[1] ?? '';
-      if (file === '') return fail('usage: /memory dream diff <file>');
-      const pending = pctx.state.snapshot().shadowPending;
-      if (!pending) return fail('no pending dream result');
+      if (file === '') return fail('usage: /memory dream diff <file> [--run <proposal>]');
+      await pctx.state.read?.();
+      const snapshot = pctx.state.snapshot();
+      const proposals = pendingProposalViews(snapshot).filter((item) => file === 'MEMORY.md' || item.files.some((row) => row.file === file));
+      if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
+      const id = typeof flags.run === 'string' ? flags.run : proposals[0]?.runId;
+      const target = id && pendingDreamTarget(snapshot, id);
+      if (!target) return fail('no matching pending dream result');
+      const pending = target.batch;
       let detail;
       try {
-        detail = await service.dreamDiff(pctx, pending.runId, file);
+        detail = await service.dreamDiff(pctx, id, file);
       } catch (error) {
         return fail(`dream diff: ${errorText(error)}`);
       }
@@ -612,8 +627,12 @@ export function registerCommands(ctx, runtime) {
         // accepts files that require explicit review after you read their diff.
         const list = (value) => (typeof value === 'string' ? value.split(',').map((file) => file.trim()).filter(Boolean) : []);
         const reject = list(flags.reject);
+        await pctx.state.read?.();
+        const proposals = pendingProposalViews(pctx.state.snapshot());
+        if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
         response = await service.dream(pctx, {
           agent: invocation.agent, action: 'switch', reject, defer: list(flags.defer), confirm: list(flags.confirm),
+          runId: typeof flags.run === 'string' ? flags.run : proposals[0]?.runId,
         });
       } catch (error) {
         return fail(`dream switch: ${errorText(error)}`);
@@ -627,7 +646,11 @@ export function registerCommands(ctx, runtime) {
     if (sub === 'discard') {
       let response;
       try {
-        response = await service.dream(pctx, { agent: invocation.agent, action: 'discard' });
+        await pctx.state.read?.();
+        const proposals = pendingProposalViews(pctx.state.snapshot());
+        if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
+        response = await service.dream(pctx, { agent: invocation.agent, action: 'discard',
+          runId: typeof flags.run === 'string' ? flags.run : proposals[0]?.runId });
       } catch (error) {
         return fail(`dream discard: ${errorText(error)}`);
       }

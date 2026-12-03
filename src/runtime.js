@@ -56,6 +56,23 @@ const OVERRIDE_KEYS = [
   'autoExtract',
 ];
 
+function runtimeOverrides(data) {
+  const clean = {};
+  for (const key of OVERRIDE_KEYS) {
+    if (typeof data?.[key] === 'boolean') clean[key] = data[key];
+  }
+  if (typeof data?.dreamAnalyzerProvider === 'string' && typeof data?.dreamAnalyzerModel === 'string') {
+    const provider = data.dreamAnalyzerProvider.trim();
+    const model = data.dreamAnalyzerModel.trim();
+    if (Boolean(provider) === Boolean(model)) {
+      clean.dreamAnalyzerProvider = provider;
+      clean.dreamAnalyzerModel = model;
+    }
+  }
+  if (typeof data?.dreamReasoningEffort === 'string') clean.dreamReasoningEffort = data.dreamReasoningEffort.trim();
+  return clean;
+}
+
 function readOverrides(file) {
   let data;
   try {
@@ -64,11 +81,7 @@ function readOverrides(file) {
     if (error.code === 'ENOENT') return {};
     throw error;
   }
-  const clean = {};
-  for (const key of OVERRIDE_KEYS) {
-    if (typeof data?.[key] === 'boolean') clean[key] = data[key];
-  }
-  return clean;
+  return runtimeOverrides(data);
 }
 
 export class MemoryRuntime {
@@ -113,6 +126,7 @@ export class MemoryRuntime {
     this.extractCursors = new Map();
     /** Last recall outcome per session for miss/timeout diagnostics. */
     this._lastRecalls = new Map();
+    this._recallFeedback = new Map();
     /** @type {Promise<{paths:object, store:MemoryStore}>|null} the one shared user-memory store */
     this._userContext = null;
     /** @type {Set<(info:{sessionId:string, agent?:object}) => void>} */
@@ -130,14 +144,7 @@ export class MemoryRuntime {
    */
   get config() {
     const overrides = this.overrides();
-    let merged = this.baseConfig;
-    for (const key of OVERRIDE_KEYS) {
-      if (typeof overrides[key] === 'boolean') {
-        if (merged === this.baseConfig) merged = { ...this.baseConfig };
-        merged[key] = overrides[key];
-      }
-    }
-    return Object.freeze(merged === this.baseConfig ? this.baseConfig : merged);
+    return Object.freeze(Object.keys(overrides).length ? { ...this.baseConfig, ...overrides } : this.baseConfig);
   }
 
   /** Track one background promise so `drain()` can wait for it. */
@@ -154,7 +161,7 @@ export class MemoryRuntime {
     }
   }
 
-  /** Snapshot of the persistent boolean overrides (1s cache, external edits visible). */
+  /** Snapshot of the persistent runtime overrides (1s cache, external edits visible). */
   overrides() {
     const now = Date.now();
     if (this._overrideCache && now - this._overrideCache.at < 1000) return this._overrideCache.data;
@@ -170,15 +177,12 @@ export class MemoryRuntime {
 
   /**
    * Merge and persist runtime overrides, then refresh every prompt cache.
-   * @param {{enabled?:boolean, autoMemoryEnabled?:boolean, autoDreamEnabled?:boolean}} patch
+   * @param {object} patch validated runtime overrides
    * @returns {Promise<object>} the persisted overrides.
    */
   async setOverrides(patch) {
     const next = await withFileLock(`${this.overrideFile}.lock`, async () => {
-      const updated = readOverrides(this.overrideFile);
-      for (const key of OVERRIDE_KEYS) {
-        if (typeof patch?.[key] === 'boolean') updated[key] = patch[key];
-      }
+      const updated = { ...readOverrides(this.overrideFile), ...runtimeOverrides(patch) };
       const temporary = `${this.overrideFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
       try {
         await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
@@ -247,6 +251,7 @@ export class MemoryRuntime {
     this.turnState.delete(sessionId);
     this.extractCursors.delete(sessionId);
     this._lastRecalls.delete(sessionId);
+    this._recallFeedback.delete(sessionId);
     return this.bySession.delete(sessionId);
   }
 
@@ -264,6 +269,20 @@ export class MemoryRuntime {
   getLastRecall(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') return null;
     return this._lastRecalls.get(sessionId) ?? null;
+  }
+
+  rememberRecallFeedback(sessionId, key, patch) {
+    const recent = this._recallFeedback.get(sessionId) ?? [];
+    const previous = recent.find((item) => item.key === key);
+    this._recallFeedback.delete(sessionId);
+    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), { ...previous, ...patch, key }].slice(-4));
+    while (this._recallFeedback.size > this.maxSessionCache) {
+      this._recallFeedback.delete(this._recallFeedback.keys().next().value);
+    }
+  }
+
+  recallFeedback(sessionId) {
+    return this._recallFeedback.get(sessionId) ?? [];
   }
 
   /** Keep the recent files and evidence events a main-agent write already covered. */
@@ -684,7 +703,7 @@ export class MemoryRuntime {
     if (!projectContext) {
       return { ran: false, ready: false, skipped: true, skipReason: 'no-project' };
     }
-    const started = await this.startDream(projectContext, { agent: agent ?? projectContext.agent, ...options });
+    const started = await this.startDream(projectContext, { agent: agent ?? projectContext.agent, sessionId, ...options });
     return started.done ? started.done : started;
   }
 

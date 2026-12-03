@@ -25,6 +25,44 @@ const MAX_AGENT_NOTES = 1000;
 const MAX_REJECTED = 2000;
 const LOCK_TTL_MS = 10_000;
 const LOCK_MAX_WAIT_MS = 3_000;
+const EXTRACT_DAILY_FIELDS = ['attempts', 'maxTurns', 'maxTurnsWithoutWrites', 'explicitRequests', 'explicitOpen'];
+const EXTRACT_DAILY_LIMIT = 30;
+const MAX_RECALL_OUTCOMES = 200;
+const MAX_RECALL_RECEIPTS = 512;
+
+function normalizeRecallOutcomes(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([file, row]) => typeof file === 'string' && file.endsWith('.md') && row && typeof row === 'object')
+      .map(([file, row]) => [file, {
+        helped: extractionCount(row.helped),
+        contradicted: extractionCount(row.contradicted),
+        lastAt: Number(row.lastAt) || 0,
+        ...(typeof row.revision === 'string' && row.revision ? {
+          revision: row.revision,
+          failed: extractionCount(row.failed),
+          executed: extractionCount(row.executed),
+          ...(typeof row.evidence?.sessionId === 'string' && Number.isSafeInteger(row.evidence.seq)
+            ? { evidence: { sessionId: row.evidence.sessionId, seq: row.evidence.seq } } : {}),
+        } : {}),
+      }])
+      .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0)
+      .sort((a, b) => b[1].lastAt - a[1].lastAt || a[0].localeCompare(b[0]))
+      .slice(0, MAX_RECALL_OUTCOMES),
+  );
+}
+
+function extractionCount(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+function normalizeExtractDays(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.keys(value).filter((day) => /^\d{4}-\d{2}-\d{2}$/u.test(day))
+    .sort().slice(-EXTRACT_DAILY_LIMIT).map((day) => [day, Object.fromEntries(EXTRACT_DAILY_FIELDS
+      .map((key) => [key, extractionCount(value[day]?.[key])]))]));
+}
 function emptyState() {
   return {
     version: STATE_VERSION,
@@ -49,6 +87,7 @@ function emptyState() {
     // The pending memory copy a finished dream produced. `null` means no
     // switch is waiting; the human either switches to the copy or discards it.
     shadowPending: null,
+    dreamPending: [],
     dreamRunOutcomes: [],
     lastDreamDecision: null,
     // Keys of Dream proposals the human did not pass (claim keys and
@@ -59,6 +98,10 @@ function emptyState() {
     lastExtractReason: '',
     lastExtractWritten: 0,
     lastExtractIncomplete: false,
+    extractDaily: {},
+    recallOutcomes: {},
+    recallOutcomeReceipts: [],
+    legacyDreamTriggerSeqs: {},
     // Per-session extraction cursors survive a Host restart. The in-memory
     // runtime map is only the fast path.
     extractSeqs: {},
@@ -136,6 +179,13 @@ function normalize(raw) {
     state[key] = Number(state[key]) || 0;
   }
   state.lastExtractIncomplete = raw.lastExtractIncomplete === true;
+  state.extractDaily = normalizeExtractDays(raw.extractDaily);
+  state.recallOutcomes = normalizeRecallOutcomes(raw.recallOutcomes);
+  state.recallOutcomeReceipts = (Array.isArray(raw.recallOutcomeReceipts) ? raw.recallOutcomeReceipts : [])
+    .filter((key) => typeof key === 'string').slice(-MAX_RECALL_RECEIPTS);
+  // Avoid re-triggering a previously reviewed excerpt without counting it as full session coverage.
+  state.legacyDreamTriggerSeqs = Object.fromEntries(Object.entries(raw.legacyDreamTriggerSeqs ?? raw.microDreamSeqs ?? {})
+    .filter(([id, seq]) => id && Number.isSafeInteger(seq) && seq >= 0).slice(-MAX_SESSIONS));
   state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt ?? state.lastDreamAt) || 0;
   for (const key of [
     'lastDreamSummary',
@@ -208,14 +258,17 @@ function normalize(raw) {
     ? raw.settledCorrections.filter((item) => typeof item?.id === 'string' && Number.isFinite(item.at)).slice(-100) : [];
   state.recallSourceChecks = Object.fromEntries(Object.entries(raw.recallSourceChecks ?? {})
     .filter(([file, revision]) => file.endsWith('.md') && typeof revision === 'string').slice(-MAX_MAINTENANCE));
-  state.shadowPending = raw.shadowPending && typeof raw.shadowPending === 'object'
-    && typeof raw.shadowPending.dir === 'string' && raw.shadowPending.dir !== ''
-    ? { ...raw.shadowPending }
-    : null;
+  const pending = Array.isArray(raw.dreamPending) ? raw.dreamPending : [raw.shadowPending];
+  setDreamQueue(state, pending.filter((item) => typeof item?.dir === 'string' && item.dir !== ''));
   state.dreamRunOutcomes = Array.isArray(raw.dreamRunOutcomes)
     ? raw.dreamRunOutcomes.filter((item) => typeof item?.runId === 'string' && ['ready', 'done', 'failed'].includes(item.status)).slice(-20)
     : [];
   return state;
+}
+
+function setDreamQueue(state, queue) {
+  state.dreamPending = queue;
+  state.shadowPending = queue[0] ?? null;
 }
 
 function applyDreamCoverage(state, drop, reads) {
@@ -368,13 +421,17 @@ export class ProjectState {
   }
 
   /** Undo restores session eligibility: remove processed watermarks from a batch. */
-  async restoreDreamProcessed(ids, { runId } = {}) {
+  async restoreDreamProcessed(ids, { runId, ranges, pendingRunId } = {}) {
     const restore = new Set((ids ?? []).filter((id) => typeof id === 'string'));
-    if (restore.size === 0 && !runId) return;
+    const reviewed = new Map((ranges ?? []).map((item) => [item.id, item]));
+    if (restore.size === 0 && !runId && !pendingRunId) return;
     await this._mutate((state) => {
       state.dreamProcessedSessions = (Array.isArray(state.dreamProcessedSessions) ? state.dreamProcessedSessions : [])
-        .filter((entry) => !restore.has(entry.id));
-      state.dreamAgentNotes = Object.fromEntries(Object.entries(state.dreamAgentNotes ?? {}).filter(([name]) => !restore.has(name)));
+        .filter((entry) => !restore.has(entry.id) || (reviewed.has(entry.id) && entry.seq > reviewed.get(entry.id).seq));
+      state.dreamAgentNotes = Object.fromEntries(Object.entries(state.dreamAgentNotes ?? {}).filter(([name, hash]) =>
+        !restore.has(name) || (reviewed.has(name) && hash !== reviewed.get(name).hash)));
+      if (pendingRunId) setDreamQueue(state, state.dreamPending.map((item) =>
+        item.runId === pendingRunId ? { ...item, appliedSome: false } : item));
       recordRunDecision(state, runId, 'undone');
     });
   }
@@ -430,12 +487,51 @@ export class ProjectState {
     });
   }
 
-  async markExtractResult({ ok = false, reason = '', written = 0, incomplete = false } = {}) {
+  async markExtractResult({ ok = false, reason = '', written = 0, incomplete = false, extraction } = {}) {
     await this._mutate((state) => {
       state.lastExtractReason = String(reason).slice(0, 200);
       state.lastExtractWritten = Math.max(0, Math.trunc(Number(written) || 0));
       state.lastExtractIncomplete = incomplete === true;
-      if (ok || state.lastExtractWritten > 0) state.lastExtractAt = Date.now();
+      const now = new Date();
+      if (ok || state.lastExtractWritten > 0) state.lastExtractAt = now.getTime();
+      if (!extraction) return;
+      const day = now.toISOString().slice(0, 10);
+      const daily = state.extractDaily[day] ?? Object.fromEntries(EXTRACT_DAILY_FIELDS.map((key) => [key, 0]));
+      daily.attempts++;
+      if (extraction.stopped === 'max-turns') {
+        daily.maxTurns++;
+        if (state.lastExtractWritten === 0) daily.maxTurnsWithoutWrites++;
+      }
+      daily.explicitRequests += extractionCount(extraction.explicitRequests);
+      daily.explicitOpen += Math.min(extractionCount(extraction.explicitOpen), extractionCount(extraction.explicitRequests));
+      state.extractDaily[day] = daily;
+      state.extractDaily = normalizeExtractDays(state.extractDaily);
+    });
+  }
+
+  /** Persist a revision-bound outcome once. Keep legacy rows readable. */
+  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence } = {}) {
+    if (!['helped', 'contradicted', ...(revision ? ['executed', 'failed'] : [])].includes(kind)) return;
+    const names = [...new Set((Array.isArray(files) ? files : [])
+      .map((file) => String(file ?? '').trim())
+      .filter((file) => file.endsWith('.md') && !/[/\\]/u.test(file)))];
+    if (names.length === 0) return;
+    await this._mutate((state) => {
+      state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
+      for (const file of names) {
+        const prior = state.recallOutcomes[file];
+        if (!revision && prior?.revision) continue;
+        const key = receipt && JSON.stringify([file, revision, receipt]);
+        if (key && state.recallOutcomeReceipts.includes(key)) continue;
+        const row = prior?.revision === revision && prior ? prior : { helped: 0, contradicted: 0, lastAt: 0, ...(revision ? { revision } : {}) };
+        row[kind] = (row[kind] ?? 0) + 1;
+        row.lastAt = Math.max(row.lastAt, Number(now) || Date.now());
+        if (evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
+        state.recallOutcomes[file] = row;
+        if (key) state.recallOutcomeReceipts.push(key);
+      }
+      state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
+      state.recallOutcomeReceipts = state.recallOutcomeReceipts.slice(-MAX_RECALL_RECEIPTS);
     });
   }
 
@@ -547,10 +643,16 @@ export class ProjectState {
    */
   async setShadowPending(pending = null, outcome, maintenance = []) {
     await this._mutate((state) => {
-      state.shadowPending = pending && typeof pending === 'object' && typeof pending.dir === 'string'
-        ? { ...pending }
-        : null;
-      if (state.shadowPending && outcome) {
+      if (!pending || typeof pending.dir !== 'string' || !pending.dir) {
+        setDreamQueue(state, []);
+        return;
+      }
+      const next = [...state.dreamPending];
+      const index = next.findIndex((item) => item.runId === pending.runId || item.dir === pending.dir);
+      if (index < 0) next.push({ ...pending });
+      else next[index] = { ...pending };
+      setDreamQueue(state, next);
+      if (outcome) {
         recordRunOutcome(state, outcome);
         recordDreamMaintenance(state, maintenance);
       }
@@ -571,10 +673,10 @@ export class ProjectState {
   }
 
   /** Save the human decision and any accepted progress in one state write. */
-  async settleShadowPending(runId, decision, rejected = [], { reads, appliedFiles } = {}) {
+  async settleShadowPending(runId, decision, rejected = [], { reads, appliedFiles, remaining, groupOnly } = {}) {
     await this._mutate((state) => {
-      const pending = state.shadowPending;
-      if (!pending || pending.runId !== runId) throw new Error('pending Dream changed before settlement');
+      const pending = state.dreamPending.find((item) => item.runId === runId);
+      if (!pending) throw new Error('pending Dream changed before settlement');
       const settleAll = ['applied', 'rejected'].includes(decision) && Array.isArray(pending.reviewRecords);
       const settled = reads ?? (settleAll ? pending.reviewRecords : []);
       if (settled.length > 0) {
@@ -582,7 +684,7 @@ export class ProjectState {
         applyDreamCoverage(state, coveredIds, settled);
         state.correctionQueue = (state.correctionQueue ?? []).filter((item) => !coveredIds.has(item.sessionId));
       }
-      if (decision === 'deferred' || decision === 'partially-applied') {
+      if (!remaining && (pending.blockedReadIds?.length || decision === 'deferred' || decision === 'partially-applied')) {
         const consumed = new Set(settled.map(({ id }) => id));
         const held = (pending.reviewRecords ?? []).filter(({ id }) => !consumed.has(id));
         const deferred = new Map(state.dreamDeferredSessions.map((item) => [item.id, item]));
@@ -600,15 +702,18 @@ export class ProjectState {
         const observed = new Map((Array.isArray(pending.corrected) ? pending.corrected : [])
           .map((item) => typeof item === 'string' ? [item, null] : [item?.file, item?.version ?? null]));
         state.correctedFiles = state.correctedFiles.filter((file) => {
-          if (decision === 'partially-applied' && appliedFiles && !appliedFiles.has(file)) return true;
+          if ((groupOnly || decision === 'partially-applied') && appliedFiles && !appliedFiles.has(file)) return true;
           if (!observed.has(file) || observed.get(file) !== (state.correctionVersions[file] ?? null)) return true;
           delete state.correctionVersions[file];
           return false;
         });
       }
       state.lastDreamDecision = { runId, decision, reads: settled, at: Date.now() };
-      recordRunDecision(state, runId, decision);
-      state.shadowPending = null;
+      const appliedSome = pending.appliedSome || decision === 'applied' || decision === 'partially-applied';
+      const leftSome = pending.leftSome || decision !== 'applied';
+      if (!remaining) recordRunDecision(state, runId, appliedSome && leftSome ? 'partially-applied' : decision);
+      setDreamQueue(state, state.dreamPending.flatMap((item) => item !== pending
+        ? [item] : remaining ? [{ ...remaining, appliedSome, leftSome }] : []));
     });
   }
 
@@ -620,27 +725,22 @@ export class ProjectState {
    * @returns {Promise<boolean>}
    */
   async dropStaleShadowPending() {
-    const pending = this.snapshot?.().shadowPending;
-    if (!pending || typeof pending.dir !== 'string' || pending.dir === '') return false;
-    try {
-      await fs.stat(pending.dir);
-      return false;
-    } catch (error) {
-      if (error?.code !== 'ENOENT') return false;
+    const missing = async (dir) => fs.stat(dir).then(() => false, (error) => error?.code === 'ENOENT');
+    const stale = [];
+    for (const pending of this.state.dreamPending) {
+      if (await missing(pending.dir)) stale.push(pending);
     }
+    if (stale.length === 0) return false;
     let dropped = false;
     await this._mutate(async (state) => {
-      const current = state.shadowPending;
-      if (current?.runId !== pending.runId || current?.dir !== pending.dir || current?.createdAt !== pending.createdAt) return;
-      // Another run can reuse the directory while this instance waits for the
-      // state lock. Check both the record and the directory under that lock.
-      try {
-        await fs.stat(current.dir);
-      } catch (error) {
-        if (error?.code !== 'ENOENT') return;
-        state.shadowPending = null;
-        dropped = true;
+      const queue = [];
+      for (const current of state.dreamPending) {
+        const same = stale.some((pending) => current.runId === pending.runId
+          && current.dir === pending.dir && current.createdAt === pending.createdAt);
+        if (same && await missing(current.dir)) dropped = true;
+        else queue.push(current);
       }
+      setDreamQueue(state, queue);
     });
     return dropped;
   }

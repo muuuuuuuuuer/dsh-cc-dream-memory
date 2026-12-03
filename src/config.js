@@ -1,4 +1,6 @@
 /** Documented settings for a plugin profile. */
+import { resolveScaffolds } from './scaffolds.js';
+
 export const PUBLIC_CONFIG = Object.freeze({
   enabled: true,
   autoMemoryEnabled: true,
@@ -19,7 +21,8 @@ export const DEFAULTS = Object.freeze({
   // second lexical ranker.
   recallProvider: '',
   recallModel: '',
-  recallTimeoutMs: 4_000,
+  recallTimeoutMs: 6_000,
+  recallAfterToolFailure: true,
   recallMaxCandidates: 200,
   autoRecallMaxFiles: 3,
   autoRecallMaxChars: 3_000,
@@ -49,6 +52,7 @@ export const DEFAULTS = Object.freeze({
   lockTtlMs: 60 * 60 * 1000,
   dreamAnalyzerProvider: '',
   dreamAnalyzerModel: '',
+  dreamReasoningEffort: '',
   dreamAllowDelete: true,
   dreamMaxFileChars: 100_000,
   /** Most tasks one Dream worker processes per run; the rest wait for the next run. */
@@ -155,6 +159,7 @@ export function resolveConfig(raw, { env } = {}) {
     lockTtlMs: integer(input.lockTtlMs, DEFAULTS.lockTtlMs, { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
     dreamAnalyzerProvider: model ? provider : '',
     dreamAnalyzerModel: provider ? model : '',
+    dreamReasoningEffort: text(input.dreamReasoningEffort, DEFAULTS.dreamReasoningEffort).trim(),
     dreamAllowDelete: bool(input.dreamAllowDelete, DEFAULTS.dreamAllowDelete),
     dreamMaxFileChars: integer(input.dreamMaxFileChars, DEFAULTS.dreamMaxFileChars, { min: 1000, max: 500_000 }),
     dreamMaxTasks: integer(input.dreamMaxTasks, DEFAULTS.dreamMaxTasks, { min: 1, max: 20 }),
@@ -166,6 +171,7 @@ export function resolveConfig(raw, { env } = {}) {
     recallProvider: recallPair ? recallProvider : '',
     recallModel: recallPair ? recallModel : '',
     recallTimeoutMs: integer(input.recallTimeoutMs, DEFAULTS.recallTimeoutMs, { min: 100, max: 120_000 }),
+    recallAfterToolFailure: bool(input.recallAfterToolFailure, DEFAULTS.recallAfterToolFailure),
     recallMaxCandidates: integer(input.recallMaxCandidates, DEFAULTS.recallMaxCandidates, { min: 1, max: 2_000 }),
     autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 5 }),
     autoRecallMaxChars: integer(input.autoRecallMaxChars, DEFAULTS.autoRecallMaxChars, { min: 200, max: 20_000 }),
@@ -193,6 +199,7 @@ export function resolveConfig(raw, { env } = {}) {
     keepHistory: bool(input.keepHistory, DEFAULTS.keepHistory),
     evalMode: bool(input.evalMode, DEFAULTS.evalMode),
     historyMaxPerFile: integer(input.historyMaxPerFile, DEFAULTS.historyMaxPerFile, { min: 0, max: 200 }),
+    scaffolds: resolveScaffolds(input.scaffolds, env),
   };
   return Object.freeze(config);
 }

@@ -227,9 +227,9 @@ export function planWaiting(status) {
   return Boolean(state.pendingSwitch && state.pendingSwitch.dir);
 }
 
-/** One decision waiting for the user: an unreviewed Dream shadow. */
+/** Independent Dream proposals awaiting a decision. */
 export function attentionCount(status) {
-  return planWaiting(status) ? 1 : 0;
+  return status?.state?.dreamProposals?.length || (planWaiting(status) ? 1 : 0);
 }
 
 export function loadSummary(status, t) {
@@ -258,6 +258,8 @@ export function viaLabel(via, t) {
 /** Map a thrown error (or a failure string) to a sentence for the toast. */
 export function errorText(error, t) {
   const code = error && typeof error === 'object' && typeof error.code === 'string' ? error.code : '';
+  if (code === 'invalid-dream-model') return t('err.invalidDreamModel');
+  if (code === 'invalid-dream-effort') return t('err.invalidDreamEffort');
   const message = formatError(error);
   const key = errorKey(code, message);
   if (key === 'locked') return t('err.locked');

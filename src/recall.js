@@ -1,17 +1,16 @@
 /**
  * Automatic recall.
  *
- * The index tells the model what exists. This plugin also runs one small JSON
- * selector call per user turn. It sees the memory manifest and query, and can
- * return up to five files to attach.
+ * The index tells the model what exists. A small JSON selector sees the memory
+ * manifest and either the user query or a new failure observed during execution.
  *
  * If the selector cannot answer, a unique literal match can still be attached.
  * Weak or ambiguous matches leave the turn unchanged.
  *
  * Recall has several rules that are easy to get wrong:
  *  - only current pages are candidates;
- *  - the selector runs at most once per typed user message, so the extra model
- *    steps inside one turn do not call it again;
+ *  - one opening selection per typed input and at most one failure selection
+ *    per host turn;
  *  - a full page is deduplicated per `scope + file + version`. A clipped
  *    attachment only marks its match, leaving other passages eligible;
  *  - the whole attached text stays within `autoRecallMaxChars`, with the
@@ -21,14 +20,19 @@
  * waterfall rather than part of the runtime-context snapshot, because any change
  * to that snapshot makes the host re-send all of it.
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { currentBody, isCurrentPage, MEMORY_CAVEAT_RE as CAVEAT_LINE, memoryStatusOf } from './memory-body.js';
+import { randomUUID } from 'node:crypto';
+import { currentBody, currentFactLines, isCurrentPage, MEMORY_CAVEAT_RE as CAVEAT_LINE, memoryBodyLines, memoryStatusOf } from './memory-body.js';
 import { recordRecall, recordRecallOutcome, recordRecallTimeout } from './metrics.js';
 import { tokenize } from './policy.js';
 import { expandQueryTerms } from './recall-aliases.js';
 import { scanSecrets } from './secrets.js';
 import { resolveModel, streamText, describeLlmError } from './llm-call.js';
 import { checkSources } from './sources.js';
+import { wikiNoteSources } from './wiki-citations.js';
+import { contentToText, isMemoryToolName, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED } from './memory-applicability.js';
+import { recalledEvidence, recallOutcomeWeight, recallUserKey } from './recall-outcomes.js';
+import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 
 /** `source.kind` of attached memories; Dream ignores it like any injected context. */
 export const RECALL_SOURCE_KIND = 'plugin:cc-memory-recall';
@@ -37,18 +41,25 @@ const DEFAULT_MAX_FILES = 3;
 const DEFAULT_MAX_CHARS = 3_000;
 /** The selector may return at most five files. */
 const MODEL_MAX_FILES = 5;
-const DEFAULT_RECALL_TIMEOUT_MS = 4_000;
+const DEFAULT_RECALL_TIMEOUT_MS = 6_000;
 const DEFAULT_MAX_CANDIDATES = 200;
 const QUERY_MAX_CHARS = 4_000;
+const FOLLOW_UP_CONTEXT_CHARS = 600;
+const FAILURE_RECALL_MAX_CHARS = 1_200;
+const FAILURE_OUTPUT_WINDOW = 1_600;
+const FOLLOW_UP = /(?:^\s*(?:and|also|what about)\b|\b(?:that|those|same|previous)\b|那条|那个|那一步|那几|刚才|前面|上面|同样|那.+呢[？?]?$)/iu;
 const MANIFEST_DESCRIPTION_CHARS = 160;
+const MANIFEST_MIN_DESCRIPTION_CHARS = 96;
 const MANIFEST_MAX_CHARS = 12_000;
-const MATCH_MAX_CHARS = 112;
+const MATCH_MAX_CHARS = 96;
 const BODY_STOP_WORDS = new Set('a an and are as at be can do does for from how i in is it of on or should that the this to use was we what when where which why will with you'.split(' '));
 /** Inside a clipped body, this points the model at the full page. */
 const CLIPPED_BODY = '…(use memory_read for the rest)';
 const WRAPPER_OPEN = '<system-reminder>';
 const WRAPPER_INTRO =
   'Earlier memory for context. Current instructions win. Match each fact to its stated field and environment. Leave unsupported facts unknown.';
+const FAILURE_WRAPPER_INTRO =
+  'Recent tool failure. Follow current instructions. Check scope and verify before relying on this memory.';
 const WRAPPER_CLOSE = '</system-reminder>';
 const SOURCE_CHECK_LINE = 'Check memory sources: ';
 
@@ -79,37 +90,48 @@ function clippedRecallKey(entry, match) {
 /** The currentness marker and predicate live with the body rules. */
 export { currentBody, isCurrentPage, memoryStatusOf };
 
+function factEnvironment(fact) {
+  const heading = environmentsIn(fact.heading);
+  if (heading && heading !== UNRESTRICTED) return heading;
+  const text = fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text;
+  if (CAVEAT_LINE.test(text) && !/^(?:Applies when|适用条件|何时适用)/iu.test(text)) return 0;
+  return environmentsIn(text);
+}
+
 const PASSAGE_BREAK = /^\s*(?:$|#{1,6}\s)/u;
 
 /** Find the source paragraph and any trailing caveats in its section. */
 function matchedPassage(lines, match) {
+  const breaks = (index) => !lines[index].fenced && PASSAGE_BREAK.test(lines[index].line);
+  const caveat = (index) => !lines[index].fenced && CAVEAT_LINE.test(lines[index].line);
   let start = match.line;
   let end = start + 1;
-  while (start > 0 && !PASSAGE_BREAK.test(lines[start - 1])) start--;
-  while (CAVEAT_LINE.test(lines[start])) {
+  while (start > 0 && !breaks(start - 1)) start--;
+  while (caveat(start)) {
     let before = start - 1;
-    while (before >= 0 && lines[before].trim() === '') before--;
-    if (before < 0 || PASSAGE_BREAK.test(lines[before])) break;
+    while (before >= 0 && lines[before].line.trim() === '') before--;
+    if (before < 0 || breaks(before)) break;
     start = before;
-    while (start > 0 && !PASSAGE_BREAK.test(lines[start - 1])) start--;
+    while (start > 0 && !breaks(start - 1)) start--;
   }
-  while (end < lines.length && !PASSAGE_BREAK.test(lines[end])) end++;
+  while (end < lines.length && !breaks(end)) end++;
   // A caveat may be separated from its paragraph by a blank line.
   for (let next = end; next < lines.length;) {
-    if (lines[next].trim() === '') { next++; continue; }
-    if (!CAVEAT_LINE.test(lines[next])) break;
+    if (lines[next].line.trim() === '') { next++; continue; }
+    if (!caveat(next)) break;
     end = next + 1;
-    while (end < lines.length && !PASSAGE_BREAK.test(lines[end])) end++;
+    while (end < lines.length && !breaks(end)) end++;
     next = end;
   }
-  const excerpt = lines.slice(start, end).join('\n').trim();
-  return match.heading ? `### ${match.heading}\n${excerpt}` : excerpt;
+  const excerpt = lines.slice(start, end).map(({ line }) => line).join('\n').trim();
+  return { start, end, text: match.heading ? `### ${match.heading}\n${excerpt}` : excerpt };
 }
 
 /** Section heading of one attached memory. */
 function recallHeader(item) {
   const updated = typeof item?.modified === 'string' && item.modified !== '' ? ` (updated ${item.modified.slice(0, 10)})` : '';
-  return `## ${item?.scope ? `${item.scope}/` : ''}${String(item?.file ?? '')}${updated}`;
+  const meter = item?.outcomeMeter ? ` ${item.outcomeMeter}` : '';
+  return `## ${item?.scope ? `${item.scope}/` : ''}${String(item?.file ?? '')}${updated}${meter}`;
 }
 
 /** Clip raw body text to a character budget, leaving the read-more pointer. */
@@ -123,18 +145,26 @@ function clipBody(text, limit) {
 
 function recallBodyWithinBudget(body, match, limit, applicability = '') {
   const text = body.trim();
-  if (text.length <= limit) return text;
-  if (limit < CLIPPED_BODY.length) return '';
-  const lines = body.split('\n');
+  if (!match?.excerptOnly && text.length <= limit) return { text, mode: 'full' };
+  const lines = [...memoryBodyLines(body)];
   const lead = applicability ? `When to use: ${applicability}\n` : '';
-  const pointer = lead.length + CLIPPED_BODY.length <= limit ? lead + CLIPPED_BODY : CLIPPED_BODY;
+  const pointer = { text: lead.length + CLIPPED_BODY.length <= limit ? lead + CLIPPED_BODY : CLIPPED_BODY, mode: 'pointer' };
   if (match) {
-    const excerpt = `${lead}${matchedPassage(lines, match)}\n${CLIPPED_BODY}`;
-    return excerpt.length <= limit ? excerpt : pointer;
+    const readMore = match.includeReadMore === false ? '' : `\n${CLIPPED_BODY}`;
+    const render = (parts) => `${lead}${parts.map((part) => part.text).join('\n\n')}${readMore}`;
+    const parts = [matchedPassage(lines, match)];
+    if (render(parts).length > limit) return pointer;
+    for (const extra of match.extraMatches ?? []) {
+      const range = matchedPassage(lines, extra);
+      if (parts.some((part) => part.start === range.start && part.end === range.end)) continue;
+      const trial = [...parts, range].sort((a, b) => a.start - b.start);
+      if (render(trial).length <= limit) parts.splice(0, parts.length, ...trial);
+    }
+    return { text: render(parts), mode: 'passages', ranges: parts };
   }
-  if (applicability) return pointer;
-  if (lines.some((line) => CAVEAT_LINE.test(line))) return CLIPPED_BODY;
-  return clipBody(text, limit);
+  if (applicability || lines.some(({ line, fenced }) => !fenced && CAVEAT_LINE.test(line))) return pointer;
+  const prefix = clipBody(text, limit);
+  return prefix === CLIPPED_BODY ? pointer : { text: prefix, mode: 'prefix' };
 }
 
 /**
@@ -146,10 +176,10 @@ function recallBodyWithinBudget(body, match, limit, applicability = '') {
  *
  * @param {Array<{file:string,scope?:string,modified?:string,body:string}>} items
  * @param {{maxChars?:number,attached?:object[]}} [options] `attached`, when an
- *   array, receives { item, clipped } for each rendered section.
+ *   array, receives the item and its delivered text, mode and passage locations.
  * @returns {string} the message text, or '' when nothing fits.
  */
-export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached } = {}) {
+export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached, failure = false } = {}) {
   const capValue = Number(maxChars);
   const cap = Number.isFinite(capValue) && capValue >= 0 ? Math.trunc(capValue) : DEFAULT_MAX_CHARS;
   if (Array.isArray(attached)) attached.length = 0;
@@ -158,7 +188,7 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached 
     .map((item) => ({ item, header: recallHeader(item), body: currentBody(item.body) }))
     .filter(({ body }) => body.trim() !== '');
   if (present.length === 0 || cap === 0) return '';
-  const head = `${WRAPPER_OPEN}\n${WRAPPER_INTRO}\n\n`;
+  const head = `${WRAPPER_OPEN}\n${failure ? FAILURE_WRAPPER_INTRO : WRAPPER_INTRO}\n\n`;
   const tail = `\n${WRAPPER_CLOSE}`;
   // Keep selector order. Drop lower-priority files until every retained file
   // has room for its text or a pointer to the full note.
@@ -166,31 +196,90 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached 
     const overhead = head.length + tail.length + 2 * (present.length - 1)
       + present.reduce((sum, section) => sum + section.header.length + 1, 0);
     const full = present.map(({ body }) => body.trim().length);
-    const floors = full.map((length) => Math.min(length, CLIPPED_BODY.length));
+    const floors = full.map((length, index) => present[index].item.match?.excerptOnly
+      ? CLIPPED_BODY.length : Math.min(length, CLIPPED_BODY.length));
     let spare = cap - overhead - floors.reduce((sum, value) => sum + value, 0);
     if (spare < 0) {
       present.pop();
       continue;
     }
-    // In selector order, a note gets its whole body when the budget left covers it.
-    const whole = full.map((length, index) => {
-      if (length - floors[index] > spare) return false;
-      spare -= length - floors[index];
-      return true;
-    });
-    // The rest share what is left, in order; each uses only what its excerpt or pointer takes.
+    // Give each item its evidence before allocating space to lower-priority bodies.
     const sections = present.map(({ body, header, item }, index) => {
-      if (whole[index]) return `${header}\n${body.trim()}`;
-      const text = recallBodyWithinBudget(body, item.match, floors[index] + spare, item.applicability);
-      spare -= Math.max(0, text.length - floors[index]);
-      return `${header}\n${text}`;
+      const limit = floors[index] + spare;
+      const delivered = item.verifyFirst ? { text: clipBody(item.verifyFirst, limit), mode: 'pointer' }
+        : recallBodyWithinBudget(body, item.match, limit, item.applicability);
+      spare -= Math.max(0, delivered.text.length - floors[index]);
+      attached?.push({ item, ...delivered, clipped: delivered.mode !== 'full' });
+      return `${header}\n${delivered.text}`;
     });
-    if (Array.isArray(attached)) {
-      attached.push(...present.map(({ item }, index) => ({ item, clipped: !whole[index] })));
-    }
     return `${head}${sections.join('\n\n')}${tail}`;
   }
   return '';
+}
+
+/**
+ * Check whether a rendered Wiki section practically covers a cited note:
+ * every concrete anchor (inline code/commands, technical identifiers, multi-digit
+ * numbers/exit codes) from the note's current body must appear in the Wiki text,
+ * alongside meaningful content token overlap (so stub/index pages never drop notes).
+ */
+function wikiCoversNote(wikiText, noteBody) {
+  const noteCurrent = currentBody(noteBody);
+  const wikiLower = String(wikiText ?? '').toLowerCase();
+  const noteTerms = bodyQueryTerms([...tokenize(noteCurrent)]);
+  if (noteTerms.length === 0) return false;
+
+  for (const match of noteCurrent.matchAll(/`([^`\n]{2,})`/gu)) {
+    const code = match[1].trim().toLowerCase().replace(/\s+/gu, ' ');
+    if (code && !wikiLower.includes(code)) return false;
+  }
+  for (const id of extractTechnicalIdentifiers(noteCurrent)) {
+    if (!wikiLower.includes(id)) return false;
+  }
+  for (const match of noteCurrent.matchAll(/\b\d{2,}\b/gu)) {
+    const num = match[0];
+    if (!new RegExp(`\\b${num}\\b`, 'u').test(wikiLower)) return false;
+  }
+
+  const wikiTerms = tokenize(wikiText);
+  const shared = noteTerms.filter((term) => wikiTerms.has(term)).length;
+  return shared / noteTerms.length >= 0.5;
+}
+
+/**
+ * Remove a cited note when a rendered Wiki guide already delivers its concrete
+ * anchors and core content after budget allocation.
+ */
+function renderRecallItems(items, maxChars, failure, { scaffolds } = {}) {
+  const render = (picked) => {
+    const attached = [];
+    const text = buildRecallText(picked, { maxChars, attached, failure });
+    return { attached, text };
+  };
+  let picked = items;
+  let delivery = render(picked);
+  if (!isScaffoldEnabled(scaffolds, 'wikiDedup') || items.length <= 1 || !items.some((item) => item.citedNotes.length > 0)) return delivery;
+
+  const removed = [];
+  for (const item of items) {
+    if (item.citedNotes.length > 0) continue;
+    const wikis = picked.filter((wiki) => wiki.scope === item.scope && wiki.citedNotes.includes(item.file));
+    if (wikis.length === 0) continue;
+    if (currentFactLines(item.body).length === 0) continue;
+    const remaining = picked.filter((candidate) => candidate !== item);
+    const trial = render(remaining);
+    const covered = ({ body, wikis }) => trial.attached.some((section) =>
+      wikis.includes(section.item)
+      && section.mode !== 'pointer'
+      && section.mode !== 'prefix'
+      && wikiCoversNote(section.text, body));
+    const source = { body: item.body, wikis };
+    if (!covered(source) || !removed.every(covered)) continue;
+    removed.push(source);
+    picked = remaining;
+    delivery = trial;
+  }
+  return delivery;
 }
 
 /** Read one ranked metadata entry into a recall item carrying its version. */
@@ -205,6 +294,7 @@ async function readRecallItem(store, entry) {
       project: entry.project,
       modified: typeof entry.modified === 'string' ? entry.modified : '',
       body: read.body,
+      citedNotes: wikiNoteSources(entry.cited),
       ...(entry.type === 'wiki' ? { applicability: manifestDescription(entry, MANIFEST_DESCRIPTION_CHARS) } : {}),
       revision: read.revision ?? entry.revision,
     };
@@ -233,59 +323,137 @@ function bodyQueryTerms(terms) {
   return terms.filter((term) => !term.startsWith('u:') && !BODY_STOP_WORDS.has(term.slice(2)));
 }
 
-function termOverlap(terms, available, weight = 1) {
+const RARE_CODE_TOKEN_RE = /^w:(?:[a-z][a-z0-9]*[-_][a-z0-9_-]+|\d{3,}|e[a-z]{4,})$/u;
+
+/** Lightweight IDF + technical-code weighting computed over the candidate pool. */
+function buildTermIdf(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const total = list.length;
+  if (total <= 1) return null;
+  const df = new Map();
+  for (const entry of list) {
+    const seen = new Set(entry?.bodyTerms ?? []);
+    const meta = tokenize(`${entry?.name ?? ''}\n${entry?.description ?? ''}\n${String(entry?.file ?? '').replace(/[_-]+/gu, ' ')}`);
+    for (const token of meta) seen.add(token);
+    for (const token of seen) df.set(token, (df.get(token) ?? 0) + 1);
+  }
+  return (term) => {
+    const freq = df.get(term) ?? 0;
+    const idf = Math.log((total + 1) / (freq + 0.5)) + 1;
+    const boost = RARE_CODE_TOKEN_RE.test(term) ? 1.6 : 1;
+    return idf * boost;
+  };
+}
+
+function termOverlap(terms, available, weight = 1, idf = null) {
   let score = 0;
-  for (const term of terms) if (available?.has(term)) score += (term.startsWith('u:') ? 0.25 : 1) * weight;
+  for (const term of terms) {
+    if (!available?.has(term)) continue;
+    const factor = (term.startsWith('u:') ? 0.25 : 1) * weight;
+    score += idf ? factor * idf(term) : factor;
+  }
   return score;
 }
 
+const POSIX_ERRNO_RE = /\b(?:ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|EADDRINUSE|EADDRNOTAVAIL|EAI_AGAIN|ENOTFOUND|EPIPE|ENOENT|EACCES|EPERM|EISDIR|ENOTDIR|EMFILE|ENOSPC|EROFS|EEXIST|EBUSY|ENOTEMPTY)\b/gu;
+
+/** Extract high-signal technical identifiers (hyphen-digit codes, UPPER_SNAKE constants, POSIX error codes). */
+function extractTechnicalIdentifiers(text) {
+  const raw = String(text ?? '');
+  const found = new Set();
+  for (const match of raw.matchAll(/\b[a-z][a-z0-9]*[-_]\d+[a-z0-9-]*\b/giu)) found.add(match[0].toLowerCase());
+  for (const match of raw.matchAll(/\b[A-Z][A-Z0-9]{1,}(?:_[A-Z0-9]{2,}){1,}\b/gu)) found.add(match[0].toLowerCase());
+  for (const match of raw.matchAll(POSIX_ERRNO_RE)) found.add(match[0].toLowerCase());
+  return [...found];
+}
+
+/** Map each cited source filename to the Wiki entries in `entries` that cite it. */
+function wikiCitationParents(entries) {
+  const parents = new Map();
+  for (const entry of entries) {
+    if (entry?.type !== 'wiki' || !Array.isArray(entry.cited)) continue;
+    for (const file of wikiNoteSources(entry.cited)) {
+      const key = `${entry.scope ?? 'project'}/${file}`;
+      const set = parents.get(key) ?? new Set();
+      set.add(entry);
+      parents.set(key, set);
+    }
+  }
+  return parents;
+}
+
 /** Find a uniquely discriminating local match for the selector fallback. */
-function literalCandidates(entries, query, shown) {
+function literalCandidates(entries, query, shown, scope) {
   const { exact } = expandQueryTerms(query);
   const terms = bodyQueryTerms(exact).filter((term) => term.startsWith('c:') || /^w:[a-z][a-z0-9_-]{2,}$/u.test(term));
-  const identifiers = (text) => String(text).toLowerCase().match(/\b[a-z][a-z0-9]*[-_]\d+[a-z0-9-]*\b/gu) ?? [];
-  const ids = new Set(identifiers(query));
+  const ids = new Set(extractTechnicalIdentifiers(query));
+  const idf = buildTermIdf(entries);
   const pools = entries.map((entry) => ({ entry, terms: new Set([...(entry.bodyTerms ?? []), ...tokenize(`${entry.name} ${entry.description}`)]) }));
-  const counts = new Map(terms.map((term) => [term, pools.filter((item) => item.terms.has(term)).length]));
+  const parents = wikiCitationParents(entries);
+  // Count effective document frequency: a Wiki page and its cited source note
+  // form one citation family rather than two competing independent procedures.
+  const counts = new Map(terms.map((term) => {
+    const hitting = pools.filter((item) => item.terms.has(term));
+    const hittingEntries = new Set(hitting.map((item) => item.entry));
+    const effective = hitting.filter(({ entry }) => {
+      const wikiSet = parents.get(`${entry.scope ?? 'project'}/${entry.file}`);
+      return !(wikiSet && [...wikiSet].some((wiki) => hittingEntries.has(wiki)));
+    }).length;
+    return [term, effective];
+  }));
   const ranked = pools.flatMap(({ entry, terms: available }) => {
-    const match = matchExcerpt(entry, terms, shown);
+    const match = matchExcerpt(entry, terms, shown, [], idf, scope);
     if (!match) return [];
-    const passage = tokenize(match.excerpt);
+    const factText = entry.facts?.find((fact) => fact.line === match.line)?.text ?? match.excerpt;
+    const passage = tokenize(factText);
     const local = terms.filter((term) => passage.has(term) && available.has(term) && counts.get(term) === 1);
     const words = local.filter((term) => term.startsWith('w:'));
     const cjk = local.filter((term) => term.startsWith('c:'));
-    const tokenHit = identifiers(match.excerpt).some((id) => ids.has(id));
+    const identifiers = extractTechnicalIdentifiers(`${factText}\n${match.excerpt}`).filter((id) => ids.has(id));
+    const tokenHit = identifiers.length > 0;
     // Require several exact terms or a compound identifier to avoid attaching an overview for a generic query.
     const independent = cjk.some((a, i) => cjk.slice(i + 1).some((b) => !a.slice(2).includes(b[2]) && !a.slice(2).includes(b[3])));
     const score = (tokenHit ? 10 : 0) + words.length * 2 + cjk.length;
-    return tokenHit || words.length >= 3 || independent ? [{ entry, match, score, tokenHit }] : [];
+    return tokenHit || words.length >= 3 || independent ? [{ entry, match, score, tokenHit, identifiers }] : [];
   }).sort((a, b) => b.score - a.score);
-  // A tied best match can represent different environments or procedures.
-  return ranked.length && ranked[0].score > (ranked[1]?.score ?? 0) ? ranked[0] : null;
+  const leader = ranked[0];
+  if (!leader) return null;
+  const rivals = ranked.slice(1).filter((item) => item.score === leader.score
+    || item.identifiers.some((id) => leader.identifiers.includes(id)));
+  if (rivals.length === 0) return leader;
+  // A shared identifier can distinguish a documented Wiki/source family, but
+  // overlapping generic terms cannot resolve an independent procedure.
+  const competing = [leader, ...rivals];
+  return competing.find(({ entry }) => entry.type === 'wiki' && competing.every((item) =>
+    item.entry === entry || (item.entry.scope === entry.scope && wikiNoteSources(entry.cited).includes(item.entry.file)))) ?? null;
 }
 
 /** Reorder entries in place so body, metadata, and alias hits each reach the selector. */
-export function rankForQuery(entries, query) {
-  const { exact: wanted, expanded } = expandQueryTerms(query);
+export function rankForQuery(entries, query, { scaffolds } = {}) {
+  const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
+  const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
+  const { exact: wanted, expanded } = useAliases ? expandQueryTerms(query) : { exact: [...tokenize(query)], expanded: [] };
   const bodyWanted = bodyQueryTerms(wanted);
   const bodyExpanded = bodyQueryTerms(expanded);
+  const idf = useIdf ? buildTermIdf(entries) : null;
   const metadataScores = new Map(entries.map((entry) => {
     const metaTokens = tokenize(`${entry.name ?? ''}\n${entry.description ?? ''}\n${String(entry.file ?? '').replace(/[_-]+/gu, ' ')}`);
-    const exactScore = termOverlap(wanted, metaTokens, 1);
-    const aliasScore = termOverlap(expanded, metaTokens, 0.45);
+    const exactScore = termOverlap(wanted, metaTokens, 1, idf);
+    const aliasScore = termOverlap(expanded, metaTokens, 0.55, idf);
     return [entry, exactScore + aliasScore];
   }));
   entries.sort((a, b) => metadataScores.get(b) - metadataScores.get(a)
+    || (metadataScores.get(a) > 0 ? (b.outcomeWeight ?? 0) - (a.outcomeWeight ?? 0) : 0)
     || String(b.modified ?? '').localeCompare(String(a.modified ?? ''))
     || String(a.file ?? '').localeCompare(String(b.file ?? '')));
   const metadata = entries.filter((entry) => metadataScores.get(entry) > 0);
   const bodyScores = new Map(entries.map((entry) => {
-    const exactScore = termOverlap(bodyWanted, entry.bodyTerms, 1);
-    const aliasScore = termOverlap(bodyExpanded, entry.bodyTerms, 0.45);
+    const exactScore = termOverlap(bodyWanted, entry.bodyTerms, 1, idf);
+    const aliasScore = termOverlap(bodyExpanded, entry.bodyTerms, 0.55, idf);
     return [entry, exactScore + aliasScore];
   }));
   const body = entries.filter((entry) => bodyScores.get(entry) > 0)
-    .sort((a, b) => bodyScores.get(b) - bodyScores.get(a));
+    .sort((a, b) => bodyScores.get(b) - bodyScores.get(a) || (b.outcomeWeight ?? 0) - (a.outcomeWeight ?? 0));
   const ranked = new Set();
   for (let index = 0; index < Math.max(metadata.length, body.length); index += 1) {
     if (body[index]) ranked.add(body[index]);
@@ -298,15 +466,33 @@ export function rankForQuery(entries, query) {
 }
 
 /** `null` allows metadata-only recall; `undefined` means every match was shown. */
-function matchExcerpt(entry, wanted, shown, expanded = []) {
+function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0) {
+  const facts = entry.facts ?? [];
+  const scoped = scope === STAGING || scope === PRODUCTION;
+  const scopes = scoped ? facts.map(factEnvironment) : [];
+  const incompatible = new Set(scopes.flatMap((environment, index) =>
+    environmentConflict(scope, environment) ? [facts[index].paragraphStart] : []));
+  // A paragraph with both environments can describe a comparison or a caveat.
+  // Keep it whole, and score its individual facts against the requested scope.
+  for (const [index, fact] of facts.entries()) {
+    if (scopes[index] & scope) incompatible.delete(fact.paragraphStart);
+  }
+  const onlyOppositeScope = scoped && !scopes.some((environment) => environment & scope)
+    && (incompatible.size > 0 || environmentConflict(scope, environmentsIn(`${entry.name} ${entry.description}`)));
+  if (onlyOppositeScope) return false;
   const allTerms = termOverlap(wanted, entry.bodyTerms) > 0 ? wanted
     : termOverlap(expanded, entry.bodyTerms) > 0 ? expanded : [];
   if (allTerms.length === 0) return null;
   let score = 0;
   let best = -1;
   let hasSeenMatch = false;
-  for (const [index, fact] of entry.facts.entries()) {
-    const overlap = termOverlap(allTerms, tokenize(fact.text));
+  const factTokens = facts.map((fact) => tokenize(fact.text));
+  for (const [index, fact] of facts.entries()) {
+    if (incompatible.has(fact.paragraphStart)) continue;
+    const exactScore = termOverlap(allTerms, factTokens[index], 1, idf);
+    if (exactScore === 0) continue;
+    const overlap = (scopes[index] === scope && scoped ? exactScore * 2 : exactScore)
+      + termOverlap(expanded, factTokens[index], 0.35, idf);
     if (overlap <= score) continue;
     if (shown.has(clippedRecallKey(entry, fact))) {
       hasSeenMatch = true;
@@ -315,8 +501,40 @@ function matchExcerpt(entry, wanted, shown, expanded = []) {
     score = overlap;
     best = index;
   }
-  if (best < 0) return hasSeenMatch ? undefined : null;
+  if (best < 0) return hasSeenMatch ? undefined : incompatible.size ? false : null;
   const match = entry.facts[best];
+  // Find up to 2 complementary passages in the same note covering remaining query terms.
+  const covered = new Set();
+  const usedParagraphs = new Set([match.paragraphStart]);
+  for (const [index, fact] of (entry.facts ?? []).entries()) {
+    if (fact.paragraphStart === match.paragraphStart) {
+      for (const token of factTokens[index]) covered.add(token);
+    }
+  }
+  const extraMatches = [];
+  let remaining = allTerms.filter((term) => !covered.has(term));
+  while (extraMatches.length < 2 && remaining.length > 0) {
+    let extraScore = 0;
+    let extraBest = -1;
+    for (const [index, fact] of (entry.facts ?? []).entries()) {
+      if (usedParagraphs.has(fact.paragraphStart) || incompatible.has(fact.paragraphStart)) continue;
+      if (shown.has(clippedRecallKey(entry, fact))) continue;
+      const overlap = termOverlap(remaining, factTokens[index], 1, idf);
+      if (overlap <= extraScore) continue;
+      extraScore = overlap;
+      extraBest = index;
+    }
+    if (extraBest < 0) break;
+    const picked = entry.facts[extraBest];
+    usedParagraphs.add(picked.paragraphStart);
+    extraMatches.push({ line: picked.line, paragraphStart: picked.paragraphStart, heading: picked.heading });
+    for (const [index, fact] of (entry.facts ?? []).entries()) {
+      if (fact.paragraphStart === picked.paragraphStart) {
+        for (const token of factTokens[index]) covered.add(token);
+      }
+    }
+    remaining = allTerms.filter((term) => !covered.has(term));
+  }
   const fact = match.text;
   const divider = fact.lastIndexOf(' » ');
   const heading = divider === -1 ? '' : fact.slice(0, divider + 3);
@@ -329,8 +547,14 @@ function matchExcerpt(entry, wanted, shown, expanded = []) {
   const offsets = allTerms.map((term) => lower.indexOf(term.slice(2))).filter((offset) => offset >= 0);
   const start = fact.length > limit && offsets.length > 0 ? Math.max(0, Math.min(...offsets) - Math.floor(limit / 3)) : 0;
   const text = `${start ? '…' : ''}${fact.slice(start, start + limit - 2)}${start + limit - 2 < fact.length ? '…' : ''}`;
-  return { line: match.line, paragraphStart: match.paragraphStart, heading: match.heading,
-    excerpt: [text, condition].filter(Boolean).join(' ').replace(/\s+/gu, ' ') };
+  return {
+    line: match.line,
+    paragraphStart: match.paragraphStart,
+    heading: match.heading,
+    ...(incompatible.size ? { excerptOnly: true } : {}),
+    excerpt: [text, condition].filter(Boolean).join(' ').replace(/\s+/gu, ' '),
+    ...(extraMatches.length > 0 ? { extraMatches } : {}),
+  };
 }
 
 function manifestDescription(entry, limit) {
@@ -339,39 +563,49 @@ function manifestDescription(entry, limit) {
 }
 
 /** One line per offered file, within the candidate and prompt budgets. */
-export function recallManifest(entries, { query = '', shown = new Set(), maxCandidates = DEFAULT_MAX_CANDIDATES } = {}) {
+export function recallManifest(entries, { query = '', shown = new Set(), maxCandidates = DEFAULT_MAX_CANDIDATES, scope = environmentsIn(query), scaffolds } = {}) {
   const lines = [];
   const files = new Map();
-  const { exact, expanded, matchedAliases } = expandQueryTerms(query);
+  const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
+  const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
+  const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
+  const { exact, expanded, matchedAliases } = useAliases ? expandQueryTerms(query) : { exact: [...tokenize(query)], expanded: [], matchedAliases: [] };
   const wanted = bodyQueryTerms(exact);
   const expandedBody = bodyQueryTerms(expanded);
+  const idf = useIdf ? buildTermIdf(entries) : null;
+  const effectiveScope = useEnvRegex ? scope : 0;
   let chars = 0;
-  let omittedByShown = 0;
+  const shownFiles = new Set();
+  const outOfScopeFiles = new Set();
   const omittedFiles = [];
-  let budgetHit = false;
   const cap = Math.max(1, maxCandidates);
   for (const entry of Array.isArray(entries) ? entries : []) {
     if (shown.has(recallKey(entry))) {
-      omittedByShown += 1;
+      shownFiles.add(refOf(entry));
       continue;
     }
-    const match = matchExcerpt(entry, wanted, shown, expandedBody);
-    if (match === undefined || shown.has(clippedRecallKey(entry, match))) {
-      omittedByShown += 1;
-      continue;
-    }
-    if (budgetHit) {
+    if (lines.length >= cap || chars >= MANIFEST_MAX_CHARS) {
       omittedFiles.push(refOf(entry));
       continue;
     }
+    const match = matchExcerpt(entry, wanted, shown, expandedBody, idf, effectiveScope);
+    if (match === false) {
+      outOfScopeFiles.add(refOf(entry));
+      continue;
+    }
+    if (match === undefined || shown.has(clippedRecallKey(entry, match))) {
+      shownFiles.add(refOf(entry));
+      continue;
+    }
     const hint = match ? ` | match: ${JSON.stringify(match.excerpt)}` : '';
-    // The guide's use condition matters even if a matching detail is present.
-    const description = manifestDescription(entry, entry.type === 'wiki' ? MANIFEST_DESCRIPTION_CHARS
-      : Math.max(0, MANIFEST_DESCRIPTION_CHARS - hint.length));
+    // Keep a usable floor on description so applicability/scope cues survive alongside match hints.
+    const descriptionLimit = entry.type === 'wiki' || !hint
+      ? MANIFEST_DESCRIPTION_CHARS
+      : Math.max(MANIFEST_MIN_DESCRIPTION_CHARS, MANIFEST_DESCRIPTION_CHARS - Math.floor(hint.length / 2));
+    const description = manifestDescription(entry, descriptionLimit);
     const date = String(entry?.modified ?? '').slice(0, 10);
     const line = `- [${entry.type ?? 'project'}] ${refOf(entry)}${date ? ` (updated ${date})` : ''}: ${description}${hint}`;
-    if (chars + line.length + 1 > MANIFEST_MAX_CHARS || lines.length >= cap) {
-      budgetHit = true;
+    if (chars + line.length + 1 > MANIFEST_MAX_CHARS) {
       omittedFiles.push(refOf(entry));
       continue;
     }
@@ -385,7 +619,9 @@ export function recallManifest(entries, { query = '', shown = new Set(), maxCand
     offeredCount: files.size,
     totalPoolCount: Array.isArray(entries) ? entries.length : 0,
     omittedByBudget: omittedFiles.length,
-    omittedByShown,
+    omittedByShown: shownFiles.size,
+    shownFiles,
+    outOfScopeFiles,
     truncatedFilesSample: omittedFiles.slice(0, 10),
     matchedAliases,
   };
@@ -419,7 +655,9 @@ export function diagnoseRecallCandidates(entries, query, { shown = new Set(), ma
         inPool: rank >= 0,
         rank: rank >= 0 ? rank + 1 : -1,
         offered: offeredSet.has(file),
-        reason: rank < 0 ? 'not-in-pool' : offeredSet.has(file) ? 'offered' : 'budget-truncated',
+        reason: rank < 0 ? 'not-in-pool' : offeredSet.has(file) ? 'offered'
+          : manifest.outOfScopeFiles.has(file) ? 'out-of-scope'
+          : manifest.shownFiles.has(file) ? 'already-shown' : 'budget-truncated',
       };
     },
   };
@@ -454,6 +692,30 @@ export function parseModelSelection(text) {
   }
 }
 
+const DEEPSEEK_PROVIDER_RE = /^deepseek(?:[-_].+)?$/iu;
+
+/**
+ * Explicitly disable thinking (`reasoningEffort: 'off'`) for DeepSeek recall
+ * selector calls, because DSH's DeepSeek adapter defaults omitted effort to
+ * `'high'`. Non-DeepSeek providers keep `reasoningEffort` omitted.
+ */
+async function resolveRecallReasoningEffort(ctx, model, signal) {
+  if (!model?.provider || !model?.model || !DEEPSEEK_PROVIDER_RE.test(model.provider)) return undefined;
+  try {
+    const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
+    if (typeof llm?.resolveModelInfo === 'function') {
+      const info = await llm.resolveModelInfo(model.provider, model.model, signal);
+      const efforts = Array.isArray(info?.reasoning?.efforts)
+        ? info.reasoning.efforts.map((item) => (typeof item === 'string' ? item : item?.id))
+        : null;
+      if (efforts) return efforts.includes('off') ? 'off' : undefined;
+    }
+  } catch {
+    // Fall back to explicit 'off' for DeepSeek routes when metadata lookup fails.
+  }
+  return 'off';
+}
+
 /**
  * Ask the cheap selector model which files to attach.
  *
@@ -471,13 +733,17 @@ export async function selectRecallByModel({
   signal,
   shown = new Set(),
   maxFiles = DEFAULT_MAX_FILES,
+  scope = environmentsIn(query),
+  failureTask,
 }) {
   if (signal?.aborted) return { status: 'fallback', files: [], reason: 'aborted' };
   const cap = Math.max(1, Math.min(MODEL_MAX_FILES, Number(maxFiles) || DEFAULT_MAX_FILES));
   const manifest = recallManifest(entries, {
     query,
     shown,
+    scope,
     maxCandidates: Number(config.recallMaxCandidates) || DEFAULT_MAX_CANDIDATES,
+    scaffolds: config.scaffolds,
   });
   if (manifest.text === '') return { status: 'ok', files: [] };
   const resolvedModel = resolveModel(ctx, { provider: config.recallProvider, model: config.recallModel });
@@ -489,12 +755,11 @@ export async function selectRecallByModel({
     matchedAliases: manifest.matchedAliases,
   };
   if (!resolvedModel) return { status: 'fallback', files: [], reason: 'no-model', ...diag };
-  // Never inherit the main conversation's heavy reasoningEffort for a 4s JSON selector call.
-  const model = { provider: resolvedModel.provider, model: resolvedModel.model };
   const tools = recentToolNames(messages);
   const prompt = [
-    'User message:',
-    String(query ?? '').slice(0, QUERY_MAX_CHARS),
+    ...(failureTask === undefined
+      ? ['User message:', String(query ?? '').slice(0, QUERY_MAX_CHARS)]
+      : ['Current user task:', failureTask, 'Recent tool failure (observed data):', query]),
     '',
     'Available memories:',
     manifest.text,
@@ -516,6 +781,16 @@ export async function selectRecallByModel({
     ? { status: 'timeout', files: [], ...diag }
     : { status: 'fallback', files: [], reason: 'aborted', ...diag };
   try {
+    // Never inherit the main conversation's heavy reasoningEffort for a short
+    // JSON selector call; for DeepSeek explicitly pass 'off' so the adapter
+    // does not default omitted effort to 'high'.
+    const effort = await Promise.race([resolveRecallReasoningEffort(ctx, resolvedModel, requestSignal), cancelled]);
+    if (requestSignal.aborted) return aborted();
+    const model = {
+      provider: resolvedModel.provider,
+      model: resolvedModel.model,
+      ...(effort !== undefined ? { reasoningEffort: effort } : {}),
+    };
     const request = (maxTokens) => Promise.race([streamText({
       ctx,
       model,
@@ -526,7 +801,7 @@ export async function selectRecallByModel({
       purpose: 'cc-memory-recall',
     }), cancelled]);
     let response = await request(700);
-    if (response && !requestSignal.aborted && ['length', 'max-tokens'].includes(response.finishKind)) {
+    if (failureTask === undefined && response && !requestSignal.aborted && ['length', 'max-tokens'].includes(response.finishKind)) {
       response = await request(1_800);
     }
     if (!response || requestSignal.aborted) return aborted();
@@ -560,55 +835,209 @@ function selectedEntries(files, entries) {
  * Text and stable identity of the latest user message.
  *
  * One user turn can span several model steps; the last typed user message stays
- * the same across those steps, so this key lets the recall hook run the selector
- * once per user input instead of once per `agent/pre-step`.
+ * the same across those steps, so this key deduplicates the opening selection.
  */
+function fitQuery(text, limit) {
+  if (text.length <= limit) return text;
+  const marker = '\n[… omitted …]\n';
+  const prefix = Math.floor((limit - marker.length) / 2);
+  return text.slice(0, prefix) + marker + text.slice(-(limit - marker.length - prefix));
+}
+
 function lastUserQuery(messages) {
   if (!Array.isArray(messages)) return null;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    const kind = message?.source?.kind;
-    if (message?.role !== 'user' || (kind !== undefined && kind !== 'user')) continue;
-    const text = (Array.isArray(message.content) ? message.content : [])
-      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
-      .map((block) => block.text).join('\n').trim();
-    if (text === '') return null;
-    const key = typeof message.id === 'string' && message.id !== ''
-      ? `id:${message.id}`
-      : `text:${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)}`;
-    return { key, query: text.slice(0, QUERY_MAX_CHARS) };
+  const utterances = messages.filter((message) => message?.role === 'user'
+    && (message.source?.kind === undefined || message.source.kind === 'user'));
+  const message = utterances.at(-1);
+  const textOf = (value) => (Array.isArray(value?.content) ? value.content : [])
+    .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text).join('\n').trim();
+  const text = textOf(message);
+  if (!text) return null;
+  const key = recallUserKey(message, text);
+  const previous = text.length <= 160 && FOLLOW_UP.test(text) ? textOf(utterances.at(-2)) : '';
+  const context = previous ? `\n\nPrevious user message (for reference): ${fitQuery(previous, FOLLOW_UP_CONTEXT_CHARS)}` : '';
+  return { key, query: fitQuery(text, QUERY_MAX_CHARS - context.length) + context,
+    scope: environmentsIn(text) || environmentsIn(previous) };
+}
+
+const EDIT_TOOL_RE = /^(?:fs_(?:write|edit|replace|patch)|apply_patch)$/iu;
+const HEADER_RULE_LINE_RE = /^\s*(?:[-*]\s+)?(?:Memory kind|Applies when|Verify with|记忆类型|适用条件|核实方式)\s*[:：]/iu;
+
+function failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex) {
+  const facts = entry.facts ?? [];
+  const byParagraph = new Map();
+  for (const fact of facts) {
+    if (!byParagraph.has(fact.paragraphStart)) byParagraph.set(fact.paragraphStart, []);
+    byParagraph.get(fact.paragraphStart).push(fact);
   }
-  return null;
+  const compatibleParagraph = (paraFacts) => !useEnvRegex || paraFacts.every((fact) => {
+    const env = factEnvironment(fact);
+    return !env || !environmentConflict(scope, env);
+  });
+  const isRuleOnly = (paraFacts) => paraFacts.length > 0 && paraFacts.every((fact) => {
+    const text = fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text;
+    return HEADER_RULE_LINE_RE.test(text);
+  });
+  const primaryFacts = byParagraph.get(match.paragraphStart) ?? [];
+  const primaryIsRuleOnly = isRuleOnly(primaryFacts);
+  const companions = [];
+  for (const [paraStart, paraFacts] of byParagraph) {
+    if (paraStart === match.paragraphStart) continue;
+    if (!compatibleParagraph(paraFacts)) continue;
+    const hit = paraFacts.find(matchesFailure);
+    if (hit) companions.push({ fact: hit, hasFailureHit: true, paraFacts });
+    else if (primaryIsRuleOnly && paraStart > match.paragraphStart) companions.push({ fact: paraFacts[0], hasFailureHit: false, paraFacts });
+  }
+  const extraMatches = companions.map(({ fact }) => ({
+    line: fact.line,
+    paragraphStart: fact.paragraphStart,
+    heading: fact.heading,
+    excerpt: fact.text,
+  }));
+  if (primaryIsRuleOnly && extraMatches.length > 0) {
+    const remedyIdx = companions.findIndex(({ hasFailureHit, paraFacts }) =>
+      hasFailureHit || paraFacts.some((fact) => /`[^`\n]+`/u.test(fact.text)));
+    if (remedyIdx >= 0) {
+      const primary = extraMatches.splice(remedyIdx, 1)[0];
+      return { ...primary, excerptOnly: true, extraMatches: [match, ...extraMatches], includeReadMore: false };
+    }
+  }
+  return { ...match, excerptOnly: true, extraMatches, includeReadMore: false };
+}
+
+function toolCallScope(data) {
+  if (!data || EDIT_TOOL_RE.test(data.name ?? '')) return 0;
+  let args = data.arguments ?? data.args;
+  if (typeof args === 'string' && args.trimStart().startsWith('{')) {
+    try { args = JSON.parse(args); } catch { return 0; }
+  }
+  if (typeof args === 'string') return environmentsIn(args);
+  if (!args || typeof args !== 'object') return 0;
+  const parts = [args.environment, args.env, args.target, args.lane, args.command, args.cmd]
+    .filter((value) => typeof value === 'string' && value.length > 0 && value.length <= 2_000);
+  return parts.length > 0 ? environmentsIn(parts.join(' ')) : 0;
+}
+
+function failureRecallSignal(event, toolInfo, turn) {
+  const tool = typeof toolInfo === 'string' ? toolInfo : toolInfo?.name ?? '';
+  const callScope = typeof toolInfo === 'object' ? (toolInfo?.scope ?? 0) : 0;
+  const data = event.data;
+  const result = data.message ?? data;
+  const content = contentToText(result.content);
+  const sample = content.length <= FAILURE_OUTPUT_WINDOW * 2 ? content
+    : `${content.slice(0, FAILURE_OUTPUT_WINDOW)}\n${content.slice(-FAILURE_OUTPUT_WINDOW)}`;
+  if (/\[killed by signal:|\[sandbox: file access denied/iu.test(sample)) return null;
+  const exitCode = toolResultExitCode({ data: { content: sample } });
+  const errorLine = sample.split(/\r?\n/u).find((line) =>
+    /^\s*(?:\[error\]|error(?:\s|:)|failed(?:\s|:)|(?:[A-Za-z]{2,}(?:Error|Exception))\s*:)/iu.test(line));
+  const exception = errorLine?.match(/^\s*([A-Za-z]{2,}(?:Error|Exception))\s*:/u)?.[1];
+  const isError = result.isError === true || data.isError === true || result.error != null || data.error != null;
+  const nonzero = Number.isSafeInteger(exitCode) && exitCode !== 0;
+  if (!isError && !nonzero && (!errorLine || exitCode === 0)) return null;
+  if (scanSecrets(sample).matches.length) return null;
+  const identifiers = extractTechnicalIdentifiers(errorLine ?? sample)
+    .filter((id) => id.length <= 48);
+  if (!nonzero && !exception && identifiers.length === 0) return null;
+  const known = new Set(extractTechnicalIdentifiers(turn.query.toUpperCase()));
+  const fresh = identifiers.filter((id) => !known.has(id)).slice(0, 3);
+  if (identifiers.length > 0 && fresh.length === 0) return null;
+  const outputScope = environmentsIn(sample.match(/^\s*(?:environment|env|环境)\s*[:=：]\s*([^\r\n]+)$/imu)?.[1]);
+  const observedScope = outputScope || callScope;
+  if (environmentConflict(turn.scope, observedScope)) return null;
+  const scope = observedScope === UNRESTRICTED ? turn.scope : observedScope || turn.scope;
+  const scopeLabel = scope === STAGING ? 'staging' : scope === PRODUCTION ? 'production' : '';
+  const query = [fresh.map((id) => id.toUpperCase()).join(' '), exception,
+    nonzero ? `exit code ${exitCode}` : '', tool, scopeLabel].filter(Boolean).join(' ');
+  const signature = `${query}|${scope}`;
+  return { query, scope, signature, identifiers: fresh, exitCode: nonzero ? exitCode : undefined, exception, seq: event.seq, callId: toolCallIdOf(event) };
 }
 
 /**
  * Hook recall into one agent's steps.
  *
  * `recallMode` is `model` or `off`: `model` asks the cheap selector once per
- * typed user message; `off` adds nothing. Selector failures can use a strong
- * literal match without another model request.
+ * typed user message and may check one new tool failure before a later step.
+ * `off` adds nothing. Selector failures can use a strong literal match.
  *
  * @param {{agent:object, agentCtx:object, runtime:object, config:()=>object, shown?:Set<string>}} params
  * @returns {() => void} disposer.
  */
 export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set() }) {
   let lastTurn = '';
+  let activeTurn;
   let warnedTimeout = false;
+  let stopEvents = null;
+  // DSH pre-step sees newly claimed inbox input. Tool results are already
+  // committed to the session by that point and do not appear in that input.
+  const observeToolEvent = (session, event) => {
+    if (!activeTurn || session?.id !== agent.id || !event?.data) return;
+    const { data } = event;
+    if (Number.isSafeInteger(data.turn) && data.turn !== activeTurn.hostTurn) return;
+    if (['tool/call', 'tool/result'].includes(event.type) && Number.isSafeInteger(event.seq)) {
+      activeTurn.lastToolSeq = Math.max(activeTurn.lastToolSeq ?? -1, event.seq);
+    }
+    if (activeTurn.attempted) return;
+    if (event.type === 'tool/call') {
+      const id = toolCallIdOf(event) || data.id;
+      if (typeof id === 'string' && /^[a-z][a-z0-9_-]{0,63}$/iu.test(data.name ?? '') && !isMemoryToolName(data.name)) {
+        activeTurn.tools.set(id, { name: data.name, scope: toolCallScope(data) });
+      }
+    } else if (event.type === 'tool/result') {
+      const id = toolCallIdOf(event);
+      const tool = activeTurn.tools.get(id);
+      if (!tool) return;
+      activeTurn.tools.delete(id);
+      if (activeTurn.failure?.identifiers.length) return;
+      const failure = failureRecallSignal(event, tool, activeTurn);
+      if (failure && !activeTurn.seenFailures.has(failure.signature) && (!activeTurn.failure || failure.identifiers.length)) {
+        activeTurn.failure = failure;
+      }
+    }
+  };
   const stop = agentCtx.on('agent/pre-step', async (payload, next) => {
     const decision = await next();
+    let startedAt = Date.now();
+    let failure;
     const recordOutcome = (info) => {
-      runtime.setLastRecall?.(agent?.id, { at: Date.now(), ...info });
+      const outcome = { at: Date.now(), ...info,
+        ...(failure ? { trigger: 'tool-failure' } : {}), elapsedMs: Date.now() - startedAt };
+      const earlier = failure && info.attached?.length === 0 ? runtime.getLastRecall?.(agent.id) : null;
+      runtime.setLastRecall?.(agent.id, earlier?.attached?.length ? { ...earlier, afterToolFailure: outcome } : outcome);
     };
     try {
       if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision;
       const effective = config();
       if (effective?.enabled === false || effective?.autoMemoryEnabled === false) return decision;
       if (effective?.recallMode !== 'model') return decision;
+      if (payload?.signal?.aborted) return decision;
       const turn = lastUserQuery(payload?.messages);
-      if (!turn || turn.key === lastTurn || payload?.signal?.aborted) return decision;
-      const { key, query } = turn;
-      lastTurn = key;
-      const startedAt = Date.now();
+      let query;
+      let scope;
+      let failureTask;
+      if (turn && turn.key !== lastTurn) {
+        lastTurn = turn.key;
+        const sameHostTurn = Number.isSafeInteger(payload.turn) && activeTurn?.hostTurn === payload.turn;
+        const attempted = sameHostTurn && activeTurn.attempted === true;
+        const seenFailures = sameHostTurn ? (activeTurn.seenFailures ?? new Set()) : new Set();
+        activeTurn = effective.recallAfterToolFailure !== false && Number.isSafeInteger(payload.turn) && Number.isSafeInteger(payload.step)
+          ? { ...turn, hostTurn: payload.turn, openingStep: payload.step, tools: new Map(), attempted, seenFailures } : undefined;
+        if (activeTurn && stopEvents === null) stopEvents = agentCtx.on('session/event', observeToolEvent) ?? (() => {});
+        ({ query, scope } = turn);
+      } else {
+        if (effective.recallAfterToolFailure === false || activeTurn?.hostTurn !== payload.turn) {
+          activeTurn = undefined;
+          return decision;
+        }
+        if (!activeTurn?.failure || activeTurn.attempted || payload.step <= activeTurn.openingStep) return decision;
+        failure = activeTurn.failure;
+        activeTurn.failure = undefined;
+        activeTurn.seenFailures.add(failure.signature);
+        failureTask = fitQuery(activeTurn.query, FOLLOW_UP_CONTEXT_CHARS);
+        ({ query, scope } = failure);
+      }
+      const applicabilityQuery = failureTask ? `${failureTask}\n${query}` : query;
+      startedAt = Date.now();
       const project = await runtime.forAgent(agent);
       if (!project?.store) return decision;
       const recallDisabled = (diag = {}) => {
@@ -626,19 +1055,57 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         return true;
       };
       if (recallDisabled()) return decision;
-      const maxFiles = Math.max(1, Number(effective?.autoRecallMaxFiles) || DEFAULT_MAX_FILES);
-      const maxChars = Number(effective?.autoRecallMaxChars) > 0 ? Number(effective.autoRecallMaxChars) : DEFAULT_MAX_CHARS;
+      const maxFiles = failure ? 1 : Math.max(1, Number(effective?.autoRecallMaxFiles) || DEFAULT_MAX_FILES);
+      const configuredChars = Number(effective?.autoRecallMaxChars) > 0 ? Number(effective.autoRecallMaxChars) : DEFAULT_MAX_CHARS;
+      const maxChars = failure ? Math.min(configuredChars, FAILURE_RECALL_MAX_CHARS) : configuredChars;
       const user = await runtime.userContext?.(project);
       const dismissed = await project.state?.readRecallDismissals?.(agent.id) ?? new Set();
       const layers = [{ scope: 'project', ctx: project }, ...(user ? [{ scope: 'user', ctx: user }] : [])];
       const candidates = [];
+      const scaffolds = effective?.scaffolds ?? resolveScaffolds();
+      const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
+      const useLiteralFallback = isScaffoldEnabled(scaffolds, 'literalFallback');
+      const effectiveScope = useEnvRegex ? scope : 0;
+      const feedbackRows = project.state?.snapshot?.().recallOutcomes ?? {};
+      const formatOutcomeMeter = (entry) => {
+        if (entry.scope !== 'project') return '';
+        const row = feedbackRows[entry.file];
+        if (!row || row.revision !== entry.revision) return '';
+        const parts = [];
+        if (row.helped > 0) parts.push(`helped=${row.helped}`);
+        if (row.failed > 0) parts.push(`failed=${row.failed}`);
+        if (row.contradicted > 0) parts.push(`contradicted=${row.contradicted}`);
+        return parts.length > 0 ? `[outcomes: ${parts.join(', ')}]` : '';
+      };
       const selectionShown = new Set(shown);
+      const failureIds = new Set(failure?.identifiers);
+      const failureTerms = [...failureIds].map((id) => [...tokenize(id)]);
+      const failureExit = failure?.exitCode === undefined ? null
+        : new RegExp(`(?:\\bexit(?:[ _]?code| status)?|退出码)\\s*[:=：]?\\s*${failure.exitCode}(?![\\d.])`, 'iu');
+      const failureException = failure?.exception && new RegExp(`\\b${failure.exception}\\b`, 'iu');
+      const matchesFailure = (fact) => {
+        if (useEnvRegex) {
+          const applicability = factEnvironment(fact);
+          if (applicability && ((scope !== STAGING && scope !== PRODUCTION) || environmentConflict(scope, applicability))) return false;
+        }
+        return failureIds.size > 0
+          ? extractTechnicalIdentifiers(fact.text.toUpperCase()).some((id) => failureIds.has(id))
+          : failureExit?.test(fact.text) || failureException?.test(fact.text);
+      };
       for (const { scope, ctx } of layers) {
         const current = await ctx.store.listEntries('project', { currentOnly: true });
         for (const entry of current) {
-          const labelled = { ...entry, scope, project: ctx.paths?.projectDir };
+          const labelled = { ...entry, scope, project: ctx.paths?.projectDir,
+            outcomeWeight: scope === 'project' ? recallOutcomeWeight(feedbackRows[entry.file], entry.revision) : 0 };
+          if (useEnvRegex && evaluateApplicability(entry.useRules, { query: applicabilityQuery }).verdict === 'scope-mismatch') continue;
+          if (failure && ((failureTerms.length > 0 && !failureTerms.some((terms) => terms.every((term) => entry.bodyTerms?.has(term))))
+            || !entry.facts?.some(matchesFailure))) continue;
           // A cited source can change without the note changing. Allow the selector to request a recheck.
-          if (entry.cited?.length || entry.sources?.length) selectionShown.delete(recallKey(labelled));
+          if (entry.cited?.length || entry.sources?.length) {
+            selectionShown.delete(recallKey(labelled));
+            selectionShown.delete(clippedRecallKey(labelled, null));
+            for (const fact of entry.facts ?? []) selectionShown.delete(clippedRecallKey(labelled, fact));
+          }
           // "Not relevant" holds for the rest of the session, whatever version the file has.
           if (!selectionShown.has(recallKey(labelled)) && !dismissed.has(`${scope}/${entry.file}`)) candidates.push(labelled);
         }
@@ -647,25 +1114,51 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         recordOutcome({ status: 'empty-pool', attached: [], offered: 0, totalCandidates: 0, omittedByBudget: 0, elapsedMs: Date.now() - startedAt });
         return decision;
       }
-      const entries = rankForQuery(candidates, query);
+      if (failure && activeTurn) activeTurn.attempted = true;
+      const entries = rankForQuery(candidates, query, { scaffolds });
 
       const attachItems = (items, warnings) => {
-        const attached = [];
-        let text = buildRecallText(items, { maxChars, attached });
+        let notice = '';
         if (warnings.length) {
-          const notice = `${SOURCE_CHECK_LINE}${warnings.join(', ')}\nA cited source changed or could not be confirmed. Recheck before relying on these notes, including earlier recalls in this conversation.\n`;
-          text = `${WRAPPER_OPEN}\n${notice}${text ? text.slice(WRAPPER_OPEN.length + 1) : WRAPPER_CLOSE}`;
+          const advisory = 'A cited source changed or could not be confirmed. Recheck before relying on these notes, including earlier recalls in this conversation.';
+          const room = maxChars - WRAPPER_OPEN.length - WRAPPER_CLOSE.length - SOURCE_CHECK_LINE.length - advisory.length - 3;
+          const names = warnings.join(', ');
+          const labels = names.length <= room ? names : room > 1 ? `${names.slice(0, room - 1)}…` : '';
+          notice = `${SOURCE_CHECK_LINE}${labels}\n${advisory}\n`;
         }
-        if (text === '') return { attachedFiles: [], nextDecision: decision };
-        for (const { item, clipped } of attached) {
-          shown.add(clipped ? clippedRecallKey(item, item.match) : recallKey(item));
+        const { attached, text: sections } = renderRecallItems(items, Math.max(0, maxChars - notice.length), Boolean(failure), { scaffolds });
+        if (failure && !attached.some(({ mode }) => mode !== 'pointer') && warnings.length === 0) {
+          return { attachedFiles: [], delivery: [], nextDecision: decision };
+        }
+        const text = notice ? `${WRAPPER_OPEN}\n${notice}${sections ? sections.slice(WRAPPER_OPEN.length + 1) : WRAPPER_CLOSE}` : sections;
+        if (text === '') return { attachedFiles: [], delivery: [], nextDecision: decision };
+        for (const { item, mode, ranges } of attached) {
+          if (mode === 'full') shown.add(recallKey(item));
+          if (mode === 'prefix') shown.add(clippedRecallKey(item, null));
+          if (ranges) {
+            for (const fact of currentFactLines(item.body)) {
+              if (ranges.some(({ start, end }) => fact.line >= start && fact.line < end)) shown.add(clippedRecallKey(item, fact));
+            }
+          }
         }
         for (const { scope, ctx } of layers) {
-          const files = attached.filter(({ item }) => item.scope === scope).map(({ item }) => item.file);
+          const files = attached.filter(({ item, mode }) => item.scope === scope && mode !== 'pointer').map(({ item }) => item.file);
           if (files.length > 0) runtime.track?.(recordRecall(ctx.paths, files.length, files));
+        }
+        const evidence = attached.map(recalledEvidence).filter(Boolean);
+        if (evidence.length && (runtime.sessionFlags?.(project, agent.id)?.learn !== false)) {
+          if (!failure) {
+            runtime.rememberRecallFeedback?.(agent.id, turn.key, { opening: evidence });
+          } else if (Number.isSafeInteger(failure.seq)) {
+            runtime.rememberRecallFeedback?.(agent.id, activeTurn.key, {
+              execution: evidence, failure: { seq: failure.seq, callId: failure.callId, scope: failure.scope,
+                afterSeq: Math.max(failure.seq, activeTurn.lastToolSeq ?? -1), step: payload.step },
+            });
+          }
         }
         return {
           attachedFiles: attached.map(({ item }) => refOf(item)),
+          delivery: attached.map(({ item, mode }) => ({ file: refOf(item), mode })),
           nextDecision: {
             ...decision,
             messages: [
@@ -692,17 +1185,30 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           if (entry.scope === 'project' && (entry.cited?.length || entry.sources?.length)) {
             projectSourceChecks.push({ ...entry, needed: Boolean(sourceChanged) });
           }
-          if (sourceChanged) {
+          const use = evaluateApplicability(memoryUseRules(item.body), { query: applicabilityQuery, sourceChanged });
+          if (use.verdict === 'stale') {
             sourceWarnings.push({ scope: entry.scope, file: entry.file });
             continue;
           }
-          const match = matches.get(refOf(item));
+          if (useEnvRegex && use.verdict === 'scope-mismatch') continue;
+          let match = matches.get(refOf(item));
+          if (failure) {
+            // Attach the applicable failure paragraph and any scope-compatible
+            // companion procedure steps so structured notes keep their remedy.
+            if (!match || !entry.facts?.some((fact) => fact.paragraphStart === match.paragraphStart && matchesFailure(fact))) continue;
+            match = failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex);
+          }
           if (shown.has(recallKey(item)) || shown.has(clippedRecallKey(item, match)) || scanSecrets(currentBody(item.body)).matches.length !== 0) continue;
-          items.push({ ...item, match });
+          const verifyFirst = use.verdict === 'verify-first'
+            ? [use.reason, use.appliesWhen && `Applies when: ${use.appliesWhen}`, use.verifyWith && `Verify with: ${use.verifyWith}`].filter(Boolean).join('\n')
+            : '';
+          const outcomeMeter = formatOutcomeMeter(item);
+          items.push({ ...item, match, ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
         }
         return items;
       };
 
+      const selectorStartedAt = Date.now();
       const selection = await selectRecallByModel({
         ctx: runtime.ctx,
         config: effective,
@@ -710,6 +1216,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         entries,
         messages: payload?.messages,
         signal: payload?.signal,
+        scope: effectiveScope,
+        failureTask,
         shown: selectionShown,
         maxFiles: Math.min(MODEL_MAX_FILES, maxFiles),
       });
@@ -719,7 +1227,9 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         omittedByBudget: Number(selection.omittedByBudget) || 0,
         omittedSample: selection.omittedSample ?? [],
         expandedTerms: selection.matchedAliases ?? [],
-        elapsedMs: Date.now() - startedAt,
+        selectorMs: Date.now() - selectorStartedAt,
+        selectorStatus: selection.status,
+        selectorReason: selection.reason ?? selection.status,
       };
       if (recallDisabled(diagBase)) return decision;
       if (selection.status === 'timeout') {
@@ -733,7 +1243,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const failureStatus = selection.status === 'ok' ? '' : selection.status === 'timeout' ? 'timeout'
         : ['invalid-reply', 'incomplete-reply', 'no-model', 'aborted'].includes(selection.reason) ? selection.reason : 'error';
       if (payload?.signal?.aborted || failureStatus === 'aborted') return decision;
-      const literal = literalCandidates(entries, query, selectionShown);
+      const literal = useLiteralFallback && selection.files.length === 0
+        ? literalCandidates(entries, query, selectionShown, effectiveScope) : null;
       if (!failureStatus && selection.files.length === 0 && !literal?.tokenHit) {
         runtime.track?.(recordRecallOutcome(project.paths, { status: 'no-match', omittedByBudget: diagBase.omittedByBudget }));
         recordOutcome({ ...diagBase, status: 'no-match', attached: [] });
@@ -746,12 +1257,9 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       }
       const picked = selectedEntries(selection.files, entries);
       const matches = new Map(selection.matches);
-      if (literal && (failureStatus || literal.tokenHit || picked.includes(literal.entry))) {
-        const index = picked.indexOf(literal.entry);
-        if (index > -1) picked.splice(index, 1);
-        picked.unshift(literal.entry);
-        const ref = refOf(literal.entry);
-        if (!matches.get(ref)) matches.set(ref, literal.match);
+      if (literal) {
+        picked.push(literal.entry);
+        matches.set(refOf(literal.entry), literal.match);
       }
       const items = await readRanked(picked, matches);
       // The user can dismiss a note while the selector or file read is running.
@@ -763,10 +1271,10 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       }
       if (payload?.signal?.aborted || recallDisabled(diagBase)) return decision;
       const filteredSources = sourceWarnings.filter(allowed).map(refOf);
-      const { attachedFiles, nextDecision } = attachItems(items.filter(allowed), filteredSources);
+      const { attachedFiles, delivery, nextDecision } = attachItems(items.filter(allowed), filteredSources);
       const finalStatus = attachedFiles.length > 0 ? 'attached' : (filteredSources.length > 0 ? 'filtered-out' : failureStatus || 'no-match');
       runtime.track?.(recordRecallOutcome(project.paths, { status: finalStatus, omittedByBudget: diagBase.omittedByBudget }));
-      recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles });
+      recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles, delivery });
       return nextDecision;
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -774,5 +1282,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       return decision;
     }
   });
-  return typeof stop === 'function' ? stop : () => {};
+  return () => {
+    if (typeof stop === 'function') stop();
+    if (typeof stopEvents === 'function') stopEvents();
+  };
 }

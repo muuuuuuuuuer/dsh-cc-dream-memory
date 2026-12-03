@@ -79,7 +79,7 @@ function linkedToolCall(event, events) {
   const id = toolCallIdOf(event);
   if (id === '') return undefined;
   for (const other of events.values()) {
-    if (other?.type === 'tool/call' && other.seq < event.seq && toolCallIdOf(other) === id && !isInjectedEvent(other)) return other;
+    if (other?.type === 'tool/call' && other.seq < event.seq && (toolCallIdOf(other) || textOf(other?.data?.id)) === id && !isInjectedEvent(other)) return other;
   }
   return undefined;
 }
@@ -147,10 +147,13 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
   if (!events) return { problem: `session ${sessionId} was not offered` };
   const hold = (event) => {
     const exitCode = event.type === 'tool/result' ? toolResultExitCode(event) : undefined;
-    const toolCommand = commandOf(linkedToolCall(event, events));
+    const linkedCall = linkedToolCall(event, events);
+    const toolCommand = commandOf(linkedCall);
+    const toolName = toolOrigin(event, events).trim();
     return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role: eventRole(event),
       ...citationContext(eventText(event), wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
+      ...(toolName ? { toolName } : {}),
       ...(toolCommand ? { toolCommand } : {}),
       ...(Number.isSafeInteger(event.time) ? { eventTime: event.time } : {}) } };
   };

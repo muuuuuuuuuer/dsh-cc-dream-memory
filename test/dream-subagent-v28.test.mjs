@@ -70,7 +70,7 @@ test('Dream runs a scoped standard-preset child and checks its proposed shadow d
   assert.equal(spec.provider, 'spawn');
   assert.equal(spec.delivery, 'caller');
   assert.equal(spec.parent, env.parent);
-  assert.equal(spec.cwd, path.join(env.pctx.paths.dreamsDir, 'shadow'));
+  assert.equal(spec.cwd, path.join(env.pctx.paths.dreamsDir, result.runId, 'shadow'));
   assert.deepEqual(env.appended, [['sandbox/mode', { mode: 'workspace-write' }]]);
   assert.deepEqual(env.restrictions, [{ allow: [] }]);
   assert.equal(result.ready, true);

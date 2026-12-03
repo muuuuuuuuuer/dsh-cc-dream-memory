@@ -118,6 +118,8 @@ export const CSS = `
 .ccm-input,.ccm-textarea{width:100%;border:1px solid var(--ccm-line2);border-radius:8px;background:var(--ccm-input);outline:none;
   transition:border-color .15s,box-shadow .15s}
 .ccm-input{height:34px;padding:0 11px;font-size:13px}
+.ccm-dream-model-fields{display:grid;gap:10px}
+.ccm-dream-model-fields label{min-width:0}
 .ccm-textarea{display:block;min-height:150px;padding:10px 12px;resize:vertical;font-family:${MONO};font-size:12.5px;line-height:1.65}
 .ccm-input:focus,.ccm-textarea:focus{border-color:var(--ccm-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--ccm-accent) 18%,transparent)}
 .ccm-input::placeholder,.ccm-textarea::placeholder{color:var(--ccm-fg3)}

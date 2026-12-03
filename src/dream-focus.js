@@ -13,9 +13,11 @@ import { memoryHash, splitMemoryBody } from './write-review.js';
 import { scanSecrets } from './secrets.js';
 import { committedCorrectionEvidence, correctionCovered, usesSupersededValue } from './correction-coverage.js';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
+import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
+import { describeRecallConcern, recallOutcomeSuspects } from './recall-outcomes.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8 };
+const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3 };
 /** Notes whose sources are checked per focus build. */
 const MAX_SOURCE_CHECKS = 50;
 
@@ -49,6 +51,9 @@ export async function buildFocus(pctx, options = {}) {
 }
 
 async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onUse = false, sessionQuery) {
+  const awaiting = onUse ? pendingDreamSessions(snapshot) : new Set();
+  const pendingMaintenance = new Set(onUse ? pendingDreams(snapshot).flatMap((batch) =>
+    (batch.maintenance ?? []).filter(({ file }) => batch.files?.some((item) => item.file === file)).map(({ key }) => key)) : []);
   const corrected = new Set(snapshot.correctedFiles);
   const recentRecalls = ({ file }) => {
     const row = metrics.entries[file];
@@ -92,14 +97,17 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   })).sort((a, b) => byRecall(a.entry, b.entry));
   const brokenByFile = new Map(broken.map(({ entry, check }) => [entry.file, check]));
   const correctedFiles = new Set(correctedTargets.map(({ entry }) => entry.file));
+  const alreadyTargeted = new Set([...wiki, ...correctedTargets, ...broken].map(({ entry }) => entry.file));
+  const executionTargets = recapExecutionTargets(entries, snapshot, pctx, awaiting, alreadyTargeted);
   const targets = wikiOnly ? wiki : [
     ...wiki,
     ...correctedTargets.map((target) => ({ ...target, check: brokenByFile.get(target.entry.file) })),
     ...broken.filter(({ entry }) => !correctedFiles.has(entry.file)),
+    ...executionTargets,
   ];
-  const counts = { corrected: 0, broken: 0, 'wiki-correction': 0 };
+  const counts = Object.fromEntries(Object.keys(LIMITS).map((reason) => [reason, 0]));
   const selected = [];
-  for (const { entry, reason, check, related, modifiedCited, missing, siblings } of targets) {
+  for (const { entry, reason, check, related, modifiedCited, missing, siblings, outcome } of targets) {
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
@@ -118,13 +126,15 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     }
     if (missing?.length) inputs.push(missing);
     if (siblings?.length) inputs.push(siblings.map((name) => [name, active.find(({ file }) => file === name)?.revision]));
+    if (outcome) inputs.push(outcome.evidence);
     const key = memoryHash(JSON.stringify(inputs));
-    if (!wikiOnly && snapshot.dreamMaintenance?.[file] === key) continue;
-    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, siblings });
+    if (!wikiOnly && (snapshot.dreamMaintenance?.[file] === key || pendingMaintenance.has(key))) continue;
+    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, siblings, outcome });
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
-  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, siblings }) => {
+  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, siblings, outcome }) => {
+    if (outcome) return `- ${file}: ${describeRecallConcern(outcome)}. Check scope and the outcome before proposing corrections.`;
     if (related) {
       const modifiedSet = new Set(modifiedCited ?? []);
       const userUpdated = related.filter((name) => !modifiedSet.has(name) || snapshot.wikiCorrections?.[name]);
@@ -167,7 +177,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     return correctionCovered(request, written) ? item : undefined;
   });
   const settledIds = new Set(settledCorrections.map(({ id }) => id));
-  const pendingCorrections = queue.filter(({ id }) => !settledIds.has(id)).slice(-5);
+  const pendingCorrections = queue.filter(({ id, sessionId }) => !settledIds.has(id) && !awaiting.has(sessionId)).slice(-5);
   const queueLines = pendingCorrections.map((item) =>
     `- session ${item.sessionId} (seq ${item.seq}, topic ${item.topic}): explicit correction missed by auto-extract — ${JSON.stringify(item.snippet)}`);
   const text = (files.length === 0 && queueLines.length === 0) ? ''
@@ -181,9 +191,16 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     text,
     bypassMinSessions,
     settledCorrections,
-    correctionSessions: [...new Set(pendingCorrections.map(({ sessionId }) => sessionId))],
+    correctionSessions: [...new Set([...pendingCorrections.map(({ sessionId }) => sessionId),
+      ...selected.flatMap(({ outcome }) => outcome ? [outcome.evidence.sessionId] : [])])],
     maintenance: selected.map(({ file, version, key, related }) => ({ file, version, key, ...(related ? { related } : {}) })),
   };
+}
+
+function recapExecutionTargets(entries, snapshot, pctx, awaiting, alreadyTargeted) {
+  return recallOutcomeSuspects(entries, snapshot).filter(({ entry, outcome }) => !alreadyTargeted.has(entry.file)
+    && !awaiting.has(outcome.evidence.sessionId) && pctx.state.flagsOf(outcome.evidence.sessionId).learn !== false)
+    .map((target) => ({ ...target, reason: 'execution-feedback' }));
 }
 
 const SUSPECT_LIMITS = { dismissed: 8 };
@@ -207,7 +224,12 @@ export async function buildSuspects(pctx, { onUse = false } = {}) {
     suspects.set(file, [...(suspects.get(file) ?? []), reason]);
   };
   for (const { file, reason } of focus.files) {
-    if (reason !== 'wiki-correction') add(file, reason === 'corrected' ? 'the user corrected it since the last Dream' : 'a source anchor in its frontmatter no longer resolves');
+    if (reason === 'corrected' || reason === 'broken') {
+      add(file, reason === 'corrected' ? 'the user corrected it since the last Dream' : 'a source anchor in its frontmatter no longer resolves');
+    }
+  }
+  for (const { entry, outcome } of recallOutcomeSuspects(entries, snapshot).slice(0, SUSPECT_LIMITS.dismissed)) {
+    if (pctx.state.flagsOf(outcome.evidence.sessionId).learn !== false) add(entry.file, describeRecallConcern(outcome));
   }
   const dismissed = new Set(Object.values(snapshot.recallDismissals ?? {}).flat()
     .filter((ref) => typeof ref === 'string' && ref.startsWith('project/')).map((ref) => ref.slice('project/'.length)));

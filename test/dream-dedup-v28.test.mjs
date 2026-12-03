@@ -255,6 +255,15 @@ test('automatic Dream compares prior failure and new verification, then recalls 
   const live = { id: 'verified', session: { header: { id: 'verified', cwd: env.workspaceDir } } };
   env.host.services.agents = { get: (id) => id === live.id ? live : undefined, list: () => [live] };
   await env.pctx.state.completeDreamRun({ runId: 'earlier', status: 'done' }, [{ id: 'failed', seq: 2, complete: true }]);
+  const earlierDraft = 'project_port_check.md';
+  const earlierQuote = 'Investigate server port 2000.';
+  env.setChild(async () => ({ stopReason: 'completed', output: [], structured: { done: true, changes: [{
+    file: earlierDraft, op: 'write', type: 'project', name: 'Port check', body: earlierQuote,
+    citations: [{ session_id: 'unrelated', seq: 0, quote: earlierQuote }],
+  }] } }));
+  const awaiting = await env.run({ agent: live, force: true, reviewSessionIds: ['unrelated'] });
+  assert.equal(awaiting.ready, true, JSON.stringify(awaiting));
+  const promptStart = env.prompts.length;
   const file = 'project_staging_release_check.md';
   let evidence;
   env.setChild(async (_task, invoke) => {
@@ -278,14 +287,17 @@ test('automatic Dream compares prior failure and new verification, then recalls 
   t.after(scheduler);
   env.host.emit('session/event', { id: 'verified', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
   await env.runtime.drain();
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const queued = env.pctx.state.snapshot().dreamPending;
+  const pending = queued.find(({ runId }) => runId !== awaiting.runId);
   assert.ok(pending, JSON.stringify({ run: await env.runtime.dreamRun(env.pctx), prompts: env.prompts.map((prompt) => prompt.slice(-1000)),
     error: env.pctx.state.snapshot().lastError, skip: env.pctx.state.snapshot().lastDreamSkipReason }));
-  assert.match(env.prompts[0], /later successful check.*staging.*pitfall/u);
-  assert.doesNotMatch(env.prompts[0], /^- unrelated \|/mu);
+  assert.match(env.prompts[promptStart], /later successful check.*staging.*pitfall/u);
+  assert.doesNotMatch(env.prompts[promptStart], /^- unrelated \|/mu);
+  assert.match(env.prompts[promptStart], /Pending human review[\s\S]*project_port_check\.md/u);
   assert.match(evidence[0], /exit code: 17/u);
   assert.match(evidence[1], /exit code: 0/u);
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, confirm: [file] })).ok, true);
+  assert.deepEqual(env.pctx.state.snapshot().dreamPending.map(({ runId }) => runId), [awaiting.runId]);
 
   let onRecall;
   const agentCtx = { on: (_event, callback) => { onRecall = callback; return () => {}; } };

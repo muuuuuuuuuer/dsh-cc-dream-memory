@@ -1,5 +1,17 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.32.0 (2026-12-02)
+
+- The Memory settings panel can choose a Dream model and reasoning effort from the host's model catalog. New manual and automatic runs use the saved selection. Interrupted runs resume with their original selection.
+- Recall can follow up after a real mid-turn tool failure (`recallAfterToolFailure`, on by default), using a newly observed error code, exception, exit code and environment scope to attach one scoped remedy before the next tool step. DeepSeek recall selector calls explicitly pass `reasoningEffort: 'off'` while Dream keeps its full reasoning depth.
+- Dream queues independent proposals (`dreamPending`). Related Wiki and source edits are grouped and reviewed together, while stale or competing proposals stay isolated without blocking other notes.
+- Explicit corrections and observed recoveries can trigger the regular Dream pipeline at turn end whenever automatic Dream is enabled. Also added shared memory applicability rules for automatic recall and `memory_read`, and an execution Outcome Ledger that tracks recoveries and failures for Dream maintenance.
+- Dream prefers the host’s minimal agent preset when available. The digest folds repeated read-only probes and preloads small session histories, with raw events available for evidence checks.
+- Recall expands continuous Chinese text, weights rarer terms and technical identifiers, preserves more of the note description and can send complementary excerpts. Literal fallback recognizes a Wiki guide and its cited sources, while recall can deduplicate selected guides and sources that cover the same query terms.
+- Explicit corrections can preload matching current notes and use a larger extraction turn budget. Extraction skips short acknowledgments without tool calls.
+- Separated permanent kernel invariants from removable heuristic scaffolds (`src/scaffolds.js`, togglable via `config.scaffolds` or `CC_MEMORY_DISABLE_SCAFFOLDS`), added transparent resource and outcome meters (`turns_remaining`/`writes_remaining` in auto-extract, `unreviewed_sessions` in Dream reads, and revision-bound `outcomes` on recalled/`memory_read` notes), and added `eval/opt-baseline/ablate.mjs` for subtraction ablation.
+- Added recall baselines, execution-recall and full memory-cycle host benchmarks, and published the live Dream input compression and reasoning trials in both READMEs. The selector reasoning comparison reports latency, timeouts, delivered fields and false recalls.
+
 ## 0.31.0 (2026-12-02)
 
 - A Wiki guide that Dream writes together with an update to a note it cites records the drafted note version, so the guide is recalled as soon as both are adopted. If the note change is rejected, the guide stays held.

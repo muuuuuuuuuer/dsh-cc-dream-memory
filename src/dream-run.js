@@ -33,6 +33,11 @@ export function validRunId(runId) {
 
 const checkpointFile = (dir) => path.join(dir, 'checkpoint.json');
 
+/** An old Micro-Dream checkpoint froze excerpts, without full session coverage. */
+export function isExcerptCheckpoint(checkpoint) {
+  return Array.isArray(checkpoint?.ranges) && checkpoint.ranges.some((range) => Array.isArray(range?.microEvents));
+}
+
 export async function readRunCheckpoint(dir) {
   try {
     const record = JSON.parse(await fs.readFile(checkpointFile(dir), 'utf8'));
@@ -141,8 +146,9 @@ export async function listRunManifests(paths, limit = 20) {
     const dir = path.join(paths.dreamsDir, name);
     const manifest = await readRunManifest(dir);
     if (!manifest) continue;
+    const saved = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
     out.push({ dir, runId: manifest.runId || name, manifest,
-      checkpoint: ['running', 'paused'].includes(manifest.status) && Boolean(await readRunCheckpoint(dir)) });
+      checkpoint: Boolean(saved) && !isExcerptCheckpoint(saved) });
   }
   return out;
 }

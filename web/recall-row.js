@@ -38,12 +38,18 @@ function contentText(content) {
 
 export function parseRecall(text) {
   const source = String(text === undefined || text === null ? '' : text);
-  const found = [...source.matchAll(/^## (project|user)\/(\S+\.md)(?: \(updated [^)]*\))?[ \t]*$/gm)];
+  const found = [...source.matchAll(/^## (project|user)\/(\S+\.md)(?: \(updated [^)]*\))?(?: \[outcomes: ([^\]]+)\])?[ \t]*$/gm)];
   return found.map((match, index) => {
     const end = index + 1 < found.length ? found[index + 1].index : source.length;
     const body = source.slice(match.index + match[0].length, end).replace(/<\/system-reminder>\s*$/u, '').trim();
-    return { scope: match[1], file: match[2], body };
+    const outcomes = match[3] ? match[3].trim() : '';
+    return { scope: match[1], file: match[2], body, ...(outcomes ? { outcomes } : {}) };
   });
+}
+
+export function isFailureRecall(text) {
+  const prefix = String(text ?? '').split(/^## (?:project|user)\//mu, 1)[0];
+  return /^Recent tool failure\b/imu.test(prefix);
 }
 
 export function parseRecallWarnings(text) {
@@ -92,6 +98,7 @@ function RecallRow(props) {
   const text = props.node && props.node.data ? props.node.data.text : '';
   const items = React.useMemo(() => parseRecall(text), [text]);
   const warnings = React.useMemo(() => parseRecallWarnings(text), [text]);
+  const afterFailure = React.useMemo(() => isFailureRecall(text), [text]);
   const [open, setOpen] = React.useState(false);
   const [marks, setMarks] = React.useState({});
   if (items.length === 0 && warnings.length === 0) return null;
@@ -107,7 +114,10 @@ function RecallRow(props) {
     }
   };
 
-  const title = items.length === 1 ? t('recall.title.one') : t('recall.title.other', { n: items.length });
+  const titleKey = afterFailure
+    ? (items.length === 1 ? 'recall.failureTitle.one' : 'recall.failureTitle.other')
+    : (items.length === 1 ? 'recall.title.one' : 'recall.title.other');
+  const title = t(titleKey, { n: items.length });
   return h(
     'div',
     { className: 'ccm-recall', 'data-cc-memory-recall': '1' },
@@ -135,6 +145,7 @@ function RecallRow(props) {
               { className: 'ccm-recall-item-head' },
               h('span', { className: 'ccm-recall-file' }, item.file),
               item.scope === 'user' ? h('span', { className: 'ccm-recall-scope' }, t('recall.scopeUser')) : null,
+              item.outcomes ? h('span', { className: 'ccm-recall-scope' }, item.outcomes) : null,
               h(
                 'button',
                 {

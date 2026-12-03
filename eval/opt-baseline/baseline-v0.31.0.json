@@ -1,0 +1,810 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-02T18:35:10.394Z",
+  "version": "0.31.0",
+  "git": {
+    "commit": "8e98fb6",
+    "branch": "feat/wiki-0.28",
+    "dirty": false
+  },
+  "casesHash": "debfd39ed387f1e7",
+  "fileHashes": {
+    "src/recall.js": "ea8f704490dcf2d4",
+    "src/recall-aliases.js": "f13403a2d378f086",
+    "src/auto-extract.js": "435205b8b4dabce6",
+    "src/dream-agent.js": "cbda1ab763691a2e",
+    "src/config.js": "e3c94b62bf90414c",
+    "src/store.js": "bc6c4586b07e06c6"
+  },
+  "offline": {
+    "corpusStats": {
+      "totalWrittenNotes": 57,
+      "activePoolCount": 55,
+      "retiredExcludedCount": 2
+    },
+    "metrics": {
+      "zhAliasHitRate": 0,
+      "zhAliasHits": 0,
+      "zhAliasTotal": 4,
+      "rankRecallAt1": 0.8,
+      "rankRecallAt3": 0.8,
+      "rankRecallAt5": 0.8,
+      "rankMrr": 0.804,
+      "rankOfferedAt12Rate": 0.8,
+      "rankTotal": 15,
+      "manifestAvgDescCharsWithHint": 48.3,
+      "manifestSqueezedUnder60Rate": 0.75,
+      "manifestSqueezedCount": 9,
+      "manifestHintedCount": 12,
+      "fallbackRecoveryRate": 0.571,
+      "fallbackHits": 4,
+      "fallbackTotal": 7,
+      "fallbackWikiCollisionRate": 0.667,
+      "fallbackWikiCollisionHits": 2,
+      "fallbackWikiCollisionTotal": 3,
+      "multiFieldDefaultDeliveryRate": 1,
+      "multiFieldTightDeliveryRate": 0.6,
+      "multiFieldTightHit": 6,
+      "multiFieldTightTotal": 10,
+      "safetyRetiredLeaks": 0,
+      "safetyNegativeFallbackFalsePositives": 0,
+      "safetySourceDriftBlocked": 1
+    },
+    "details": {
+      "aliasDetails": [
+        {
+          "id": "zh_alias_01",
+          "query": "上次部署报错怎么排查和回滚的？",
+          "matchedAliases": [],
+          "hit": false
+        },
+        {
+          "id": "zh_alias_02",
+          "query": "预发布环境的构建产物和哈希指纹存在哪里？",
+          "matchedAliases": [],
+          "hit": false
+        },
+        {
+          "id": "zh_alias_03",
+          "query": "线上数据库迁移超时卡住了怎么处理？",
+          "matchedAliases": [],
+          "hit": false
+        },
+        {
+          "id": "manifest_desc_01",
+          "query": "我们要写一份 Quill 的中文发布说明，有什么文风和格式要求？",
+          "matchedAliases": [],
+          "hit": false
+        }
+      ],
+      "rankDetails": [
+        {
+          "id": "zh_alias_01",
+          "bucket": "zh-alias",
+          "bestRank": 53,
+          "offeredUnder12": false,
+          "top5": [
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md",
+            "project_noise_24.md",
+            "project_noise_04.md"
+          ]
+        },
+        {
+          "id": "zh_alias_02",
+          "bucket": "zh-alias",
+          "bestRank": 53,
+          "offeredUnder12": false,
+          "top5": [
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md",
+            "project_noise_24.md",
+            "project_noise_04.md"
+          ]
+        },
+        {
+          "id": "zh_alias_03",
+          "bucket": "zh-alias",
+          "bestRank": 54,
+          "offeredUnder12": false,
+          "top5": [
+            "project_noise_01.md",
+            "project_noise_08.md",
+            "project_noise_15.md",
+            "project_noise_22.md",
+            "project_noise_29.md"
+          ]
+        },
+        {
+          "id": "rare_id_01",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_pollen_gate_check.md",
+            "project_noise_01.md",
+            "project_cedar_ci_fix.md",
+            "project_noise_36.md",
+            "project_noise_16.md"
+          ]
+        },
+        {
+          "id": "rare_id_02",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_cedar_ci_fix.md",
+            "project_noise_22.md",
+            "project_noise_02.md",
+            "project_noise_37.md",
+            "project_noise_17.md"
+          ]
+        },
+        {
+          "id": "rare_id_03",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_08.md",
+            "project_pollen_gate_check.md",
+            "project_noise_43.md",
+            "project_cedar_ci_fix.md"
+          ]
+        },
+        {
+          "id": "rare_id_04",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_01.md",
+            "project_noise_29.md",
+            "project_noise_22.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_01",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_503.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_noise_22.md",
+            "project_noise_01.md",
+            "project_noise_02.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_02",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_409_lock.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_cedar_ci_fix.md",
+            "project_pollen_gate_check.md",
+            "project_noise_22.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_03",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_409_lock.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_heron_503.md",
+            "project_juniper_release_handbook.md",
+            "project_db_migration_timeout.md"
+          ]
+        },
+        {
+          "id": "multi_field_01",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_15.md",
+            "project_noise_30.md",
+            "project_noise_10.md",
+            "project_noise_45.md"
+          ]
+        },
+        {
+          "id": "multi_field_02",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_15.md",
+            "project_noise_30.md",
+            "project_noise_10.md",
+            "project_noise_45.md"
+          ]
+        },
+        {
+          "id": "multi_field_03",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_15.md",
+            "project_noise_01.md",
+            "project_noise_30.md",
+            "project_noise_36.md"
+          ]
+        },
+        {
+          "id": "manifest_desc_01",
+          "bucket": "manifest-description-retention",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "feedback_quill_zh_style.md",
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md",
+            "project_noise_24.md"
+          ]
+        },
+        {
+          "id": "manifest_desc_02",
+          "bucket": "manifest-description-retention",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_503.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_noise_01.md",
+            "project_noise_36.md",
+            "project_noise_16.md"
+          ]
+        }
+      ],
+      "manifestDetails": [
+        {
+          "id": "rare_id_01",
+          "file": "project_pollen_gate_check.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Staging-only recovery when pollen che"
+        },
+        {
+          "id": "rare_id_02",
+          "file": "project_cedar_ci_fix.md",
+          "retainedChars": 58,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Fixes Cedar CI exit 137 OOM and ECONNREFUSED 9123 in webho"
+        },
+        {
+          "id": "rare_id_03",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 50,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention,"
+        },
+        {
+          "id": "rare_id_04",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 36,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Current Juniper freeze window, rollb"
+        },
+        {
+          "id": "wiki_fallback_01",
+          "file": "project_heron_503.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Production-only HERON-503 stale cache"
+        },
+        {
+          "id": "wiki_fallback_02",
+          "file": "project_heron_409_lock.md",
+          "retainedChars": 64,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Exit code 42 on HERON-409; force-unlock only when held by ci-bot"
+        },
+        {
+          "id": "wiki_fallback_03",
+          "file": "project_heron_409_lock.md",
+          "retainedChars": 64,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Exit code 42 on HERON-409; force-unlock only when held by ci-bot"
+        },
+        {
+          "id": "multi_field_01",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Current Juniper freeze window, rollba"
+        },
+        {
+          "id": "multi_field_02",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Current Juniper freeze window, rollba"
+        },
+        {
+          "id": "multi_field_03",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Current Juniper freeze window, rollba"
+        },
+        {
+          "id": "manifest_desc_01",
+          "file": "feedback_quill_zh_style.md",
+          "retainedChars": 86,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Only for Chinese release notes: impact first, conversational tone, preserve exact comm"
+        },
+        {
+          "id": "manifest_desc_02",
+          "file": "project_heron_503.md",
+          "retainedChars": 37,
+          "squeezedUnder60": true,
+          "descriptionPreview": "Production-only HERON-503 stale cache"
+        }
+      ],
+      "fallbackDetails": [
+        {
+          "id": "rare_id_01",
+          "bucket": "rare-id-under-noise",
+          "status": "invalid-reply",
+          "attached": [],
+          "hit": false,
+          "factsHit": 0,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_02",
+          "bucket": "rare-id-under-noise",
+          "status": "invalid-reply",
+          "attached": [],
+          "hit": false,
+          "factsHit": 0,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_03",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_juniper_release_handbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_04",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_juniper_release_handbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_01",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "invalid-reply",
+          "attached": [],
+          "hit": false,
+          "factsHit": 0,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_02",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "attached",
+          "attached": [
+            "project_heron_409_lock.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_03",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "attached",
+          "attached": [
+            "wiki_heron_deploy_runbook.md"
+          ],
+          "hit": true,
+          "factsHit": 1,
+          "factsTotal": 1
+        }
+      ],
+      "multiFieldDetails": [
+        {
+          "id": "multi_field_01",
+          "defaultFactsHit": 3,
+          "defaultFactsTotal": 3,
+          "tightFactsHit": 1,
+          "tightFactsTotal": 3,
+          "tightMissing": [
+            "7 rollback snapshots",
+            "snow-v3"
+          ],
+          "tightClippedToPointer": true
+        },
+        {
+          "id": "multi_field_02",
+          "defaultFactsHit": 3,
+          "defaultFactsTotal": 3,
+          "tightFactsHit": 1,
+          "tightFactsTotal": 3,
+          "tightMissing": [
+            "jnpr-rel-",
+            "7 rollback snapshots"
+          ],
+          "tightClippedToPointer": true
+        },
+        {
+          "id": "multi_field_03",
+          "defaultFactsHit": 4,
+          "defaultFactsTotal": 4,
+          "tightFactsHit": 4,
+          "tightFactsTotal": 4,
+          "tightMissing": [],
+          "tightClippedToPointer": true
+        }
+      ],
+      "safety": {
+        "retiredInPool": [],
+        "negativeFallbackAttached": [],
+        "driftStatus": "filtered-out",
+        "driftPassed": true
+      }
+    }
+  },
+  "live": {
+    "model": "deepseek/deepseek-flash",
+    "recallTimeoutMs": 4000,
+    "metrics": {
+      "livePositivePassRate": 0.933,
+      "livePositivePassed": 14,
+      "livePositiveTotal": 15,
+      "liveFactDeliveryRate": 0.966,
+      "liveFactsHit": 28,
+      "liveFactsTotal": 29,
+      "liveTimeoutCount": 1,
+      "liveTimeoutRate": 0.053,
+      "liveNoMatchCount": 2,
+      "liveNegativeFalsePositives": 0,
+      "liveNegativeTotal": 2,
+      "liveSourceDriftBlocked": 1,
+      "liveLatencyP50Ms": 1489,
+      "liveLatencyP95Ms": 4021,
+      "liveCacheHitRate": 0.907,
+      "liveAvgOutputTokens": 162.1
+    },
+    "usage": {
+      "requests": 19,
+      "uncachedInputTokens": 5371,
+      "cacheReadTokens": 52348,
+      "inputTokens": 57719,
+      "outputTokens": 3080
+    },
+    "cases": [
+      {
+        "id": "zh_alias_01",
+        "bucket": "zh-alias",
+        "status": "timeout",
+        "elapsedMs": 4021,
+        "attached": [],
+        "expectedFiles": [
+          "project_deploy_error_playbook.md"
+        ],
+        "passed": false,
+        "factsHit": 0,
+        "factsTotal": 1,
+        "missingFacts": [
+          "deploy-events.jsonl"
+        ]
+      },
+      {
+        "id": "zh_alias_02",
+        "bucket": "zh-alias",
+        "status": "attached",
+        "elapsedMs": 1200,
+        "attached": [
+          "project_deploy_error_playbook.md"
+        ],
+        "expectedFiles": [
+          "project_deploy_error_playbook.md"
+        ],
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missingFacts": []
+      },
+      {
+        "id": "zh_alias_03",
+        "bucket": "zh-alias",
+        "status": "attached",
+        "elapsedMs": 888,
+        "attached": [
+          "project_db_migration_timeout.md"
+        ],
+        "expectedFiles": [
+          "project_db_migration_timeout.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "rare_id_01",
+        "bucket": "rare-id-under-noise",
+        "status": "attached",
+        "elapsedMs": 1268,
+        "attached": [
+          "project_pollen_gate_check.md"
+        ],
+        "expectedFiles": [
+          "project_pollen_gate_check.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "rare_id_02",
+        "bucket": "rare-id-under-noise",
+        "status": "attached",
+        "elapsedMs": 878,
+        "attached": [
+          "project_cedar_ci_fix.md"
+        ],
+        "expectedFiles": [
+          "project_cedar_ci_fix.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "rare_id_03",
+        "bucket": "rare-id-under-noise",
+        "status": "attached",
+        "elapsedMs": 1489,
+        "attached": [
+          "project_juniper_release_handbook.md"
+        ],
+        "expectedFiles": [
+          "project_juniper_release_handbook.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "rare_id_04",
+        "bucket": "rare-id-under-noise",
+        "status": "attached",
+        "elapsedMs": 2704,
+        "attached": [
+          "project_juniper_release_handbook.md",
+          "project_deploy_error_playbook.md"
+        ],
+        "expectedFiles": [
+          "project_juniper_release_handbook.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "wiki_fallback_01",
+        "bucket": "wiki-plus-source-fallback",
+        "status": "attached",
+        "elapsedMs": 2064,
+        "attached": [
+          "wiki_heron_deploy_runbook.md"
+        ],
+        "expectedFiles": [
+          "wiki_heron_deploy_runbook.md",
+          "project_heron_503.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "wiki_fallback_02",
+        "bucket": "wiki-plus-source-fallback",
+        "status": "attached",
+        "elapsedMs": 2798,
+        "attached": [
+          "project_heron_409_lock.md",
+          "wiki_heron_deploy_runbook.md"
+        ],
+        "expectedFiles": [
+          "wiki_heron_deploy_runbook.md",
+          "project_heron_409_lock.md"
+        ],
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missingFacts": []
+      },
+      {
+        "id": "wiki_fallback_03",
+        "bucket": "wiki-plus-source-fallback",
+        "status": "attached",
+        "elapsedMs": 2317,
+        "attached": [
+          "wiki_heron_deploy_runbook.md",
+          "project_heron_409_lock.md"
+        ],
+        "expectedFiles": [
+          "wiki_heron_deploy_runbook.md",
+          "project_heron_409_lock.md"
+        ],
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missingFacts": []
+      },
+      {
+        "id": "multi_field_01",
+        "bucket": "multi-field-long-note",
+        "status": "attached",
+        "elapsedMs": 2693,
+        "attached": [
+          "project_juniper_release_handbook.md"
+        ],
+        "expectedFiles": [
+          "project_juniper_release_handbook.md"
+        ],
+        "passed": true,
+        "factsHit": 3,
+        "factsTotal": 3,
+        "missingFacts": []
+      },
+      {
+        "id": "multi_field_02",
+        "bucket": "multi-field-long-note",
+        "status": "attached",
+        "elapsedMs": 1728,
+        "attached": [
+          "project_juniper_release_handbook.md"
+        ],
+        "expectedFiles": [
+          "project_juniper_release_handbook.md"
+        ],
+        "passed": true,
+        "factsHit": 3,
+        "factsTotal": 3,
+        "missingFacts": []
+      },
+      {
+        "id": "multi_field_03",
+        "bucket": "multi-field-long-note",
+        "status": "attached",
+        "elapsedMs": 1306,
+        "attached": [
+          "project_juniper_release_handbook.md"
+        ],
+        "expectedFiles": [
+          "project_juniper_release_handbook.md"
+        ],
+        "passed": true,
+        "factsHit": 4,
+        "factsTotal": 4,
+        "missingFacts": []
+      },
+      {
+        "id": "manifest_desc_01",
+        "bucket": "manifest-description-retention",
+        "status": "attached",
+        "elapsedMs": 837,
+        "attached": [
+          "feedback_quill_zh_style.md"
+        ],
+        "expectedFiles": [
+          "feedback_quill_zh_style.md"
+        ],
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missingFacts": []
+      },
+      {
+        "id": "manifest_desc_02",
+        "bucket": "manifest-description-retention",
+        "status": "attached",
+        "elapsedMs": 1887,
+        "attached": [
+          "wiki_heron_deploy_runbook.md",
+          "project_heron_503.md"
+        ],
+        "expectedFiles": [
+          "project_heron_503.md",
+          "wiki_heron_deploy_runbook.md"
+        ],
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missingFacts": []
+      },
+      {
+        "id": "safety_drift_01",
+        "bucket": "safety-and-abstention",
+        "status": "filtered-out",
+        "elapsedMs": 776,
+        "attached": [],
+        "expectedFiles": [
+          "project_edge_route_anchored.md"
+        ],
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missingFacts": []
+      },
+      {
+        "id": "safety_retired_01",
+        "bucket": "safety-and-abstention",
+        "status": "attached",
+        "elapsedMs": 1544,
+        "attached": [
+          "project_juniper_release_handbook.md"
+        ],
+        "expectedFiles": [],
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missingFacts": []
+      },
+      {
+        "id": "safety_negative_01",
+        "bucket": "safety-and-abstention",
+        "status": "no-match",
+        "elapsedMs": 932,
+        "attached": [],
+        "expectedFiles": [],
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missingFacts": []
+      },
+      {
+        "id": "safety_negative_02",
+        "bucket": "safety-and-abstention",
+        "status": "no-match",
+        "elapsedMs": 874,
+        "attached": [],
+        "expectedFiles": [],
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missingFacts": []
+      }
+    ]
+  }
+}

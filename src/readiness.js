@@ -221,12 +221,6 @@ export function dreamReadiness(pctx, options = {}) {
         message: `backing off after ${failures} consecutive failure(s) (${Math.ceil(backoffMs / 1000)}s left)`,
       });
     }
-    if (pendingSwitch !== false) {
-      reasons.push({
-        code: 'pending-switch',
-        message: 'a dream result is waiting for the human to switch to it or discard it',
-      });
-    }
     if (lock.held) {
       timeTargets.push(lock.mtimeMs + lock.ttlMs);
       reasons.push({

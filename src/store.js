@@ -27,6 +27,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
+import { isMemorySnapshot, memoryUseRules } from './memory-applicability.js';
 import { tokenize } from './policy.js';
 import { readMetrics } from './metrics.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
@@ -889,13 +890,15 @@ export class MemoryStore {
     meta.bytes = info.size;
     meta.revision = revision;
     if (memoryStatusOf(parsed.body) === 'historical') meta.historical = true;
+    const useRules = /Memory kind|记忆类型/iu.test(parsed.body) ? memoryUseRules(parsed.body) : undefined;
+    if (isMemorySnapshot(useRules)) meta.snapshot = true;
     let recall;
     if (currentOnly) {
       recall = null;
       if (parsed.body.trim() !== '' && isCurrentPage(parsed.body)
         && scanSecrets(`${meta.description ?? ''}\n${currentBody(parsed.body)}`).matches.length === 0) {
         const facts = currentFactLines(parsed.body);
-        recall = { ...meta, facts, bodyTerms: tokenize(facts.map(({ text }) => text).join('\n')) };
+        recall = { ...meta, facts, useRules, bodyTerms: tokenize(facts.map(({ text }) => text).join('\n')) };
       }
     }
     this._metaCache.set(name, { revision, meta, recall });
@@ -1168,6 +1171,7 @@ export class MemoryStore {
       if (entry.historical) return [file, ''];
       if (isWikiFile(file) && limits.wikiCorrections !== undefined
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions)) return [file, ''];
+      if (entry.snapshot) return [file, `- [Historical observation](${file}) — verify the current state before use.`];
       // The prompt index is cached for the session, while source files can
       // change independently. Keep its link and let memory_read check the note.
       return entry.sources?.length > 0 ? [file, `- [Source-linked note](${file}) — check the current source before using.`] : undefined;

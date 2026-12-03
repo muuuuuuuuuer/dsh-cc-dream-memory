@@ -9,8 +9,18 @@ if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before 
 const single = process.argv.includes('--one');
 const lifecycle = process.argv.includes('--lifecycle');
 const hard = process.argv.includes('--hard');
-const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg));
+const executionArg = process.argv.find((arg) => arg.startsWith('--execution-recall='));
+const executionRecall = executionArg?.slice('--execution-recall='.length);
+if (executionArg && !['on', 'off', 'cycle', 'cycle-compact'].includes(executionRecall)) {
+  throw new Error('Use --execution-recall=on, off, cycle, or cycle-compact');
+}
+const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
+const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
+if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
+const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg)
+  && arg !== effortArg && arg !== executionArg);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
+if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await fs.mkdir(path.dirname(out), { recursive: true });
 await fs.mkdir(out);
@@ -20,11 +30,31 @@ if (single && priorResults) throw new Error('The single-question run requires fr
 if (single && lifecycle) throw new Error('Choose --one or --lifecycle.');
 if (hard && (single || lifecycle)) throw new Error('--hard runs the full ten-question flow only.');
 if (Boolean(confirmedFile) !== Boolean(lifecycle && priorResults)) throw new Error('A lifecycle recovery needs the exact draft filename an operator reviewed.');
-const root = priorResults ? path.resolve(priorSandbox) : await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-host-auto-'));
-if (priorResults && (!path.basename(root).startsWith('dsh-host-auto-') || path.dirname(root) !== path.resolve(os.tmpdir()))) {
+const original = priorResults ? path.resolve(priorSandbox) : '';
+if (dreamEffort && (!hard || !original)) throw new Error('A Dream effort trial needs --hard, a prior results.json, and its original sandbox');
+const root = original && !dreamEffort ? original : await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-host-auto-'));
+if (original && (!path.basename(original).startsWith('dsh-host-auto-') || path.dirname(original) !== path.resolve(os.tmpdir()))) {
   throw new Error('A recovery must use a sandbox created by this runner in the system temporary directory.');
 }
 const home = path.join(root, 'home');
+if (dreamEffort) {
+  const prior = JSON.parse(await fs.readFile(priorResults, 'utf8'));
+  const ids = prior.history?.map(({ sessionId }) => sessionId) ?? [];
+  if (prior.fixture !== 'hard' || ids.length !== 10 || new Set(ids).size !== 10
+    || ids.some((id) => typeof id !== 'string' || !/^session-[a-f0-9-]+$/u.test(id))) {
+    throw new Error('The archived hard run does not contain ten valid, distinct native session IDs');
+  }
+  const sessionsRoot = path.join(original, 'home', 'sessions');
+  const folders = (await fs.readdir(sessionsRoot, { withFileTypes: true }))
+    .filter((item) => item.isDirectory() && item.name.endsWith('-source--'));
+  if (folders.length !== 1) throw new Error('Could not identify the original native history directory');
+  const folder = folders[0].name;
+  const target = path.join(home, 'sessions', folder);
+  await fs.mkdir(target, { recursive: true });
+  for (const id of ids) {
+    await fs.cp(path.join(sessionsRoot, folder, id), path.join(target, id), { recursive: true, force: false, errorOnExist: true });
+  }
+}
 const profile = 'memory-host-auto-eval';
 const profileDir = path.join(home, 'profiles', profile);
 const name = 'memory-host-auto-probe';
@@ -32,7 +62,9 @@ const bundleDir = path.join(profileDir, 'node_modules', name);
 await fs.mkdir(bundleDir, { recursive: true });
 const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST_AUTO_ROOT: root, CC_HOST_AUTO_OUT: out,
   CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
-  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: hard ? 'hard' : '' };
+  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: hard ? 'hard' : '',
+  CC_HOST_AUTO_EXECUTION_RECALL: executionRecall ?? '',
+  CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: dreamEffort ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });

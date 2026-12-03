@@ -9,13 +9,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadModule } from './helpers.mjs';
 
-test('the public profile has nine settings and retired fields are ignored', async () => {
+test('the public profile lists supported settings and retired fields are ignored', async () => {
   const { PUBLIC_CONFIG, resolveConfig } = await configModule();
   assert.deepEqual(Object.keys(PUBLIC_CONFIG).sort(), [
     'autoDreamEnabled', 'autoExtract', 'autoMemoryEnabled', 'enabled', 'memoryRoot',
     'projectId', 'recallMode', 'subagentMemory', 'userMemory',
   ]);
   const config = resolveConfig({ dreamTimeoutMs: 1, dreamMaxTotalTokens: 1, dreamCostMode: 'block' });
+  assert.deepEqual(resolveConfig({ autoDreamMode: 'micro', autoDreamEnabled: true }), resolveConfig({ autoDreamEnabled: true }));
   for (const key of ['dreamTimeoutMs', 'dreamMaxTotalTokens', 'dreamCostMode']) assert.equal(key in config, false);
 });
 
@@ -41,6 +42,7 @@ const DOCUMENTED_DEFAULTS = {
   lockTtlMs: 60 * 60 * 1000,
   dreamAnalyzerProvider: '',
   dreamAnalyzerModel: '',
+  dreamReasoningEffort: '',
   dreamAllowDelete: true,
   dreamMaxFileChars: 100_000,
   tools: true,
@@ -91,6 +93,7 @@ test('valid overrides are preserved verbatim', async () => {
     lockTtlMs: 60_000,
     dreamAnalyzerProvider: 'local',
     dreamAnalyzerModel: 'small-model',
+    dreamReasoningEffort: 'low',
     dreamAllowDelete: true,
     dreamMaxFileChars: 15_000,
     tools: false,

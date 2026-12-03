@@ -2,6 +2,7 @@ import { ConfirmButton, Switch, budgetMeter, icon } from './ui.js';
 import { React, h } from './react.js';
 import { errorText } from './model.js';
 import { formatBytes, formatError, formatTime } from './format.js';
+import { DreamModelSettings } from './dream-model-settings.js';
 
 export function SettingsTab(props) {
   const { status, backend, t, busy, run, notify, readOnly } = props;
@@ -241,6 +242,9 @@ export function SettingsTab(props) {
         ),
       ),
     ),
+    config.dreamModelSettings && config.enabled && !readOnly
+      ? h(DreamModelSettings, { config, backend, t, run, idle })
+      : null,
     session
       ? h(
           React.Fragment,

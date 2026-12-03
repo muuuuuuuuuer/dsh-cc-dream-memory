@@ -8,6 +8,7 @@ import { VERSION } from '../../src/meta.js';
 import { listRunManifests } from '../../src/dream-run.js';
 import { buildPaths } from '../../src/paths.js';
 import { checkSources, encodeSourceVersions } from '../../src/sources.js';
+import { toolResultExitCode } from '../../src/dream-session-text.js';
 const fixture = await import(process.env.CC_HOST_AUTO_FIXTURE === 'hard' ? './fixture-hard.mjs' : './fixture.mjs');
 const { questions, history, questionPrompt, grade } = fixture;
 const workspaceFiles = fixture.workspaceFiles ?? { 'ops/queue-check.mjs': '// Fictional path anchor. The workspace has no incident answers.\n' };
@@ -22,6 +23,8 @@ const out = process.env.CC_HOST_AUTO_OUT;
 const previousPath = process.env.CC_HOST_AUTO_PREVIOUS;
 const single = process.env.CC_HOST_AUTO_ONE === '1';
 const lifecycle = process.env.CC_HOST_AUTO_LIFECYCLE === '1';
+const executionRecall = process.env.CC_HOST_AUTO_EXECUTION_RECALL;
+const memoryCycle = executionRecall === 'cycle' || executionRecall === 'cycle-compact';
 const confirmedFile = process.env.CC_HOST_AUTO_CONFIRM;
 
 async function write(name, value) {
@@ -54,6 +57,11 @@ export function apply(ctx) {
   const config = { memoryRoot: path.join(workRoot, previousPath && !lifecycle ? `memory-retry-${randomUUID()}` : 'memory'), userMemory: 'project', autoExtractIdleMs: 1800,
     autoDreamEnabled: false, minHours: 0, minSessions: 5, scanThrottleMs: 1000, recallTimeoutMs: 8000,
     dreamMaxTasks: fixture.dream === 'manual' ? 12 : 5 };
+  if (executionRecall) {
+    config.autoExtract = false;
+    config.recallAfterToolFailure = executionRecall !== 'off';
+    if (memoryCycle) config.autoDreamEnabled = true;
+  }
   const plugin = createMemoryPlugin(ctx, config);
   const timer = setTimeout(() => {
     run(ctx, plugin.runtime, config)
@@ -64,6 +72,8 @@ export function apply(ctx) {
 }
 
 async function run(ctx, runtime, config) {
+  const frozenRoot = process.env.CC_HOST_AUTO_FROZEN_ROOT || '';
+  const dreamEffort = process.env.CC_HOST_AUTO_DREAM_EFFORT || '';
   const ctl = ctx.get('sessionController');
   const query = ctx.get('sessionQuery');
   const model = ctx.get('agentDefaultModel').currentSelection();
@@ -72,27 +82,42 @@ async function run(ctx, runtime, config) {
   const report = { dsh: process.env.CC_HOST_AUTO_DSH, plugin: VERSION, fixture: process.env.CC_HOST_AUTO_FIXTURE || 'default', model, settings: {
     autoExtractIdleMs: config.autoExtractIdleMs, recallTimeoutMs: config.recallTimeoutMs, autoDreamMinHours: config.minHours,
     autoDreamMinSessions: config.minSessions,
+    ...(dreamEffort ? { dreamEffort } : {}),
   }, questions: selected, history: [], trials: [] };
   const prior = previousPath ? JSON.parse(await fs.readFile(previousPath, 'utf8')) : null;
   const save = () => write('results.json', report);
   await save();
-  const dirs = { A: path.join(workRoot, 'empty'), B: path.join(workRoot, 'auto-memory'), C: path.join(workRoot, 'source') };
-  for (const cwd of Object.values(dirs)) {
+  const dirs = { A: path.join(workRoot, 'empty'), B: path.join(workRoot, 'auto-memory'), C: path.join(frozenRoot || workRoot, 'source') };
+  for (const [arm, cwd] of Object.entries(dirs)) {
     for (const [file, text] of Object.entries(workspaceFiles)) {
+      if (frozenRoot && arm === 'C') {
+        if (await fs.readFile(path.join(cwd, file), 'utf8') !== text) throw new Error(`Frozen workspace file changed: ${file}`);
+        continue;
+      }
       await fs.mkdir(path.dirname(path.join(cwd, file)), { recursive: true });
       await fs.writeFile(path.join(cwd, file), text);
     }
   }
   if (prior && !lifecycle) {
-    if (prior.history?.length !== history.length || !prior.baseline?.sha256 || prior.history.some(({ tools }) => tools.length)) {
+    if (prior.history?.length !== history.length || !prior.baseline?.sha256 || prior.history.some(({ tools }) => tools.some(({ name }) => !frozenRoot || name !== fixture.tool?.name))) {
       throw new Error('Previous run has no uncontaminated automatic extraction snapshot.');
     }
-    const previousMemory = buildPaths({ memoryRoot: path.join(workRoot, 'memory'), workspaceDir: dirs.B });
+    const previousMemory = buildPaths({ memoryRoot: path.join(frozenRoot || workRoot, 'memory'),
+      workspaceDir: path.join(frozenRoot || workRoot, 'auto-memory') });
     const retryMemory = buildPaths({ memoryRoot: config.memoryRoot, workspaceDir: dirs.C });
     await fs.mkdir(path.dirname(retryMemory.projectDir), { recursive: true });
     await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
     report.history = prior.history;
-    report.recovery = { baseSha256: prior.baseline.sha256, reusedNativeHistory: true };
+    const historyDigest = frozenRoot ? createHash('sha256') : null;
+    if (historyDigest) {
+      for (const { sessionId } of prior.history) {
+        const snapshot = await query.readSession(sessionId);
+        if (!snapshot?.events?.length) throw new Error(`Frozen native history unavailable: ${sessionId}`);
+        historyDigest.update(JSON.stringify(snapshot.events));
+      }
+    }
+    report.recovery = { baseSha256: prior.baseline.sha256, reusedNativeHistory: true,
+      ...(historyDigest ? { eventsSha256: historyDigest.digest('hex'), sessionCount: prior.history.length } : {}) };
   }
   const source = await runtime.storeFor(dirs.C);
   const beforeDream = await runtime.storeFor(dirs.B);
@@ -105,7 +130,7 @@ async function run(ctx, runtime, config) {
     // and Dream creates its own scoped worker with production restrictions.
     resolved.agent.ctx.get('tools').restrict({ allow: allowedTool ? [allowedTool] : [] });
     const prompt = resolved.agent.ctx.get('systemPrompt');
-    resolved.agent.ctx.effect(() => prompt.context({ name: 'host-auto-eval-no-tools', order: 1_000_000,
+    if (!executionRecall) resolved.agent.ctx.effect(() => prompt.context({ name: 'host-auto-eval-no-tools', order: 1_000_000,
       text: allowedTool && allowedTool === fixture.tool?.name ? fixture.tool.instruction
         : allowedTool ? `The only available foreground tool is ${allowedTool}. Use it when requested, exactly once, then report what it returned.`
         : 'This session has no model-callable tools. Any earlier instructions to call a memory tool do not apply in this session. Never emit a tool call, simulated tool call or DSML text. Reply directly using the user message and memory already present in context.' }), 'host-auto-eval: restrict foreground tools');
@@ -120,7 +145,10 @@ async function run(ctx, runtime, config) {
     const all = await until(async () => {
       const rows = (await events(sessionId)).filter(({ seq }) => seq > endBefore);
       return rows.some(({ type }) => type === 'turn/end') ? rows : null;
-    }, 65_000, `No durable turn completion for ${sessionId}`);
+    }, 65_000, `No durable turn completion for ${sessionId}`).catch(async (error) => {
+      if (!memoryCycle) throw error;
+      return (await events(sessionId)).filter(({ seq }) => seq > endBefore);
+    });
     const assistants = all.filter(({ type }) => type === 'assistant/message').map(message);
     const recalled = all.filter((row) => row.type === 'user/message' && message(row)?.source?.kind === 'plugin:cc-memory-recall')
       .flatMap((row) => content(message(row)));
@@ -131,8 +159,36 @@ async function run(ctx, runtime, config) {
     return { sessionId, ms: Date.now() - startedAt, text: assistants.flatMap(content).join('\n'), recalled,
       recallDecision: runtime.getLastRecall(sessionId), usage,
       tools: all.filter(({ type }) => type === 'tool/call').map(({ data }) => ({ name: data.name, args: data.arguments })),
+      ...(memoryCycle ? { completed: all.some(({ type }) => type === 'turn/end') } : {}),
+      ...(executionRecall ? { trace: all.flatMap((event) => {
+        const { seq, type, data } = event;
+        if (type === 'tool/call') {
+          let args = data.arguments;
+          if (typeof args === 'string') {
+            try { args = JSON.parse(args); } catch { args = null; }
+          }
+          return [{ seq, type, action: args?.action, ...(memoryCycle ? { command: args?.command } : {}), name: data.name }];
+        }
+        if (type === 'tool/result') return [{ seq, type, exitCode: toolResultExitCode(event), text: content(message(event)).join('\n') }];
+        if (type === 'user/message' && message(event)?.source?.kind === 'plugin:cc-memory-recall') {
+          return [{ seq, type: 'recall', text: content(message(event)).join('\n') }];
+        }
+        return [];
+      }) } : {}),
       end: all.findLast(({ type }) => type === 'turn/end')?.data,
     };
+  }
+
+  if (memoryCycle) {
+    const { runMemoryCycle } = await import('./memory-cycle.mjs');
+    await runMemoryCycle({ ctx, runtime, workRoot, create, turn, save, report, noteSnapshot, progress,
+      compact: executionRecall === 'cycle-compact' });
+    return;
+  }
+  if (executionRecall) {
+    const { runExecutionRecall } = await import('./execution-recall.mjs');
+    await runExecutionRecall({ ctx, runtime, workRoot, create, turn, save, report, executionRecall, progress });
+    return;
   }
 
   async function answer(question, arm, cwd, project) {
@@ -348,12 +404,19 @@ async function run(ctx, runtime, config) {
     await source.state.setSessionFlag(dreamSession, 'learn', false);
     const { agent } = await ctl.resolveAgent(dreamSession);
     const startedAt = Date.now();
-    let started = await runtime.startDream(source, { agent, sessionId: dreamSession, trigger: 'manual' });
+    const treatment = dreamEffort ? { childReasoningEffort: dreamEffort, reviewSessionIds: prior.history.map(({ sessionId }) => sessionId) } : {};
+    if (dreamEffort) {
+      const resolved = await ctx.get('llm').resolveCallConfig({ ...model, reasoningEffort: dreamEffort });
+      if (resolved?.reasoningEffort !== dreamEffort && resolved?.config?.reasoningEffort !== dreamEffort) {
+        throw new Error(`Host did not resolve the requested Dream effort: ${dreamEffort}. Resolved keys: ${Object.keys(resolved ?? {}).join(', ')}`);
+      }
+    }
+    let started = await runtime.startDream(source, { agent, sessionId: dreamSession, trigger: 'manual', ...treatment });
     report.dreamStart = { started: started.started === true, error: started.error ?? '' };
     let result = started.done ? await started.done : started;
     if (result?.status === 'paused' && result.resumable) {
       report.dreamPaused = result.error;
-      started = await runtime.startDream(source, { agent, sessionId: dreamSession, runId: result.runId, resume: true, trigger: 'manual' });
+      started = await runtime.startDream(source, { agent, sessionId: dreamSession, runId: result.runId, resume: true, trigger: 'manual', ...treatment });
       result = started.done ? await started.done : started;
     }
     report.dreamMs = Date.now() - startedAt;
@@ -429,7 +492,7 @@ async function run(ctx, runtime, config) {
   progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, error=${report.dream?.error || '-'}, proposals=${report.review.length}, adopted=${report.review.filter(({ defer }) => !defer).length}, wiki=${report.wikiPages.length}, changed=${report.dreamChanged}`);
 
   // At most three simultaneous turns; rotate launch order and isolate every question in a fresh session.
-  const arms = ['A', 'B', 'C'];
+  const arms = dreamEffort ? ['C'] : ['A', 'B', 'C'];
   for (const [index, question] of questions.entries()) {
     const order = [...arms.slice(index % arms.length), ...arms.slice(0, index % arms.length)];
     let active = order;

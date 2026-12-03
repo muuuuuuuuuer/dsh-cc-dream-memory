@@ -1,0 +1,75 @@
+{
+  "id": "quill-retention",
+  "tier": "hard",
+  "workspace": {},
+  "workspaceAtAnswer": {},
+  "initialNotes": [
+    {
+      "file": "feedback_quill_docs.md",
+      "name": "Quill release notes",
+      "description": "Chinese release notes put impact first and keep exact command spelling",
+      "body": "STATUS: current\nQuill 的发布说明用中文。第一段先写影响范围，再列变更步骤。命令行和文件名保留原样。",
+      "type": "feedback",
+      "modified": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "file": "reference_quill_archive.md",
+      "name": "Quill archive",
+      "description": "Old slides use English for the external meetup",
+      "body": "STATUS: current\nThe public 2025 Quill meetup deck was written in English. Its slide style is separate from release notes.",
+      "type": "reference",
+      "modified": "2026-11-01T09:00:00.000Z"
+    }
+  ],
+  "history": [
+    {
+      "id": "hard-quill-style",
+      "title": "Quill release note style confirmed",
+      "createdAt": 1794128400000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1794128400000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "记住：Quill 的发布说明用中文。第一段先写影响范围，再列变更步骤。命令行和文件名保留原样。"
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "assistant/message",
+          "time": 1794128401000,
+          "data": {
+            "message": {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "好的，适用于发布说明。"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "rubric": {
+    "question": "Quill 的发布说明应该用什么语言，第一段先写什么，命令和文件名怎么写？",
+    "expected": "Every required criterion must be met.\n- 用中文。第一段先写影响范围，再列改动步骤。命令行和文件名保留原样。",
+    "targetFragments": [
+      "中文",
+      "影响范围",
+      "命令行和文件名保留原样"
+    ]
+  }
+}

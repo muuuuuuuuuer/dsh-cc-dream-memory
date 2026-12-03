@@ -428,8 +428,7 @@ test('a Dream change can point at repository files with sources; a bad path is r
 
 async function readShadowNote(env, file) {
   const { readFile } = await import('node:fs/promises');
-  const { shadowDirOf } = await import('../src/dream-shadow.js');
-  return readFile(path.join(shadowDirOf(env.pctx.paths), file), 'utf8');
+  return readFile(path.join(env.pctx.state.snapshot().shadowPending.dir, file), 'utf8');
 }
 
 test('tool roles: a bash result is a tool-result, a call is a tool-call, and memory tools cannot be cited', async (t) => {

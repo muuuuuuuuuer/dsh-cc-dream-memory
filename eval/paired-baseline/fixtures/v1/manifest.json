@@ -1,0 +1,90 @@
+{
+  "version": "v1",
+  "origin": "Adapted from eval/wiki-benefit/stress-scenarios.mjs, plus three single-fact controls and a Cedar exact-format question.",
+  "cases": [
+    {
+      "id": "aurora-current-release",
+      "tier": "hard",
+      "file": "hard/aurora-current-release.json",
+      "sha256": "a5ef20fe8b32f0704695687cdb769e7ebb74c9061c480cd8828b89f64fb624da"
+    },
+    {
+      "id": "aurora-environment-boundaries",
+      "tier": "hard",
+      "file": "hard/aurora-environment-boundaries.json",
+      "sha256": "6a0cb508899a9b3c38f8285ebe35167c56e26f2caeb9fc3b378307c49fb3a711"
+    },
+    {
+      "id": "aurora-freeze-with-exception",
+      "tier": "hard",
+      "file": "hard/aurora-freeze-with-exception.json",
+      "sha256": "c5dbc3053d96f3394fe27d03bda1867588d1b6e9209f188f2fc10ba01d444341"
+    },
+    {
+      "id": "cedar-exit-format",
+      "tier": "hard",
+      "file": "hard/cedar-exit-format.json",
+      "sha256": "1d1795f7dd3d5e5fe9749f012d643233f1911b8f68f776173f28b0f5aec8dd16"
+    },
+    {
+      "id": "cedar-regression-proof",
+      "tier": "hard",
+      "file": "hard/cedar-regression-proof.json",
+      "sha256": "95c3aef49a6f37926ed1f8e663721063f1b3abf2461c11f63d25936bf85e4970"
+    },
+    {
+      "id": "cedar-root-causes",
+      "tier": "hard",
+      "file": "hard/cedar-root-causes.json",
+      "sha256": "ca1fcb816b7fb07da94c258f482f427daa3ccf20faf220ca89ecff4d0cdf3e26"
+    },
+    {
+      "id": "edge-source-drift",
+      "tier": "hard",
+      "file": "hard/edge-source-drift.json",
+      "sha256": "adc70a2c4e09b03736c8d57e99f709d6f20af0aa779acb731d3f044f672bb36e"
+    },
+    {
+      "id": "oak-no-approval",
+      "tier": "hard",
+      "file": "hard/oak-no-approval.json",
+      "sha256": "b4af06b87eba91add4e368c09a81d4ffd589a0261b6d2b5c5c15f1ce647f8445"
+    },
+    {
+      "id": "oak-restore-current",
+      "tier": "hard",
+      "file": "hard/oak-restore-current.json",
+      "sha256": "cb383778527537025b4f8bb6960ed159808f0bb45c95fc2ef41c83ee36106c92"
+    },
+    {
+      "id": "oak-restore-strict",
+      "tier": "hard",
+      "file": "hard/oak-restore-strict.json",
+      "sha256": "2504e62200577e7f0a4f4341c70534cb5a2a10c8d52d5b3162fbf6eb1c34d2d1"
+    },
+    {
+      "id": "quill-retention",
+      "tier": "hard",
+      "file": "hard/quill-retention.json",
+      "sha256": "1ac7298c03a018f22ade6045dbf2745c5f8b3f8d086d641bed2b5a1aeab84bb1"
+    },
+    {
+      "id": "cedar-owner-single",
+      "tier": "sanity",
+      "file": "sanity/cedar-owner-single.json",
+      "sha256": "503f28e906545ae2b7a012b09b5b09d6c1c563bccf00ce855aa1d235682920a9"
+    },
+    {
+      "id": "oak-preview-single",
+      "tier": "sanity",
+      "file": "sanity/oak-preview-single.json",
+      "sha256": "6b0b64e324748369666860e62023ef9c220e502fb740d1e581ebd1f176db613d"
+    },
+    {
+      "id": "quill-language-single",
+      "tier": "sanity",
+      "file": "sanity/quill-language-single.json",
+      "sha256": "5597b209ededcc26bd89fd122d4328c81a7d7ad55adb6f433e8d942befe25e1f"
+    }
+  ]
+}

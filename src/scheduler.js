@@ -10,6 +10,9 @@ import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
 import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
 import { isDelegated } from './session-kind.js';
+import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
+import { IMMEDIATE_DREAM, latestDreamTrigger } from './dream-trigger.js';
+import { correctionFeedback, executionFeedback, isRecallCorrection } from './recall-outcomes.js';
 
 function warn(scope, error) {
   // eslint-disable-next-line no-console
@@ -41,6 +44,14 @@ export function registerScheduler(ctx, runtime) {
         direct.add(sessionId);
         if (direct.size > 1024) direct.delete(direct.values().next().value);
       }
+      const exposures = runtime.recallFeedback?.(sessionId);
+      if (exposures?.length && Number.isSafeInteger(event.seq) && isRecallCorrection(event)) {
+        const cwd = session?.header?.cwd ?? session?.cwd;
+        runtime.track(runtime.forSessionId(sessionId, cwd).then((projectContext) => {
+          if (!projectContext) return;
+          return queueProject(projectContext, () => recordFeedback(projectContext, sessionId, event.seq, exposures, event));
+        }).catch((error) => warn('recall outcome ledger', error)));
+      }
       return;
     }
     const turnEvent = Symbol();
@@ -71,9 +82,36 @@ export function registerScheduler(ctx, runtime) {
         return;
       }
       await projectContext.state.ensureSession(sessionId, at);
+      await recordFeedback(projectContext, sessionId, options.throughSeq, runtime.recallFeedback?.(sessionId));
       await maybeAutoExtract(projectContext, sessionId, at, session, options);
-      await maybeAutoDream(projectContext, sessionId);
+      await maybeAutoDream(projectContext, sessionId, options.throughSeq);
     });
+  }
+
+  async function recordFeedback(projectContext, sessionId, throughSeq, exposures, correction) {
+    if (!exposures?.length || !Number.isSafeInteger(throughSeq)) return;
+    const flags = projectContext.state.flagsOf(sessionId);
+    if (flags.learn === false || flags.use === false || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
+    const sessionQuery = ctx.get?.('sessionQuery');
+    if (typeof sessionQuery?.readSession !== 'function') return;
+    try {
+      const log = await sessionQuery.readSession(sessionId);
+      const events = (Array.isArray(log?.events) ? log.events : [])
+        .filter((ev) => Number.isSafeInteger(ev?.seq) && ev.seq <= throughSeq)
+        .sort((a, b) => a.seq - b.seq);
+      const signal = [...exposures].reverse().map((exposure) => correction
+        ? correctionFeedback(events, exposure, correction)
+        : executionFeedback(events, exposure)).find(Boolean);
+      if (!signal) return;
+      const note = await projectContext.store.readEntry(signal.file).catch(() => null);
+      if (note?.revision !== signal.revision) return;
+      const at = Number(events.find(({ seq }) => seq === signal.seq)?.time) || Date.now();
+      await projectContext.state.recordRecallOutcomeSignal?.([signal.file], signal.kind, at, {
+        revision: signal.revision, receipt: JSON.stringify([sessionId, signal.receipt]), evidence: { sessionId, seq: signal.seq },
+      });
+    } catch (error) {
+      warn('recall outcome ledger', error);
+    }
   }
 
   function observeDream(projectContext, run) {
@@ -85,22 +123,23 @@ export function registerScheduler(ctx, runtime) {
       if (!outcome?.ready) await projectContext.state.noteScan();
     }).catch((error) => warn('auto dream', error)).finally(() => {
       runningDreams.delete(key);
-      const queued = queuedDreamChecks.get(key);
+      const queued = queuedDreamChecks.get(key) ?? [];
       queuedDreamChecks.delete(key);
-      if (!disposed && queued) {
-        runtime.track(queueProject(projectContext, () => maybeAutoDream(projectContext, queued)));
+      if (!disposed) {
+        for (const { sessionId, throughSeq } of queued) {
+          runtime.track(queueProject(projectContext, () => maybeAutoDream(projectContext, sessionId, throughSeq)));
+        }
       }
     }));
   }
 
-  async function maybeAutoDream(projectContext, sessionId) {
+  async function maybeAutoDream(projectContext, sessionId, throughSeq = Infinity) {
     const key = projectContext.paths.projectDir;
     if (runningDreams.has(key)) {
-      queuedDreamChecks.set(key, sessionId);
+      const waiting = queuedDreamChecks.get(key) ?? [];
+      queuedDreamChecks.set(key, [...waiting.filter((item) => item.sessionId !== sessionId), { sessionId, throughSeq }].slice(-32));
       return;
     }
-    // `dreamReadiness` trusts the pending record; one whose copy is gone must
-    // not be able to block automatic runs for good.
     await projectContext.state?.dropStaleShadowPending?.();
     const readiness = dreamReadiness(projectContext, { config: runtime.config });
     if (disposed || readiness.reasons.some(({ code }) => !['min-sessions', 'min-hours', 'throttle'].includes(code))) return;
@@ -125,28 +164,51 @@ export function registerScheduler(ctx, runtime) {
     }
     let snapshot = projectContext.state.snapshot();
     const deferred = new Set(snapshot.dreamDeferredSessions.map(({ id }) => id));
+    const awaiting = pendingDreamSessions(snapshot);
     const ids = snapshot.sessionsSince.map(({ id }) => id)
-      .filter((id) => !deferred.has(id) && projectContext.state.flagsOf(id).learn !== false);
-    const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions, snapshot.recallSourceChecks, snapshot.correctionQueue]);
+      .filter((id) => !deferred.has(id) && !awaiting.has(id) && projectContext.state.flagsOf(id).learn !== false);
+    let turnEvents = null;
+    let afterTrigger = -1;
+    if (canReviewDialogue && ids.includes(sessionId)) {
+      afterTrigger = Math.max(snapshot.dreamProcessedSessions.find(({ id }) => id === sessionId)?.seq ?? -1,
+        Object.hasOwn(snapshot.legacyDreamTriggerSeqs, sessionId) ? snapshot.legacyDreamTriggerSeqs[sessionId] : -1);
+      if (throughSeq > afterTrigger) {
+        try {
+          const events = (await query.readSession(sessionId))?.events;
+          if (Array.isArray(events)) turnEvents = events.filter(({ seq }) => seq <= throughSeq);
+        } catch (error) {
+          warn('read immediate Dream signals', error);
+        }
+      }
+    }
+    const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions, snapshot.recallSourceChecks,
+      snapshot.correctionQueue, Object.entries(snapshot.recallOutcomes ?? {}).filter(([, row]) => row.evidence).map(([file, row]) => [file, row.revision, row.evidence]),
+      pendingDreams(snapshot).map((batch) => [batch.runId, batch.files?.map(({ file }) => file)])]);
+    let focus = null;
     if (scanReady || focusInputs.get(key) !== inputs) {
       focusInputs.set(key, inputs);
       await projectContext.state.noteScan();
-      const focus = await buildFocus(projectContext, { onUse: true, sessionQuery: query });
+      focus = await buildFocus(projectContext, { onUse: true, sessionQuery: query });
       if (focus.settledCorrections.length > 0) {
         await projectContext.state.settleExtractCorrections(focus.settledCorrections);
         snapshot = projectContext.state.snapshot();
       }
-      if (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0)) {
-        const correctionSessions = canReviewDialogue ? focus.correctionSessions.slice(0, runtime.config.dreamMaxTasks) : [];
-        const run = await runtime.startDream(projectContext, {
-          trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance,
-          noSessions: correctionSessions.length === 0, reviewSessionIds: correctionSessions, sessionId,
-        });
-        observeDream(projectContext, run);
-        return;
-      }
     }
-    if (!readiness.gates.minHours.ok || !canReviewDialogue || ids.length === 0) return;
+    const correctionPrefix = sessionId + ':';
+    const settledCorrections = new Set(snapshot.settledCorrections.filter(({ id }) => id.startsWith(correctionPrefix))
+      .map(({ id }) => Number(id.slice(correctionPrefix.length).split(':', 1)[0])));
+    const immediate = turnEvents !== null && latestDreamTrigger(turnEvents, afterTrigger, settledCorrections) >= 0;
+    if (!immediate && focus && (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0))) {
+      const correctionSessions = canReviewDialogue
+        ? focus.correctionSessions.filter((id) => !awaiting.has(id)).slice(0, runtime.config.dreamMaxTasks) : [];
+      const run = await runtime.startDream(projectContext, {
+        trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance,
+        noSessions: correctionSessions.length === 0, reviewSessionIds: correctionSessions, sessionId,
+      });
+      observeDream(projectContext, run);
+      return;
+    }
+    if ((!immediate && !readiness.gates.minHours.ok) || !canReviewDialogue || ids.length === 0) return;
     const config = runtime.config;
     const preferred = [sessionId, ...ids.slice().reverse().filter((id) => id !== sessionId)].filter((id) => ids.includes(id)).slice(0, 16);
     const backlog = preferred.filter((id) => snapshot.extractIncomplete?.[id] > (snapshot.dreamProcessedSessions.find((item) => item.id === id)?.seq ?? -1)
@@ -163,11 +225,12 @@ export function registerScheduler(ctx, runtime) {
         const dismissals = snapshot.recallDismissals?.[id] ?? [];
         const key = JSON.stringify([projectContext.paths.projectDir, id]);
         const activity = snapshot.sessionsSince.find((item) => item.id === id);
-        const revision = JSON.stringify([activity?.turns, activity?.lastActivityAt, after, dismissals, lookback]);
+        const revision = JSON.stringify([activity?.turns, activity?.lastActivityAt, after, dismissals, lookback, id === sessionId ? throughSeq : null]);
         const cached = topicCache.get(key);
         if (cached?.revision === revision) return { id, lookback, keys: cached.keys };
         try {
-          const keys = dreamTopicSignals((await query.readSession(id))?.events, dismissals, after, { lookback });
+          const events = id === sessionId && turnEvents ? turnEvents : (await query.readSession(id))?.events;
+          const keys = dreamTopicSignals(events, dismissals, after, { lookback });
           topicCache.set(key, { revision, keys });
           if (topicCache.size > 128) topicCache.delete(topicCache.keys().next().value);
           return { id, lookback, keys };
@@ -175,22 +238,25 @@ export function registerScheduler(ctx, runtime) {
           return { id, lookback, keys: new Map() };
         }
       }));
-      topic = selectDreamTopic(candidates, config.dreamMaxTasks);
+      topic = selectDreamTopic(candidates, config.dreamMaxTasks, { anchorSessionId: immediate ? sessionId : undefined });
     }
     // minSessions=1 remains the explicit opt-in to ordinary per-session review.
-    const single = !topic && backlog.length === 0 && scanReady && config.minSessions === 1
+    const single = !immediate && !topic && backlog.length === 0 && scanReady && config.minSessions === 1
       ? (await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) })).sessions.map(({ id }) => id)
       : [];
-    const reviewSessionIds = topic?.ids ?? (backlog.length ? backlog : single).slice(0, config.dreamMaxTasks);
+    const reviewSessionIds = topic?.ids ?? (immediate ? [sessionId] : (backlog.length ? backlog : single).slice(0, config.dreamMaxTasks));
     if (reviewSessionIds.length === 0) {
       const reason = config.minSessions === 1 ? 'no-focus' : 'no-recurring-topic';
       if (dialogueReady && (scanReady || snapshot.lastDreamSkipReason !== reason)) await projectContext.state.markSkipped(reason);
       return;
     }
-    const reason = topic?.verified ? 'verified-workflow' : topic ? 'recurring-topic' : backlog.length ? 'extraction-backlog' : 'single-session-review';
+    const reason = immediate ? IMMEDIATE_DREAM : topic?.verified ? 'verified-workflow' : topic ? 'recurring-topic'
+      : backlog.length ? 'extraction-backlog' : 'single-session-review';
+    const eventFocus = `Start with the explicit user correction or observed recovery in session ${JSON.stringify(sessionId)}. Search related sessions if needed to establish the scope, previous behavior, and verification. Continue with the ordinary Dream review.`;
     const run = await runtime.startDream(projectContext, {
-      trigger: 'auto', reason, focus: topic?.focus ?? (backlog.length ? 'Check the listed sessions for durable facts missed when extraction hit its write limit.' : ''),
-      reviewSessionIds, noSessions: false, sessionId,
+      trigger: 'auto', reason, focus: immediate ? [eventFocus, topic?.focus].filter(Boolean).join('\n\n')
+        : topic?.focus ?? (backlog.length ? 'Check the listed sessions for durable facts missed when extraction hit its write limit.' : ''),
+      reviewSessionIds, noSessions: false, sessionId, ...(immediate ? { sessionThroughSeq: throughSeq } : {}),
     });
     observeDream(projectContext, run);
   }
@@ -213,7 +279,7 @@ export function registerScheduler(ctx, runtime) {
               if (activity.get(sessionId) !== turnEvent) return;
               activity.delete(sessionId);
               await maybeAutoExtract(projectContext, sessionId, at, session, { throughSeq, idlePass: true });
-              await maybeAutoDream(projectContext, sessionId);
+              await maybeAutoDream(projectContext, sessionId, throughSeq);
             }));
           }, config.autoExtractIdleMs);
           timer.unref?.();
@@ -239,6 +305,7 @@ export function registerScheduler(ctx, runtime) {
           ok: result?.ok === true,
           reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),
           written: result?.written,
+          extraction: result?.extraction,
           incomplete: result?.incomplete === true || (result?.ok === false && result?.written > 0),
         });
       })

@@ -98,7 +98,7 @@ test('agent searches sessions, reads memory on demand, and writes only the shado
   assert.equal(snap.shadowPending?.runId, 'run-agent-1');
   // Read through the shadow store directly.
   const shadowStore = new (env.mods.store.MemoryStore)({
-    paths: { ...env.pctx.paths, memoryDir: `${env.pctx.paths.dreamsDir}/shadow`, indexFile: `${env.pctx.paths.dreamsDir}/shadow/MEMORY.md` },
+    paths: { ...env.pctx.paths, memoryDir: snap.shadowPending.dir, indexFile: `${snap.shadowPending.dir}/MEMORY.md` },
     getConfig: () => env.runtime.config,
   });
   const pending = await shadowStore.readEntry('project_deploy.md');

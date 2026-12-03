@@ -42,6 +42,14 @@ function normalizeEntry(entry) {
       ? meta.verificationKind
       : (verified ? (verified.source === 'user-explicit' ? 'user-confirmed' : 'quote-found') : 'none'),
     sourcesStatus: typeof meta.sourcesStatus === 'string' ? meta.sourcesStatus : '',
+    outcomes: meta.outcomes && typeof meta.outcomes === 'object'
+      ? {
+          helped: asNumber(meta.outcomes.helped, 0),
+          executed: asNumber(meta.outcomes.executed, 0),
+          failed: asNumber(meta.outcomes.failed, 0),
+          contradicted: asNumber(meta.outcomes.contradicted, 0),
+        }
+      : null,
     // Wiki pages (0.28): the backend sends `verified` as a date string there.
     category: typeof meta.category === 'string' ? meta.category : '',
     hub: meta.hub === true,
@@ -205,6 +213,8 @@ dir: raw.dir,
 createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
 summary: typeof raw.summary === 'string' ? raw.summary : '',
 runId: typeof raw.runId === 'string' ? raw.runId : '',
+parentRunId: typeof raw.parentRunId === 'string' ? raw.parentRunId : '',
+overlaps: Array.isArray(raw.overlaps) ? raw.overlaps.filter((id) => typeof id === 'string') : [],
 unsupported,
 highImpact,
 impactKinds,
@@ -296,6 +306,10 @@ export function normalizeStatus(raw) {
       enabled: config.enabled !== false,
       autoMemoryEnabled: config.autoMemoryEnabled !== false,
       autoDreamEnabled: Boolean(config.autoDreamEnabled),
+      dreamModelSettings: typeof config.dreamReasoningEffort === 'string',
+      dreamAnalyzerProvider: typeof config.dreamAnalyzerProvider === 'string' ? config.dreamAnalyzerProvider : '',
+      dreamAnalyzerModel: typeof config.dreamAnalyzerModel === 'string' ? config.dreamAnalyzerModel : '',
+      dreamReasoningEffort: typeof config.dreamReasoningEffort === 'string' ? config.dreamReasoningEffort : '',
       indexMaxLines: asNumber(config.indexMaxLines, 0),
       indexMaxBytes: asNumber(config.indexMaxBytes, 0),
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
@@ -400,6 +414,8 @@ export function normalizeStatus(raw) {
       lastDreamSessions: asNumber(stateRecord.lastDreamSessions, 0),
       lastDreamOps: asNumber(stateRecord.lastDreamOps, 0),
       pendingSwitch: normalizePendingSwitch(stateRecord.shadowPending),
+      dreamProposals: Array.isArray(stateRecord.dreamProposals)
+        ? stateRecord.dreamProposals.map(normalizePendingSwitch).filter(Boolean) : [],
       lastError: typeof stateRecord.lastError === 'string' ? stateRecord.lastError : '',
       consecutiveFailures: asNumber(stateRecord.consecutiveFailures, 0),
       sessionsSince: Array.isArray(stateRecord.sessionsSince)

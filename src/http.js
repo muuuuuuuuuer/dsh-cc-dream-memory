@@ -447,6 +447,26 @@ export function createHttpHandler({ runtime, token }) {
           return sendCoded(res, error, 'no-toggle-field');
         }
       }
+      if (route === '/dream-models' && method === 'GET') {
+        const provider = url.searchParams.get('provider');
+        const model = url.searchParams.get('model');
+        try {
+          if (provider !== null || model !== null) {
+            return sendJson(res, 200, { ok: true, efforts: await service.dreamEfforts(provider, model) });
+          }
+          return sendJson(res, 200, { ok: true, models: await service.dreamModels() });
+        } catch (error) {
+          return sendCoded(res, error, 'dream-models-unavailable');
+        }
+      }
+      if (route === '/dream-models' && method === 'POST') {
+        const body = await readBody(req);
+        try {
+          return sendJson(res, 200, { ok: true, config: await service.saveDreamModel(body) });
+        } catch (error) {
+          return sendCoded(res, error, 'save-dream-model-failed');
+        }
+      }
       if (route === '/rules' && method === 'POST') {
         const body = await readBody(req);
         const projectContext = await resolveProject(body.sessionId);

@@ -154,6 +154,20 @@ export function createBackend({ api, sessionId, connection }) {
     };
   }
 
+  async function dreamModels() {
+    const data = await get('/dream-models');
+    return Array.isArray(data.models) ? data.models : [];
+  }
+
+  async function dreamEfforts(provider, model) {
+    const data = await get('/dream-models', { provider, model });
+    return Array.isArray(data.efforts) ? data.efforts : [];
+  }
+
+  async function saveDreamModel(selection) {
+    return post('/dream-models', selection);
+  }
+
   async function setSessionFlag(key, value) {
     return post('/session-flags', { key, value: Boolean(value) });
   }
@@ -248,6 +262,9 @@ export function createBackend({ api, sessionId, connection }) {
     saveRules,
     resetRules,
     toggle,
+    dreamModels,
+    dreamEfforts,
+    saveDreamModel,
     setSessionFlag,
     dream,
     deleteFile,

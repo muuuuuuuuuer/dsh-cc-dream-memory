@@ -26,14 +26,16 @@ Run these in a DeepSeek Harness session. Run bare `/memory` to see the current s
 
 | Command | What it does |
 |---|---|
-| `/memory dream status [runId]` | Show Dream status, any pending shadow diff summary, recent run status, or one specific run |
-| `/memory dream run [--focus "<topic>"] [--memory-only] [--wait]` | Start a Dream run; it writes a cleaned-up copy of your memory under `.dreams/shadow/` and leaves live notes untouched (`--wait` waits for completion) |
+| `/memory dream status [runId]` | Show the review queue with proposal IDs and files, recent run status, or one specific run |
+| `/memory dream run [--focus "<topic>"] [--memory-only] [--wait]` | Start Dream in a private run directory. Completed proposals wait for review while future runs continue. `--wait` waits for completion |
 | `/memory dream estimate [--memory-only]` | Estimate input tokens without calling the model or changing memory; actual total usage can be higher |
 | `/memory dream resume <runId> [--wait]` | Continue a paused Dream run from its saved checkpoint |
 | `/memory dream cancel [runId]` | Stop a running Dream run and discard its work |
-| `/memory dream diff <file>` | Show one pending change: removed and added lines, whether its source was checked, its evidence, and what you rejected on that page before |
-| `/memory dream switch [--reject <file,...>] [--defer <file,...>] [--confirm <file,...>]` | Apply the copy Dream wrote (backed up first; `/memory undo` returns). `--reject` keeps those files and remembers the change; `--defer` leaves them for later without rejecting; `--confirm` accepts files without a checked source after you read their diff |
-| `/memory dream discard` | Defer the pending Dream copy; memory stays as it is and its sessions remain eligible for a later run |
+| `/memory dream diff <file> [--run <proposalId>]` | Show the proposed edits, sources and prior rejections. Specify the proposal ID when several proposals cover the same file |
+| `/memory dream switch [--run <proposalId>] [--reject <file,...>] [--defer <file,...>] [--confirm <file,...>]` | Apply a proposal and back it up for `/memory undo`. Cite the proposal ID when several are pending. Related files are reviewed together. `--confirm` explicitly approves changes flagged for review |
+| `/memory dream discard [--run <proposalId>]` | Defer a proposal and leave its sources eligible for a later run. Specify the proposal ID when several are pending |
+
+With `autoDreamEnabled: true`, an observed recovery or explicit correction can trigger Dream as soon as the turn ends. It reviews the triggering conversation and related sessions when available, then sends its changes through the usual proposal queue. Existing `autoDreamMode` settings can be removed. A snapshot shows a verification reminder when recalled. Supply the current environment in `memory_read`'s optional `context` to get a scope verdict for that task.
 
 The model has four tools of its own: `memory_save`, `memory_update`, `memory_read`, and `memory_search`.
 

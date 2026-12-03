@@ -79,7 +79,7 @@ export const CONFLICT_LINE_RE = /^\s*[-*]\s+CONFLICT:/iu;
 export const HISTORY_HEADING_RE = /^##\s+history\s*$/iu;
 
 /** Standalone labels whose text qualifies the preceding recommendation. */
-export const MEMORY_CAVEAT_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*)?(?:Applies when|How to apply|How to verify|Verify|Observed|Exception|适用条件|何时适用|如何应用|如何验证|验证|观察|例外|注意事项)\s*(?:\*\*)?[:：]/iu;
+export const MEMORY_CAVEAT_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*)?(?:Applies when|How to apply|How to verify|Verify(?: with)?|Observed|Exception|Caveat|适用条件|何时适用|如何应用|如何验证|核实方式|验证|观察|例外|注意事项)\s*(?:\*\*)?[:：]/iu;
 
 /** Mark literal lines (including the delimiters) in fenced Markdown examples. */
 export function* memoryBodyLines(body) {
@@ -142,15 +142,22 @@ export const CURRENTNESS_EXCLUDED = ['stale', 'superseded', 'disputed', 'review-
  */
 export function memoryStatusOf(body) {
   let status;
+  let opening = true;
   for (const { line, fenced } of memoryBodyLines(body)) {
     if (fenced) continue;
     if (HISTORY_HEADING_RE.test(line.trim())) break;
-    const match = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
+    const rawStatus = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
+    // Some extracted notes write the archival marker as a Markdown title,
+    // immediately below the host's current marker or at the top of the note.
+    const archiveHeading = opening && /^\s*#{1,6}\s+STATUS:\s*(historical|retired)\b/iu.exec(line);
+    const match = rawStatus || archiveHeading;
     if (match) {
       const value = match[1].toLowerCase();
-      // Older extraction can prepend current above a historical marker. The archive marker wins.
-      if (status === undefined || (status === 'current' && value === 'historical')) status = value;
-    } else if (status !== undefined && line.trim() !== '') break;
+      if (status === undefined || (status === 'current' && (value === 'historical' || archiveHeading))) status = value;
+    } else if (line.trim() !== '') {
+      if (status !== undefined) break;
+      opening = false;
+    }
   }
   return status ?? 'current';
 }

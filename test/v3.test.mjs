@@ -491,6 +491,46 @@ test('http: GET /file, /rules and /log return the expected payloads', async (t) 
   assert.match(logBody.tail, /trigger: manual/);
 });
 
+test('http: Dream model choices come from the host and settings persist or reset together', async (t) => {
+  const { handle, token, runtime, config, mods } = await httpSetup(t, {
+    configOverrides: { dreamAnalyzerProvider: 'profile', dreamAnalyzerModel: 'profile-model' },
+  });
+  const llm = {
+    listProviders: () => [{ id: 'gateway', name: 'Gateway' }, { id: 'unavailable', name: 'Unavailable' }],
+    async listModels(provider) {
+      if (provider === 'unavailable') throw new Error('catalog unavailable');
+      return [{ id: 'team/model', name: 'Team model' }];
+    },
+    async resolveModelInfo(provider, model) {
+      assert.equal(provider, 'gateway');
+      assert.equal(model, 'team/model');
+      return { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'custom', name: 'Custom' }] } };
+    },
+  };
+  const hostGet = runtime.ctx.get;
+  runtime.ctx.get = (name) => name === 'llm' ? llm : hostGet(name);
+  const catalog = await callHttp(handle, { token, path: '/dream-models' });
+  assert.deepEqual(catalog.json().models, [{ provider: 'gateway', providerName: 'Gateway', model: 'team/model', name: 'Team model' }]);
+  const options = await callHttp(handle, { token, path: '/dream-models?provider=gateway&model=team%2Fmodel' });
+  assert.deepEqual(options.json().efforts.map(({ id }) => id), ['off', 'custom']);
+  const save = (provider, model, reasoningEffort) => callHttp(handle, { token, path: '/dream-models', method: 'POST', body: { provider, model, reasoningEffort } });
+  const invalid = await save('gateway', 'team/model', 'high');
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(invalid.json().error, 'invalid-dream-effort');
+  assert.equal(runtime.config.dreamAnalyzerModel, 'profile-model');
+  assert.equal((await save('gateway', 'team/model', 'custom')).statusCode, 200);
+  const status = (await callHttp(handle, { token, path: '/status' })).json();
+  assert.equal(status.config.dreamAnalyzerProvider, 'gateway');
+  assert.equal(status.config.dreamAnalyzerModel, 'team/model');
+  assert.equal(status.config.dreamReasoningEffort, 'custom');
+  const reloaded = new mods.runtime.MemoryRuntime(runtime.ctx, config);
+  assert.equal(reloaded.config.dreamReasoningEffort, 'custom');
+  assert.equal((await save('', '', '')).statusCode, 200);
+  const defaults = new mods.runtime.MemoryRuntime(runtime.ctx, config).config;
+  assert.equal(defaults.dreamAnalyzerModel, '');
+  assert.equal(defaults.dreamReasoningEffort, '');
+});
+
 test('http: POST /toggle updates overrides and /status reflects the new config', async (t) => {
   const { handle, token, runtime } = await httpSetup(t);
   const toggled = await callHttp(handle, {

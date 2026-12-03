@@ -112,13 +112,13 @@ test('a partially saved correction remains queued when extraction hits its turn 
   assert.match(correction.snippet, /Thursday 20:00 UTC/u);
 });
 
-test('one extractor read can correct several independent passages without a model-supplied hash', async (t) => {
+test('preloaded version permits four cited edits in the first model call without rereading', async (t) => {
   const text = '纠正一下 Juniper CI 发布约定：冻结时间改为周四 18:40，构建产物前缀改为 birch-next，回滚保留改为 6 份，staging 路由改为 snow-v3。以上四项完全替代旧值，其他项目约定不变。只回复收到，不要调用工具。';
   const env = await extractEnv(t, [userEvent(1, text)]);
   const { file } = await env.pctx.store.saveEntry({ name: 'release conventions', type: 'project',
     description: 'Artifact prefix pine-old; staging route snow-v1.',
     content: '- Release freeze: Wednesday 21:10.\n- Artifact prefix: pine-old.\n- Rollback retention: 9.\n- Staging route: snow-v1.\n- Production stays untouched.' });
-  scriptModel(env, (call) => call === 1 ? [{ name: 'memory_read', arguments: { file } }] : call === 2 ? [{ name: 'memory_update', arguments: {
+  const calls = scriptModel(env, (call) => call === 1 ? [{ name: 'memory_update', arguments: {
     file, expectedHash: 'wrong-model-generated-hash', citations: [{ seq: 1, quote: text }],
     edits: [
       { old_text: 'Release freeze: Wednesday 21:10.', content: 'Release freeze: Thursday 18:40.' },
@@ -129,6 +129,8 @@ test('one extractor read can correct several independent passages without a mode
     ],
   } }] : []);
   const result = await run(env);
+  assert.match(env.prompts[0], /<preloaded-notes>[^<]*pine-old[^<]*snow-v1/u);
+  assert.equal(calls(), 2, 'one update round and one finish round');
   assert.equal(result.written, 1, JSON.stringify(result));
   assert.equal(result.ok, true);
   assert.equal(result.incomplete, undefined);
@@ -148,6 +150,38 @@ test('one extractor read can correct several independent passages without a mode
   const index = await env.pctx.store.injectedIndex('project');
   assert.match(index.text, /birch-next/);
   assert.doesNotMatch(index.text, /pine-old|snow-v1|emerald-99/);
+});
+
+test('a note changed after preloading is still version guarded', async (t) => {
+  const text = 'Correction: staging route is snow-v3.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'staging route', type: 'project', content: 'Staging route: snow-v1.' });
+  const calls = scriptModel(env, (call) => call === 1 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'Staging route: snow-v1.', content: 'Staging route: snow-v3.' }] },
+  }] : []);
+  const stream = env.host.services.llm.stream;
+  env.host.services.llm.stream = async function* (options) {
+    if (calls() === 0) await env.pctx.store.updateEntry(file, { content: 'Staging route: snow-v1.\nOperator added a condition.' });
+    yield* stream(options);
+  };
+  const result = await run(env);
+  assert.match(env.prompts[0], /<preloaded-notes>[^<]*snow-v1/u);
+  assert.equal(result.reason, 'write-incomplete');
+  assert.equal(result.written, 0);
+  assert.match((await env.pctx.store.readEntry(file)).body, /Operator added a condition/);
+  assert.equal(cursor(env), undefined);
+});
+
+test('only unresolved explicit extraction gets two additional tool rounds', async (t) => {
+  for (const [text, count] of [['The release path has several settings.', 5], ['Correction: staging route is snow-v3.', 7]]) {
+    const env = await extractEnv(t, [userEvent(1, text)]);
+    const calls = scriptModel(env, () => [{ name: 'memory_search', arguments: { query: 'release' } }]);
+    const result = await run(env);
+    assert.equal(result.reason, 'max-turns');
+    assert.equal(calls(), count);
+    assert.equal(cursor(env), undefined);
+  }
 });
 
 test('a fully committed correction settles before Dream even when the extractor keeps searching', async (t) => {

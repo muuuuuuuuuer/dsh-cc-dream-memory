@@ -79,7 +79,7 @@
 | `src/dream-subagent.js` | 启动/等待 Dream 子智能体；子智能体的四个工具（`dream_read_session`、`dream_list_notes`、`dream_read_note`、`dream_submit`），宿主能搜索时再加三个（`dream_search_sessions`、`dream_search_events`、`dream_read_event`）；跟踪用户子智能体（让路选项） | `runDreamChild`, `SubagentTracker`, `dreamWorkerTools` |
 | `src/dream-evidence.js` | `normalizeForMatch`（忽略大小写/空白/标点的引用匹配）、正文行级增删对比、每个改动页的来源记录（有已核对引用即 `citation`，否则 `missing` 需人工确认） | `normalizeForMatch`, `bodyLineChanges`, `citationProofs` |
 | `src/citation.js` | **唯一的出处核验**：引用的原话是否存在于该会话的非宿主注入事件（或笔记当前正文），并记下说话人（`user` / `user-pasted` / `assistant` / `tool-call` / `tool-result`；只有工具结果是观察，工具调用是智能体自己的动作。本插件自己的 `memory_*` 工具的调用与结果不可引用，以免把笔记洗成证据）。Dream 的 `dream_submit` 与主会话 `memory_save`/`memory_update`（含自动抽取）共用同一函数；主会话只给 `{quote, seq?}`，会话固定为调用者自己的会话。只核存在与说话人，不判断笔记是否由引文推出。工具调用事件的文本是其参数。Dream 中，被提供的会话按冻结的事件核对，本项目其他允许的会话只核对 `dream_read_event` 已展示的事件。引用 `agent:<preset>/<file>` 时核对的是子代理私有笔记的当前正文，证据记为 `source:'agent-memory'`、`role:'subagent'`（子代理自己的说法，不产生 ledger 与 `STATUS: current`） | `checkCitation`, `checkCitations`, `checkSessionCitations` |
-| `src/recall.js` | 自动召回：`recallMode` 只有 `model`（默认）/ `off`；model 每个用户输入最多一次廉价 selector 调用，失败或超时静默不附加；`agent/pre-step` 挂载但同 turn 的后续模型步跳过；每条每会话去重 | `selectRecallByModel`, `recallManifest`, `buildRecallText`, `attachRecall`, `RECALL_SOURCE_KIND` |
+| `src/recall.js` | 自动召回：`recallMode` 为 `model`（默认）或 `off`。开场按用户输入召回，同一轮遇到新工具失败时最多补一次，且只附一条适用的记忆。按会话去重，选择器出错时可用明确标识兜底 | `selectRecallByModel`, `recallManifest`, `buildRecallText`, `attachRecall`, `RECALL_SOURCE_KIND` |
 | `src/auto-extract.js` | 官方式自动抽取：turn/end 后只读上次游标之后的转写，在进程内跑 5-turn 工具循环（`memory_read/search/save/update`），主 agent 本 turn 已写记忆则跳过；写入直接走 `memory_save` 门，不创建 live Agent | `runAutoExtract` |
 | `src/tool-loop.js` | 进程内工具循环：`llm.stream` + `tools` + `tool-call`/tool 消息；不建 session/Agent | `runToolLoop` |
 | `src/rules.js` | 注入规则文件读取（project > global > default）、保存/清除、8000 字符上限；`MEMORY_SELECTION` 是主会话、自动抽取与 Dream 共用的唯一记录标准：记录未来会话无法从仓库、其历史或指令文件中恢复的内容；事实在仓库文件里时，记录它为什么重要，并用笔记的 `sources`（路径或 路径#符号）指向文件，而不是抄下取值 | `DEFAULT_RULES`, `MEMORY_SELECTION`, `loadRules`, `saveRulesFile` |
@@ -121,12 +121,13 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     │   └── ...
     ├── memory-rules.md                   # 可选：项目级注入规则覆盖
     ├── .memory-rules.log                 # rules 变更审计（scope/source/bytes/sha256）
-    ├── .state.json                       # dream 节奏/待切换副本/成本摘要
+    ├── .state.json                       # Dream 节奏、待审队列和成本摘要
     ├── .metrics.json                     # 效果指标（注入/读写/search/召回/dream，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
     ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
     ├── .dreams/<ts>/                     # 切换前的完整备份 + meta.json（撤销用；切换后只留最近 30 份，运行目录同样最多 30 个）
-    ├── .dreams/shadow/                   # Dream 写出的记忆副本（等你切换或丢弃）
+    ├── .dreams/<runId>/shadow/           # 本轮隔离工作副本
+    ├── .dreams/<runId>/pending/          # 待审的改动文件和索引行
     └── .trash/<ts>/                      # 软删除（含 .reason.txt）与回滚移出的文件；每次移入时删除 30 天前的批次
 ```
 
@@ -171,26 +172,27 @@ via: tool:memory_save                # tool:<name> | command:/remember | dream
 }
 ```
 
-`shadowPending` 是「有一份副本等你切换或丢弃」的唯一指针；`null` 表示没有。切换成功后它被清空，`lastDreamMode` 记为 `shadow`。
+`dreamPending` 保存所有待审批次。`shadowPending` 提供首个批次的兼容视图。一个批次的最后一组处理后才会从队列移除。
 
 `dreamProcessedSessions` 是水位线：`seq` 是已读到的最后一个事件，`partial` 表示还没读完。只有计划应用成功才写入。
 
 损坏/未知字段：回退默认、忽略未知；`DATA_SCHEMA = 1` 与插件版本解耦。
 
-### dream 副本与切换元数据
+### Dream 提案队列和切换元数据
 
-Dream 不再产出「计划 JSON」，而是把分析结果写进一份**记忆副本**（`.dreams/shadow/`），再与当前记忆逐文件比对：
+Dream 在每轮独立的工作副本中生成改动。完成后只保留改动文件与相关索引行，在 `.state.json` 的 `dreamPending` 记录待审队列。Wiki 和同轮更新的引用笔记、迁移来源和承接笔记等关联文件按连通关系合成一个审阅单位。
 
 ```json
-// state.json 的 shadowPending（见上）
-{ "dir": "…/.dreams/shadow", "createdAt": 1794…, "runId": "…", "summary": "一句话",
+// dreamPending 数组中的一轮
+{ "dir": "…/.dreams/<runId>/pending", "createdAt": 1794…, "runId": "<runId>", "summary": "一句话",
   "counts": { "added": 0, "changed": 1, "removed": 0 },
   "files": [{ "file": "user_role.md", "action": "changed" }],
+  "groups": [{ "id": "<runId>~1", "files": ["user_role.md"], "dependencies": [] }],
   "base": { "user_role.md": "<hash>" },
   "sessions": ["session-…"] }
 ```
 
-切换（`DreamEngine.switchShadow`）先把当前记忆目录整目录备份到 `.dreams/<ts>/memory/`，然后逐文件写回、把副本里没有的文件 `trashEntry`、`refreshIndex`，并写：
+待审时可以继续运行 Dream。新运行会看到待审目标和摘要，并去掉完全相同的提案。相同文件的不同提案显示为备选。采纳在项目锁和写事务内复核本组文件以及引用依赖的基线哈希，随后备份、应用改动和合并索引。基线变动时该组留在队列，其余提案可继续审阅。已有的 `.dreams/shadow/` 草稿按一组旧提案保留。
 
 ```json
 // .dreams/<ts>/meta.json
@@ -348,15 +350,16 @@ DSH 创建 agent
 ```
 agent/pre-step（异步瀑布）
   ├─ 先 await next()，拿到本步决策；被拒绝的步骤原样返回
-  ├─ 取最新一条用户消息的文本（source.kind 为空或 'user'）；没有文本就跳过
-  ├─ 用最后一条 typed user message 的 id（无 id 时用内容哈希）识别 turn；同一 turn 的后续模型步直接跳过
+  ├─ 新用户输入按消息 ID 去重（无 ID 时用内容哈希），并记录宿主轮次
+  ├─ 后续步骤只处理本轮已落盘的新工具失败，且最多补召回一次
+  │     退出码、异常名或错误标识用于查找相符段落；只附一条当前适用的记忆
   ├─ recallMode='off'：完全不附加
   └─ recallMode='model'（唯一选择器）：
         按元数据和当前正文的词法匹配交错排列候选（正文索引按文件版本缓存在内存）
         → manifest 保留条数与字符预算，正文命中可附短片段，跳过退役笔记以及简介或当前正文命中凭据扫描的笔记
-        → 每个用户输入一次 selector 调用，只能选清单里的文件（最多选 5 篇，附加受 autoRecallMaxFiles 默认 3 约束；
+        → selector 只能选清单里的文件（开场最多选 5 篇，附加受 autoRecallMaxFiles 默认 3 约束；
           recentTools 降噪；完整页按版本去重，截断页在尚未展示的命中段落中挑选）
-        → 超时、取消、调用失败、回复截断、JSON 无效或没有选中时跳过本轮附加
+        → 选择失败时只允许满足适用范围的强词面匹配兜底；取消时跳过附加
         → 选中项核对文件版本。短页保留顺序，长页优先附加命中段落及相邻条件，合计受 autoRecallMaxChars 限制
         → 追加 {source.kind:'plugin:cc-memory-recall'} 消息（标明是背景、可能过时）
 ```
@@ -414,12 +417,12 @@ agent/pre-step（异步瀑布）
 
 ### 6.1 触发与闸门
 
-- **手动**：`/memory dream run [--focus]`、UI 按钮 → `force=true`，仍保留 enabled、pending-switch 与 lock 检查。
+- **手动**：`/memory dream run [--focus]`、UI 按钮 → `force=true`，仍检查插件开关和项目锁。
 - **自动**：`session/event` 的 `turn/end` → `scheduler.maybeAutoDream()`：
 
 ```
 enabled && autoMemoryEnabled && autoDreamEnabled
-  → 无 shadowPending（一份副本等你切换或丢弃时不跑）
+  → 跳过已在待审队列中的会话和相同版本的维护目标
   → 距 lastScanAt ≥ scanThrottleMs（默认 10min）
   → 距 lastDreamAt ≥ minHours（默认 24h）
   → 连续失败退避：min(scanThrottleMs·2^failures, 6h)
@@ -504,6 +507,8 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | POST | `/rules` | `{sessionId?,scope:'project'\|'global',text}` | `{ok,rules}`（空 text=删除覆盖） |
 | POST | `/recall-dismiss` | `{sessionId,file,scope?}` | `{ok,dismissed,file,scope,sessionId}`（该会话不再附加该文件；计入指标） |
 | POST | `/toggle` | `{enabled?,autoMemoryEnabled?,autoDreamEnabled?,autoExtract?}` | `{ok,overrides,config}` |
+| GET | `/dream-models` | 可选 `provider`、`model` | 模型目录，或指定模型的推理档位 |
+| POST | `/dream-models` | `{provider,model,reasoningEffort}` | `{ok,config}` |
 | POST | `/dream` | `{sessionId?,action:'estimate'\|'start'\|'status'\|'cancel'\|'resume'\|'switch'\|'discard'\|'undo'}` | `{ok,result}` |
 | POST | `/delete` | `{sessionId?,file,scope?}` | `{ok,trashed,trashPath}`（需 `dreamAllowDelete`） |
 
@@ -543,7 +548,8 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `memoryRoot` | `''` | 记忆根目录，空 = `$DSH_HOME/cc-memory`；支持 `~/` |
 | `recallMode` | `model` | 自动召回：`model`（唯一 selector）/ `off`；删除了 `lexical` 与旧 `autoRecall` 别名 |
 | `recallProvider` / `recallModel` | `''` | selector 用的模型对；空 = 当前默认模型 |
-| `recallTimeoutMs` / `recallMaxCandidates` | `4000` / `200` | selector 超时（超时静默空）/ manifest 最多候选条数 |
+| `recallTimeoutMs` / `recallMaxCandidates` | `6000` / `200` | 选择器超时 / 候选上限 |
+| `recallAfterToolFailure` | `true` | 允许同一宿主轮在新工具失败后的模型请求前补一次定向召回；设为 `false` 时仅在用户输入后召回 |
 | `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `3000` | 每条消息最多附加的记忆数 / 总字符数（硬预算） |
 | `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆；本 turn 已写记忆则跳过 |
 | `autoExtractEveryTurns` | `3` | 每 N 个主线 turn 最多抽一次 |
@@ -556,10 +562,11 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `subagentMemory` | `off` | 子代理记忆唯一策略：`off`（不注入/不可写）/ `shared`（项目库读写）/ `own`（`agents/<preset>/memory`，只注入/只写自己；Dream 只读它们并可引用，见 `dream-agent.js`） |
 | `agentMemoryPresets` | `[]` | `own` 的 preset 白名单；空 = 任意有 preset 名的子代理 |
 | `indexMaxLines` / `indexMaxBytes` | `200` / `25600` | 注入预算（官方 200 行/25KB） |
-| `autoDreamEnabled` | `false` | 自动Dream |
+| `autoDreamEnabled` | `false` | 自动 Dream。显式纠错和有工具结果支持的恢复可在轮末立即触发，普通整理仍按常规间隔调度 |
 | `minHours` / `minSessions` | `24` / `5` | 自动 dream 闸门 |
 | `scanThrottleMs` / `lockTtlMs` | `600000` / `3600000` | 节流 / 锁 TTL |
 | `dreamAnalyzerProvider` / `dreamAnalyzerModel` | `''` | 两项都填才指定模型；空则用宿主默认选择 |
+| `dreamReasoningEffort` | `''` | 空值沿用宿主默认档位。面板保存使用 DSH 模型目录公开的推理档位 |
 | `dreamAllowDelete` | `true` | 允许删除（启用后仍只软删除到 `.trash/`；v11 默认开启） |
 | `dreamMaxFileChars` | `100000` | 写入单文件正文上限 |
 | `dreamMaxTasks` | `10` | 一轮 Dream 最多提供给子智能体的候选会话数（最近未整理的会话，加上可疑笔记 `source_session` 指向的会话，后者最多占一半；上限为 1 且没有待整理的最近会话时占唯一名额）。其余会话留给下一轮。键名沿用旧版，旧版含义是“依次处理的任务数” |
@@ -573,7 +580,9 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `rulesMaxChars` | `8000` | 规则文件上限 |
 | `secretScan` | `warn` | 写记忆/dream 写文件/rules 前的机密扫描：`warn`/`deny`/`off` |
 
-Dream 只使用 `dreamAnalyzerProvider` / `dreamAnalyzerModel` 这一对；两个都填才指定模型，否则用宿主默认。旧的 `dreamProvider` / `dreamModel` 不再读取。
+在「记忆 → 设置 → Dream 模型」保存的模型和推理档位会覆盖 profile 设置，对所有项目的新 Dream 生效。选择跟随会话模型会清空这份运行时模型和档位。已有任务续跑时仍使用原任务保存的模型设置。后端继续兼容旧 profile 中的 `dreamProvider` / `dreamModel`。
+
+执行期召回的结果反馈按项目笔记版本记录。宿主只在完整命令或明确工具动作匹配已送达摘录时读取结果。修法执行成功记 `executed`，原检查复跑通过且中间没有其他工作操作才记 `helped`，有可归因的失败记 `failed`。紧接着的用户纠错只有明确指向唯一一条已召回笔记才记 `contradicted`。同一事件回执去重，旧版本的结果不参与新版本的召回或整理。两次经验证的恢复可在相关性相同的候选中提供排序依据。失败记录为 Dream 提供原会话和事件序号，后续修改仍走独立提案审阅。
 
 运行时开关（不重启）：`<memoryRoot>/.plugin-state.json` 里的 `enabled/autoMemoryEnabled/autoDreamEnabled`；`/memory plugin on|off`、`/memory on|off`、UI pills 都会写这里。
 
@@ -613,7 +622,7 @@ Dream 只使用 `dreamAnalyzerProvider` / `dreamAnalyzerModel` 这一对；两�
 | 改「什么值得记」规则 | Web「设置」页 Rules 卡（保存 project/global/重置）；或直接编辑 `<projectDir>/memory-rules.md` / `~/.dsh/cc-memory/memory-rules.md` |
 | 关/开自动记忆 / 自动Dream | Web「设置」页开关，或 `POST /api/cc-memory/toggle` |
 | 关/开整个插件功能 | Web「设置」页开关（随时可开回），或 `POST /api/cc-memory/toggle` |
-| 开自动Dream | 配置 `autoDreamEnabled:true` 或在 Web「设置」页打开，之后满足 24h+5 sessions 闸门自动跑 |
+| 开自动Dream | 配置 `autoDreamEnabled:true` 或在 Web「设置」页打开。显式纠错和恢复可即时触发，常规复盘遵循时间和会话门槛 |
 | 手动Dream | Web「Dream」页 Estimate / Start；`/memory dream run [--focus]` |
 | 切换 Dream | 副本就绪后在 Web 选择切换或丢弃，也可用 `/memory dream switch\|discard`（撤销用 `/memory undo`） |
 | 删一条记忆 | Web「记忆」页删除（软删除到 `.trash/`，需 `dreamAllowDelete:true`） |
@@ -644,7 +653,7 @@ Dream 只使用 `dreamAnalyzerProvider` / `dreamAnalyzerModel` 这一对；两�
 | 没有 `memory_*` 工具 | 插件行是否 active；`inject` 硬依赖 `tools/systemPrompt` 是否存在 |
 | UI 显示服务不可用 | 刷新页面，确认插件已启用，并检查 `GET /api/cc-memory/bridge` 的响应状态。 |
 | `/api/cc-memory/*` 401 | 刷新页面以重新通过 `/bridge` 获取 token。 |
-| dream 不动 | `autoDreamEnabled`、闸门（24h/5 sessions/节流/退避）、是否有 `shadowPending` 阻止新跑；看 `.dream-log.md`/`state.lastError` |
+| Dream 不动 | 检查 `autoDreamEnabled` 和调度闸门（24h/5 sessions/节流/退避），查看 `.dream-log.md` 与 `state.lastError` |
 | 索引有孤儿/悬空 | `health.warnings` 会提示；跑一次 dream apply 自动 `reconcileIndex` |
 
 ---
@@ -727,3 +736,21 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - 删除 `wiki-build.js`、`wiki-query.js`、`wiki-store.js`、`wiki-tools.js`，以及四个只读 wiki 工具、`/memory wiki` 命令、`POST /wiki` 接口、首轮的 wiki 提示和记忆页的 Wiki 标签（UI-FREEZE 变更）。所有 `wiki*` 配置项一并移除；`paths` 不再给出 `wikiDir` 等路径。
 - `wiki-core.js` 随旧 Wiki 实现移除。记忆面板仍可渲染笔记正文中的已有链接。
 - 下文 0.12.x 小节里关于 Wiki 的条目只是历史记录，不再描述当前行为。
+
+---
+
+## 15. 物理分层：永久薄内核 vs. 透明表计 vs. 可卸载脚手架（0.32+）
+
+为了顺应模型能力演进（避免启发式规则在更强模型上线后反而成为瓶颈），代码库按「若明天出现完美模型，这段代码是否仍不可替代」划为三层，并要求 **单向依赖（Scaffold → Kernel）**：
+
+1. **永久薄内核（Permanent Thin Kernel — 守物理事实与权限边界）**
+   - 存储与并发：`store.js`、`lock.js`、`paths.js`、`frontmatter.js`、`memory-body.js`、`state.js`、`import-export.js`、`identity.js`
+   - 安全与隔离：`secrets.js`、`git-ignored.js`、`session-kind.js`、`http.js`
+   - 外部真相与审计：`sources.js`（工作区代码文件 SHA-256 漂移校验）、`citation.js`（物理引用存在性与角色核验）、`dream-shadow.js` / `dream-proposals.js` / `dream.js`（隔离草稿、连通分量打包、基线复核、显式采纳与原子 Undo）、`verification-ledger.js`、`recall-outcomes.js`（真实工具退出码与复检结果账本）
+2. **透明表计（Transparent Meters — 内核观测面，模型越强杠杆越大）**
+   - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
+   - Dream 子代理（`dream-agent.js`）：`dream_read_session` 响应头透出 `unreviewed_sessions`，`dream_submit` 透出 Wiki 页大小与待审会话进度。
+   - 召回与主动读取（`recall.js` / `tools.js`）：当笔记当前版本存在真实执行结果账本时，在召回页眉附 `[outcomes: helped=…, failed=…]`，并在 `memory_read` 返回结构化 `outcomes` 与 `applicability`。
+3. **可卸载脚手架（Removable Scaffolds — 集中登记于 `src/scaffolds.js`）**
+   - 所有针对当前模型短板编写的词典、正则、启发式兜底与压缩折叠（`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`）均统一登记在 `src/scaffolds.js`，并支持通过 `config.scaffolds` 或 `CC_MEMORY_DISABLE_SCAFFOLDS=<id1,id2>` 独立关闭。
+   - **减法消融流程**：每当底层模型升级，运行 `node eval/opt-baseline/ablate.mjs`（加 `--live` 跑真实模型），对照关闭每块脚手架后的离线/在线得分与延迟；凡是关闭后新模型得分不降反升且无内核安全退化的脚手架，即按其 `exitCriteria` 退役删除。

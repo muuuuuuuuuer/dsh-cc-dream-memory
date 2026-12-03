@@ -9,9 +9,27 @@
 import { randomUUID } from 'node:crypto';
 import { untilAborted } from './dream-transcript.js';
 
-/** The preset every Dream child runs. Only `standard` reviews and rejects out-of-workspace writes. */
+/** Fallback preset when the host does not mount the lighter `minimal` preset. */
 export const DREAM_CHILD_PRESET = 'standard';
+export const DREAM_PREFERRED_PRESET = 'minimal';
 const RETRY_WAIT_MS = 30_000;
+
+/**
+ * Prefer the host's `minimal` preset for Dream children when mounted: it omits
+ * the up-to-64KB coding AGENTS.md instructions, skills catalog, and unrelated
+ * runtime context while `SubagentTracker.confine` still locks tools to `dream_*`.
+ */
+export async function resolveDreamPreset(ctx) {
+  try {
+    const presets = ctx?.get?.('agentPresets');
+    if (typeof presets?.list !== 'function') return DREAM_CHILD_PRESET;
+    const listed = await presets.list();
+    const ids = Array.isArray(listed) ? listed.map((item) => (typeof item === 'string' ? item : item?.id)) : [];
+    return ids.includes(DREAM_PREFERRED_PRESET) ? DREAM_PREFERRED_PRESET : DREAM_CHILD_PRESET;
+  } catch {
+    return DREAM_CHILD_PRESET;
+  }
+}
 /** How long a child's result may lag behind the end of its turn. */
 const RESULT_GRACE_MS = 15_000;
 /** How long a cancelled run waits for the host to tear a child down. */
@@ -83,7 +101,7 @@ const textOutput = {
 // Normalize the read and its delivery receipt identically.
 function sessionArgs(args) {
   const integer = (value) => typeof value === 'string' && /^(?:0|[1-9]\d*)$/u.test(value) ? Number(value) : value;
-  const mode = args.mode === 'dialogue' ? 'dialogue' : 'work';
+  const mode = args.mode === 'dialogue' ? 'dialogue' : args.mode === 'digest' ? 'digest' : 'work';
   return { ...args, from_seq: integer(args.from_seq), limit: integer(args.limit), mode };
 }
 
@@ -143,14 +161,14 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
   return [
     {
       name: 'dream_read_session',
-      description: 'Read one offered session in order with seq numbers. mode "dialogue" shows user messages, the assistant reply before each user message, and failed tool calls (fast for long 0-failure sessions); mode "work" (default) also includes every assistant message, tool call and tool result. Without from_seq it starts at the first event not yet reviewed (or the beginning, for a lookup). If next_from_seq is not null, call again with it to read on.',
+      description: 'Read one offered session in order with seq numbers. mode "digest" keeps all user messages, failed tool calls/errors, real work tool calls/results, and final assistant replies while collapsing repetitive successful read-only/memory calls (preferred for long sessions); mode "work" (default) shows every tool call and assistant step uncollapsed; mode "dialogue" shows only conversation + failed calls. Without from_seq it starts at the first unreviewed event. If next_from_seq is not null, call again with it to read on.',
       parameters: {
         type: 'object',
         properties: {
           session_id: { type: 'string' },
           from_seq: { type: 'integer', minimum: 0 },
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Most messages in one reply. Default 40.' },
-          mode: { type: 'string', enum: ['dialogue', 'work'], description: 'dialogue for compact conversation + errors; work (default) for full tool calls and assistant work.' },
+          mode: { type: 'string', enum: ['digest', 'work', 'dialogue'], description: 'digest for turning-point work view; work (default) for every raw step; dialogue for conversation + errors only.' },
         },
         required: ['session_id'],
         additionalProperties: false,
@@ -323,7 +341,7 @@ export class SubagentTracker {
  * Start one child and wait for its result. At the host's activation limit it
  * waits for a running subagent to end and tries again; admission never queues.
  */
-export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, tools, onChildId, agentOptions, signal, graceMs = RESULT_GRACE_MS }) {
+export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, graceMs = RESULT_GRACE_MS }) {
   const childId = randomUUID();
   const worker = tools && { tools, disposers: [] };
   tracker.own.add(childId);
@@ -343,7 +361,7 @@ export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, t
           signal,
           childId,
           parent,
-          agentPreset: DREAM_CHILD_PRESET,
+          agentPreset,
           cwd,
           prompt: [{ type: 'text', text: prompt }],
           outputSchema: finishSchema,

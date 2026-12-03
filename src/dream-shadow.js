@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore, WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
+import { validRunId } from './dream-run.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
 function hashText(value) {
@@ -22,8 +23,9 @@ function hashText(value) {
 }
 
 /** Directory holding the pending copy, beside the run artifacts. */
-export function shadowDirOf(paths) {
-  return path.join(paths.dreamsDir, 'shadow');
+export function shadowDirOf(paths, runId) {
+  if (runId && !validRunId(runId)) throw new Error('Invalid Dream run ID');
+  return runId ? path.join(paths.dreamsDir, runId, 'shadow') : path.join(paths.dreamsDir, 'shadow');
 }
 
 /**
@@ -31,8 +33,7 @@ export function shadowDirOf(paths) {
  * inside the copy, so a page the run deletes never shows up in the live trash
  * and disappears with a discarded copy.
  */
-export function shadowPathsOf(paths) {
-  const dir = shadowDirOf(paths);
+export function shadowPathsOf(paths, dir = shadowDirOf(paths)) {
   return {
     ...paths,
     memoryDir: dir,
@@ -42,8 +43,8 @@ export function shadowPathsOf(paths) {
 }
 
 /** Remove the pending copy, if any. */
-export async function clearShadow(paths) {
-  await fs.rm(shadowDirOf(paths), { recursive: true, force: true });
+export async function clearShadow(paths, runId) {
+  await fs.rm(shadowDirOf(paths, runId), { recursive: true, force: true });
 }
 
 /**
@@ -51,9 +52,9 @@ export async function clearShadow(paths) {
  * @param {{store: import('./store.js').MemoryStore, paths: Record<string, string>}} input
  * @returns {Promise<{shadowStore: import('./store.js').MemoryStore, base: Record<string, string>}>}
  */
-export async function prepareShadow({ store, paths, config }) {
-  await clearShadow(paths);
-  const shadowPaths = shadowPathsOf(paths);
+export async function prepareShadow({ store, paths, config, runId }) {
+  await clearShadow(paths, runId);
+  const shadowPaths = shadowPathsOf(paths, shadowDirOf(paths, runId));
   await fs.mkdir(shadowPaths.memoryDir, { recursive: true });
   const snapshots = await mapNoteFiles(await store.listEntries('project'), async ({ file }) => {
     try {
@@ -79,6 +80,20 @@ export async function prepareShadow({ store, paths, config }) {
   // switch backs up the live notes), so its rewrites must not fill it.
   const shadowStore = new MemoryStore({ paths: shadowPaths, getConfig: () => ({ ...config, keepHistory: false }) });
   return { shadowStore, base };
+}
+
+/** Seal only changed pages and their index lines for later human review. */
+export async function sealDreamDraft(paths, runId, shadowStore, files) {
+  if (!validRunId(runId)) throw new Error('Invalid Dream run ID');
+  const dir = path.join(paths.dreamsDir, runId, 'pending');
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.mkdir(dir, { recursive: true });
+  const draft = await captureShadowDraft(shadowStore, files);
+  for (const { file, raw } of draft.pages) {
+    if (raw !== null) await fs.writeFile(path.join(dir, file), raw, 'utf8');
+  }
+  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, new Set(files)), 'utf8');
+  return dir;
 }
 
 /** Save only pages Dream touched. The regular shadow remains disposable. */
@@ -187,7 +202,10 @@ export async function shadowConflicts({ store, base, files }) {
   if (files) {
     // MEMORY.md and wiki_index.md are generated, not pages: Dream may read them, but they never conflict.
     return mapNoteFiles([...files].filter(isMemoryNoteFile), async (file) => {
-      const live = await store.readEntry(file, 'project').catch(() => null);
+      const live = await store.readEntry(file, 'project').catch((error) => {
+        if (error?.code !== 'NOT_FOUND') throw error;
+        return null;
+      });
       if (!Object.hasOwn(base ?? {}, file)) return live ? { file, reason: 'created while the dream ran' } : undefined;
       if (!live) return { file, reason: 'deleted while the dream ran' };
       if (hashText(live.raw) !== base[file]) return { file, reason: 'edited while the dream ran' };
@@ -294,13 +312,15 @@ export async function switchShadow({ store, shadowStore, paths, base, stamp = ''
           touched.push(file);
           await store._atomicWrite(path.join(paths.memoryDir, file), page.raw);
           counts[live.has(file) ? 'changed' : 'added'] += 1;
-        } else if (live.has(file)) {
+        } else {
           if (revisions && revisions.get(file) !== 'removed') {
             throw Object.assign(new Error('The reviewed copy changed: ' + file), { code: 'stale-dream' });
           }
-          touched.push(file);
-          await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
-          counts.removed += 1;
+          if (live.has(file)) {
+            touched.push(file);
+            await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
+            counts.removed += 1;
+          }
         }
       }
       await store.writeIndex(mergeIndexText(await store.indexText('project'), await shadowStore.indexText('project'), passed), 'project');

@@ -25,16 +25,14 @@ After setup, import two sample Cedar CI records into a demo workspace and ask wh
 
 Recorded with the published npm package and DeepSeek Flash in DSH Web. [Full-size recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## What’s new in 0.31.0
+## What’s new in 0.32.0
 
-- **Dream turns tool output into answers.** In a 10-question live DSH demo where the answers appear only in earlier tool output, no memory answered 0, automatic memory 3 and memory + Dream + Wiki 9. [Results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory#dream-demo-10-hard-questions)
-- **Wiki guides stay usable after review.** A guide that Dream writes together with an update to a note it cites is recalled as soon as you accept both. Before, it was held as "source changed".
-- **Recall keeps more of what matters.** A short note hands its unused space to the next selected note, so fewer notes arrive cut down to a pointer.
-- **Fewer false Dream conflicts.** Reading the generated `MEMORY.md` index no longer stops a run as a conflict.
-- **Built-in memory rules are visible.** **Memory → Settings → What to remember** shows the always-on rules, read-only.
-- **Saves skip sources that do not exist.** A note filename or missing path sent as a source is dropped with a warning instead of being saved as a broken source.
+- **Dream proposals wait independently.** Review related Wiki and source edits together. New runs can bring in other work while earlier proposals wait for review.
+- **Dream starts with less context.** It uses the host’s minimal preset when available, folds repeated read-only probes and preloads small session digests. It can still read source events when it needs exact evidence. [Cost trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory#dream-cost-and-reasoning-trials)
+- **Recall handles Chinese queries and exact error codes.** The selector keeps fuller note descriptions, recall can attach complementary excerpts, and the fallback recognizes a Wiki guide and its cited note as related evidence.
+- **Corrections can reach the extractor earlier.** Relevant current notes can be preloaded for explicit corrections. Short acknowledgments without tool calls can skip extraction.
 
-[Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0310-2026-12-02)
+[Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
 
 ## Running in DeepSeek Harness
 
@@ -50,12 +48,12 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To request this version explicitly, use `dsh plugin --profile web add dsh-cc-dream-memory@0.31.0`.
+Once 0.32.0 is published, pin it with `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`.
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste this GitHub release archive URL.
+In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. Once the 0.32.0 GitHub release is available, you can also paste its archive URL.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.31.0/dsh-cc-dream-memory-0.31.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
 ```
 
 Enable the plugin, restart DeepSeek Harness and open a new chat.
@@ -72,9 +70,10 @@ Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, reca
 
 ### Check memory maintenance
 
+- In **Memory → Settings → Dream model**, use the conversation model or choose a model configured in DSH and one of its available reasoning levels. The saved setting applies to new manual and automatic Dream runs across projects.
 - Open **Dream** or run `/memory status` to see recent settled corrections and outstanding work. When an edit is committed and the old value is archived, the plugin checks for active notes that still use that value in the same environment before starting follow-up.
 - When a later turn selects a note or Wiki guide, automatic recall checks its recorded sources. If a source changed or cannot be confirmed, the chat shows a warning before the note can affect the answer. Notes can remain usable even after a long gap.
-- With automatic Dream enabled, a new turn can bring an earlier failure and a later successful check together across sessions. Dream can propose a note with when the procedure applies, what went wrong, what to do and how to verify it. After adoption, the note is eligible for recall in similar tasks.
+- With automatic Dream enabled, an observed recovery or explicit correction can trigger Dream at the end of the turn, ahead of the regular review schedule. The same Dream can compare related sessions and propose a note with when the procedure applies, what went wrong, what to do and how to verify it. After adoption, the note is eligible for recall in similar tasks.
 
 ## FAQ
 
@@ -113,6 +112,32 @@ A live DSH Web run with DeepSeek Flash on a fictional Heron deploy pipeline. Ten
 | 10 | The latest successful staging build and its target | user + tool | ✗ | ✗ | ✗ |
 
 \* The scorer uses exact match. In Q01–Q03 the Dream group gave the right command but added the next deploy step or a note, so the script marked them wrong. On review they count as correct. Under strict exact match the Dream group scores 6/10 and 20/24 fields, and the other groups do not change. The remaining miss: Dream recorded an earlier successful build but not the latest one. The Dream run took 102 s and 430,074 tokens, 398,464 of them cached. [Per-question results, fix history and reproduction](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#难题组--10-道--hard)
+
+### Dream cost and reasoning trials
+
+These trials use the same 10-question Heron fixture on DSH Web `0.2.2-rc.5` with DeepSeek Flash. Each Dream setting ran once. Cost estimates cover the Dream run and apply DeepSeek’s published Flash peak rates per million tokens ($0.30 uncached input, $0.006 cached input, $1.20 output). [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+
+**Smaller Dream input.** These before-and-after runs used high reasoning and collected their histories separately.
+
+| Dream configuration | Total tokens | Uncached / cached input | Output | Wall time | Estimated cost | Strict questions / fields |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.31.0 standard preset | 430,074 | 14,119 / 398,464 | 17,491 | 102.3 s | $0.02762 | 6/10 · 20/24 |
+| 0.32.0 minimal preset + digest preload | 181,027 | 10,494 / 145,152 | 25,381 | 142.5 s | $0.03448 | 6/10 · 20/24 |
+
+Input fell 62.3% and total tokens fell 57.9%. Output rose 45.1%, wall time increased by 40.1 s and estimated cost rose 24.8%. Manual review scored the runs 9/10 and 8/10 respectively. The later run missed an exit code.
+
+**Dream reasoning on frozen input.** Both runs used the minimal preset, identical session events and identical pre-Dream notes. The reasoning setting applied only to the Dream worker.
+
+| Dream reasoning | Total tokens | Uncached / cached input | Output | Wall time | Estimated cost | Strict questions / fields |
+|---|---:|---:|---:|---:|---:|---:|
+| High | 133,917 | 11,195 / 103,936 | 18,786 | 100.7 s | $0.02653 | 5/10 · 18/24 |
+| Low | 105,965 | 20,153 / 71,808 | 14,004 | 91.5 s | $0.02328 | 6/10 · 18/24 |
+
+Low used 20.9% fewer total tokens and 25.5% fewer output tokens. The low run resumed after a worker error, and its time includes the restart. It missed both cache-version fields in Q08. Both runs missed the latest successful build in Q10.
+
+**Recall selector reasoning.** In a separate paired API test with 38 calls per setting and a 4 s deadline, turning thinking off moved hook P50/P95 from 1,455/4,016 ms to 797/1,072 ms, timeouts from 3/38 to 0/38, and mean output from 139.6 to 19.2 tokens. Strict positive attachment moved from 27/30 to 30/30 and field delivery from 56/58 to 58/58. Both settings had 0/4 false recalls and blocked 2/2 stale-source cases. This scored the evidence delivered to the main agent.
+
+High had a warmer cache on the first pass (93.7% vs. 7.3%), and estimated selector cost across both passes was $0.00919 for high and $0.01996 for off. On the second pass, cache hits were 93.7% and 94.1%, and estimated cost was $0.00467 and $0.00190. The reasoning settings above are experimental overrides. [Dream results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#0320-dream-成本与推理档位) · [Dream reproduction](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md) · [Selector reproduction](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
 
 ### Other checks
 

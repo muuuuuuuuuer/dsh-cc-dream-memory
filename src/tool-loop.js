@@ -93,6 +93,7 @@ export async function runToolLoop({
   stopOnRepeat = false,
   finishWithoutTools = false,
   isComplete,
+  formatMeter,
 } = {}) {
   const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
   if (!llm || typeof llm.stream !== 'function') throw new Error('llm service unavailable');
@@ -241,12 +242,16 @@ export async function runToolLoop({
       }
       const content = clip(result);
       exchange?.update(JSON.stringify([call.name, call.arguments, content]));
+      const meter = typeof formatMeter === 'function'
+        ? String(formatMeter({ turn: turns, maxTurns: cap, turnsRemaining: Math.max(0, cap - turns), call, result }) ?? '').trim()
+        : '';
+      const toolText = meter ? `${content}\n${meter}` : content;
       messages.push({
         id: randomUUID(),
         role: 'tool',
         source: { kind: 'tool', callId: call.id },
         toolCallId: call.id,
-        content: [{ type: 'text', text: content }],
+        content: [{ type: 'text', text: toolText }],
       });
     }
     if (isComplete?.()) return { text, turns, toolCalls: calls, usage, stopped: 'stop' };

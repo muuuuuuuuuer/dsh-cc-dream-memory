@@ -64,11 +64,26 @@ for (const group of ALIAS_GROUPS) {
   }
 }
 
+// Chinese/Japanese/Korean queries have no word spaces, so match known CJK
+// aliases as substrings inside continuous CJK runs (longest first).
+const CJK_ALIAS_TERMS = Object.freeze(
+  [...GROUP_INDEX.keys()]
+    .filter((term) => /[\u4e00-\u9fff]/u.test(term))
+    .sort((a, b) => b.length - a.length || a.localeCompare(b)),
+);
+
 function queryCandidates(query) {
   const text = String(query ?? '').toLowerCase();
   const found = new Set();
-  for (const m of text.matchAll(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,8}/gu)) {
+  for (const m of text.matchAll(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/gu)) {
     const word = m[0];
+    if (/[\u4e00-\u9fff]/u.test(word)) {
+      if (word.length <= 8) found.add(word);
+      for (const alias of CJK_ALIAS_TERMS) {
+        if (word.includes(alias)) found.add(alias);
+      }
+      continue;
+    }
     found.add(word);
     if (/^[a-z]+$/u.test(word) && word.length >= 5) {
       if (word.endsWith('ies')) found.add(word.slice(0, -3) + 'y');
@@ -90,7 +105,7 @@ function queryCandidates(query) {
  * @param {{maxExpanded?:number}} [options]
  * @returns {{exact:string[], expanded:string[], matchedAliases:string[]}}
  */
-export function expandQueryTerms(query, { maxExpanded = 24 } = {}) {
+export function expandQueryTerms(query, { maxExpanded = 40 } = {}) {
   const exact = [...tokenize(query)];
   const exactSet = new Set(exact);
   const expanded = [];

@@ -20,7 +20,7 @@ import { memoryHash, replacePassage } from './write-review.js';
 import { currentBody, currentFactLines, statusHidingMessage, statusHidingPage } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, duplicateWikiBody, wikiBatchProblems, wikiOverview, wikiSizeProblem, wikiUsage, wikiUsageLine } from './wiki.js';
-import { resolveModel, describeLlmError } from './llm-call.js';
+import { describeLlmError } from './llm-call.js';
 import { scanSecrets } from './secrets.js';
 import { resolveIdentity } from './identity.js';
 import { resolveProjectRoot } from './paths.js';
@@ -32,18 +32,22 @@ import {
   clearShadow,
   captureShadowDraft,
   restoreShadowDraft,
+  sealDreamDraft,
 } from './dream-shadow.js';
+import { buildDreamGroups, pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import {
-  clearRunCheckpoint, dreamRunOutcome, newRunId, readRunCheckpoint, readRunManifest, reconcileRunOutcomes,
+  clearRunCheckpoint, dreamRunOutcome, isExcerptCheckpoint, newRunId, readRunCheckpoint, readRunManifest, reconcileRunOutcomes,
   runDirOf, shapeManifest, summarizeRun, validRunId, writeRunCheckpoint, writeRunManifest,
 } from './dream-run.js';
 import { totalTokensOf } from './dream.js';
 import { freezeTranscript, isSocialOnly, untilAborted } from './dream-transcript.js';
-import { dreamWorkerTools, runDreamChild } from './dream-subagent.js';
+import { dreamWorkerTools, resolveDreamPreset, runDreamChild } from './dream-subagent.js';
 import { buildSessionTranscript, countFailedToolResults, isReadOnlyExplorationTool, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
 import { createDreamSearch, probeSearchAvailable, sessionTitles } from './dream-search.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { detectExplicitCorrections } from './dream-topics.js';
+import { IMMEDIATE_DREAM } from './dream-trigger.js';
+import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 import { isDelegated } from './session-kind.js';
 import { ignoredDirs } from './git-ignored.js';
 import { MEMORY_SELECTION } from './rules.js';
@@ -68,6 +72,8 @@ const REJECTED_ENTRY_CHARS = 700;
 const PROMPT_INDEX_CHARS = 12_000;
 const PROMPT_NOTES = 60;
 const PROMPT_SUSPECTS = 24;
+const PROMPT_INLINE_SESSIONS_CHARS = 18_000;
+const PROMPT_INLINE_SINGLE_SESSION_CHARS = 4_000;
 /** Subagent notes offered per run; the rest wait for the next one. */
 const PROMPT_AGENT_NOTES = 12;
 const PREVIEW_CHARS = 120;
@@ -89,6 +95,8 @@ What Dream is for, most valuable first:
 2. Notes that stay correct: check notes against what actually happened, and correct, narrow or remove those that contradict it.
 3. A small, high-signal index: the index loads into every session, so merge duplicates, drop one-off and disposable content, and keep every note, page and index line compact. MEMORY.md lists a few wiki pages first, then notes; wiki_index.md, which the host generates and you can read with dream_read_note, lists every page by category. Keep the source notes when you create or update a wiki page. Propose removal of a genuinely redundant note separately when its evidence remains available.
 
+For a reusable recovery, keep the observed failure, working action, applicable conditions and how to verify the result. A successful repair command alone establishes that it ran. Use Memory kind: procedure or Memory kind: snapshot, with Applies when and Verify with lines when needed. A snapshot needs a current source or check before reuse.
+
 The Wiki is a project handbook for people and agents. Create one page per recurring task only when joining evidence from several notes or sessions saves a future reader a lookup or a decision. Search for an existing guide by task first. If a single note or an existing project document already answers the task, reuse it. Zero new pages is a valid outcome.
 - Name the task or symptom in the title. Use description (the one-line index entry) to say when to open it, with a task, symptom or condition the next reader would recognize. Start the body with when it applies and the first decision or next action. Then give the evidence-backed branches or sequence, exceptions and stop conditions, and how to verify completion.
 - Link the relevant source notes with [[file-name]] and cite the material needed to support each decision. Keep exact standalone facts in their direct notes. Update only the affected section of an existing guide and refresh the entry description if its applicability changed. Use rationale to say which repeated lookup or decision the page saves.
@@ -96,7 +104,7 @@ The Wiki is a project handbook for people and agents. Create one page per recurr
 ${MEMORY_SELECTION}
 
 You work in a shadow copy that a person reviews before it replaces the live notes.
-- dream_read_session reads one offered session in order, with a seq number on each message, tool call and tool result. Use mode: "dialogue" on long sessions with 0 failed tool results to scan user decisions and corrections cheaply, and mode: "work" (default) when inspecting tool calls, commands, or failures. You decide what to read; follow next_from_seq to read on. A session counts as reviewed when you have read it to its end or list it in skipped_sessions. The others wait for the next run.
+- dream_read_session reads one offered session in order, with a seq number on each message, tool call and tool result. Prefer mode: "digest" on un-preloaded sessions to collapse repetitive read-only/memory calls while keeping all user messages, failures, work tool outputs, and final assistant replies; use mode: "work" only for raw collapsed steps, and mode: "dialogue" on long 0-failure sessions. If short sessions are already shown under "Preloaded session digests" below, cite their [seq N] directly without calling dream_read_session, and list them in skipped_sessions once you have finished reviewing them (even when you cited them) so they count as reviewed. Follow next_from_seq to read on. A session counts as reviewed when you have read it to its end or listed it in skipped_sessions. The others wait for the next run.
 - dream_search_sessions, dream_search_events and dream_read_event (present only when the host can search) reach the project's other sessions beyond the offered ones. Reading an event there does not review its session, but a quote from it can be cited.
 - dream_list_notes and dream_read_note look up notes. Read a note completely and pass the version it returned before you add to, edit or replace it.
 - dream_submit proposes changes and may be called several times. Every change needs at least one citation: {session_id, seq, quote} copied verbatim from an event you read (dream_read_session or dream_read_event), or {memory_file, quote} copied verbatim from a note as it was before this run (notes you write now cannot be cited, and neither can wiki pages or wiki_index.md: cite the session, tool result or note a page drew on). The host checks that the quote is there and records who said it (user, user-pasted, assistant, tool-call, tool-result). Only a tool result is an observation: a tool call is the agent's own action, and calls and results of the memory tools (memory_save, memory_read and the like) cannot be cited. A pasted report or an assistant statement does not by itself show that the user decided something. Each change may include a short rationale stating what future mistake it prevents or what repeated investigation it saves. A change is applied when at least one of its citations checks out; citations that do not are dropped and named in the reply. If no citation of some change in the call checks out, nothing in that call is applied and the reply says why.
@@ -366,6 +374,7 @@ function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, t
   const processed = candidateState(pctx.state);
   const snapshot = pctx.state.snapshot?.() ?? {};
   const active = new Set((snapshot.sessionsSince ?? []).map((item) => item.id));
+  const awaiting = pendingDreamSessions(snapshot);
   const deferred = new Map((snapshot.dreamDeferredSessions ?? []).map((item) => [item.id, item.at]));
   const extractSeqs = snapshot.extractSeqs ?? {};
   const recallDismissals = snapshot.recallDismissals ?? {};
@@ -379,6 +388,7 @@ function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, t
   const candidates = [];
   for (const { id, header } of sessions) {
     if (id === excludeSessionId || (wanted && !wanted.has(id))) continue;
+    if (awaiting.has(id) && !wanted) continue;
     // `/memory session learn off`: the user kept this conversation out of learning.
     if (pctx.state.flagsOf?.(id).learn === false) continue;
     const mark = processed.get(id);
@@ -399,14 +409,15 @@ function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, t
   return wanted ? candidates : queue.slice(0, maxSessions);
 }
 
-async function loadCandidateTranscripts(candidates, { sessionQuery, scopeOf, workspaceDir, ranges, signal }) {
+async function loadCandidateTranscripts(candidates, { sessionQuery, scopeOf, workspaceDir, ranges, boundary, signal }) {
   const projectScope = scopeOf(workspaceDir);
   await mapNoteFiles(candidates, async (candidate) => {
     if (signal?.aborted) return;
     try {
       const snapshot = await untilAborted(sessionQuery.readSession(candidate.id), signal);
       if (!Array.isArray(snapshot?.events) || (snapshot.session?.cwd && scopeOf(snapshot.session.cwd) !== projectScope)) return;
-      const through = ranges?.find(({ id }) => id === candidate.id)?.lastSeq ?? Infinity;
+      const range = ranges?.find(({ id }) => id === candidate.id);
+      const through = range?.lastSeq ?? (boundary?.id === candidate.id ? boundary.seq : Infinity);
       candidate.hasNewEvents = Number.isFinite(through) && snapshot.events.some((event) => event?.seq > through);
       // A sequence-number placeholder from an unavailable event reader is
       // not evidence that the conversation was empty.
@@ -719,7 +730,8 @@ export class DreamAgent {
     const dir = runDirOf(paths, wanted);
     const manifest = await readRunManifest(dir);
     if (!manifest) return { ok: true, running: false, runId: wanted, status: 'unknown' };
-    const checkpoint = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
+    const saved = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
+    const checkpoint = isExcerptCheckpoint(saved) ? null : saved;
     const progress = checkpoint?.version === 2 ? {
       reviewRanges: checkpoint.ranges.map(({ id, readSeq, lastSeq }) => ({
         id, throughSeq: checkpoint.work.find((record) => record.id === id)?.seq ?? readSeq, lastSeq,
@@ -745,7 +757,7 @@ export class DreamAgent {
     const processed = candidateState(pctx.state);
     const snapshot = pctx.state.snapshot?.() ?? {};
     const active = new Set((snapshot.sessionsSince ?? []).map(({ id }) => id));
-    const awaiting = new Set((snapshot.shadowPending?.reviewRecords ?? []).map(({ id }) => id));
+    const awaiting = pendingDreamSessions(snapshot);
     const titles = await sessionTitles(this.ctx?.get?.('sessionQuery'), sessions.map(({ id }) => id));
     const extractSeqs = snapshot.extractSeqs ?? {};
     const extractWrittenSessions = snapshot.extractWrittenSessions ?? {};
@@ -833,7 +845,7 @@ export class DreamAgent {
       + (incomplete ? ' | auto-extract hit its write limit; check dialogue for missed durable facts' : '');
   }
 
-  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, agent, sessionId, reviewSessionIds, proposalScope = '' } = {}) {
+  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, agent, sessionId, reviewSessionIds, childReasoningEffort, proposalScope = '', sessionThroughSeq } = {}) {
     const startedAt = Date.now();
     const config = this.config;
     const base = {
@@ -869,21 +881,14 @@ export class DreamAgent {
     return withFileLock(paths.lockFile, async () => {
       await state.read?.();
       await reconcileRunOutcomes(paths, state);
-      // A pending shadow is the human's review queue. Never let a manual or
-      // scheduled run replace it (and wipe its directory) before switch/discard.
-      const pending = state.snapshot?.().shadowPending;
-      if (pending && typeof pending.dir === 'string' && pending.dir !== '') {
-        // Stale state pointing at a deleted directory must not block forever.
-        const dropped = await state.dropStaleShadowPending?.();
-        if (!dropped) return finish({ skipped: true, skipReason: 'pending-switch' });
-      }
+      await state.dropStaleShadowPending?.();
 
       const runDir = runDirOf(paths, runId);
       const previous = await readRunManifest(runDir);
       if (resume && dreamRunOutcome(state, runId)) return finish({ ok: false, error: 'not-resumable' });
       let checkpoint = resume && previous && ['running', 'paused'].includes(previous.status)
         ? await readRunCheckpoint(runDir) : null;
-      if (resume && !checkpoint) return finish({ ok: false, error: 'not-resumable' });
+      if (resume && (!checkpoint || isExcerptCheckpoint(checkpoint))) return finish({ ok: false, error: 'not-resumable' });
       if (!resume && previous) return finish({ ok: false, error: 'run-id-in-use' });
       const previousTotal = totalTokensOf(previous?.usage) ?? 0;
       let usage = checkpoint ? (previousTotal >= (totalTokensOf(checkpoint.usage) ?? 0) ? previous.usage : checkpoint.usage) : null;
@@ -897,6 +902,11 @@ export class DreamAgent {
       const scopeInstruction = scope === 'wiki' ? 'This run may propose Wiki pages only. Prefer updating a useful existing guide, and finish with no changes if the notes already cover the task.'
         : scope === 'notes' ? 'This run may propose ordinary notes only.' : '';
       const stateAtStart = state.snapshot();
+      const pendingTargets = pendingDreams(stateAtStart).flatMap((batch) =>
+        (batch.files ?? []).map(({ file, action }) => {
+          const summary = batch.proposals?.[file]?.[0];
+          return summary && !scanSecrets(summary).matches.length ? oneLine(summary, 220) : `${action} ${file}`;
+        }));
       // A resumed run consumes only the revisions observed by its original snapshot.
       const correctedAtStart = checkpoint ? checkpoint.corrected ?? []
         : (stateAtStart.correctedFiles ?? []).map((file) => ({ file, version: stateAtStart.correctionVersions?.[file] ?? null }));
@@ -918,6 +928,17 @@ export class DreamAgent {
         if (checkpoint) return finish({ ok: false, status: 'paused', resumable: true, error: 'subagent-unavailable' });
         return finish({ skipped: true, skipReason: 'subagent-unavailable' });
       }
+      const model = checkpoint && previous.parameters?.agentOptions ? previous.parameters.agentOptions : {
+        ...(config.dreamAnalyzerProvider && config.dreamAnalyzerModel
+          ? { provider: config.dreamAnalyzerProvider, model: config.dreamAnalyzerModel } : {}),
+        reasoningEffort: typeof childReasoningEffort === 'string' && childReasoningEffort.trim()
+          ? childReasoningEffort.trim() : config.dreamReasoningEffort || '',
+      };
+      const { provider, model: modelId, reasoningEffort } = model;
+      const agentOptions = provider || reasoningEffort ? {
+        ...(provider && modelId ? { provider, model: modelId } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      } : undefined;
       let manifest = shapeManifest({
         ...previous,
         budget: undefined,
@@ -927,7 +948,9 @@ export class DreamAgent {
         projectId: paths.projectDirName || paths.projectId || '',
         trigger: previous?.trigger ?? trigger,
         reason: previous?.reason ?? reason,
+        models: { agent: provider && modelId ? `${provider}/${modelId}` : 'subagent', ...(reasoningEffort ? { reasoningEffort } : {}) },
         parameters: { noSessions, focus: checkpointableFocus ? focus : '', ...(scope ? { proposalScope: scope } : {}),
+          agentOptions: agentOptions ?? {},
           ...(maintenanceTargets.length ? { maintenance: maintenanceTargets } : {}) },
         startedAt: previous?.startedAt || startedAt,
         finishedAt: 0,
@@ -947,7 +970,7 @@ export class DreamAgent {
       };
       const pause = async (why) => {
         await save({ status: 'paused', error: why, usage: usage ?? {}, finishedAt: Date.now() });
-        await clearShadow(paths).catch(() => {});
+        await clearShadow(paths, runId).catch(() => {});
         if (automatic && why === 'subagent-aborted') {
           await state.markAutoDreamCancelled?.().catch(() => {});
         } else {
@@ -970,7 +993,7 @@ export class DreamAgent {
         }
         await state.markDreamDone?.({
           sessions: coverage.sessionsReviewed, summary: 'Dream agent: ' + summary,
-          dialogue: manifest.reason !== 'targeted-maintenance',
+          dialogue: !['targeted-maintenance', IMMEDIATE_DREAM].includes(manifest.reason),
         }).catch((error) => warn('record run statistics', error));
         await save({ ...outcome, stage: 'done' });
         await clearCheckpoint();
@@ -981,7 +1004,7 @@ export class DreamAgent {
         // Keep which pages conflicted and why; without them a failed run cannot be diagnosed.
         await save({ status: 'failed', error, usage: usage ?? {}, finishedAt: Date.now(),
           conflicts: conflicts.slice(0, 20).map(({ file, reason }) => ({ file: String(file), reason: String(reason) })) });
-        await clearShadow(paths).catch(() => {});
+        await clearShadow(paths, runId).catch(() => {});
         await clearCheckpoint();
         if (automatic) {
           await state.markDreamFailed?.(error).catch(() => {});
@@ -1016,7 +1039,8 @@ export class DreamAgent {
           });
           if (sessionIds) {
             if (inventory) {
-              candidates = candidatesOf({ ...selection, inventory, sessionIds, lookbackReviewed: manifest.reason === 'verified-workflow' })
+              candidates = candidatesOf({ ...selection, inventory, sessionIds,
+                lookbackReviewed: ['verified-workflow', 'targeted-maintenance', IMMEDIATE_DREAM].includes(manifest.reason) })
                 .slice(0, checkpoint ? sessionIds.length : config.dreamMaxTasks);
               if (!checkpoint) for (const item of candidates) if (item.lookback) lookbackIds.add(item.id);
             }
@@ -1033,7 +1057,8 @@ export class DreamAgent {
           }
           if (transcript && candidates.length > 0) {
             await loadCandidateTranscripts(candidates, { sessionQuery: this.ctx.get('sessionQuery'), scopeOf: inventory.scopeOf,
-              workspaceDir: pctx.workspaceDir, ranges: checkpoint?.ranges, signal: loopSignal });
+              workspaceDir: pctx.workspaceDir, ranges: checkpoint?.ranges, signal: loopSignal,
+              boundary: Number.isSafeInteger(sessionThroughSeq) ? { id: sessionId, seq: sessionThroughSeq } : null });
           }
         }
         for (const item of candidates) item.lookback = lookbackIds.has(item.id);
@@ -1076,6 +1101,9 @@ export class DreamAgent {
         });
         let offered = reviewable.filter((item) => !settled.includes(item));
         if (!checkpoint && automatic && manifest.reason !== 'verified-workflow' && offered.length > 1) {
+          if (manifest.reason === IMMEDIATE_DREAM) {
+            offered.sort((a, b) => Number(b.id === sessionId) - Number(a.id === sessionId));
+          }
           let budgetEvents = 0;
           const kept = [];
           for (const item of offered) {
@@ -1110,11 +1138,7 @@ export class DreamAgent {
         if (!publishCheckpoint && !delegation) {
           return { ...await pause('subagent-unavailable'), ok: false };
         }
-        // A configured analyzer pair overrides the child model; otherwise it uses the conversation's.
-        const model = config.dreamAnalyzerProvider && config.dreamAnalyzerModel
-          ? resolveModel(this.ctx, { provider: config.dreamAnalyzerProvider, model: config.dreamAnalyzerModel }) : null;
-
-        const { shadowStore, base: shadowBase } = await store.withWriteTransaction(() => prepareShadow({ store, paths, config }));
+        const { shadowStore, base: shadowBase } = await store.withWriteTransaction(() => prepareShadow({ store, paths, config, runId }));
         const batchIds = activeReviewable.map(({ id }) => id);
         if (checkpoint) {
           if (checkpoint.bases.some(([file, hash]) => (shadowBase[file] ?? null) !== hash)) {
@@ -1230,7 +1254,6 @@ export class DreamAgent {
             return { turns: 0, stopped: 'stop' };
           }
           if (resume && config.dreamYieldToSubagents) await this.runtime.subagents.idle(loopSignal);
-          const agentOptions = model ? { provider: model.provider, model: model.model } : undefined;
           const priorUsage = usage;
           let workerId;
           const refreshUsage = async () => {
@@ -1255,25 +1278,37 @@ export class DreamAgent {
           const skipped = new Set();
           const firstSeq = (item) => (item.lookback ? 0 : (item.readSeq ?? -1) + 1);
           const pageKey = ({ session_id, from_seq, limit, mode }) => JSON.stringify([session_id, from_seq, limit, mode ?? 'work']);
+          const scaffolds = config?.scaffolds ?? resolveScaffolds();
+          const useClaimSupportRegex = isScaffoldEnabled(scaffolds, 'claimSupportRegex');
+          const useDigestFold = isScaffoldEnabled(scaffolds, 'digestFold');
+          const effectiveReadMode = (rawMode) => {
+            const requested = rawMode === 'dialogue' ? 'dialogue' : rawMode === 'digest' ? 'digest' : 'work';
+            return !useDigestFold && requested === 'digest' ? 'work' : requested;
+          };
           const readSession = async (args) => {
             const item = readable.find(({ id }) => id === args.session_id);
             if (!item) return 'ERROR: session_id is not one of the offered sessions';
             if (args.from_seq !== undefined && !(Number.isSafeInteger(args.from_seq) && args.from_seq >= 0)) return 'ERROR: from_seq must be a non-negative integer';
-            const mode = args.mode === 'dialogue' ? 'dialogue' : 'work';
+            const mode = effectiveReadMode(args.mode);
             const from = args.from_seq ?? firstSeq(item);
             item.transcripts ??= {};
             item.transcripts[mode] ??= buildSessionTranscript([...item.bounds.all.values()], {
               work: mode === 'work',
+              digest: mode === 'digest',
               includeFailedExitCodes: mode === 'dialogue',
             });
             const page = renderTranscriptPage(item.transcripts[mode], { fromSeq: from, limit: args.limit });
-            const text = JSON.stringify({ session_id: item.id, mode, from_seq: from, messages: page.count, next_from_seq: page.nextFromSeq, last_event_seq: item.bounds.lastSeq })
-              + '\n' + page.text;
+            const unreviewed = sessions.filter(({ id }) => !work.has(id)).length;
+            const text = JSON.stringify({
+              session_id: item.id, mode, from_seq: from, messages: page.count,
+              next_from_seq: page.nextFromSeq, last_event_seq: item.bounds.lastSeq,
+              unreviewed_sessions: unreviewed,
+            }) + '\n' + page.text;
             pendingPages.set(pageKey({ ...args, mode }), { hash: memoryHash(text), id: item.id, from, page });
             return text;
           };
           const sessionDelivered = (args, text) => {
-            const key = pageKey(args);
+            const key = pageKey({ ...args, mode: effectiveReadMode(args.mode) });
             const pendingPage = pendingPages.get(key);
             pendingPages.delete(key);
             if (!pendingPage || typeof text !== 'string' || memoryHash(text) !== pendingPage.hash) return;
@@ -1463,8 +1498,10 @@ export class DreamAgent {
               for (const [plan, result] of staged) recordChange(plan, result);
               const wikiNow = await wikiUsage(shadowStore, noteFiles);
               if (wikiNow.pages > 0 || plans.some(({ change }) => isWikiFile(change.file))) replies.push(wikiUsageLine(wikiNow, config));
-              const feedbackPlans = plans.filter(({ change }) => change.op !== 'delete' && !failures.has(change.file)
-                && (scope || isWikiFile(change.file))).slice(0, 8);
+              const feedbackPlans = useClaimSupportRegex
+                ? plans.filter(({ change }) => change.op !== 'delete' && !failures.has(change.file)
+                  && (scope || isWikiFile(change.file))).slice(0, 8)
+                : [];
               const claimFeedback = (await Promise.all(feedbackPlans.map(async ({ change, valid }) => {
                 const [previous, draft] = await Promise.all([
                   Object.hasOwn(shadowBase, change.file) ? store.readEntry(change.file).catch(() => null) : null,
@@ -1552,6 +1589,26 @@ export class DreamAgent {
           const roleBoundary = config.autoExtract !== false
             ? 'Auto-extract already captures explicit single-session preferences, commands, decisions and references during the conversation. For sessions marked "already auto-extracted", do not create standalone ordinary notes for isolated single-session facts unless tool results contradict an existing note, a troubleshooting workaround or trap is backed by observed tool results, or the pattern spans multiple sessions. For sessions not marked "already auto-extracted" (for example short sessions that ended before auto-extract ran), also preserve durable explicit user preferences, rules, decisions, or references that will change future answers or actions. Before proposing a change, ask what future mistake it prevents or what repeated investigation it saves, and state that briefly in rationale.'
             : 'Auto-extract is off, so also preserve durable single-session facts that will change future answers or actions. Before proposing a change, ask what future mistake it prevents or what repeated investigation it saves, and state that briefly in rationale.';
+          // Pre-inline compact offered session digests so short batches avoid
+          // extra dream_read_session turns.
+          const inlineSessionBlocks = [];
+          let inlineSessionChars = 0;
+          if (useDigestFold) {
+            for (const item of orderedReadable) {
+              if (!item.bounds?.all?.size) continue;
+              const from = firstSeq(item);
+              item.transcripts ??= {};
+              item.transcripts.digest ??= buildSessionTranscript([...item.bounds.all.values()], { digest: true });
+              const page = renderTranscriptPage(item.transcripts.digest, { fromSeq: from, limit: 100 });
+              if (page.nextFromSeq !== null || page.text.trim() === '') continue;
+              if (page.text.length > PROMPT_INLINE_SINGLE_SESSION_CHARS) continue;
+              const block = `### ${item.id} (complete digest, from_seq=${from}, last_seq=${item.bounds.lastSeq})\n${page.text}`;
+              if (inlineSessionChars + block.length > PROMPT_INLINE_SESSIONS_CHARS) continue;
+              inlineSessionBlocks.push(block);
+              inlineSessionChars += block.length + 2;
+            }
+          }
+
           const prompt = [
             CHILD_SYSTEM,
             scopeInstruction,
@@ -1564,6 +1621,10 @@ export class DreamAgent {
               : 'User notes in this project are part of the project notes.',
             wikiUsageLine(await wikiUsage(shadowStore, noteFiles), config),
             safeFocus ? (automatic ? 'Maintenance:\n' : 'Focus: ') + safeFocus : '',
+            pendingTargets.length
+              ? 'Pending human review (these changes are not live). Do not repeat them. Propose an alternative on the same file only when new evidence warrants it. Continue with independent work.\n'
+                + [...new Set(pendingTargets)].slice(0, PROMPT_SUSPECTS).map((item) => '- ' + item).join('\n')
+              : '',
             rules.trim() && !scanSecrets(rules).matches.length ? 'Project memory rules:\n' + rules : '',
             entries.length === 0 ? 'The project note catalog is empty.'
               : 'Current index (MEMORY.md):\n' + (scanSecrets(index).matches.length ? '[sensitive passage omitted]'
@@ -1572,7 +1633,7 @@ export class DreamAgent {
                 + entries.slice(0, PROMPT_NOTES).map((entry) => `- ${entry.file} (${entry.type})`
                   + (entry.description && !scanSecrets(entry.description).matches.length ? ': ' + oneLine(entry.description, 140) : '')
                   + (entry.sourceSession && readable.some(({ id }) => id === entry.sourceSession) ? ` (from offered session ${entry.sourceSession})` : '')).join('\n')
-                + (entries.length > PROMPT_NOTES ? '\n[' + (entries.length - PROMPT_NOTES) + ' more; use dream_list_notes]' : ''),
+                + (entries.length > PROMPT_NOTES ? '\n[More notes available; use dream_list_notes]' : ''),
             shownSuspects.length
               ? 'Suspect notes. The host lists them for the reason shown and has not checked whether they are wrong; you judge. Look at them first.\n'
                 + shownSuspects.map(({ file, reasons, sourceSession }) => `- ${file}: ${reasons.join('; ')}`
@@ -1595,21 +1656,27 @@ export class DreamAgent {
               : scope === 'wiki'
                 ? 'No sessions are offered. Use the current notes to maintain useful guides and look for recurring tasks with complementary evidence.'
                 : 'No sessions are offered. Review the notes against each other for duplicates, contradictions and disposable content.',
+            inlineSessionBlocks.length
+              ? 'Preloaded session digests (complete; already delivered — do not call dream_read_session for these unless you need raw mode:"work" lines; cite [seq N] directly in dream_submit and list any unchanged preloaded session in skipped_sessions):\n'
+                + inlineSessionBlocks.join('\n\n')
+              : '',
             rejected.length > 0
               ? 'Previously rejected proposals. Revisit these only with new evidence:\n'
                 + rejected.filter((item) => !scanSecrets(item).matches.length).map((item) => '- ' + item).join('\n')
               : '',
           ].filter(Boolean).join('\n\n');
 
+          const agentPreset = await resolveDreamPreset(this.ctx);
           const { result } = await runDreamChild({
             subagents: delegation.subagents,
             tracker: this.runtime.subagents,
             parent: delegation.parent,
-            cwd: shadowDirOf(paths),
+            cwd: shadowDirOf(paths, runId),
             prompt,
             tools,
             onChildId: (id) => { workerId = id; },
             agentOptions,
+            agentPreset,
             signal: loopSignal,
           });
           if (rollbackFailure) throw rollbackFailure;
@@ -1627,7 +1694,6 @@ export class DreamAgent {
           usage: usage ?? {},
           turns: loop.turns,
           writeDiagnostics: [...writeDiagnostics],
-          models: { agent: model ? `${model.provider}/${model.model}` : 'subagent' },
           input: {
             sessions: batchIds.map((id) => ({ id })),
             memoryFiles: (await store.listEntries('project').catch(() => [])).length,
@@ -1653,7 +1719,7 @@ export class DreamAgent {
           if (checkpoint) return failConflict(conflicts);
           // Nothing is left to review, and nothing can reach this copy: no
           // pending record is written for a conflicted run.
-          await clearShadow(paths).catch(() => {});
+          await clearShadow(paths, runId).catch(() => {});
           await save({ status: 'failed', stage: 'agent', error: 'conflict', finishedAt: Date.now() });
           await clearCheckpoint();
           await state.markDreamFailed?.('notes changed while Dream ran');
@@ -1681,7 +1747,7 @@ export class DreamAgent {
         const complete = failures.size === 0 && coverage.sessionsReviewed === coverage.sessionsOffered && loop.turns > 0;
         const checked = complete ? maintenanceTargets.filter(readMaintenanceVersion) : [];
         if (diff.files.length === 0) {
-          await clearShadow(paths);
+          await clearShadow(paths, runId);
           if (failures.size > 0) {
             await state.completeDreamRun({ runId, status: 'failed', skipReason: '', error: 'unfinished-writes', finishedAt: Date.now() }, settledReads);
             await state.markDreamFailed?.('unfinished-writes').catch((error) => warn('record run failure', error));
@@ -1691,30 +1757,28 @@ export class DreamAgent {
           }
           return await finishNoChanges(coverage, settledReads, checked);
         }
-        const counts = {
-          added: diff.added.length,
-          changed: diff.changed.length,
-          removed: diff.removed.length,
-        };
-        const summary = `Dream agent: proposed changes to ${diff.files.length} page(s)`;
-        let proofs = await citationProofs({ diff, shadowStore, baseStore: store, links, evidence });
+        const runScaffolds = config?.scaffolds ?? resolveScaffolds();
+        const applyClaimSupportRegex = isScaffoldEnabled(runScaffolds, 'claimSupportRegex');
+        let proofs = await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex });
         const heldClaims = new Map();
         const linked = new Set([...Object.keys(links), ...Object.values(links)]);
-        for (const proof of proofs) {
-          const { file, action, unsupportedClaims, claimReviews } = proof;
-          if (action !== 'changed' || isWikiFile(file) || linked.has(file) || unsupportedClaims.length === 0) continue;
-          const [before, after] = await Promise.all([store.readEntry(file), shadowStore.readEntry(file)]);
-          if (!currentBody(before.body).trim() || statusHidingPage(before.body, after.body)) continue;
-          const body = supportedParagraphEdits({ before: before.body, after: after.body, claimReviews });
-          if (body === null) continue;
-          const quotes = evidence.filter((item) => item.file === file && item.verified === true);
-          if (analyzeClaimSupport({ before: before.body, after: body, quotes }).unsupportedClaims.length > 0) continue;
-          await shadowStore.writeRawEntry(file, {
-            body, description: '', name: before.frontmatter.name, type: before.frontmatter.type,
-            sources: before.frontmatter.sources ?? [], sourceVersions: before.frontmatter.source_versions ?? [],
-            expectedHash: proof.revision, source: { via: 'dream-agent' },
-          });
-          heldClaims.set(file, unsupportedClaims);
+        if (applyClaimSupportRegex) {
+          for (const proof of proofs) {
+            const { file, action, unsupportedClaims, claimReviews } = proof;
+            if (action !== 'changed' || isWikiFile(file) || linked.has(file) || unsupportedClaims.length === 0) continue;
+            const [before, after] = await Promise.all([store.readEntry(file), shadowStore.readEntry(file)]);
+            if (!currentBody(before.body).trim() || statusHidingPage(before.body, after.body)) continue;
+            const body = supportedParagraphEdits({ before: before.body, after: after.body, claimReviews });
+            if (body === null) continue;
+            const quotes = evidence.filter((item) => item.file === file && item.verified === true);
+            if (analyzeClaimSupport({ before: before.body, after: body, quotes }).unsupportedClaims.length > 0) continue;
+            await shadowStore.writeRawEntry(file, {
+              body, description: '', name: before.frontmatter.name, type: before.frontmatter.type,
+              sources: before.frontmatter.sources ?? [], sourceVersions: before.frontmatter.source_versions ?? [],
+              expectedHash: proof.revision, source: { via: 'dream-agent' },
+            });
+            heldClaims.set(file, unsupportedClaims);
+          }
         }
         const refreshed = await refreshDraftedCitations({
           store,
@@ -1723,34 +1787,54 @@ export class DreamAgent {
           notes: new Set(diff.changed.filter((file) => !isWikiFile(file))),
         });
         if (heldClaims.size > 0 || refreshed) {
-          proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence }))
+          proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex }))
             .map((proof) => heldClaims.has(proof.file) ? { ...proof, heldClaims: heldClaims.get(proof.file) } : proof);
         }
+        const seenProposals = new Set(pendingDreams(stateAtStart)
+          .flatMap((batch) => (batch.groups ?? []).map(({ fingerprint }) => fingerprint)));
+        const groups = (await buildDreamGroups({ runId, files: diff.files, links, proofs, evidence, store, shadowStore, base: shadowBase }))
+          .filter(({ fingerprint }) => !seenProposals.has(fingerprint));
+        const changedFiles = new Set(groups.flatMap(({ files }) => files));
+        const omittedFiles = diff.files.filter(({ file }) => !changedFiles.has(file));
+        const omittedSessions = new Set(omittedFiles.flatMap(({ file }) => origins[file] ?? []));
+        const reviewRecords = settledReads.filter(({ id }) => !omittedSessions.has(id));
+        if (groups.length === 0) {
+          await clearShadow(paths, runId);
+          return finishNoChanges(coverage, reviewRecords, checked.filter(({ file }) => !omittedFiles.some((item) => item.file === file)));
+        }
+        diff.files = diff.files.filter(({ file }) => changedFiles.has(file));
+        proofs = proofs.filter(({ file }) => changedFiles.has(file));
+        const counts = Object.fromEntries(['added', 'changed', 'removed'].map((action) => [action, diff.files.filter((item) => item.action === action).length]));
+        const summary = `Dream agent: proposed changes to ${diff.files.length} page(s)`;
         const [wikiBefore, wikiAfter] = await Promise.all([wikiUsage(store), wikiUsage(shadowStore)]);
         loopSignal.throwIfAborted();
         const revisions = new Map(proofs.map((item) => [item.file, item.revision]));
         const incompleteReview = coverage.sessionsReviewed < coverage.sessionsOffered;
         const outcome = { runId, status: 'ready', skipReason: failures.size > 0 ? 'unfinished-writes' : incompleteReview ? 'incomplete-review' : '',
           error: '', finishedAt: Date.now(), counts: diff.files.length, sessionsReviewed: coverage.sessionsReviewed };
-        const changedFiles = new Set(diff.files.map(({ file }) => file));
         const reviewedCorrections = new Set(checked.filter(({ file }) => changedFiles.has(file)).map(({ file }) => file));
         const pendingRationales = Object.fromEntries(
           Object.entries(rationales).filter(([file, value]) => changedFiles.has(file) && typeof value === 'string' && value !== ''),
         );
+        const draftDir = await sealDreamDraft(paths, runId, shadowStore, changedFiles);
+        const baseFiles = new Set([...changedFiles, ...groups.flatMap(({ dependencies }) => dependencies), ...readFiles]);
+        const pendingBase = Object.fromEntries(Object.entries(shadowBase).filter(([file]) => baseFiles.has(file)));
         await state.setShadowPending({
-          dir: shadowDirOf(paths),
+          dir: draftDir,
           createdAt: Date.now(),
           runId,
           corrected: correctedAtStart.filter(({ file }) => !heldClaims.has(file) && (!automatic || reviewedCorrections.has(file))),
           summary,
           // Wiki size before -> after, shown beside the diff.
           wiki: { pages: [wikiBefore.pages, wikiAfter.pages], chars: [wikiBefore.chars, wikiAfter.chars] },
-          base: shadowBase,
+          base: pendingBase,
           files: diff.files,
+          groups,
           counts,
           sessions: batchIds,
-          reviewRecords: settledReads,
+          reviewRecords,
           analysisFiles: work.size > 0 ? [...readFiles] : [],
+          maintenance: maintenanceTargets.filter(({ file }) => changedFiles.has(file)),
           proposals: await proposalLines(diff, shadowStore, store),
           // Shown beside a change so the reviewer sees what they turned down before.
           rejectedBefore: Object.fromEntries(diff.files
@@ -1763,11 +1847,12 @@ export class DreamAgent {
           proofs,
           evidence: evidence.filter((item) => revisions.has(item.file)).map((item) => ({ ...item, revision: revisions.get(item.file) })),
         }, outcome, checked.filter(({ file }) => !changedFiles.has(file)));
+        await clearShadow(paths, runId).catch((error) => warn('remove working shadow', error));
         await state.markDreamDone?.({
           sessions: coverage.sessionsReviewed,
           ops: writes.length,
           summary,
-          dialogue: manifest.reason !== 'targeted-maintenance',
+          dialogue: !['targeted-maintenance', IMMEDIATE_DREAM].includes(manifest.reason),
         }).catch((error) => warn('record run statistics', error));
         await save({ ...outcome, stage: 'done' });
         await clearCheckpoint();
@@ -1786,7 +1871,7 @@ export class DreamAgent {
         });
       } catch (error) {
         if (loopSignal.aborted) {
-          await clearShadow(paths).catch(() => {});
+          await clearShadow(paths, runId).catch(() => {});
           await save({ status: 'cancelled', stage: 'agent', error: 'cancelled', usage: usage ?? {}, finishedAt: Date.now() });
           await clearCheckpoint();
           if (automatic) await state.markAutoDreamCancelled?.().catch(() => {});
@@ -1801,7 +1886,7 @@ export class DreamAgent {
         await state.markDreamFailed?.(message).catch(() => {});
         await save({ status: 'failed', stage: 'agent', error: message, finishedAt: Date.now() }).catch(() => {});
         // A failed run leaves nothing to review; do not keep its partial copy.
-        await clearShadow(paths).catch(() => {});
+        await clearShadow(paths, runId).catch(() => {});
         return finish({ ok: false, error: message, runId });
       }
     }, { ttlMs: config.lockTtlMs, waitMs: 2_000, strict: true, reclaimDeadOwner: true });

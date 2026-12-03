@@ -82,7 +82,7 @@ test('a note created during a Dream run is a conflict, not a deletion', async (t
   assert.equal(await exists(path.join(env.pctx.paths.memoryDir, lateFile)), true);
 });
 
-test('a manual Dream refuses to run while a shadow is pending', async (t) => {
+test('a manual Dream leaves the legacy pending directory intact', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: false });
   const shadowDir = path.join(env.pctx.paths.dreamsDir, 'shadow');
   await fs.mkdir(shadowDir, { recursive: true });
@@ -104,8 +104,8 @@ test('a manual Dream refuses to run while a shadow is pending', async (t) => {
   });
 
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual' });
-  assert.equal(result.skipped, true);
-  assert.equal(result.skipReason, 'pending-switch');
+  assert.notEqual(result.skipReason, 'pending-switch');
+  assert.equal(env.pctx.state.snapshot().shadowPending.runId, 'old-run');
   assert.equal(await exists(marker), true);
 });
 

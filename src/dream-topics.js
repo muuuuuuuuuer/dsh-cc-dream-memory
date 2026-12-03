@@ -139,7 +139,7 @@ export function dreamTopicSignals(events, dismissals, after = -1, { lookback = f
 }
 
 /** The same anchor must occur in two sessions, with new observed work or explicit user decisions. */
-export function selectDreamTopic(sessions, limit) {
+export function selectDreamTopic(sessions, limit, { anchorSessionId } = {}) {
   if (limit < 2) return null;
   const groups = new Map();
   const observations = new Map();
@@ -162,6 +162,7 @@ export function selectDreamTopic(sessions, limit) {
   for (const { anchor, failure, success } of observations.values()) {
     for (const pass of success) {
       const fail = failure.filter((item) => item.id !== pass.id && item.time < pass.time)
+        .filter((item) => !anchorSessionId || item.id === anchorSessionId || pass.id === anchorSessionId)
         .sort((a, b) => b.time - a.time)[0];
       if (fail) verified.push({ anchor, fail, pass });
     }
@@ -177,12 +178,14 @@ export function selectDreamTopic(sessions, limit) {
     };
   }
   const ranked = [...groups.entries()].filter(([, items]) => items.length >= 2 && items.filter(({ strength }) => strength > 0).length >= 2)
+    .filter(([, items]) => !anchorSessionId || items.some(({ id, strength }) => id === anchorSessionId && strength > 0))
     .map(([key, items]) => ({ key, items, score: items.reduce((sum, { strength }) => sum + strength, 0) }))
     .sort((a, b) => b.score - a.score || b.items.length - a.items.length || a.key.localeCompare(b.key));
   const winner = ranked[0];
   if (!winner) return null;
   const [kind, ...rest] = winner.key.split(':');
   const anchor = rest.join(':');
-  const ids = winner.items.filter(({ strength }) => strength > 0).slice(0, limit).map(({ id }) => id);
+  const members = winner.items.filter(({ strength }) => strength > 0).map(({ id }) => id);
+  const ids = (anchorSessionId ? [anchorSessionId, ...members.filter((id) => id !== anchorSessionId)] : members).slice(0, limit);
   return { ids, focus: `Review this recurring project topic (${kind}): ${JSON.stringify(anchor)}. Compare the listed sessions, identify where the procedure applies, and retain only conclusions that their evidence supports.` };
 }

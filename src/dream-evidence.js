@@ -54,7 +54,7 @@ const NARROWING_RE = /\b(?:only|except|unless|applies when|exception|staging|sta
 const BROADENING_RE = /\b(?:all|every|always|any|global|everywhere|across all)\b|所有|全部|一律|总是|全局/iu;
 const NORMATIVE_RULE_RE = /\b(?:never|must|always|do not|don't|avoid|forbid|require|required|prohibit|only)\b|禁止|不要|必须|不能|不得|切勿|务必|仅/iu;
 const DEFAULT_CHANGE_CUE_RE = /\b(?:default|defaults|always use|set to|switch(?:ed)? to|change[sd]? to|uses?)\b|默认|改为|换成|使用|用/iu;
-const EXIT_CODE_RE = /\b(?:exit(?:s|ed)?(?:\s+with)?(?:\s+code)?)[\s:=]+(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
+const EXIT_CODE_RE = /\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status))?)[\s:=]+(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
 const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
 const STEP_REFERENCE = /\b(?:see|repeat|return to|go (?:back )?to|follow) step \d+\b|(?:见|重复|返回|回到)第?\s*\d+\s*步/giu;
 const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
@@ -212,9 +212,12 @@ function quoteMatchesValue(evidence, token, claim) {
     const nums = new Set(raw.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
     return nums.has(needle);
   }
-  if (evidence.verified === true && evidence.role === 'tool-result' && evidence.toolCommand) {
-    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    if (new RegExp(`(?<![\w./-])${escaped}(?![\w./-])`, 'iu').test(evidence.toolCommand)) return true;
+  if (evidence.verified === true && evidence.role === 'tool-result') {
+    if (typeof evidence.toolName === 'string' && evidence.toolName.toLowerCase() === needle.toLowerCase()) return true;
+    if (evidence.toolCommand) {
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      if (new RegExp(`(?<![\\w./-])${escaped}(?![\\w./-])`, 'iu').test(evidence.toolCommand)) return true;
+    }
   }
   if (raw.toLowerCase().includes(needle.toLowerCase())) return true;
   const normToken = normalizeForMatch(needle);
@@ -455,7 +458,7 @@ export function bodyLineChanges(before, after) {
  * a changed page without one stays 'missing' and needs a direct confirmation.
  * A removed page whose facts moved elsewhere depends on the page they moved to.
  */
-export async function citationProofs({ diff, shadowStore, baseStore, links, evidence }) {
+export async function citationProofs({ diff, shadowStore, baseStore, links, evidence, useClaimSupportRegex = true }) {
   const endOfMove = (file) => {
     const visited = new Set();
     while (Object.hasOwn(links, file)) {
@@ -480,11 +483,13 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
     ]);
     const fileEvidence = evidence.filter((item) => item.file === file && item.verified === true);
     const kind = fileEvidence.length > 0 ? 'citation' : 'missing';
-    const analysis = analyzeClaimSupport({
-      before: prev?.body ?? '',
-      after: next?.body ?? '',
-      quotes: fileEvidence,
-    });
+    const analysis = useClaimSupportRegex
+      ? analyzeClaimSupport({
+        before: prev?.body ?? '',
+        after: next?.body ?? '',
+        quotes: fileEvidence,
+      })
+      : { unsupportedClaims: [], claimReviews: [], impactKinds: [] };
     const impactKinds = action === 'removed' && !analysis.impactKinds.includes('rule-delete')
       ? [...analysis.impactKinds, 'rule-delete']
       : analysis.impactKinds;

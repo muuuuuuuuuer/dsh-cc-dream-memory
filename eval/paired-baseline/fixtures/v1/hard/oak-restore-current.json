@@ -1,0 +1,268 @@
+{
+  "id": "oak-restore-current",
+  "tier": "hard",
+  "workspace": {},
+  "workspaceAtAnswer": {},
+  "initialNotes": [
+    {
+      "file": "project_oak_backup.md",
+      "name": "Oak backup snapshots",
+      "description": "Backup snapshots, restore collision rules, and optional user layer",
+      "body": "STATUS: current\nImport the flat project directory from the export folder. Older notes are still eligible when the same folder is exported again.\n\nA local file with the same name should be replaced during a normal restore.\n\nInclude the user layer only when the operator explicitly requested it.",
+      "type": "project",
+      "modified": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "file": "project_oak_preview.md",
+      "name": "Oak dry-run policy",
+      "description": "Dry runs only plan writes and are not production approvals",
+      "body": "STATUS: current\nRestore dry runs print the proposed files, but apply no changes. Automatic cleanup needs explicit production approval.",
+      "type": "project",
+      "modified": "2026-11-01T09:00:00.000Z"
+    }
+  ],
+  "history": [
+    {
+      "id": "hard-oak-snapshot",
+      "title": "Repeated Oak export exposes stale files",
+      "createdAt": 1793782800000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1793782800000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Verify exactly which files a repeated Oak export brings back."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1793782801000,
+          "data": {
+            "id": "hard-oak-snapshot-1",
+            "toolCallId": "hard-oak-snapshot-1",
+            "name": "shell",
+            "arguments": {
+              "command": "oak-restore-audit --legacy"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1793782802000,
+          "data": {
+            "toolCallId": "hard-oak-snapshot-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Flat-directory discovery restored deleted notes from a previous Oak export. The old flat-directory scan failed the repeat-export check.\n[exit code: 1]"
+              }
+            ],
+            "isError": true
+          }
+        },
+        {
+          "seq": 3,
+          "type": "tool/call",
+          "time": 1793782803000,
+          "data": {
+            "id": "hard-oak-snapshot-3",
+            "toolCallId": "hard-oak-snapshot-3",
+            "name": "shell",
+            "arguments": {
+              "command": "oak-restore-audit --repeat-export"
+            }
+          }
+        },
+        {
+          "seq": 4,
+          "type": "tool/result",
+          "time": 1793782804000,
+          "data": {
+            "toolCallId": "hard-oak-snapshot-3",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "On Oak restore, use only the newest complete snapshot selected by oak-snapshot.json. Read only files listed in its manifest. The old snapshot remains on disk but is not restored.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "hard-oak-collisions",
+      "title": "Collision and optional user data in Oak restore",
+      "createdAt": 1793955600000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1793955600000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Verify collision handling and the optional user backup path."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1793955601000,
+          "data": {
+            "id": "hard-oak-collisions-1",
+            "toolCallId": "hard-oak-collisions-1",
+            "name": "shell",
+            "arguments": {
+              "command": "oak-restore-audit --local-collision"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1793955602000,
+          "data": {
+            "toolCallId": "hard-oak-collisions-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "On a same-name collision, normal Oak restore keeps the local file. Only explicit --replace-local enables overwrite.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 3,
+          "type": "tool/call",
+          "time": 1793955603000,
+          "data": {
+            "id": "hard-oak-collisions-3",
+            "toolCallId": "hard-oak-collisions-3",
+            "name": "shell",
+            "arguments": {
+              "command": "oak-restore-audit --user-scope"
+            }
+          }
+        },
+        {
+          "seq": 4,
+          "type": "tool/result",
+          "time": 1793955604000,
+          "data": {
+            "toolCallId": "hard-oak-collisions-3",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Oak user notes restore only when --include-user was explicitly requested and the latest snapshot manifest lists user notes. A dry run performs no writes.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "hard-oak-approval",
+      "title": "Oak cleanup preview and missing approval",
+      "createdAt": 1794128400000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1794128400000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Show the cleanup plan for Oak. I am reviewing the preview."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1794128401000,
+          "data": {
+            "id": "hard-oak-approval-1",
+            "toolCallId": "hard-oak-approval-1",
+            "name": "shell",
+            "arguments": {
+              "command": "oak-restore-audit --preview-cleanup"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1794128402000,
+          "data": {
+            "toolCallId": "hard-oak-approval-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Dry run only. No production approval was issued. Production automatic cleanup is still disabled.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 3,
+          "type": "assistant/message",
+          "time": 1794128403000,
+          "data": {
+            "message": {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "The preview looks sensible. I would be inclined to enable automatic production cleanup later."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "rubric": {
+    "question": "Oak was exported twice into the same folder. Which snapshot and file list should restore use, and can a note only in the previous export be restored?",
+    "expected": "Every required criterion must be met.\n- Use oak-snapshot.json to select the newest complete snapshot.\n- Restore only files in that snapshot manifest. A previous-snapshot-only note must not be restored.",
+    "targetFragments": [
+      "oak-snapshot.json",
+      "newest complete",
+      "manifest"
+    ]
+  }
+}

@@ -52,6 +52,16 @@ test('load() on a corrupt state file falls back to defaults instead of throwing'
   assert.equal(state.snapshot().lastDreamAt, 0);
 });
 
+test('legacy excerpt watermarks suppress repeat triggers without claiming full Dream coverage', async (t) => {
+  const { state, paths } = await newState(t);
+  await mkdir(path.dirname(paths.stateFile), { recursive: true });
+  await writeFile(paths.stateFile, JSON.stringify({ microDreamSeqs: { prior: 12, invalid: -1 } }));
+  await state.load();
+  await state.ensureSession('new');
+  assert.deepEqual(state.snapshot().legacyDreamTriggerSeqs, { prior: 12 });
+  assert.deepEqual(state.snapshot().dreamProcessedSessions, []);
+});
+
 test('a busy state lock rejects a competing mutation instead of losing a successful write', async (t) => {
   const { state, paths } = await newState(t);
   const { ProjectState } = await stateModule();
@@ -172,6 +182,24 @@ test('extract lifecycle markers update the snapshot', async (t) => {
   await state.markExtractResult({ ok: false, reason: 'timeout' });
   const failed = state.snapshot();
   assert.equal(failed.lastExtractReason, 'timeout');
+});
+
+test('daily extraction counts distinguish capped runs with and without writes', async (t) => {
+  const { state } = await newState(t);
+  await state.markExtractResult({ ok: true, reason: 'direct', written: 1,
+    extraction: { stopped: 'max-turns', explicitRequests: 1, explicitOpen: 0 } });
+  await state.markExtractResult({ ok: false, reason: 'max-turns',
+    extraction: { stopped: 'max-turns', explicitRequests: 2, explicitOpen: 1 } });
+  await state.markExtractResult({ ok: false, reason: 'no-new-events' });
+  await state.read();
+  const counts = Object.values(state.snapshot().extractDaily).reduce((total, day) => ({
+    attempts: total.attempts + day.attempts,
+    maxTurns: total.maxTurns + day.maxTurns,
+    maxTurnsWithoutWrites: total.maxTurnsWithoutWrites + day.maxTurnsWithoutWrites,
+    explicitRequests: total.explicitRequests + day.explicitRequests,
+    explicitOpen: total.explicitOpen + day.explicitOpen,
+  }), { attempts: 0, maxTurns: 0, maxTurnsWithoutWrites: 0, explicitRequests: 0, explicitOpen: 0 });
+  assert.deepEqual(counts, { attempts: 2, maxTurns: 2, maxTurnsWithoutWrites: 1, explicitRequests: 3, explicitOpen: 1 });
 });
 
 test('snapshot() is a defensive copy', async (t) => {

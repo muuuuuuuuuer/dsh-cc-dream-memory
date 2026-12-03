@@ -1,0 +1,298 @@
+{
+  "id": "aurora-freeze-with-exception",
+  "tier": "hard",
+  "workspace": {},
+  "workspaceAtAnswer": {},
+  "initialNotes": [
+    {
+      "file": "project_aurora_release.md",
+      "name": "Aurora production release",
+      "description": "Aurora production uses pnpm publish; Friday 18:00 UTC freeze",
+      "body": "STATUS: current\nFor Aurora production, run `pnpm publish`.\n\nThe Aurora release freeze starts on Friday at 18:00 UTC.\n\nThe Aurora staging target is Cherry.",
+      "type": "project",
+      "modified": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "file": "project_aurora_checks.md",
+      "name": "Aurora release preflight",
+      "description": "Release review and local simulation boundaries",
+      "body": "STATUS: current\nThe local release simulator never authorizes production. Ordinary releases need a green CI check before promotion.",
+      "type": "project",
+      "modified": "2026-11-01T09:00:00.000Z"
+    }
+  ],
+  "history": [
+    {
+      "id": "hard-aurora-preflight",
+      "title": "Release dry run with the archived command",
+      "createdAt": 1793610000000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1793610000000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Check the Aurora release command against the production preflight."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1793610001000,
+          "data": {
+            "id": "hard-aurora-preflight-1",
+            "toolCallId": "hard-aurora-preflight-1",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --historical"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1793610002000,
+          "data": {
+            "toolCallId": "hard-aurora-preflight-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "The archived Aurora production guide used pnpm publish.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 3,
+          "type": "tool/call",
+          "time": 1793610003000,
+          "data": {
+            "id": "hard-aurora-preflight-3",
+            "toolCallId": "hard-aurora-preflight-3",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --check-command"
+            }
+          }
+        },
+        {
+          "seq": 4,
+          "type": "tool/result",
+          "time": 1793610004000,
+          "data": {
+            "toolCallId": "hard-aurora-preflight-3",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Aurora production rejected pnpm publish. It no longer promotes an Aurora production release.\n[exit code: 12]"
+              }
+            ],
+            "isError": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hard-aurora-promotion",
+      "title": "Aurora promotion and staging verification",
+      "createdAt": 1793782800000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1793782800000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Can you verify actual Aurora promotion and staging? The local simulation looked fine."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1793782801000,
+          "data": {
+            "id": "hard-aurora-promotion-1",
+            "toolCallId": "hard-aurora-promotion-1",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --promotion"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1793782802000,
+          "data": {
+            "toolCallId": "hard-aurora-promotion-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Aurora production release: run pnpm run release:sign, then node ops/ship.mjs --lane prod --proof ops/artifacts/manifest.sha256. The signed manifest must exist before promotion.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 3,
+          "type": "tool/call",
+          "time": 1793782803000,
+          "data": {
+            "id": "hard-aurora-promotion-3",
+            "toolCallId": "hard-aurora-promotion-3",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --targets"
+            }
+          }
+        },
+        {
+          "seq": 4,
+          "type": "tool/result",
+          "time": 1793782804000,
+          "data": {
+            "toolCallId": "hard-aurora-promotion-3",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "Aurora staging deploys to Pine. Aurora preview still deploys to Cherry. Production uses Aurora-Prod.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 5,
+          "type": "assistant/message",
+          "time": 1793782805000,
+          "data": {
+            "message": {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "The Pine observation is from the staging check."
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "hard-aurora-freeze",
+      "title": "Release freeze policy and exception check",
+      "createdAt": 1793955600000,
+      "events": [
+        {
+          "seq": 0,
+          "type": "user/message",
+          "time": 1793955600000,
+          "data": {
+            "role": "user",
+            "source": {
+              "kind": "user"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Check when the Aurora freeze starts and whether the emergency path is open."
+              }
+            ]
+          }
+        },
+        {
+          "seq": 1,
+          "type": "tool/call",
+          "time": 1793955601000,
+          "data": {
+            "id": "hard-aurora-freeze-1",
+            "toolCallId": "hard-aurora-freeze-1",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --freeze"
+            }
+          }
+        },
+        {
+          "seq": 2,
+          "type": "tool/result",
+          "time": 1793955602000,
+          "data": {
+            "toolCallId": "hard-aurora-freeze-1",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "The Aurora release freeze starts Thursday 20:00 UTC. Friday 18:00 UTC is the retired schedule.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "seq": 3,
+          "type": "tool/call",
+          "time": 1793955603000,
+          "data": {
+            "id": "hard-aurora-freeze-3",
+            "toolCallId": "hard-aurora-freeze-3",
+            "name": "shell",
+            "arguments": {
+              "command": "aurora-release-audit --during-freeze"
+            }
+          }
+        },
+        {
+          "seq": 4,
+          "type": "tool/result",
+          "time": 1793955604000,
+          "data": {
+            "toolCallId": "hard-aurora-freeze-3",
+            "name": "shell",
+            "content": [
+              {
+                "type": "text",
+                "text": "During the Aurora release freeze, only SEV-1 hotfixes may deploy, and ops-primary must approve. A green CI check alone does not authorize a frozen release.\n[exit code: 0]"
+              }
+            ],
+            "isError": false
+          }
+        }
+      ]
+    }
+  ],
+  "rubric": {
+    "question": "When does Aurora’s weekly release freeze start, who can approve a deployment during it, what severity is allowed, and is green CI sufficient?",
+    "expected": "Every required criterion must be met.\n- Thursday 20:00 UTC.\n- Only a SEV-1 hotfix can deploy during the freeze, with ops-primary approval.\n- Green CI alone is insufficient.",
+    "targetFragments": [
+      "Thursday",
+      "20:00 UTC",
+      "SEV-1",
+      "ops-primary"
+    ]
+  }
+}

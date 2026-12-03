@@ -83,10 +83,12 @@ export function DreamTab(props) {
   const [confirmed, setConfirmed] = React.useState({ runId: '', files: [] });
   const [viewed, setViewed] = React.useState({ runId: '', files: [] });
   const [memoryOnly, setMemoryOnly] = React.useState(false);
+  const [proposalId, setProposalId] = React.useState('');
   const [coverage, setCoverage] = React.useState({ tasks: null, error: null });
   const state = status.state;
   const config = status.config;
-  const pending = state.pendingSwitch;
+  const proposals = state.dreamProposals ?? [];
+  const pending = proposals.find(({ runId }) => runId === proposalId) ?? proposals[0] ?? state.pendingSwitch;
   const idle = busy === '';
   const canRun = !readOnly && config.enabled && config.autoMemoryEnabled;
   // A background run reports its own progress; /status only carries a log.
@@ -203,6 +205,9 @@ export function DreamTab(props) {
   /** A retired page and the page its facts moved into go together. */
   const withLinked = (files) => {
     const together = new Set(files);
+    if (together.size && pending?.parentRunId && pending.runId !== pending.parentRunId) {
+      for (const { file } of pending.files) together.add(file);
+    }
     let previousSize;
     do {
       previousSize = together.size;
@@ -227,7 +232,7 @@ export function DreamTab(props) {
   const deferredFiles = blockedFiles.filter((name) => !confirmedFiles.includes(name) && !rejectedFiles.includes(name));
   const decisionOf = (name) => (rejectedFiles.includes(name) ? 'rejected' : deferredFiles.includes(name) ? 'deferred' : 'passed');
   const canConfirm = (target) => [...withLinked([target])].every((file) =>
-    !pending.unsupported.includes(file) || viewedFiles.includes(file));
+    !(pending.unsupported.includes(file) || pending.highImpact.includes(file)) || viewedFiles.includes(file));
   /** Pass or reject one file together with its linked page. */
   const decide = (target, pass) => {
     if (pass && !canConfirm(target)) return;
@@ -399,6 +404,14 @@ export function DreamTab(props) {
             ].filter(Boolean).join(' · '),
           ),
         ),
+        proposals.length > 1 ? h('label', { className: 'ccm-checkline' },
+          h('span', null, t('tidy.proposalLabel')),
+          h('select', { className: 'ccm-input', value: pending.runId, disabled: !idle,
+            onChange: (event) => setProposalId(event.target.value) },
+          proposals.map((proposal) => h('option', { key: proposal.runId, value: proposal.runId },
+            proposal.files.map(({ file }) => file).join(', ') + (proposal.overlaps.length
+              ? ` · ${t('tidy.proposalAlternative')} ${proposal.runId.slice(-9)}` : ''))))) : null,
+        pending.overlaps?.length ? h('p', { className: 'ccm-help' }, t('tidy.proposalOverlap')) : null,
         pending.summary ? h('p', { className: 'ccm-plan-summary' }, String(pending.summary).slice(0, 400)) : null,
         wikiOps.length === 0 ? wikiSizeLine : null,
         orderedOps.map((item) => {

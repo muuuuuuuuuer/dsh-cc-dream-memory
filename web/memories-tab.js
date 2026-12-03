@@ -37,6 +37,13 @@ function TrustLine(props) {
   }
   if (entry.sourcesStatus === 'checked') lines.push(t('detail.sourcesChecked'));
   else if (entry.sourcesStatus === 'changed' || entry.sourcesStatus === 'broken') lines.push(t('detail.sourcesChanged'));
+  if (entry.outcomes) {
+    const parts = [];
+    if (entry.outcomes.helped > 0) parts.push(t('detail.outcomeHelped', { n: entry.outcomes.helped }));
+    if (entry.outcomes.failed > 0) parts.push(t('detail.outcomeFailed', { n: entry.outcomes.failed }));
+    if (entry.outcomes.contradicted > 0) parts.push(t('detail.outcomeContradicted', { n: entry.outcomes.contradicted }));
+    if (parts.length > 0) lines.push(t('detail.outcomesLine', { summary: parts.join(' · ') }));
+  }
   return h(
     'div',
     { className: 'ccm-trustline', 'data-trust': trust },

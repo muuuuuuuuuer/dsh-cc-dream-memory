@@ -147,14 +147,17 @@ const apiTools = (tools) => tools.map(({ name, description, parameters }) => ({
 
 /** The plugin's `llm` service over the DeepSeek Messages API (one non-streamed response per turn). */
 export const llmService = {
-  stream(request) {
+  stream(request, thinkingEffort, requestModel = messages) {
+    const effort = thinkingEffort ?? request?.reasoningEffort;
     return (async function* run() {
-      const json = await messages({
+      const json = await requestModel({
+        ...(effort === 'off' ? { thinking: { type: 'disabled' } }
+          : effort ? { thinking: { type: 'enabled' }, output_config: { effort } } : {}),
         max_tokens: Math.min(Number(request.maxTokens) || 8_192, 32_000),
         ...(request.system ? { system: request.system } : {}),
         messages: toApiMessages(request.messages ?? []),
         ...(request.tools?.length ? { tools: apiTools(request.tools) } : {}),
-      }, { signal: request.signal });
+      }, { signal: request.signal, purpose: request.purpose });
       for (const block of json.content ?? []) {
         if (block.type === 'text') yield { type: 'text-delta', text: block.text };
         else if (block.type === 'tool_use') yield { type: 'block-end', block: { type: 'tool-call', id: block.id, name: block.name, arguments: block.input ?? {} } };
@@ -174,7 +177,7 @@ const CHILD_SYSTEM = 'You are a delegated subagent working on a task from your p
  * worker tools plus `structured_output`, the way the standard-preset child does
  * in DSH (without its persona prompt and its file tools).
  */
-export function makeHost({ workspaceDir, sessions, onChildUsage }) {
+export function makeHost({ workspaceDir, sessions, onChildUsage, thinkingEffort, requestModel, onChildTool }) {
   const listeners = new Map();
   const childUsage = new Map();
   const parent = { id: 'lme-parent', session: { header: { id: 'lme-parent', cwd: workspaceDir } } };
@@ -204,7 +207,7 @@ export function makeHost({ workspaceDir, sessions, onChildUsage }) {
   host.services = {
     workingDirectory: { ensure: async () => workspaceDir },
     tools: { register: () => () => {} },
-    llm: llmService,
+    llm: thinkingEffort || requestModel ? { stream: (request) => llmService.stream(request, thinkingEffort, requestModel) } : llmService,
     agentDefaultModel: { currentSelection: () => ({ ...MODEL }) },
     agents: { get: (id) => (id === parent.id ? parent : undefined), list: () => [] },
     sessionQuery: {
@@ -232,7 +235,7 @@ export function makeHost({ workspaceDir, sessions, onChildUsage }) {
             } } },
           },
         });
-        const result = playChild(spec, definitions, childUsage, host);
+        const result = playChild(spec, definitions, childUsage, host, requestModel, onChildTool);
         return { childId: spec.childId, name: spec.name, result, dispose: async () => {} };
       },
     },
@@ -240,7 +243,7 @@ export function makeHost({ workspaceDir, sessions, onChildUsage }) {
   return host;
 }
 
-async function playChild(spec, definitions, childUsage, host) {
+async function playChild(spec, definitions, childUsage, host, requestModel = messages, onChildTool) {
   const started = Date.now();
   const finish = { name: 'structured_output', description: 'Hand back your final result. Call it once, at the end.', parameters: spec.outputSchema };
   const list = [{ role: 'user', content: [{ type: 'text', text: spec.prompt.map((block) => block.text).join('\n') }] }];
@@ -249,7 +252,8 @@ async function playChild(spec, definitions, childUsage, host) {
   try {
     for (; steps < 300; steps += 1) {
       const tools = [...definitions.values(), finish];
-      const json = await messages({ max_tokens: 16_000, system: CHILD_SYSTEM, messages: toApiMessages(list), tools: apiTools(tools) }, { signal: spec.signal });
+      const json = await requestModel({ max_tokens: 16_000, system: CHILD_SYSTEM, messages: toApiMessages(list), tools: apiTools(tools) },
+        { signal: spec.signal, purpose: 'dream' });
       const input = (Number(json.usage?.input_tokens) || 0) + (Number(json.usage?.cache_read_input_tokens) || 0);
       usage.inputTokens += input;
       usage.outputTokens += Number(json.usage?.output_tokens) || 0;
@@ -283,6 +287,7 @@ async function playChild(spec, definitions, childUsage, host) {
             text = 'ERROR: ' + (error?.message ?? error);
           }
         }
+        onChildTool?.({ step: steps + 1, name: call.name, input: call.input, result: text });
         list.push({ role: 'tool', toolCallId: call.id, content: [{ type: 'text', text }] });
       }
     }

@@ -22,6 +22,35 @@ node eval/host-auto/run.mjs
 
 使用 `node eval/host-auto/run.mjs --hard` 跑另一组 10 道难题（虚构 Heron 部署流水线，10 段历史，见 `fixture-hard.mjs`）。其中 7 段由前台代理调用脚本化的 `heron_ops` 工具，错误码、退出码、有效修法、成功标记和命令打印的警告只出现在工具输出里。后台抽取只能引用用户原话，这些事实要靠 Dream 跨会话引用工具结果才能进入记忆。另外几题考用户亲口说的更正、按环境区分的例外和未定的想法。C 组在抽取快照上手动运行一次 Dream（同 `/memory dream run`），按审阅者的做法采纳所有带有效引文的提案，删除除外；结果里同时记录更严格的证据门控会暂缓哪些。总时限 50 分钟。
 
+要比较 Dream 推理档位，复用同一个已完成的 `--hard` 输出和其 `host.json` 中的合成环境目录。每组只复制该次运行的十段原生会话及 Dream 前的笔记快照，校验笔记和会话指纹，并只复跑评估所需的 C 组。档位只作用于 Dream 子代理。
+
+```powershell
+node eval/host-auto/run.mjs --hard --dream-effort=high <new-output-dir> <prior-results.json> <prior-sandbox>
+node eval/host-auto/run.mjs --hard --dream-effort=low <another-output-dir> <prior-results.json> <prior-sandbox>
+```
+
+## 验收执行期召回
+
+两个设置使用同一条 staging 笔记和同一份合成发布工具。验收固定 staging 开场选择器为空选择，复现「首步没有附上修法」这一前提。前台模型与步间选择器使用真实模型，错误码由 DSH 工具执行隔离脚本后返回。修法的动作标识只写在笔记里，工具参数描述只公开通用动作。验收检查召回的顺序、重复失败的检查、有效修法之后的成功检查，以及 production 是否避开 staging 修法。
+
+```powershell
+node eval/host-auto/run.mjs --execution-recall=off eval/runs/execution-recall-off
+node eval/host-auto/run.mjs --execution-recall=on eval/runs/execution-recall-on
+```
+
+## 验收从工具经验到结果反馈的全链路
+
+```powershell
+node eval/host-auto/run.mjs --execution-recall=cycle eval/runs/memory-cycle
+node eval/host-auto/run.mjs --execution-recall=cycle-compact eval/runs/memory-cycle-compact
+```
+
+从空笔记开始，主代理执行一次有真实退出码的合成故障恢复，验证即时触发的 Dream 生成独立提案。先用新会话验证待审草稿对召回不可见，再由夹具审阅器通过正式采纳接口应用有引用凭证且无未支持断言的提案。随后在各自独立的执行目录中重放两次 staging 恢复、一次 production 和一次原修法失效。以真实退出码、磁盘标记及账本记录判定结果。评测控制重放时的开场选择器，步间选择与主代理继续用真实模型。
+
+`cycle-compact` 增加一条夹具专用规则，要求 Dream 的单条笔记正文控制在 500 字符内，用于对照步间召回预算对投放的影响。真实模型的额外工具调用也会记录，生产环境的越界动作和多余探查分别判定。
+
+## 其他宿主复测
+
 只复跑一道题时，使用 `node eval/host-auto/run.mjs --one`。它重放 Q04 所需的三段历史，在新会话里答一次题，然后观察自动 Dream 是否启动及是否生成草稿。单题模式不采纳草稿。
 
 使用 `node eval/host-auto/run.mjs --lifecycle` 验证另外两条链路。来源核查在同一真实会话内先召回一条有来源版本的记忆，再改动它引用的文件并发起下一轮，记录正文是否被截住、核实提示是否进入宿主事件。经验整理在两个独立会话里执行同一个只读合成检查，记录真实工具调用和退出码。较早失败的会话标记为已审阅，后续成功由宿主调度自动 Dream。提案照常经证据门控，只有通过的内容才用于新会话召回。

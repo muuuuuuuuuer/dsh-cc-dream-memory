@@ -246,7 +246,7 @@ test('a failed wiki edit cannot unblock deleting the note it still links', async
   assert.equal(env.pending(), null);
 });
 
-test('a partial switch cannot keep a wiki link while deferring the page it needs', async (t) => {
+test('deferring a new Wiki link target defers its whole proposal', async (t) => {
   const env = await setup(t);
   env.child(async (invoke) => {
     await invoke('dream_read_session', { session_id: 's1' });
@@ -254,11 +254,14 @@ test('a partial switch cannot keep a wiki link while deferring the page it needs
   });
   const result = await env.run();
   assert.equal(result.ready, true);
-  const rejected = await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, defer: ['wiki_deploy.md'] });
-  assert.equal(rejected.ok, false);
-  assert.match(rejected.message, /wiki_release\.md.*\[\[wiki_deploy\]\]/u);
+  const deferred = await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, defer: ['wiki_deploy.md'] });
+  assert.equal(deferred.ok, true);
+  assert.deepEqual([...deferred.deferred].sort(), ['wiki_deploy.md', 'wiki_release.md']);
   await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+  await assert.rejects(env.live('wiki_deploy.md'), { code: 'NOT_FOUND' });
+  const draft = await env.run();
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: draft.runId })).ok, true);
+  assert.match((await env.live('wiki_release.md')).body, /\[\[wiki_deploy\]\]/u);
 });
 
 test('selecting suspect lookups reads just the final batch, without reading a session twice', async (t) => {

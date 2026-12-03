@@ -490,8 +490,8 @@ test('an unrelated Dream edit keeps a Wiki held until the changed note is actual
   assert.equal(await needsReview(), false);
 });
 
-test('a Wiki page drafted with a change to its cited note stays recallable once both are adopted', async (t) => {
-  for (const rejectNote of [false, true]) {
+test('a Wiki page and the update to its cited note share one proposal', async (t) => {
+  for (const deferNote of [false, true]) {
     const env = await dreamSetup(t);
     const { store, state } = env.pctx;
     const source = 'project_release.md';
@@ -508,14 +508,22 @@ test('a Wiki page drafted with a change to its cited note stays recallable once 
     });
     const draft = await env.run({ noSessions: true });
     assert.equal(draft.ready, true, JSON.stringify(draft));
+    const [group] = state.snapshot().shadowPending.groups;
+    assert.equal(state.snapshot().shadowPending.groups.length, 1);
+    assert.deepEqual([...group.files].sort(), [source, file]);
     const adopted = await env.runtime.switchDream({
-      pctx: env.pctx, runId: draft.runId, confirm: [file, source], ...(rejectNote ? { defer: [source] } : {}),
+      pctx: env.pctx, runId: group.id, confirm: [file, source], ...(deferNote ? { defer: [source] } : {}),
     });
     assert.equal(adopted.ok, true, JSON.stringify(adopted));
+    if (deferNote) {
+      assert.deepEqual([...adopted.deferred].sort(), [source, file]);
+      await assert.rejects(store.readEntry(file), { code: 'NOT_FOUND' });
+      assert.doesNotMatch((await store.readEntry(source)).body, new RegExp(TESTING, 'u'));
+      continue;
+    }
     const { frontmatter } = await store.readEntry(file);
     const held = await store.wikiNeedsReview(frontmatter.cited, state.snapshot().wikiCorrections, undefined, frontmatter.cited_versions);
-    // Adopted together, the page cites the note as adopted; with the note change rejected, it stays held.
-    assert.equal(held, rejectNote);
+    assert.equal(held, false);
   }
 });
 

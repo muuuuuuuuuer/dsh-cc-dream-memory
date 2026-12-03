@@ -37,7 +37,7 @@ export function MemoryViewReady(props) {
 
 function MemoryView(props) {
   const t = resolveT(props);
-  const backend = resolveBackend(props);
+  const backend = React.useMemo(() => resolveBackend(props), [props.memBackend, props.memSessionId, props.sessionId]);
   const [tab, setTab] = React.useState(readStoredTab);
   const [load, setLoad] = React.useState({ phase: 'loading', status: null, error: null });
   const [busy, setBusy] = React.useState('');

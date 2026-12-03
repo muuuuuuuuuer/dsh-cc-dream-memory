@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { streamOf, toolsEnv } from './v10-helpers.mjs';
+import { pendingProposalViews } from '../src/dream-proposals.js';
+import { dreamReadiness } from '../src/readiness.js';
 
 const facts = { s1: 'Use make release for deployments.', s2: 'Keep bug reports in Markdown.' };
 const release = 'project_release.md';
@@ -17,12 +20,14 @@ async function setup(t, options = {}, sourceFacts = facts) {
     readSession: async (id) => ({ events: [events.get(id)] }),
     readEvent: async ({ sessionId }) => ({ events: [events.get(sessionId)] }),
   };
-  const run = (calls, runId) => {
+  const prompts = [];
+  const run = (calls, runId, options = {}) => {
     env.host.services.llm.stream = ({ messages }) => {
       if (messages.length > 1) {
         env.assertFeedback?.(messages);
         return streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
       }
+      prompts.push(messages[0].content[0].text);
       const session = /session_id=(\S+?),/u.exec(messages[0].content[0].text)?.[1];
       const taskCalls = calls.filter(([, args]) => (args.session_id ?? args.citations?.[0]?.session_id ?? events.keys().next().value) === session);
       return streamOf([
@@ -32,9 +37,9 @@ async function setup(t, options = {}, sourceFacts = facts) {
         { type: 'finish', reason: { kind: taskCalls.length ? 'tool-calls' : 'stop' } },
       ]);
     };
-    return env.runtime.dream({ pctx: env.pctx, force: true, runId });
+    return env.runtime.dream({ pctx: env.pctx, force: true, runId, ...options });
   };
-  return Object.assign(env, { run });
+  return Object.assign(env, { run, prompts });
 }
 
 const citations = (session_id) => [{ session_id, seq: 1, quote: facts[session_id] }];
@@ -106,4 +111,61 @@ test('undo reopens the applied session and leaves an independently rejected sess
   const undone = await runtime.dreamRun(pctx, result.runId);
   assert.deepEqual([undone.status, undone.decision, undone.applied], ['done', 'undone', false]);
   assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s1']);
+});
+
+test('another Dream queues independent proposals and stale alternatives do not hold the queue', async (t) => {
+  const { pctx, runtime, run, mods } = await setup(t);
+  await pctx.store.writeRawEntry('project_unrelated.md', { type: 'project', body: 'Leave this note alone.' });
+  const first = await run([read('s1'), write(release, 's1'), review('s1')], 'run-one', { reviewSessionIds: ['s1'] });
+  assert.equal(first.ready, true, JSON.stringify(first));
+  assert.equal(dreamReadiness(pctx, { config: { ...runtime.config, autoDreamEnabled: true } }).reasons
+    .some(({ code }) => code === 'pending-switch'), false);
+  const second = await run([read('s2'), write(release, 's2'), write(reports, 's2'), review('s2')], 'run-two', { reviewSessionIds: ['s2'] });
+  assert.equal(second.ready, true, JSON.stringify(second));
+  await pctx.state.read();
+  const [one, alternative, independent] = pendingProposalViews(pctx.state.snapshot());
+  assert.deepEqual(one.overlaps, [alternative.runId]);
+  assert.deepEqual(alternative.overlaps, [one.runId]);
+  assert.deepEqual(independent.overlaps, []);
+  assert.deepEqual((await readdir(one.dir)).sort(), ['MEMORY.md', release]);
+  const service = mods.status.createStatusService(runtime);
+  assert.equal((await service.status(pctx)).state.dreamProposals.length, 3);
+  assert.match((await service.dreamDiff(pctx, one.runId, release)).after, /Use make release/u);
+  await assert.rejects(service.dreamDiff(pctx, one.runId, reports), { code: 'no-file' });
+
+  assert.equal((await runtime.switchDream({ pctx, runId: one.runId })).ok, true);
+  const conflict = await runtime.switchDream({ pctx, runId: alternative.runId });
+  assert.equal(conflict.error, 'conflict');
+  assert.equal(conflict.conflicts[0].file, release);
+  assert.equal((await runtime.switchDream({ pctx, runId: independent.runId })).ok, true);
+  assert.deepEqual(pendingProposalViews(pctx.state.snapshot()).map(({ runId }) => runId), [alternative.runId]);
+  assert.equal((await runtime.undoLastDream(pctx)).ok, true);
+  assert.equal((await pctx.store.readEntry(release)).body, facts.s1);
+  await assert.rejects(pctx.store.readEntry(reports), { code: 'NOT_FOUND' });
+  assert.equal((await runtime.discardDream({ pctx, runId: alternative.runId })).ok, true);
+  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
+});
+
+test('deferring just one group keeps its session eligible after a different proposal is accepted', async (t) => {
+  const { pctx, runtime, run } = await setup(t);
+  const result = await run([read('s1'), read('s2'), write(release, 's1'), write(reports, 's2'), review('s1'), review('s2')], 'run-group-deferral');
+  assert.equal(result.ready, true, JSON.stringify(result));
+  const [defer, accept] = pendingProposalViews(pctx.state.snapshot());
+  assert.equal((await runtime.discardDream({ pctx, runId: defer.runId })).ok, true);
+  assert.equal((await runtime.switchDream({ pctx, runId: accept.runId })).ok, true);
+  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s2']);
+  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
+});
+
+test('Dream sees pending targets and does not publish the same edit twice', async (t) => {
+  const { pctx, run, prompts } = await setup(t);
+  const draft = [read('s1'), write(release, 's1'), review('s1')];
+  const scope = { reviewSessionIds: ['s1'] };
+  assert.equal((await run(draft, 'run-first-copy', scope)).ready, true);
+  const before = prompts.length;
+  const repeat = await run(draft, 'run-repeat-copy', scope);
+  assert.equal(repeat.skipReason, 'nothing-new', JSON.stringify(repeat));
+  assert.match(prompts.slice(before).join('\n'), /Pending human review[\s\S]*project_release\.md/u);
+  assert.equal(pctx.state.snapshot().dreamPending.length, 1);
+  assert.equal(pctx.state.snapshot().dreamProcessedSessions.length, 0);
 });

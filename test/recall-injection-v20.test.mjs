@@ -11,6 +11,9 @@ test('recall excludes superseded/stale notes and carries exceptions', () => {
   assert.equal(isCurrentPage('STATUS: superseded\nold'), false);
   assert.equal(isCurrentPage('STATUS: review-needed\nunverified'), false);
   assert.equal(isCurrentPage('STATUS: disputed'), false);
+  assert.equal(isCurrentPage('STATUS: current\n## STATUS: historical\nold'), false);
+  assert.equal(isCurrentPage('## STATUS: retired\nold'), false);
+  assert.equal(isCurrentPage('STATUS: current\n## Topic\nActive fact.\n## STATUS: historical\nexample'), true);
   const text = buildRecallText([
     { file: 'feedback_route.md', body: 'STATUS: current\n- Rule. ^[s1#1]\nAPPLIES WHEN: changing a route registration\nVERIFY: hit the real entry point\nEXCEPTION: trailing slash is legal' },
     { file: 'feedback_old.md', body: 'STATUS: superseded\n- Old rule.' },

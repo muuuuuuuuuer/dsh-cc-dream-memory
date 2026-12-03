@@ -91,7 +91,7 @@ export function escapeToolText(text) {
 /** This plugin's own tools: their arguments and output are memory text, not evidence. */
 export const isMemoryToolName = (name) => typeof name === 'string' && /^memory_/u.test(name);
 
-const READ_ONLY_TOOL_RE = /^(?:read|read_file|view_file|cat|list_dir|list_files|ls|glob|find|find_by_name|grep|grep_search|ripgrep|search_files|search|stat|tree|outline|view_file_outline|view_code_item)$/iu;
+const READ_ONLY_TOOL_RE = /^(?:read|read_file|view_file|cat|list_dir|list_files|list_directory|get_file_info|ls|glob|find|find_by_name|find_files|grep|grep_search|ripgrep|search_files|search_text|search|stat|tree|outline|view_file_outline|view_code_item|fs_read|fs_list|fs_search|fs_grep|fs_glob|fs_stat|fs_tree)$/iu;
 
 /** Common read-only inspection tools whose large successful output can be folded in Dream's work view. */
 export function isReadOnlyExplorationTool(name) {
@@ -165,7 +165,7 @@ export function localDate(time) {
  * @param {{work?:boolean}} [options] `work` keeps every tool call, tool result and assistant message (Dream's view).
  * @returns {{blocks:object[], userMessages:string[], userChars:number, maxSeq:number, lastAt:number}}
  */
-export function buildSessionTranscript(events, { work = false, fullSeq = null, includeFailedExitCodes = false } = {}) {
+export function buildSessionTranscript(events, { work = false, digest = false, fullSeq = null, includeFailedExitCodes = false } = {}) {
   const blocks = [];
   const userMessages = [];
   const calls = new Map();
@@ -184,6 +184,65 @@ export function buildSessionTranscript(events, { work = false, fullSeq = null, i
       ...(clipped ? { clipped: true } : {}),
     });
   };
+  const showWork = work || digest;
+  // In digest mode, identify failed calls up front so successful read-only and
+  // non-citable memory_* tool calls can be collapsed into one compact line.
+  const failedCallIds = new Set();
+  const callNamesById = new Map();
+  if (digest) {
+    for (const event of events) {
+      if (!event || typeof event.type !== 'string' || !event.data || typeof event.data !== 'object') continue;
+      const id = toolCallIdOf(event);
+      if (event.type === 'tool/call' && id !== '') {
+        callNamesById.set(id, typeof event.data.name === 'string' ? event.data.name : 'tool');
+      } else if (event.type === 'tool/result' && id !== '' && isFailedResult(event)) {
+        failedCallIds.add(id);
+      }
+    }
+  }
+  const isCollapsibleCall = (name, id, full) => digest
+    && !full
+    && (isReadOnlyExplorationTool(name) || isMemoryToolName(name))
+    && !(id !== '' && failedCallIds.has(id));
+  let collapsed = null;
+  const recordCollapsed = (seq, time, name, countCall = true) => {
+    if (!collapsed) collapsed = { count: 0, firstSeq: seq, lastSeq: seq, time: Number(time) || 0, names: new Map() };
+    collapsed.firstSeq = Math.min(collapsed.firstSeq, seq);
+    collapsed.lastSeq = Math.max(collapsed.lastSeq, seq);
+    if (Number(time) > 0) collapsed.time = Number(time);
+    if (countCall) {
+      collapsed.count += 1;
+      collapsed.names.set(name, (collapsed.names.get(name) ?? 0) + 1);
+    }
+  };
+  const flushCollapsed = () => {
+    if (!collapsed) return;
+    const summary = [...collapsed.names.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 4)
+      .map(([n, c]) => (c > 1 ? `${n}×${c}` : n))
+      .join(', ');
+    const span = collapsed.firstSeq === collapsed.lastSeq
+      ? `seq ${collapsed.firstSeq}`
+      : `seq ${collapsed.firstSeq}..${collapsed.lastSeq}`;
+    blocks.push({
+      kind: 'text',
+      tag: 'collapsed',
+      seq: collapsed.lastSeq,
+      time: collapsed.time,
+      text: `[collapsed] ${collapsed.count} ok read/memory tool call${collapsed.count === 1 ? '' : 's'} (${summary}; ${span} — use mode:"work" from_seq:${collapsed.firstSeq} if needed)`,
+      clipped: true,
+    });
+    collapsed = null;
+  };
+  const flushPendingAssistant = () => {
+    if (!pendingAssistant) return;
+    const piece = pendingAssistant.full
+      ? { text: pendingAssistant.value, clipped: false }
+      : clipWork(pendingAssistant.value, showWork ? WORK_ASSISTANT_CLIP : ASSISTANT_CONTEXT_CLIP);
+    text(pendingAssistant.event, 'assistant', showWork ? piece.text : clip(pendingAssistant.value, ASSISTANT_CONTEXT_CLIP), showWork && piece.clipped);
+    pendingAssistant = null;
+  };
   for (const event of events) {
     if (!event || typeof event.type !== 'string') continue;
     const seq = Number(event.seq);
@@ -196,31 +255,41 @@ export function buildSessionTranscript(events, { work = false, fullSeq = null, i
       if (value === '') continue;
       userChars += value.length;
       userMessages.push(value);
-      if (pendingAssistant) {
-        text(pendingAssistant.event, 'assistant', clip(pendingAssistant.value, ASSISTANT_CONTEXT_CLIP));
-        pendingAssistant = null;
-      }
+      flushCollapsed();
+      flushPendingAssistant();
       text(event, looksPasted(value) ? 'user-pasted' : 'user', value);
       lastAt = Math.max(lastAt, Number(event.time) || 0);
     } else if (event.type === 'assistant/message') {
       const content = event.data?.message?.content ?? event.data?.content;
       const value = contentToText(content).trim();
       if (value === '') continue;
-      if (work) {
+      if (work && !digest) {
         const piece = full ? { text: value, clipped: false } : clipWork(value, WORK_ASSISTANT_CLIP);
         text(event, 'assistant', piece.text, piece.clipped);
         lastAt = Math.max(lastAt, Number(event.time) || 0);
         continue;
       }
-      // Kept only if a user message follows it.
-      pendingAssistant = { event, value };
+      // In dialogue and digest mode, keep the turn's latest substantive reply.
+      pendingAssistant = { event, value, full };
       lastAt = Math.max(lastAt, Number(event.time) || 0);
     } else if (event.type === 'tool/call' && event.data && typeof event.data === 'object') {
       const name = typeof event.data.name === 'string' ? event.data.name : 'tool';
       const id = toolCallIdOf(event);
       const rawArgs = typeof event.data.arguments === 'string' ? event.data.arguments : JSON.stringify(event.data.arguments ?? {});
-      if (work) {
+      if (showWork) {
         if (id !== '') calls.set(id, { seq: Number(event.seq) || 0, name });
+        if (isCollapsibleCall(name, id, full)) {
+          // Drop short intermediate filler chatter strictly before a collapsed exploration step.
+          if (pendingAssistant && !pendingAssistant.full && pendingAssistant.value.length < 240 && !pendingAssistant.value.includes('`')) {
+            pendingAssistant = null;
+          } else {
+            flushPendingAssistant();
+          }
+          recordCollapsed(Number(event.seq) || 0, event.time, name, true);
+          continue;
+        }
+        flushCollapsed();
+        flushPendingAssistant();
         const piece = full ? { text: rawArgs, clipped: false } : clipWork(rawArgs, WORK_ARGS_CLIP);
         text(event, 'tool-call', `${workName(name)} ${piece.text}`, piece.clipped);
         continue;
@@ -234,14 +303,22 @@ export function buildSessionTranscript(events, { work = false, fullSeq = null, i
         });
       }
     } else if (event.type === 'tool/result' && event.data && typeof event.data === 'object') {
-      if (work) {
+      if (showWork) {
         const error = event.data.error ?? event.data.message?.error;
         const value = contentToText(event.data.message?.content ?? event.data.content).trim()
           || [error?.name, error?.code].filter((part) => typeof part === 'string' && part !== '').join(' ');
         if (value === '') continue;
         const id = toolCallIdOf(event);
-        const toolName = (id !== '' && calls.get(id)?.name) || 'tool';
+        const toolName = (id !== '' && (calls.get(id)?.name ?? callNamesById.get(id)))
+          || (typeof event.data.name === 'string' && event.data.name)
+          || (typeof event.data.message?.toolName === 'string' && event.data.message.toolName)
+          || 'tool';
         const failed = isFailedResult(event);
+        if (!failed && isCollapsibleCall(toolName, id, full)) {
+          recordCollapsed(Number(event.seq) || 0, event.time, toolName, !collapsed);
+          continue;
+        }
+        flushCollapsed();
         const folded = !full && !failed && isReadOnlyExplorationTool(toolName) && value.length > 200 && scanSecrets(value).matches.length === 0;
         const body = full
           ? value
@@ -269,6 +346,10 @@ export function buildSessionTranscript(events, { work = false, fullSeq = null, i
         error: true,
       });
     }
+  }
+  if (digest) {
+    flushCollapsed();
+    flushPendingAssistant();
   }
   return { blocks, userMessages, userChars, maxSeq, lastAt };
 }
