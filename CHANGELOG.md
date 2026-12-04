@@ -2,15 +2,60 @@
 
 ## 0.32.0 (2026-12-02)
 
-- The Memory settings panel can choose a Dream model and reasoning effort from the host's model catalog. New manual and automatic runs use the saved selection. Interrupted runs resume with their original selection.
-- Recall can follow up after a real mid-turn tool failure (`recallAfterToolFailure`, on by default), using a newly observed error code, exception, exit code and environment scope to attach one scoped remedy before the next tool step. DeepSeek recall selector calls explicitly pass `reasoningEffort: 'off'`. Dream uses its separately configured reasoning level.
-- Dream queues independent proposals (`dreamPending`). Related Wiki and source edits are grouped and reviewed together, while stale or competing proposals stay isolated without blocking other notes.
-- Explicit corrections and observed recoveries can trigger the regular Dream pipeline at turn end whenever automatic Dream is enabled. Also added shared memory applicability rules for automatic recall and `memory_read`, and an execution Outcome Ledger that tracks recoveries and failures for Dream maintenance.
-- Dream prefers the host’s minimal agent preset when available. The digest folds repeated read-only probes and preloads small session histories, with raw events available for evidence checks.
-- Recall expands continuous Chinese text, weights rarer terms and technical identifiers, preserves more of the note description and can send complementary excerpts. Literal fallback recognizes a Wiki guide and its cited sources, while recall can deduplicate selected guides and sources that cover the same query terms.
-- Explicit corrections can preload matching current notes and use a larger extraction turn budget. Extraction skips short acknowledgments without tool calls.
-- Separated permanent kernel invariants from removable heuristic scaffolds (`src/scaffolds.js`, togglable via `config.scaffolds` or `CC_MEMORY_DISABLE_SCAFFOLDS`), added transparent resource and outcome meters (`turns_remaining`/`writes_remaining` in auto-extract, `unreviewed_sessions` in Dream reads, and revision-bound `outcomes` on recalled/`memory_read` notes), and added `eval/opt-baseline/ablate.mjs` for subtraction ablation.
-- Added recall baselines, execution-recall and full memory-cycle host benchmarks, and published the live Dream input compression and reasoning trials in both READMEs. The selector reasoning comparison reports latency, timeouts, delivered fields and false recalls.
+This release connects memory to tool execution. A failure can bring a scoped repair into the current turn, the host can check how that repair worked, and Dream can revisit the relevant note through a separately reviewable proposal.
+
+### Recall during tool execution
+
+- Added `recallAfterToolFailure`, enabled by default with model recall. After a tool result exposes a new error identifier, exception or nonzero exit code, the agent can receive one targeted recall before its next step. The selector gets the current task and the compact failure signal.
+- Tool arguments and result metadata help determine the environment. Failure recall checks that the returned passage matches the observed failure and can include the rest of the applicable procedure. Sandbox denials, killed processes, incompatible environments and repeated signatures have guards. An empty candidate pool leaves the turn eligible for a later failure with evidence.
+- Chat identifies these attachments as recall after a tool failure. The attached note and its evidence remain inspectable in the recall row.
+
+### Recall quality, budget and fallbacks
+
+- Chinese aliases match within continuous text and expand into English technical terms. Candidate ranking uses document frequency and extra weight for rare technical identifiers, drawing on names, descriptions and current body terms.
+- The candidate list reserves more room for note descriptions when it includes a body match. This preserves application conditions and exceptions for the selector under a tight candidate budget.
+- Long notes can deliver complementary passages in document order, with the caveats and code fences needed to use them. If a scoped excerpt cannot fit with its conditions, recall supplies a pointer to read the note.
+- A conservative literal fallback handles selector errors, malformed replies and timeouts. It also handles an empty selection with a strong exact identifier. It recognizes codes such as `POLLEN_GATE_STALE` and `ECONNREFUSED`, treats a Wiki guide and its cited note as related, and abstains on independent ties.
+- Wiki/source deduplication uses the guide text actually delivered in the recall message. A Wiki that only links to the source, or omits a command, code or numeric detail, can leave the source note attached.
+- Short follow-ups can carry context from the preceding user message. Standalone queries retain their own scope. When a long query is clipped, its opening and final question are retained.
+- Same-chat deduplication distinguishes a full note, an excerpt and a pointer. A revised note can be recalled again, and a cited source is rechecked even if earlier evidence from it was already shown in the conversation.
+- The default selector timeout is now 6 seconds, up from 4. The selector requests reasoning off on supported DeepSeek routes and respects the call's cancellation. Production and pre-production matching distinguishes `pre-prod` from `prod`.
+
+### Applicability and execution feedback
+
+- Automatic recall and `memory_read` share the Markdown applicability rules. Notes can declare a procedure or point-in-time snapshot, where it applies, and how to verify it. `memory_read` accepts optional task `context` and reports `usable`, `verify-first`, `scope-mismatch` or `stale`. Snapshots provide verification guidance in automatic recall and the index. Retired or stale notes remain available for explicit inspection.
+- Opening Markdown headings that mark a note historical or retired are recognized, including older extracted notes with a current marker above a historical heading.
+- Added a revision-bound Outcome Ledger with no extra model call. An exact recalled action that runs successfully records `executed`. A successful recheck of the original failure records `helped` when the action and verification can be attributed. An attributable failure records `failed`. A next-turn user correction must identify a unique recalled note to record `contradicted`.
+- Receipts deduplicate events by note revision and preserve the evidence session and sequence. Two verified recoveries can break a tie between relevant candidates. Current revisions with a failure or contradiction enter Dream's maintenance focus. Current counters are available in `memory_read`, recall headers and the note detail panel.
+
+### Dream triggers, models and input cost
+
+- An observed recovery or explicit correction can trigger the regular Dream worker at turn end when automatic Dream is enabled. It starts with the triggering conversation and includes related history when available. Normal review intervals, automatic Dream opt-in, and session learning controls still apply to their respective paths.
+- There is one Dream pipeline for manual runs, scheduled runs and immediate triggers. The development-only `autoDreamMode: micro` and `/memory dream run --micro` are retired. Old excerpt watermarks suppress repeated triggers without counting as full-session coverage. An interrupted excerpt-only checkpoint requires a fresh Dream run.
+- **Memory → Settings → Dream model** lists DSH models and each model's supported reasoning levels. Use the conversation model or save a separate Dream route. New runs across projects use the saved selection, and checkpoints created with this setting resume using the stored options. Profile configuration can also set `dreamAnalyzerProvider`, `dreamAnalyzerModel` and `dreamReasoningEffort`.
+- Dream prefers the host's minimal preset and falls back to standard. The digest collapses repeated successful read-only probes and memory-tool calls while retaining user messages, failures, work observations and final assistant replies. Small session digests can be preloaded with their original event numbers for citation, with raw evidence available through the normal tools.
+
+### Independent proposals, evidence and undo
+
+- Dream uses a private draft directory per run and queues pending proposals independently. A completed run retains the changed pages and their index entries for review. New runs can continue while earlier proposals wait, and they see pending targets to avoid repeating equivalent proposals.
+- Changes that depend on each other stay in a single decision, including a Wiki and its edited source note, and a retirement with its replacement. Overlapping proposals appear as alternatives. Adoption rechecks the affected files and cited dependencies against their recorded versions, so a stale alternative can fail without blocking unrelated proposals.
+- The Memory panel can select a proposal and review its exact diff. Status lists proposal IDs, and `diff`, `switch` and `discard` accept `--run <proposalId>`. High-impact or insufficiently supported changes require explicit confirmation. Deferring a proposal can keep its source sessions eligible, and undo restores the adopted changes and their affected review coverage.
+- Previous single-draft state remains readable. Dream evidence preserves the tool name, linked command and observed exit code, including more exit-status spellings. Memory notes can be cited as evidence for a new proposal under the existing citation rules.
+
+### Automatic extraction and diagnostics
+
+- For outstanding explicit corrections, extraction can preload up to two matching, current project note bodies with verified reads. This saves search/read turns while retaining the same revision guard for writes. Correction runs get up to seven turns. Ordinary runs keep five.
+- The correction prompt groups edits to the same note, uses the smallest unique old passage, and leaves nearby environments and rules in place. Existing notes preserve earlier values in history. A window consisting only of a short acknowledgment or continuation with no tool calls can advance without a model request.
+- Added daily extraction counters for attempts, turn-limit stops, turn-limit stops without writes, and explicit corrections left open. `/memory status` reports the latest day's counters. Extraction tool replies include remaining turns and writes, and Dream's session replies include an unreviewed-session count.
+
+### Removable heuristics and evaluation
+
+- Added seven independently configurable heuristics. Recall includes `zhAliases`, `idfRank`, `literalFallback`, `envRegex` and `wikiDedup`. Dream includes `claimSupportRegex` and `digestFold`. All are on by default. Use `config.scaffolds` or `CC_MEMORY_DISABLE_SCAFFOLDS` for evaluation. File locking, credential checks, source-version checks, physical citation checks, proposal review and undo retain their own enforcement.
+- The frozen recall suite measures candidate ranking, complete required fields, inappropriate attachments, provenance and fallback behavior. The current deterministic gate covers 40 scenarios and includes a large-pool stress case with more than 270 candidates. In the single-pass recall ablation, turning off all five recall heuristics reduced the gate from 40/40 to 30/40 and fallback recovery from 7/7 to 0/7. [Recall baseline and ablation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/eval/opt-baseline/README.md)
+- The new paired Plain/Dream runner freezes 14 cases with identical initial workspace and history fixtures, isolated scratch workspaces and pinned inference settings. It records question-level scoring, proposal and gate outcomes, evidence delivered directly or through reads, and token use. A diff command reports changes per case. [Runner](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/eval/paired-baseline/run.mjs) · [Diff](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/eval/paired-baseline/diff.mjs)
+- The DSH host tests now exercise recall on/off after a real tool result and replay the full path from recovery to proposal, adoption, later recall, production scope checking, and a repair that stopped working. In the published synthetic A/B, staging avoided one failed retry and verified the repair with exit code 0. Production did not receive the staging repair. The A/B used one run per setting and environment. [Host results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/eval/host-auto/RESULTS.zh.md) · [22-second demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/assets/execution-recall-demo.mp4)
+- In a paired DeepSeek Flash selector trial at the same 4-second deadline, reasoning off reduced average output from 139.6 to 19.2 tokens and timeouts from 3/38 to 0/38. This trial scores evidence delivery to the agent. The separate Dream digest trial reduced total tokens from 430,074 to 181,027 with the same strict 6/10 and 20/24 field score, while its observed runtime rose from 102.3 to 142.5 seconds. The two digest runs generated histories separately. The README also reports a fixed-input Dream high/low comparison. [Methods and cost trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/README.md#dream-cost-and-reasoning-trials)
+- Release verification passed 103 test files and 961 assertions, plus the GitHub Actions matrix for Node 22 and 24 on Windows and Ubuntu. [Release CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/47235153165)
 
 ## 0.31.0 (2026-12-02)
 

@@ -26,13 +26,15 @@ dsh plugin --profile web add dsh-cc-dream-memory
 ## 0.32.0 的主要更新
 
 - **工具报错后可以步间召回。** Dream 提议保存带有失败现象、适用环境和验证步骤的修法。采纳后，新会话遇到匹配的工具报错，可以在代理执行下一步前补上修法。
+- **结果反馈账本记录修法有没有奏效。** 宿主区分执行了修法和原检查复验通过。能够归因的执行失败或用户纠正会让对应笔记进入 Dream 复查。
 - **Dream 模型和推理深度由你选。** 在「记忆 → 设置 → Dream 模型」配置，新开手动和自动 Dream 即可使用。开启自动 Dream 后，有证据的恢复或显式纠错可在轮末提前触发整理。
 - **Dream 提案独立排队。** Wiki 与同时修改的引用笔记一起审阅。旧提案等待确认时，新运行仍可整理其他主题。
 - **Dream 启动时带入更少上下文。** 宿主有 `minimal` 预设时优先使用，折叠重复的只读探查，并预加载小会话的精简记录。需要精确证据时仍可回读原始事件。[成本实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md#dream-成本与推理档位实验)
 - **召回改进了中文问法和精确错误码。** 候选保留更完整的简介，长笔记可以送达多段互补摘录，失败兜底能识别 Wiki 与被引用笔记的关系。
 - **显式纠正能更早拿到相关笔记。** 抽取开始时可带上最相关的现行笔记，无工具调用的短确认可跳过抽取。
+- **召回和 Dream 的启发式可逐项关闭做对照。** 冻结夹具和回放工具逐题核对证据送达、环境隔离、结果反馈、延迟与成本。[评测与减法消融](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
 
-[完整更新日志](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
+[0.32.0 完整更新日志、配置和升级说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
 
 ### 执行期召回演示
 

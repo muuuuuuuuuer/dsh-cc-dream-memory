@@ -26,13 +26,15 @@ See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recordin
 ## What’s new in 0.32.0
 
 - **Recall can help after a tool fails.** Dream proposes a repair with the observed failure, the applicable environment and the verification step. Once you adopt the proposal, a matching failure in a future chat can bring the repair into context before the next step.
+- **Memory tracks what worked.** The host distinguishes executing a recalled command from passing the original check. An attributable failure or user correction can send the relevant note back to Dream for review.
 - **Choose Dream’s model and reasoning level.** New manual and automatic runs use your choice in **Memory → Settings → Dream model**. With automatic Dream enabled, a verified recovery or explicit correction can bring the next review forward to the end of the turn.
 - **Dream proposals wait independently.** Review related Wiki and source edits together. New runs can bring in other work while earlier proposals wait for review.
 - **Dream starts with less context.** It uses the host’s minimal preset when available, folds repeated read-only probes and preloads small session digests. It can still read source events when it needs exact evidence. [Cost trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory#dream-cost-and-reasoning-trials)
 - **Recall handles Chinese queries and exact error codes.** The selector keeps fuller note descriptions, recall can attach complementary excerpts, and the fallback recognizes a Wiki guide and its cited note as related evidence.
 - **Corrections can reach the extractor earlier.** Relevant current notes can be preloaded for explicit corrections. Short acknowledgments without tool calls can skip extraction.
+- **Each recall and Dream heuristic can be tested separately.** Frozen fixtures and replay runners compare evidence delivery, scope, feedback, latency and cost. [Evaluation and ablation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
 
-[Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
+[Full 0.32.0 changelog, configuration and upgrade notes](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
 
 ### Execution-time recall in action
 
