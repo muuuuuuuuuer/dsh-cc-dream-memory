@@ -9,7 +9,7 @@ import { listRunManifests } from '../../src/dream-run.js';
 import { buildPaths } from '../../src/paths.js';
 import { checkSources, encodeSourceVersions } from '../../src/sources.js';
 import { toolResultExitCode } from '../../src/dream-session-text.js';
-const fixture = await import(process.env.CC_HOST_AUTO_FIXTURE === 'hard' ? './fixture-hard.mjs' : './fixture.mjs');
+const fixture = await import(process.env.CC_HOST_AUTO_FIXTURE ? `./fixture-${process.env.CC_HOST_AUTO_FIXTURE}.mjs` : './fixture.mjs');
 const { questions, history, questionPrompt, grade } = fixture;
 const workspaceFiles = fixture.workspaceFiles ?? { 'ops/queue-check.mjs': '// Fictional path anchor. The workspace has no incident answers.\n' };
 
@@ -61,6 +61,8 @@ export function apply(ctx) {
     config.autoExtract = false;
     config.recallAfterToolFailure = executionRecall !== 'off';
     if (memoryCycle) config.autoDreamEnabled = true;
+    // The trial needs the opening selector to miss; a whole small store would attach the note at the opening.
+    else config.autoRecallWholeStore = false;
   }
   const plugin = createMemoryPlugin(ctx, config);
   const timer = setTimeout(() => {

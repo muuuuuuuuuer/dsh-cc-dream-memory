@@ -12,17 +12,56 @@
  *   tests and tooling can wait for in-flight background writes instead of
  *   racing the filesystem after unload.
  */
-import { resolveConfig } from './src/config.js';
+import { DEFAULTS, resolveConfig } from './src/config.js';
 import { MemoryRuntime } from './src/runtime.js';
 import { registerInjection } from './src/inject.js';
 import { registerTools } from './src/tools.js';
 import { registerCommands } from './src/commands.js';
 import { registerScheduler } from './src/scheduler.js';
 import { registerHttpApi } from './src/http.js';
+import { registerMemoryProjection } from './src/projection.js';
 import { VERSION } from './src/meta.js';
 
 /** Hard dependencies only; everything else is looked up optionally. */
 export const inject = ['tools', 'systemPrompt'];
+
+/**
+ * Expose a Schemastery Config schema when running inside DSH Host (where
+ * `@deepseek-ai/schemastery` is available) so Plugin Inventory, `configEditor`,
+ * and `cordis_inspect_query` see every field and `.volatile()` live toggles.
+ * Keeps standalone/zero-dep Node test runs working when Schemastery is absent.
+ */
+async function buildHostConfigSchema() {
+  try {
+    const mod = await import('@deepseek-ai/schemastery');
+    const Schema = mod?.default ?? mod?.Schema ?? mod;
+    if (typeof Schema?.object !== 'function') return undefined;
+    const vol = (field) => (typeof field?.volatile === 'function' ? field.volatile() : field);
+    return Schema.object({
+      enabled: vol(Schema.boolean().default(DEFAULTS.enabled).description('Enable or disable all memory features without unloading the plugin.')),
+      autoMemoryEnabled: vol(Schema.boolean().default(DEFAULTS.autoMemoryEnabled).description('Enable automatic index injection, recall, and memory tools.')),
+      autoDreamEnabled: vol(Schema.boolean().default(DEFAULTS.autoDreamEnabled).description('Enable automatic background Dream consolidation and recovery triggers.')),
+      autoExtract: vol(Schema.boolean().default(DEFAULTS.autoExtract).description('Enable background turn-end memory extraction.')),
+      recallMode: Schema.union(['model', 'off']).default(DEFAULTS.recallMode).description('Automatic recall mode.'),
+      recallAfterToolFailure: vol(Schema.boolean().default(DEFAULTS.recallAfterToolFailure).description('Attach one scoped remedy after a mid-turn tool failure.')),
+      autoRecallWholeStore: vol(Schema.boolean().default(DEFAULTS.autoRecallWholeStore).description('Attach all eligible notes whole without a selector call when they fit autoRecallMaxChars.')),
+      autoRecallMaxFiles: Schema.number().min(1).max(5).default(DEFAULTS.autoRecallMaxFiles).description('Maximum notes attached by the recall selector.'),
+      autoRecallMaxChars: Schema.number().min(200).max(20_000).default(DEFAULTS.autoRecallMaxChars).description('Character budget for automatic recall.'),
+      userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
+      subagentMemory: Schema.union(['off', 'shared', 'own']).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
+      dreamAllowDelete: Schema.boolean().default(DEFAULTS.dreamAllowDelete).description('Allow soft-deleting notes to .trash/.'),
+      dreamAnalyzerProvider: vol(Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.')),
+      dreamAnalyzerModel: vol(Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.')),
+      dreamReasoningEffort: vol(Schema.string().default(DEFAULTS.dreamReasoningEffort).description('Optional reasoning effort override for Dream.')),
+      secretScan: Schema.union(['warn', 'deny', 'off']).default(DEFAULTS.secretScan).description('Credential scan mode before saving notes or rules.'),
+      memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export const Config = await buildHostConfigSchema();
 
 function warn(scope, error) {
   // eslint-disable-next-line no-console
@@ -57,6 +96,7 @@ export function createMemoryPlugin(ctx, rawConfig) {
     mount('slash commands', () => registerCommands(ctx, runtime));
     mount('dream scheduler', () => registerScheduler(ctx, runtime));
     mount('web api', () => registerHttpApi(ctx, runtime));
+    mount('session projection', () => registerMemoryProjection(ctx));
     mount('subagent tracker', () => runtime.subagents.attach(ctx));
 
     // eslint-disable-next-line no-console

@@ -1,5 +1,35 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.33.0 (2026-12-03)
+
+This release introduces whole-store recall for small memory stores, strengthens Dream's physical tool-evidence grounding across domains, and deepens native DeepSeek Harness host integration across plugin metadata, per-agent tool restriction, settings, and chat tool rows.
+
+### Whole-store recall and budget
+
+- Added `autoRecallWholeStore` (enabled by default) and raised default `autoRecallMaxChars` from `3,000` to `12,000`. When every eligible current note fits within the character budget, opening recall attaches them in full without spending a selector model call. Larger stores fall back to model selection.
+- Opening recall delivers complete notes or a read-more pointer rather than mid-note word-overlap slices, preventing important steps or conditions from being dropped. Failure-time recall keeps scoped passage matching with its caveats.
+
+### Dream physical evidence and cross-domain coverage
+
+- Dream attaches a host-verified `## Observed Evidence` kernel section carrying verbatim quotes from physical `tool/result` and `user/message` citations onto drafted notes so exact commands, error codes, exit codes, and version strings survive summarization and recall intact.
+- Added a Dream physical tool-event coverage meter (`dream-agent.js`) that tracks how much of the session's observed non-zero tool failures and key tool outputs were inspected and grounded during synthesis.
+- Expanded `dream-evidence.js` to handle placeholder templates, Chinese exit-code wording, and numbered command lists when verifying claim support.
+- Added an independent 10-question Kestrel release/ops evaluation fixture (`eval/host-auto/fixture-kestrel.mjs`) alongside Heron to test cross-domain generalization without domain-specific rules.
+
+### DeepSeek Harness host integration
+
+- **Plugin Manager and Shop metadata**: added `meta` (`title`, `description`, `detail`) in `locale/en.json` and `locale/zh.json`, user-facing `docs/DETAIL.md` / `docs/DETAIL.zh.md`, and a self-contained light/dark SVG preview `docs/preview.svg` included in the published npm tarball.
+- **Native per-agent tool restriction**: `src/inject.js` calls `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` for disabled plugins, `subagentMemory: 'off'` subagents, Dream child sessions, and `isolate: true` sessions, hiding `memory_*` tools from the model tool list and lifting the restriction when re-enabled. Non-isolated sessions with `session.use: false` keep memory tools available.
+- **Host Config schema and `configEditor` sync**: `index.js` dynamically exports a Schemastery `Config` schema with `.volatile()` runtime switches when running inside DSH (staying zero-dependency outside DSH), `resolveConfig` unwraps `.volatile()` getter wrappers, and `setOverrides` syncs toggles through `ctx.get('configEditor')` while keeping `.plugin-state.json` fallback.
+- **Slimmer first-turn prompt**: removed tool-parameter and YAML frontmatter duplication from `MEMORY_INSTRUCTIONS` while keeping behavioral and correction-first rules intact.
+- **Optional session projection**: added `src/projection.js` (`ccMemoryActivity`) registered on `ctx.sessionProjections` when provided by the host, purely tracking turns, recall attachments, non-zero tool failures, and memory writes with reference-preserving folds.
+- **Dedicated memory tool rows**: registered `tool.call.toolview` renderers for `memory_save`, `memory_update`, `memory_read`, and `memory_search` with compact summaries across `preparing`, `start`, and `result` phases, expandable result details, and trajectory inspect support.
+- **Global Settings tab and instant chip sync**: added a session-independent `GET /api/cc-memory/status?view=global` route and a **Settings → Built-in plugins → Memory** tab (`settings.plugins.tab`) exposing all six runtime switches (`enabled`, `autoMemoryEnabled`, `autoDreamEnabled`, `autoExtract`, `recallAfterToolFailure`, `autoRecallWholeStore`) and Dream model configuration. Added an in-browser chip event bus (`web/chip-bus.js`) so the composer chip refreshes immediately on writes, toggles, Dream reviews, and recall dismissals, pauses background polling while hidden, and opens the Memory tab on click when supported by the host.
+
+### Verification
+
+- Release verification passed 105 test files and 973 assertions (`npm run verify`), including `test/observed-evidence-and-coverage.test.mjs` and `test/dsh-host-integration-p012.test.mjs`.
+
 ## 0.32.0 (2026-12-02)
 
 This release connects memory to tool execution. A failure can bring a scoped repair into the current turn, the host can check how that repair worked, and Dream can revisit the relevant note through a separately reviewable proposal.

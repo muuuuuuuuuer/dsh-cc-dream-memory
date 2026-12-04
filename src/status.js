@@ -64,6 +64,8 @@ export const CONFIG_FIELDS = Object.freeze([
   'indexMaxBytes',
   'autoRecallMaxFiles',
   'autoRecallMaxChars',
+  'autoRecallWholeStore',
+  'recallAfterToolFailure',
   'recallMode',
   'recallModel',
   'autoExtract',
@@ -116,6 +118,8 @@ export const TOGGLE_FIELDS = Object.freeze([
   'autoMemoryEnabled',
   'autoDreamEnabled',
   'autoExtract',
+  'recallAfterToolFailure',
+  'autoRecallWholeStore',
 ]);
 
 /** Error codes that are caller mistakes (HTTP maps them to 400). */
@@ -1209,6 +1213,23 @@ export function createStatusService(runtime) {
   }
 
   /**
+   * Session-independent plugin settings snapshot for the DSH Settings ->
+   * Built-in plugins -> Memory tab (works with 0, 1, or many open projects).
+   */
+  function globalStatus() {
+    return {
+      ok: true,
+      version: VERSION,
+      uiApi: UI_API,
+      build: buildIdentity(),
+      config: pick(configOf(), CONFIG_FIELDS),
+      overrides: overridesOf(),
+      effectiveEnabled: rt.effectiveEnabled(),
+      projectCount: typeof rt.projects === 'function' ? rt.projects().length : 0,
+    };
+  }
+
+  /**
    * The user marked a recalled note not relevant: recall never attaches it again
    * in that session, and the dismissal is counted.
    */
@@ -1566,6 +1587,7 @@ export function createStatusService(runtime) {
   return {
     status,
     chipStatus,
+    globalStatus,
     dismissRecall,
     setSessionFlag,
     file,

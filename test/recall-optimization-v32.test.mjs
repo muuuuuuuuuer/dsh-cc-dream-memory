@@ -27,6 +27,7 @@ async function runPreStep({ store, paths, query, streamImpl, configOverrides = {
   const cfg = resolveConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
+    autoRecallWholeStore: false,
     ...configOverrides,
   });
   let lastRecall = null;
@@ -209,7 +210,7 @@ test('fallback resolves Wiki + cited source collision while still abstaining on 
   assert.equal(tieRes.lastRecall.status, 'invalid-reply');
 });
 
-test('multi-field tight recall keeps complementary matched passages with their caveats', async (t) => {
+test('multi-field recall attaches the whole note with every caveat, or only a pointer when it cannot fit', async (t) => {
   const { store, paths } = await makeTempStore(t);
   await store.writeRawEntry('project_juniper.md', {
     scope: 'project',
@@ -235,18 +236,18 @@ test('multi-field tight recall keeps complementary matched passages with their c
     yield { type: 'text-delta', text: JSON.stringify({ selected_memories: ['project_juniper.md'] }) };
     yield { type: 'finish', reason: { kind: 'stop' } };
   })();
-  const { text } = await runPreStep({
-    store,
-    paths,
-    query: 'What is the Juniper freeze window and staging route?',
-    streamImpl: okStream,
-    configOverrides: { autoRecallMaxChars: 900 },
-  });
+  const query = 'What is the Juniper freeze window and staging route?';
+  const { text } = await runPreStep({ store, paths, query, streamImpl: okStream, configOverrides: { autoRecallMaxChars: 2_000 } });
   assert.match(text, /Thursday 20:00 UTC/);
   assert.match(text, /Security hotfixes need two approvals/);
   assert.match(text, /snow-v3/);
   assert.match(text, /Never apply staging overrides to production/);
-  assert.ok(text.length <= 900);
+  assert.match(text, /Routine checklist/, 'the note is not sliced into matched passages');
+  assert.ok(text.length <= 2_000);
+  const tight = await runPreStep({ store, paths, query, streamImpl: okStream, configOverrides: { autoRecallMaxChars: 900 } });
+  assert.match(tight.text, /use memory_read for the rest/);
+  assert.doesNotMatch(tight.text, /Thursday 20:00 UTC|snow-v3/, 'no slice stands in for the note');
+  assert.ok(tight.text.length <= 900);
 });
 
 test('renderRecallItems deduplicates a synthesized Wiki guide with rewritten headings while keeping stub Wikis', async (t) => {
@@ -354,6 +355,7 @@ test('recall selector sends reasoningEffort off for DeepSeek routes and omits it
     const cfg = resolveConfig({
       memoryRoot: path.dirname(path.dirname(paths.projectDir)),
       recallMode: 'model',
+      autoRecallWholeStore: false,
     });
     let handler = null;
     const agent = { id: `sess-${selection.provider}-${Math.random()}` };
@@ -418,6 +420,7 @@ test('empty-pool tool failure does not burn turn budget and tool-call arguments 
   const cfg = resolveConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
+    autoRecallWholeStore: false,
     recallAfterToolFailure: true,
   });
   let preStep = null;
@@ -521,6 +524,7 @@ test('failure recall keeps multi-section procedure remedy when Applies-when head
   const cfg = resolveConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
+    autoRecallWholeStore: false,
     recallAfterToolFailure: true,
   });
   let preStep = null;

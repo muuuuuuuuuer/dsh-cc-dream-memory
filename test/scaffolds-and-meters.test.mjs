@@ -41,7 +41,7 @@ test('disabling recall scaffolds turns off heuristics while preserving kernel sa
   const memoryRoot = path.join(root, 'memory-root');
   const paths = buildPaths({ memoryRoot, projectRoot: workspaceDir });
   const allOff = resolveScaffolds(undefined, { CC_MEMORY_DISABLE_SCAFFOLDS: 'all' });
-  const cfg = resolveConfig({ memoryRoot, recallMode: 'model', scaffolds: allOff });
+  const cfg = resolveConfig({ memoryRoot, recallMode: 'model', autoRecallWholeStore: false, scaffolds: allOff });
   const store = new MemoryStore({ paths, getConfig: () => cfg });
 
   await store.writeRawEntry('project_deploy.md', {

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <rect x="16" y="16" width="608" height="268" rx="22" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+  <defs>
+    <linearGradient id="g1" x1="32" y1="32" x2="608" y2="268" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4f6ef7" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#22d3ee" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#22c55e" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="50%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+  </defs>
+  <rect x="18" y="18" width="604" height="264" rx="20" fill="url(#g1)"/>
+
+  <!-- Left card: Markdown notes + Observed Evidence -->
+  <rect x="44" y="48" width="160" height="204" rx="14" fill="#111c33" stroke="#3b5180" stroke-width="1.5"/>
+  <circle cx="64" cy="68" r="5" fill="#60a5fa"/>
+  <rect x="78" y="64" width="84" height="8" rx="4" fill="#cbd5e1"/>
+  <rect x="58" y="88" width="132" height="8" rx="4" fill="#475569"/>
+  <rect x="58" y="104" width="108" height="8" rx="4" fill="#475569"/>
+  <rect x="58" y="128" width="132" height="44" rx="8" fill="#0b2436" stroke="#22d3ee" stroke-opacity="0.6"/>
+  <circle cx="72" cy="144" r="4" fill="#22d3ee"/>
+  <rect x="84" y="140" width="90" height="7" rx="3.5" fill="#67e8f9"/>
+  <rect x="70" y="156" width="106" height="6" rx="3" fill="#38bdf8" fill-opacity="0.65"/>
+  <rect x="58" y="184" width="132" height="52" rx="8" fill="#0d261d" stroke="#22c55e" stroke-opacity="0.55"/>
+  <circle cx="72" cy="200" r="4" fill="#4ade80"/>
+  <rect x="84" y="196" width="82" height="7" rx="3.5" fill="#86efac"/>
+  <rect x="70" y="212" width="104" height="6" rx="3" fill="#4ade80" fill-opacity="0.6"/>
+
+  <!-- Flow arrow 1 -->
+  <path d="M214 150 H238" stroke="url(#g2)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M232 143 L240 150 L232 157" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Middle card: Dream review + Wiki synthesis -->
+  <rect x="248" y="48" width="160" height="204" rx="14" fill="#111c33" stroke="#7c5cff" stroke-width="1.5"/>
+  <circle cx="268" cy="68" r="5" fill="#c084fc"/>
+  <rect x="282" y="64" width="96" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="262" y="88" width="132" height="54" rx="10" fill="#1d1838" stroke="#a855f7" stroke-opacity="0.65"/>
+  <rect x="274" y="100" width="76" height="7" rx="3.5" fill="#d8b4fe"/>
+  <rect x="274" y="114" width="106" height="6" rx="3" fill="#94a3b8"/>
+  <rect x="274" y="126" width="88" height="6" rx="3" fill="#94a3b8"/>
+  <rect x="262" y="154" width="132" height="44" rx="10" fill="#17243d" stroke="#60a5fa" stroke-opacity="0.5"/>
+  <rect x="274" y="166" width="96" height="7" rx="3.5" fill="#93c5fd"/>
+  <rect x="274" y="180" width="72" height="6" rx="3" fill="#64748b"/>
+  <!-- Approve & Undo pills -->
+  <rect x="262" y="212" width="60" height="24" rx="12" fill="#22c55e"/>
+  <path d="M284 224 L290 230 L300 218" stroke="#052e16" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="332" y="212" width="62" height="24" rx="12" fill="#1e293b" stroke="#64748b" stroke-width="1.4"/>
+  <path d="M358 220 H369 A5 5 0 0 1 369 230 H356" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+  <path d="M361 217 L356 220 L361 223" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Flow arrow 2 -->
+  <path d="M418 150 H442" stroke="url(#g2)" stroke-width="3" stroke-linecap="round"/>
+  <path d="M436 143 L444 150 L436 157" stroke="#4ade80" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right card: Execution-time recall + Outcome Ledger -->
+  <rect x="452" y="48" width="144" height="204" rx="14" fill="#111c33" stroke="#22c55e" stroke-width="1.5"/>
+  <circle cx="472" cy="68" r="5" fill="#f43f5e"/>
+  <rect x="486" y="64" width="84" height="8" rx="4" fill="#fda4af"/>
+  <rect x="466" y="88" width="116" height="36" rx="8" fill="#2b1220" stroke="#f43f5e" stroke-opacity="0.6"/>
+  <rect x="478" y="102" width="88" height="7" rx="3.5" fill="#fda4af"/>
+  <rect x="466" y="136" width="116" height="46" rx="8" fill="#0d293a" stroke="#22d3ee" stroke-opacity="0.7"/>
+  <rect x="478" y="148" width="92" height="7" rx="3.5" fill="#67e8f9"/>
+  <rect x="478" y="162" width="70" height="6" rx="3" fill="#bae6fd"/>
+  <rect x="466" y="194" width="116" height="42" rx="8" fill="#0d2a1e" stroke="#4ade80" stroke-opacity="0.75"/>
+  <circle cx="482" cy="215" r="8" fill="#22c55e"/>
+  <path d="M478 215 L481 218 L487 211" stroke="#052e16" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="498" y="211" width="72" height="8" rx="4" fill="#86efac"/>
+</svg>

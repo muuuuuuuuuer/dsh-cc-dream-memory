@@ -1,5 +1,6 @@
 import { React, ViewBoundary, h } from './react.js';
 import { formatError } from './format.js';
+import { notifyMemoryStatusChanged } from './chip-bus.js';
 import { resolveBackend, resolveT } from './slot-props.js';
 
 /** Registered through `uiConversation.events` for the recall attachment the Host logs as a user message. */
@@ -109,6 +110,7 @@ function RecallRow(props) {
     try {
       await backend.dismissRecall(item.file, item.scope);
       setMarks((previous) => ({ ...previous, [key]: { done: true } }));
+      notifyMemoryStatusChanged(backend?.sessionId);
     } catch (error) {
       setMarks((previous) => ({ ...previous, [key]: { error: formatError(error) } }));
     }

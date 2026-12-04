@@ -312,10 +312,13 @@ export function createHttpHandler({ runtime, token }) {
     }
     try {
       if (route === '/status' && method === 'GET') {
+        const view = url.searchParams.get('view');
+        if (view === 'global') {
+          return sendJson(res, 200, service.globalStatus());
+        }
         const sessionId = url.searchParams.get('sessionId') ?? undefined;
         const projectContext = await resolveProject(sessionId);
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
-        const view = url.searchParams.get('view');
         if (view === 'chip') {
           return sendJson(res, 200, await service.chipStatus(projectContext));
         }

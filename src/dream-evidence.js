@@ -11,7 +11,7 @@
  * model's call and the reviewer's.
  */
 
-import { currentBody, currentFactLines, stripVerification } from './memory-body.js';
+import { currentBody, currentFactLines, stripObservedEvidence, stripVerification } from './memory-body.js';
 import { localDate } from './dream-session-text.js';
 import { memoryHash, replacePassage } from './write-review.js';
 
@@ -54,7 +54,8 @@ const NARROWING_RE = /\b(?:only|except|unless|applies when|exception|staging|sta
 const BROADENING_RE = /\b(?:all|every|always|any|global|everywhere|across all)\b|所有|全部|一律|总是|全局/iu;
 const NORMATIVE_RULE_RE = /\b(?:never|must|always|do not|don't|avoid|forbid|require|required|prohibit|only)\b|禁止|不要|必须|不能|不得|切勿|务必|仅/iu;
 const DEFAULT_CHANGE_CUE_RE = /\b(?:default|defaults|always use|set to|switch(?:ed)? to|change[sd]? to|uses?)\b|默认|改为|换成|使用|用/iu;
-const EXIT_CODE_RE = /\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status))?)[\s:=]+(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
+const EXIT_CODE_RE = /(?:\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status))?)[\s:=]+|(?:退出码|退出状态)(?:\s*(?:为|是|[:：=]))?\s*)(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
+const TEMPLATE_PLACEHOLDER_RE = /<[^<>\n]{1,40}>|\.{3}|…/gu;
 const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
 const STEP_REFERENCE = /\b(?:see|repeat|return to|go (?:back )?to|follow) step \d+\b|(?:见|重复|返回|回到)第?\s*\d+\s*步/giu;
 const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
@@ -123,7 +124,7 @@ export function extractValueTokens(text) {
 }
 
 function activeLinesText(body) {
-  return stripVerification(currentBody(body))
+  return stripVerification(stripObservedEvidence(currentBody(body)))
     .replace(/^\s*STATUS:\s*current[^\S\n]*\n?/iu, '')
     .trim();
 }
@@ -192,6 +193,22 @@ function environmentHeadingChanges(before, after) {
   });
 }
 
+function matchesTemplatePlaceholder(needle, haystack) {
+  if (!haystack || !TEMPLATE_PLACEHOLDER_RE.test(needle)) return false;
+  TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
+  const parts = needle.split(TEMPLATE_PLACEHOLDER_RE);
+  const concreteChars = parts.join('').replace(/\s+/gu, '').length;
+  if (concreteChars < 6) return false;
+  const pattern = parts
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+'))
+    .join('[^\\n]{1,80}?');
+  try {
+    return new RegExp(pattern, 'iu').test(haystack);
+  } catch {
+    return false;
+  }
+}
+
 function quoteMatchesValue(evidence, token, claim) {
   const raw = String(evidence?.quote ?? '');
   const needle = String(token ?? '');
@@ -210,16 +227,29 @@ function quoteMatchesValue(evidence, token, claim) {
   }
   if (/^\d+(?:\.\d+)*$/u.test(needle)) {
     const nums = new Set(raw.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
-    return nums.has(needle);
+    if (nums.has(needle)) return true;
+    if (evidence.verified === true && evidence.role === 'tool-result' && evidence.toolCommand) {
+      const cmdNums = new Set(evidence.toolCommand.match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
+      if (cmdNums.has(needle)) return true;
+    }
+    return false;
   }
   if (evidence.verified === true && evidence.role === 'tool-result') {
     if (typeof evidence.toolName === 'string' && evidence.toolName.toLowerCase() === needle.toLowerCase()) return true;
     if (evidence.toolCommand) {
       const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
       if (new RegExp(`(?<![\\w./-])${escaped}(?![\\w./-])`, 'iu').test(evidence.toolCommand)) return true;
+      if (matchesTemplatePlaceholder(needle, evidence.toolCommand)) return true;
+    }
+    if (evidence.observedOutput) {
+      if (evidence.observedOutput.toLowerCase().includes(needle.toLowerCase())) return true;
+      if (matchesTemplatePlaceholder(needle, evidence.observedOutput)) return true;
+      const normObs = normalizeForMatch(needle);
+      if (normObs !== '' && normalizeForMatch(evidence.observedOutput).includes(normObs)) return true;
     }
   }
   if (raw.toLowerCase().includes(needle.toLowerCase())) return true;
+  if (matchesTemplatePlaceholder(needle, raw)) return true;
   const normToken = normalizeForMatch(needle);
   return normToken !== '' && normalizeForMatch(raw).includes(normToken);
 }

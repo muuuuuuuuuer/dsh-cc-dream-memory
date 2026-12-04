@@ -276,7 +276,8 @@ node eval/run.mjs --runs 1
 | `recallMode` | `model` | 自动召回：`model`（唯一 selector）/ `off`；`lexical` 与 `autoRecall` 已删除 |
 | `recallProvider` / `recallModel` | `''` | selector 模型对；空 = 默认模型 |
 | `recallTimeoutMs` / `recallMaxCandidates` | `4000` / `200` | selector 超时 / manifest 候选上限 |
-| `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `3000` | 每条消息最多附加的记忆数 / 总字符数 |
+| `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数；笔记整条附上，装不下给指针 |
+| `autoRecallWholeStore` | `true` | 记忆合计装得进 `autoRecallMaxChars` 时，开场整条附上全部笔记，不调用 selector |
 | `autoExtract` | `true` | turn/end 后自动抽取；进程内工具循环，直接过 `memory_save` |
 | `autoExtractEveryTurns` | `3` | 普通对话的批量检查间隔，明确记忆请求和纠正可提前触发 |
 | `autoExtractIdleMs` | `60000` | 普通短会话的空闲补扫间隔，设为 `0` 关闭补扫 |

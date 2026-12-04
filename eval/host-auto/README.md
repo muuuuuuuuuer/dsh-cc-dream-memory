@@ -22,6 +22,8 @@ node eval/host-auto/run.mjs
 
 使用 `node eval/host-auto/run.mjs --hard` 跑另一组 10 道难题（虚构 Heron 部署流水线，10 段历史，见 `fixture-hard.mjs`）。其中 7 段由前台代理调用脚本化的 `heron_ops` 工具，错误码、退出码、有效修法、成功标记和命令打印的警告只出现在工具输出里。后台抽取只能引用用户原话，这些事实要靠 Dream 跨会话引用工具结果才能进入记忆。另外几题考用户亲口说的更正、按环境区分的例外和未定的想法。C 组在抽取快照上手动运行一次 Dream（同 `/memory dream run`），按审阅者的做法采纳所有带有效引文的提案，删除除外；结果里同时记录更严格的证据门控会暂缓哪些。总时限 50 分钟。
 
+`--fixture=<name>` 加载 `fixture-<name>.mjs`，走同样的完整流程（`--hard` 等同 `--fixture=hard`）。`node eval/host-auto/run.mjs --fixture=kestrel` 跑第二组 10 道难题：虚构 Kestrel 夜间同步，11 段历史，其中 8 段调用 `kestrel_ops`。比 Heron 组多考几种情况：同一错误码对应两种原因（表膨胀，或有 job 持锁）；staging 的修法在 production 会被拒绝；一条后续命令只出现在工具输出的 NOTE 里；最近一次运行要按环境分别取；还有一个字段没有任何依据，应答 UNKNOWN。
+
 要比较 Dream 推理档位，复用同一个已完成的 `--hard` 输出和其 `host.json` 中的合成环境目录。每组只复制该次运行的十段原生会话及 Dream 前的笔记快照，校验笔记和会话指纹，并只复跑评估所需的 C 组。档位只作用于 Dream 子代理。
 
 ```powershell

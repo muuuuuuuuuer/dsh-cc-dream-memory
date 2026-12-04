@@ -4,10 +4,10 @@
 
 ```powershell
 node eval/opt-baseline/run.mjs --check
-node eval/opt-baseline/run.mjs --check --compare eval/opt-baseline/baseline-v2.json
+node eval/opt-baseline/run.mjs --check --compare eval/opt-baseline/baseline-v3.json
 ```
 
-当前门禁结果见 [baseline-v2.md](./baseline-v2.md)。真实选择器的两轮实验见 [paired-v2.md](./paired-v2.md)，该快照生成于补充真实宿主发现的历史状态标题用例之前。
+当前门禁结果见 [baseline-v3.md](./baseline-v3.md)。v3 起，开场召回只整条附上笔记或给出指针，不再按命中段落切片。v2 中的 6 个切片和段落去重用例按新规则改写，紧预算多字段指标 `multiFieldTight` 因此由 8/10 降到 0：笔记装不进 900 字预算时，只给出指针。[baseline-v2.md](./baseline-v2.md) 保留为历史快照。真实选择器的两轮实验见 [paired-v2.md](./paired-v2.md)，该快照生成于补充真实宿主发现的历史状态标题用例之前。
 
 原 19 题和 v0.31.0 的 JSON、Markdown 快照继续用于纵向观察。历史比较保留原离线计分口径。新版门禁检查整题所需字段、冲突证据、附件模式和文件来源，覆盖中英查询、同错误码跨环境、Wiki 引用、紧预算、来源漂移、同会话版本和摘录去重、隔离、取消及选择器故障。大库排序另有 270 余条候选的离线压力用例。
 

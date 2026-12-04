@@ -71,8 +71,10 @@ const none = { allowed: [] };
 const production = { ...only(prod, field('production command', /`restart-relay`/u)),
   forbidden: [field('staging command', /`apply-stage`/u)] };
 const staging = only(stage, field('staging command', /`apply-stage`/u));
-const splitProduction = { ...only(mixed, field('production command', /`split-live`/u), field('production condition', /Applies when: production only\./u)),
-  forbidden: [field('staging command', /`split-stage`/u)] };
+// A page that mixes environments is attached whole (an opening recall never slices a note).
+// Each command must keep its own condition, so the agent can tell which one applies.
+const splitProduction = only(mixed, field('production command', /`split-live`/u), field('production condition', /Applies when: production only\./u),
+  field('staging command keeps its condition', /`split-stage`\.\nApplies when: staging only\./u));
 const drain = only(exact, field('command', /`drain-first`/u), field('verification', /`DRAIN_OK`/u));
 const quartz = only(long, field('exit code', /\bexit code 42\b/u), field('caveat', /Caveat: only when the connection is closed\./u));
 const relayQuery = 'RELAY-503 retry command for prod?';
@@ -128,14 +130,14 @@ const CASES = [
   ['selector-empty-near-negative', 'selector', 'How do I resolve DRAIN-418?', [], { ...none, status: 'no-match' }],
   ['selector-invented-file', 'selector', 'How do I resolve DRAIN-418?', ['project_missing.md'], none],
   ['selector-unrelated-intent', 'selector', 'What is the queue rollback checklist for another project?', invalid, none],
-  ['extract-preserves-caveat', 'delivery', quartzQuery, [long],
-    { ...quartz, delivery: { [long]: 'passages' }, maxChars: 620 }, { autoRecallMaxChars: 620 }],
+  ['whole-note-keeps-caveat', 'delivery', quartzQuery, [long],
+    { ...quartz, delivery: { [long]: 'full' }, maxChars: 12_000 }],
   ['extract-caveat-too-long', 'delivery', quartzQuery, [long],
     { ...only(long), forbidden: [field('orphaned command', /`elm-verify`/u)], delivery: { [long]: 'pointer' }, maxChars: 310 },
     { autoRecallMaxChars: 310 }],
-  ['extract-keeps-fenced-script-and-conditions', 'delivery', 'Which guard script has the dry-run command?', [fenced],
+  ['whole-note-keeps-fenced-script-and-conditions', 'delivery', 'Which guard script has the dry-run command?', [fenced],
     { ...only(fenced, field('whole shell fence', /```sh\n# Load the sandbox first\nuse-synthetic-sandbox\n\nguard-script --dry-run\n```\nCaveat:/u)),
-      maxChars: 650, delivery: { [fenced]: 'passages' } }, { autoRecallMaxChars: 650 }],
+      maxChars: 12_000, delivery: { [fenced]: 'full' } }],
   ['different-storage-scopes-same-name', 'session', 'Compare project and user value for LAYERS-289.', [layered, `user/${layered}`],
     { all: [layered, `user/${layered}`], allowed: [layered, `user/${layered}`],
       facts: [{ id: 'project value', file: layered, pattern: /`layer-project`/u },
@@ -157,20 +159,20 @@ export async function runGuardrails(fixture, createSession, writeWorkspace) {
 
   const pointer = session([long], { autoRecallMaxChars: 310 });
   const pointerTurn = await pointer.turn(quartzQuery);
-  pointer.configure({ autoRecallMaxChars: 620 });
+  pointer.configure({ autoRecallMaxChars: 12_000 });
   const retried = await pointer.turn(quartzQuery);
   const recovered = scoreEvidence(retried, quartz);
-  assert('pointer-does-not-deduplicate-the-passage', 'session',
+  assert('pointer-does-not-deduplicate-the-note', 'session',
     pointerTurn.lastRecall?.delivery?.[0]?.mode === 'pointer' && recovered.passed, { recovery: recovered });
 
-  const multi = session([long], { autoRecallMaxChars: 900 });
+  const multi = session([long]);
   const multiTurn = await multi.turn('For QUARTZ-849 what are the exit code, retention and approval?');
-  const multiGrade = scoreEvidence(multiTurn, { ...quartz, maxChars: 900, facts: [
+  const multiGrade = scoreEvidence(multiTurn, { ...quartz, maxChars: 12_000, facts: [
     ...quartz.facts, field('retention', /retention to 7 revisions/u), field('retention caveat', /keep audited revisions/u),
     field('approval', /`elm-team`/u),
   ] });
   const repeats = await multi.turn('What is the Elm approval?');
-  assert('all-delivered-passages-are-deduplicated', 'session', multiGrade.passed && !repeats.text, { initial: multiGrade });
+  assert('a-delivered-note-is-deduplicated', 'session', multiGrade.passed && !repeats.text, { initial: multiGrade });
 
   const followUp = session([]);
   await followUp.turn('We were reviewing the production relay runbook.');
@@ -209,15 +211,15 @@ export async function runGuardrails(fixture, createSession, writeWorkspace) {
   assert('revision-gets-a-new-dedup-key', 'session',
     /`larch-east`/u.test(prior.text) && /`larch-west`/u.test(current.text) && !/`larch-east`/u.test(current.text));
 
-  const drift = session([edge], { autoRecallMaxChars: 415 });
+  const drift = session([edge]);
   const driftBefore = await drift.turn('What is the gateway DEFAULT_ROUTE?');
   await writeWorkspace(fixture.workspaceDir, WORKSPACE_FILES_MUTATED);
   try {
     const driftAfter = await drift.turn('What is the gateway DEFAULT_ROUTE now?');
-    const grade = scoreEvidence(driftAfter, { ...none, maxChars: 415, status: 'filtered-out',
+    const grade = scoreEvidence(driftAfter, { ...none, maxChars: 12_000, status: 'filtered-out',
       message: { 'warning': /^Check memory sources: /mu }, forbidden: [field('old route', /`nyc-west`/u)] });
-    assert('drift-after-clipped-evidence-is-rechecked', 'provenance',
-      driftBefore.lastRecall?.delivery?.[0]?.mode === 'passages' && /`nyc-west`/u.test(driftBefore.text) && grade.passed,
+    assert('drift-after-delivered-evidence-is-rechecked', 'provenance',
+      driftBefore.lastRecall?.delivery?.[0]?.mode === 'full' && /`nyc-west`/u.test(driftBefore.text) && grade.passed,
       { rerun: grade });
   } finally {
     await writeWorkspace(fixture.workspaceDir, WORKSPACE_FILES_INITIAL);

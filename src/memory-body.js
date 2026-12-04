@@ -78,6 +78,94 @@ export const CONFLICT_LINE_RE = /^\s*[-*]\s+CONFLICT:/iu;
 /** Heading that starts a history section; everything after it is history. */
 export const HISTORY_HEADING_RE = /^##\s+history\s*$/iu;
 
+/** Host-managed verbatim tool observation appendix kept inside currentBody. */
+export const OBSERVED_EVIDENCE_HEADING_RE = /^##\s+observed\s+evidence\s*$/iu;
+
+/**
+ * Remove the host-managed `## Observed Evidence` section when analyzing prose
+ * claims or computing a single-fact index summary.
+ * @param {unknown} body
+ * @returns {string}
+ */
+export function stripObservedEvidence(body) {
+  const kept = [];
+  let inObserved = false;
+  for (const { line, fenced } of memoryBodyLines(body)) {
+    const trimmed = line.trim();
+    if (!fenced && OBSERVED_EVIDENCE_HEADING_RE.test(trimmed)) {
+      inObserved = true;
+      continue;
+    }
+    if (inObserved && !fenced && /^##\s+/u.test(trimmed)) {
+      inObserved = false;
+    }
+    if (!inObserved) kept.push(line);
+  }
+  return kept.join('\n').replace(/\s+$/u, '');
+}
+
+/**
+ * Append deduplicated host-verified tool observation lines into a direct note's
+ * `## Observed Evidence` section (placed before `## History` so `currentBody`
+ * delivers them intact to recall and `memory_read`).
+ * @param {unknown} body
+ * @param {string[]} additions
+ * @param {{maxLines?:number}} [options]
+ * @returns {string}
+ */
+export function mergeObservedEvidence(body, additions, { maxLines = 10 } = {}) {
+  const incoming = (Array.isArray(additions) ? additions : [])
+    .map((line) => String(line ?? '').trim())
+    .filter((line) => line.startsWith('- '));
+  if (incoming.length === 0) return String(body ?? '');
+
+  const mainLines = [];
+  const existingBullets = [];
+  const historyLines = [];
+  let section = 'main';
+  for (const { line, fenced } of memoryBodyLines(body)) {
+    const trimmed = line.trim();
+    if (section !== 'history' && !fenced && HISTORY_HEADING_RE.test(trimmed)) {
+      section = 'history';
+      historyLines.push(line);
+      continue;
+    }
+    if (section === 'history') {
+      historyLines.push(line);
+      continue;
+    }
+    if (!fenced && OBSERVED_EVIDENCE_HEADING_RE.test(trimmed)) {
+      section = 'observed';
+      continue;
+    }
+    if (section === 'observed') {
+      if (!fenced && /^##\s+/u.test(trimmed)) {
+        section = 'main';
+        mainLines.push(line);
+      } else if (trimmed.startsWith('- ')) {
+        existingBullets.push(trimmed);
+      }
+      continue;
+    }
+    mainLines.push(line);
+  }
+
+  const keyOf = (line) => line.toLowerCase().replace(/\s+/gu, ' ').trim();
+  const deduped = new Map();
+  for (const line of [...existingBullets, ...incoming]) {
+    const key = keyOf(line);
+    deduped.delete(key);
+    deduped.set(key, line);
+  }
+  const merged = [...deduped.values()].slice(-maxLines);
+  const parts = [
+    mainLines.join('\n').replace(/\s+$/u, ''),
+    `## Observed Evidence\n${merged.join('\n')}`,
+  ].filter(Boolean);
+  if (historyLines.length > 0) parts.push(historyLines.join('\n').replace(/\s+$/u, ''));
+  return parts.join('\n\n');
+}
+
 /** Standalone labels whose text qualifies the preceding recommendation. */
 export const MEMORY_CAVEAT_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*)?(?:Applies when|How to apply|How to verify|Verify(?: with)?|Observed|Exception|Caveat|适用条件|何时适用|如何应用|如何验证|核实方式|验证|观察|例外|注意事项)\s*(?:\*\*)?[:：]/iu;
 

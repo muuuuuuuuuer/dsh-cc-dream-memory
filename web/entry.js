@@ -1,3 +1,5 @@
+import { GlobalSettingsTabReady } from './global-settings-tab.js';
+import { MEMORY_TOOL_KEYS, MemoryToolRowReady, summarizeMemoryToolCall } from './tool-row.js';
 import { MemoryStatusChipReady } from './status-chip.js';
 import { MemoryViewReady } from './view.js';
 import { NS, makeFallbackTranslate, registerDictionaries } from './i18n.js';
@@ -7,6 +9,7 @@ import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, lo
 import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeMetrics, normalizePendingSwitch, normalizeSearch, normalizeStatus } from './normalize.js';
 import { formatError } from './format.js';
 import { filterWikiPages, groupWikiPages, isListedInIndex, isWikiStale, normalizeWiki, parseCited, resolveWikiLink, wikiAgeDays, wikiHealthCounts, wikiLinksOf } from './wiki-model.js';
+import { notifyMemoryStatusChanged, subscribeMemoryStatusChanged } from './chip-bus.js';
 import { renderInline, renderMarkdown } from './markdown.js';
 import { setBackendFactory } from './slot-props.js';
 
@@ -94,7 +97,11 @@ async function apply(ctx) {
           name: 'conversation.composer.dock',
           id: 'cc-memory-status',
           order: 50,
-          inject: (owner) => ({ memBackend: backendFor(sessionIdOf(owner)), memT: fallbackT }),
+          inject: (owner) => ({
+            memBackend: backendFor(sessionIdOf(owner)),
+            memT: fallbackT,
+            openView: typeof owner?.openView === 'function' ? owner.openView : undefined,
+          }),
         },
         MemoryStatusChipReady,
       ),
@@ -104,7 +111,60 @@ async function apply(ctx) {
     console.warn('[cc-memory] status chip registration failed:', formatError(error));
   }
 
-  // 3. Recall row in the chat flow. The Chat target is optional: without
+  // 3. Dedicated chat tool rows for memory_* tool calls
+  try {
+    ctx.slots.inject('tool.call.toolview', () => {
+      const disposers = MEMORY_TOOL_KEYS.map((key) =>
+        ctx.slots.register(
+          {
+            name: 'tool.call.toolview',
+            key,
+            inject: () => ({ memT: fallbackT }),
+          },
+          MemoryToolRowReady,
+        ),
+      );
+      return () => {
+        for (const dispose of disposers) {
+          try {
+            dispose?.();
+          } catch {
+            /* best effort */
+          }
+        }
+      };
+    });
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[cc-memory] tool view registration failed:', formatError(error));
+  }
+
+  // 4. Global plugin settings tab under Settings -> Built-in plugins
+  try {
+    ctx.slots.inject('settings.plugins.tab', () =>
+      ctx.slots.register(
+        {
+          name: 'settings.plugins.tab',
+          id: 'cc-memory-global',
+          order: 40,
+          label: () => {
+            try {
+              return labelT('view.title');
+            } catch {
+              return 'Memory';
+            }
+          },
+          inject: () => ({ memBackend: backendFor(''), memT: fallbackT }),
+        },
+        GlobalSettingsTabReady,
+      ),
+    );
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[cc-memory] global settings tab registration failed:', formatError(error));
+  }
+
+  // 5. Recall row in the chat flow. The Chat target is optional: without
   // the conversation service the attachment keeps its generic injected-context row.
   try {
     if (typeof ctx.inject === 'function') {
@@ -176,6 +236,12 @@ window.__ModuleLoader__.load({
           resolveWikiLink,
           parseCited,
           RECALL_DEFINITION,
+          MEMORY_TOOL_KEYS,
+          summarizeMemoryToolCall,
+          notifyMemoryStatusChanged,
+          subscribeMemoryStatusChanged,
+          MemoryToolRowReady,
+          GlobalSettingsTabReady,
         };
       }
     } catch {

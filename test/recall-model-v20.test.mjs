@@ -138,7 +138,8 @@ function reply(text) {
 }
 
 async function modelRecallEnv(t, config = {}) {
-  const env = await runtimeEnv(t, { recallMode: 'model', ...config });
+  // These tests exercise the selector, so a small store must not bypass it.
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false, ...config });
   await env.pctx.store.saveEntry({
     name: 'deployment',
     type: 'project',
@@ -332,7 +333,7 @@ test('cancelling a turn aborts its selector without waiting for the recall deadl
 });
 
 test('a selector transport error attaches nothing', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model' });
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
   await env.pctx.store.saveEntry({
     name: 'deployment',
     type: 'project',
@@ -525,7 +526,7 @@ test('handwritten credentials in active bodies or descriptions stay out of autom
   assert.doesNotMatch(decision.messages[1].content[0].text, /project_private_|synthetic-credential/u);
 });
 
-test('a selected long note attaches the matched passage with its own conditions', async (t) => {
+test('a selected long note that does not fit is a pointer, never a matched slice', async (t) => {
   const { env, agentCtx, file } = await modelRecallEnv(t, { autoRecallMaxChars: 620 });
   await env.pctx.store.updateEntry(file, { content: [
     '## Background', '', 'Administrative context. '.repeat(180), '',
@@ -536,37 +537,66 @@ test('a selected long note attaches the matched passage with its own conditions'
   ].join('\n') });
   const decision = await agentCtx.preStep([userMessage('EALIAS on Windows staging')]);
   const text = decision.messages[1]?.content[0].text ?? '';
-  assert.match(text, /Windows staging[\s\S]*resolver-fix-v7\.[\s\S]*Applies when: corporate VPN is connected\.[\s\S]*Exception: leave production untouched\./);
   assert.match(text, /use memory_read for the rest/);
-  assert.doesNotMatch(text, /reboot-v1|VPN is disconnected|retired-v2/);
+  assert.doesNotMatch(text, /resolver-fix-v7|reboot-v1|retired-v2/);
   assert.ok(text.length <= 620);
 });
 
-test('recall keeps a localized exception with the matching paragraph', async (t) => {
-  const { env, agentCtx, file } = await modelRecallEnv(t, { autoRecallMaxChars: 620 });
+test('recall keeps a localized exception with its procedure by attaching the whole note', async (t) => {
+  const { env, agentCtx, file } = await modelRecallEnv(t);
   await env.pctx.store.updateEntry(file, { content: [
     '## Background', '', 'Administrative context. '.repeat(180), '',
     '## Procedure', '', 'For EALIAS in shared mode run amber-bolt-76.', '',
     '**例外：**On shared resolvers use violet-fan-93 instead.',
   ].join('\n') });
   const decision = await agentCtx.preStep([userMessage('EALIAS in shared mode')]);
-  assert.match(decision.messages[1]?.content[0].text ?? '', /amber-bolt-76[\s\S]*例外：[\s\S]*violet-fan-93/u);
+  assert.match(decision.messages[1]?.content[0].text ?? '', /Administrative context[\s\S]*amber-bolt-76[\s\S]*例外：[\s\S]*violet-fan-93/u);
 });
 
-test('recall can attach a different passage from a long note in the same session', async (t) => {
-  const { env, agentCtx, calls, file } = await modelRecallEnv(t, { autoRecallMaxChars: 620 });
+test('a note mixing environments is attached whole for a scoped question', async (t) => {
+  const { env, agentCtx, file } = await modelRecallEnv(t);
   await env.pctx.store.updateEntry(file, { content: [
-    '## Routing', '', 'For EALIAS use resolver-fix-v7.', 'Confirm by checking healthcheck-v3.', '',
-    'Administrative context. '.repeat(200), '',
-    '## Releases', '', 'For manifest rotation run archive-v5.',
+    '## Staging', '', 'KST-1205 with job report-export holding the lock: run `kestrel jobs pause report-export --env staging`.',
+    'After the sync finishes, run `kestrel jobs resume report-export --env staging`.', '',
+    '## Failed attempts', '', 'In staging, vacuum with bloat 6% -> 5% did not clear KST-1205 held by report-export.', '',
+    '## Production', '', 'Pausing report-export in production is only an idea, not decided.',
   ].join('\n') });
-  const ask = (id, text) => agentCtx.preStep([{ ...userMessage(text), id }]);
-  assert.match((await ask('u1', 'EALIAS')).messages[1]?.content[0].text ?? '', /resolver-fix-v7/u);
-  assert.equal((await ask('u2', 'healthcheck-v3')).messages.length, 1);
-  const later = (await ask('u3', 'After checking Routing EALIAS with healthcheck-v3, what do I run for manifest rotation?')).messages[1]?.content[0].text ?? '';
-  assert.match(later, /archive-v5/u);
-  assert.doesNotMatch(later, /resolver-fix-v7/u);
-  assert.equal(calls.length, 2);
+  const decision = await agentCtx.preStep([userMessage('Staging KST-1205, bloat 5%, report-export holds the lock. What do I run first and after the sync?')]);
+  const text = decision.messages[1]?.content[0].text ?? '';
+  assert.match(text, /jobs pause report-export[\s\S]*jobs resume report-export[\s\S]*did not clear[\s\S]*only an idea/u);
+  assert.doesNotMatch(text, /use memory_read for the rest/u);
+});
+
+test('a small memory is attached whole without a selector call, except notes for only the other environment', async (t) => {
+  const env = await runtimeEnv(t, { recallMode: 'model' });
+  const store = env.pctx.store;
+  await store.saveEntry({ name: 'Kestrel conventions', type: 'project', content: 'Nightly sync starts at 03:15 UTC; alerts go to #kestrel-alerts.' });
+  await store.saveEntry({ name: 'Kestrel staging lock', type: 'project', content: 'In staging, KST-1205 held by report-export: pause the job, sync, then resume it.' });
+  await store.saveEntry({ name: 'Kestrel production vacuum', type: 'project', content: 'In production, vacuum only with --online after dba-duty approval.' });
+  await fs.writeFile(path.join(env.pctx.paths.memoryDir, 'project_secret.md'),
+    '---\nname: Secret note\ndescription: API token note\ntype: project\n---\n\nSTATUS: current\nToken sk-1234567890abcdef1234567890abcdef for the staging sync.\n');
+  const calls = [];
+  env.host.services.llm = { stream(options) { calls.push(options); return reply('{"selected_memories":[]}'); } };
+  const agentCtx = fakeAgentCtx();
+  env.runtime.forAgent = async () => env.pctx;
+  attachRecall({ agent: { id: 'session-1', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
+  const text = (await agentCtx.preStep([userMessage('Is the staging sync healthy?')])).messages[1]?.content[0].text ?? '';
+  assert.equal(calls.length, 0, 'the selector is skipped');
+  assert.match(text, /03:15 UTC/u);
+  assert.match(text, /pause the job, sync, then resume it/u);
+  assert.doesNotMatch(text, /dba-duty/u, 'a production-only note stays out of a staging question');
+  assert.doesNotMatch(text, /sk-1234567890/u, 'a credential-bearing note stays out');
+  assert.equal(env.runtime.getLastRecall('session-1').selectorReason, 'small-store');
+  const again = await agentCtx.preStep([{ ...userMessage('And the staging alerts channel?'), id: 'u2' }]);
+  assert.equal(again.messages.length, 1, 'notes already attached in this session are not repeated');
+  assert.equal(calls.length, 0);
+
+  const prodCtx = fakeAgentCtx();
+  attachRecall({ agent: { id: 'session-2', ctx: prodCtx }, agentCtx: prodCtx, runtime: env.runtime, config: () => env.runtime.config });
+  const prod = (await prodCtx.preStep([userMessage('Can the production release proceed after KST-1205?')])).messages[1]?.content[0].text ?? '';
+  assert.match(prod, /dba-duty/u);
+  assert.doesNotMatch(prod, /pause the job/u, 'a staging-only remedy stays out of a production session');
+  assert.equal(calls.length, 0);
 });
 
 test('recall keeps a short multi-section note in source order', async (t) => {

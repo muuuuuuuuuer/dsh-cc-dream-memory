@@ -2,7 +2,8 @@ const MONO =
   'var(--ds-font-family-code,ui-monospace,"Cascadia Code",SFMono-Regular,Menlo,Consolas,monospace)';
 
 export const CSS = `
-/* The active Memory view shares the host's scrollport with its resident composer. */
+/* Host compat: hide the shared composer while the Memory conversation view is mounted
+   (DSH conversation.view does not yet expose a native hideComposer option). */
 [data-conversation-scroll]:has(> [data-slot="conversation.session"] [data-cc-memory-view="1"])
   > [data-composer-seat] [data-composer-card]{display:none}
 .ccm-root{
@@ -405,8 +406,11 @@ export const CSS = `
 
 /** The composer chip renders outside the page, so it carries its own CSS. */
 export const CHIP_CSS = `
-.ccm-chip-dock{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:99px;font-size:12px;white-space:nowrap;
+.ccm-chip-dock{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border:0;border-radius:99px;font:inherit;font-size:12px;white-space:nowrap;
   color:var(--dsw-alias-label-secondary,#575c63);background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.ccm-chip-interactive{cursor:pointer;transition:background .15s,color .15s}
+.ccm-chip-interactive:hover{background:var(--dsw-alias-interactive-bg-active,rgba(38,49,72,.1));color:var(--dsw-alias-label-primary,#0f1115)}
+.ccm-chip-interactive:focus-visible{outline:2px solid var(--dsw-alias-trajectory-accent,#3b82f6);outline-offset:1px}
 .ccm-chip-dot{width:6px;height:6px;border-radius:99px;background:var(--dsw-alias-label-tertiary,#9aa0a6)}
 .ccm-chip-dot[data-on=true]{background:var(--dsw-alias-state-success-primary,#22c55e)}
 .ccm-chip-count{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#8a8f96)}

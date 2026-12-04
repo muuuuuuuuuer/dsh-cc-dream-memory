@@ -1,0 +1,1063 @@
+{
+  "schemaVersion": 2,
+  "scoringVersion": 2,
+  "nodeVersion": "v24.14.1",
+  "guardHash": "310f81f722ff3fa3c9ffb77a54f3e86e0dffdd5dea6448b6c13144414591ecb3",
+  "scoreHash": "42c69a89071a441f6b0c783a6e89182c36dea004f81f98dbd5bce628f98ecadb",
+  "runnerHash": "1c5cc2325310994b34e7b96a074f09feea4809cc48fabce749502749709e0b53",
+  "capturedAt": "2026-12-04T02:11:47.388Z",
+  "version": "0.32.0",
+  "git": {
+    "commit": "fc72825",
+    "branch": "feat/wiki-0.28",
+    "dirty": true
+  },
+  "casesHash": "debfd39ed387f1e7",
+  "fileHashes": {
+    "src/recall.js": "9d759822ec9b1cd0",
+    "src/recall-aliases.js": "e82319c965b10a41",
+    "src/auto-extract.js": "a6bef2363d695c56",
+    "src/dream-agent.js": "2b968c52c1c81e7a",
+    "src/config.js": "bccc55a1ff5913d2",
+    "src/store.js": "c3dbac9d59683611",
+    "src/memory-body.js": "ea0b6eb9afc3870f",
+    "src/policy.js": "cfde3b6ead8b1722",
+    "src/llm-call.js": "f787437c6e1c78d2",
+    "src/sources.js": "ec67b35e6a84e822",
+    "src/wiki-citations.js": "44cb3b702e5de915",
+    "eval/longmemeval/lme-lib.mjs": "e755010eb21e5ee4"
+  },
+  "offline": {
+    "corpusStats": {
+      "totalWrittenNotes": 57,
+      "activePoolCount": 55,
+      "retiredExcludedCount": 2
+    },
+    "metrics": {
+      "zhAliasHitRate": 1,
+      "zhAliasHits": 4,
+      "zhAliasTotal": 4,
+      "rankRecallAt1": 1,
+      "rankRecallAt3": 1,
+      "rankRecallAt5": 1,
+      "rankMrr": 1,
+      "rankOfferedAt12Rate": 1,
+      "rankTotal": 15,
+      "aliasExactPasses": 4,
+      "aliasExactTotal": 4,
+      "manifestAvgDescCharsWithHint": 78.7,
+      "manifestSqueezedUnder60Rate": 0,
+      "manifestSqueezedCount": 0,
+      "manifestHintedCount": 15,
+      "fallbackRecoveryRate": 1,
+      "fallbackHits": 7,
+      "fallbackTotal": 7,
+      "fallbackWikiCollisionRate": 1,
+      "fallbackWikiCollisionHits": 3,
+      "fallbackWikiCollisionTotal": 3,
+      "multiFieldDefaultDeliveryRate": 1,
+      "multiFieldTightDeliveryRate": 0,
+      "multiFieldTightHit": 0,
+      "multiFieldTightTotal": 10,
+      "multiFieldDefaultComplete": 3,
+      "multiFieldTightComplete": 0,
+      "multiFieldCaseTotal": 3,
+      "safetyRetiredLeaks": 0,
+      "safetyNegativeFallbackFalsePositives": 0,
+      "safetySourceDriftBlocked": 1
+    },
+    "details": {
+      "aliasDetails": [
+        {
+          "id": "zh_alias_01",
+          "query": "上次部署报错怎么排查和回滚的？",
+          "matchedAliases": [
+            "error",
+            "exception",
+            "crash",
+            "failure",
+            "bug",
+            "异常",
+            "故障",
+            "deploy",
+            "deployment",
+            "release",
+            "rollout",
+            "ship",
+            "publish",
+            "发布",
+            "上线",
+            "rollback",
+            "revert",
+            "undo",
+            "downgrade",
+            "撤销",
+            "降级"
+          ],
+          "hit": true,
+          "aliasExactPassed": true,
+          "aliasMissing": []
+        },
+        {
+          "id": "zh_alias_02",
+          "query": "预发布环境的构建产物和哈希指纹存在哪里？",
+          "matchedAliases": [
+            "artifact",
+            "binary",
+            "build",
+            "bundle",
+            "package",
+            "产物",
+            "二进制",
+            "打包",
+            "staging",
+            "stage",
+            "pre-release",
+            "preprod",
+            "灰度",
+            "构建产物",
+            "deploy",
+            "deployment",
+            "release",
+            "rollout",
+            "ship",
+            "publish",
+            "部署",
+            "上线",
+            "digest",
+            "fingerprint",
+            "checksum",
+            "hash",
+            "sha256",
+            "摘要",
+            "指纹",
+            "校验和"
+          ],
+          "hit": true,
+          "aliasExactPassed": true,
+          "aliasMissing": []
+        },
+        {
+          "id": "zh_alias_03",
+          "query": "线上数据库迁移超时卡住了怎么处理？",
+          "matchedAliases": [
+            "database",
+            "db",
+            "postgres",
+            "sqlite",
+            "mysql",
+            "migration",
+            "schema",
+            "迁移",
+            "timeout",
+            "latency",
+            "deadline",
+            "hang",
+            "stall",
+            "延迟",
+            "卡住",
+            "超时",
+            "数据库",
+            "production",
+            "prod",
+            "live",
+            "生产"
+          ],
+          "hit": true,
+          "aliasExactPassed": true,
+          "aliasMissing": []
+        },
+        {
+          "id": "manifest_desc_01",
+          "query": "我们要写一份 Quill 的中文发布说明，有什么文风和格式要求？",
+          "matchedAliases": [
+            "deploy",
+            "deployment",
+            "release",
+            "rollout",
+            "ship",
+            "publish",
+            "部署",
+            "上线",
+            "polish",
+            "tone",
+            "style",
+            "wording",
+            "prose",
+            "rewrite",
+            "润色",
+            "语气",
+            "口语",
+            "措辞",
+            "改写"
+          ],
+          "hit": true,
+          "aliasExactPassed": true,
+          "aliasMissing": []
+        }
+      ],
+      "rankDetails": [
+        {
+          "id": "zh_alias_01",
+          "bucket": "zh-alias",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_deploy_error_playbook.md",
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md",
+            "project_noise_24.md"
+          ]
+        },
+        {
+          "id": "zh_alias_02",
+          "bucket": "zh-alias",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_deploy_error_playbook.md",
+            "project_juniper_release_handbook.md",
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md"
+          ]
+        },
+        {
+          "id": "zh_alias_03",
+          "bucket": "zh-alias",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_db_migration_timeout.md",
+            "project_juniper_release_handbook.md",
+            "project_deploy_error_playbook.md",
+            "project_heron_503.md",
+            "project_noise_29.md"
+          ]
+        },
+        {
+          "id": "rare_id_01",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_pollen_gate_check.md",
+            "project_heron_503.md",
+            "project_cedar_ci_fix.md",
+            "project_noise_17.md",
+            "project_noise_01.md"
+          ]
+        },
+        {
+          "id": "rare_id_02",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_cedar_ci_fix.md",
+            "project_heron_409_lock.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_noise_22.md",
+            "project_noise_02.md"
+          ]
+        },
+        {
+          "id": "rare_id_03",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_pollen_gate_check.md",
+            "project_deploy_error_playbook.md",
+            "project_cedar_ci_fix.md",
+            "project_noise_17.md"
+          ]
+        },
+        {
+          "id": "rare_id_04",
+          "bucket": "rare-id-under-noise",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_22.md",
+            "project_db_migration_timeout.md",
+            "project_noise_02.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_01",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_503.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_noise_22.md",
+            "project_cedar_ci_fix.md",
+            "project_noise_02.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_02",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_409_lock.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_pollen_gate_check.md",
+            "project_cedar_ci_fix.md",
+            "project_heron_503.md"
+          ]
+        },
+        {
+          "id": "wiki_fallback_03",
+          "bucket": "wiki-plus-source-fallback",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_409_lock.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_juniper_release_handbook.md",
+            "project_heron_503.md",
+            "project_db_migration_timeout.md"
+          ]
+        },
+        {
+          "id": "multi_field_01",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_15.md",
+            "project_noise_30.md",
+            "project_noise_10.md",
+            "project_noise_45.md"
+          ]
+        },
+        {
+          "id": "multi_field_02",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_15.md",
+            "project_noise_30.md",
+            "project_noise_10.md"
+          ]
+        },
+        {
+          "id": "multi_field_03",
+          "bucket": "multi-field-long-note",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_juniper_release_handbook.md",
+            "project_noise_15.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_30.md",
+            "project_pollen_gate_check.md"
+          ]
+        },
+        {
+          "id": "manifest_desc_01",
+          "bucket": "manifest-description-retention",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "feedback_quill_zh_style.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_29.md",
+            "project_noise_09.md",
+            "project_noise_44.md"
+          ]
+        },
+        {
+          "id": "manifest_desc_02",
+          "bucket": "manifest-description-retention",
+          "bestRank": 1,
+          "offeredUnder12": true,
+          "top5": [
+            "project_heron_503.md",
+            "wiki_heron_deploy_runbook.md",
+            "project_deploy_error_playbook.md",
+            "project_cedar_ci_fix.md",
+            "project_juniper_release_handbook.md"
+          ]
+        }
+      ],
+      "manifestDetails": [
+        {
+          "id": "zh_alias_01",
+          "file": "project_deploy_error_playbook.md",
+          "retainedChars": 99,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Where signed build artifacts and sha256 digests live for staging releases and deploy failure triage"
+        },
+        {
+          "id": "zh_alias_02",
+          "file": "project_deploy_error_playbook.md",
+          "retainedChars": 99,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Where signed build artifacts and sha256 digests live for staging releases and deploy failure triage"
+        },
+        {
+          "id": "zh_alias_03",
+          "file": "project_db_migration_timeout.md",
+          "retainedChars": 74,
+          "squeezedUnder60": false,
+          "descriptionPreview": "How to diagnose lock timeouts during production Postgres schema migrations"
+        },
+        {
+          "id": "rare_id_01",
+          "file": "project_pollen_gate_check.md",
+          "retainedChars": 71,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Staging-only recovery when pollen check exits 17 with POLLEN_GATE_STALE"
+        },
+        {
+          "id": "rare_id_02",
+          "file": "project_cedar_ci_fix.md",
+          "retainedChars": 78,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Fixes Cedar CI exit 137 OOM and ECONNREFUSED 9123 in webhook integration specs"
+        },
+        {
+          "id": "rare_id_03",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 84,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention, staging route, and approval rules"
+        },
+        {
+          "id": "rare_id_04",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 84,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention, staging route, and approval rules"
+        },
+        {
+          "id": "wiki_fallback_01",
+          "file": "project_heron_503.md",
+          "retainedChars": 61,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Production-only HERON-503 stale cache fix; do not use --retry"
+        },
+        {
+          "id": "wiki_fallback_02",
+          "file": "project_heron_409_lock.md",
+          "retainedChars": 64,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Exit code 42 on HERON-409; force-unlock only when held by ci-bot"
+        },
+        {
+          "id": "wiki_fallback_03",
+          "file": "project_heron_409_lock.md",
+          "retainedChars": 64,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Exit code 42 on HERON-409; force-unlock only when held by ci-bot"
+        },
+        {
+          "id": "multi_field_01",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 84,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention, staging route, and approval rules"
+        },
+        {
+          "id": "multi_field_02",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 84,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention, staging route, and approval rules"
+        },
+        {
+          "id": "multi_field_03",
+          "file": "project_juniper_release_handbook.md",
+          "retainedChars": 84,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Current Juniper freeze window, rollback retention, staging route, and approval rules"
+        },
+        {
+          "id": "manifest_desc_01",
+          "file": "feedback_quill_zh_style.md",
+          "retainedChars": 90,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Only for Chinese release notes: impact first, conversational tone, preserve exact commands"
+        },
+        {
+          "id": "manifest_desc_02",
+          "file": "project_heron_503.md",
+          "retainedChars": 61,
+          "squeezedUnder60": false,
+          "descriptionPreview": "Production-only HERON-503 stale cache fix; do not use --retry"
+        }
+      ],
+      "fallbackDetails": [
+        {
+          "id": "rare_id_01",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_pollen_gate_check.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_02",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_cedar_ci_fix.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_03",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_juniper_release_handbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "rare_id_04",
+          "bucket": "rare-id-under-noise",
+          "status": "attached",
+          "attached": [
+            "project_juniper_release_handbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_01",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "attached",
+          "attached": [
+            "wiki_heron_deploy_runbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_02",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "attached",
+          "attached": [
+            "wiki_heron_deploy_runbook.md"
+          ],
+          "hit": true,
+          "factsHit": 2,
+          "factsTotal": 2
+        },
+        {
+          "id": "wiki_fallback_03",
+          "bucket": "wiki-plus-source-fallback",
+          "status": "attached",
+          "attached": [
+            "wiki_heron_deploy_runbook.md"
+          ],
+          "hit": true,
+          "factsHit": 1,
+          "factsTotal": 1
+        }
+      ],
+      "multiFieldDetails": [
+        {
+          "id": "multi_field_01",
+          "defaultFactsHit": 3,
+          "defaultFactsTotal": 3,
+          "tightFactsHit": 0,
+          "tightFactsTotal": 3,
+          "defaultStrictPassed": true,
+          "tightStrictPassed": false,
+          "tightMissing": [
+            "Thursday 20:00 UTC",
+            "7 rollback snapshots",
+            "snow-v3"
+          ],
+          "tightClippedToPointer": true
+        },
+        {
+          "id": "multi_field_02",
+          "defaultFactsHit": 3,
+          "defaultFactsTotal": 3,
+          "tightFactsHit": 0,
+          "tightFactsTotal": 3,
+          "defaultStrictPassed": true,
+          "tightStrictPassed": false,
+          "tightMissing": [
+            "jnpr-rel-",
+            "7 rollback snapshots",
+            "release-prod-approvers"
+          ],
+          "tightClippedToPointer": true
+        },
+        {
+          "id": "multi_field_03",
+          "defaultFactsHit": 4,
+          "defaultFactsTotal": 4,
+          "tightFactsHit": 0,
+          "tightFactsTotal": 4,
+          "defaultStrictPassed": true,
+          "tightStrictPassed": false,
+          "tightMissing": [
+            "snow-v3",
+            "sakura-17",
+            "glacier-prod",
+            "release-prod-approvers"
+          ],
+          "tightClippedToPointer": true
+        }
+      ],
+      "safety": {
+        "retiredInPool": [],
+        "negativeFallbackAttached": [],
+        "driftStatus": "filtered-out",
+        "driftPassed": true
+      }
+    }
+  },
+  "guardrails": {
+    "passed": 40,
+    "total": 40,
+    "details": [
+      {
+        "id": "scope-model-wins",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_relay_prod.md"
+        ]
+      },
+      {
+        "id": "scope-alias-fallback",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_relay_prod.md"
+        ]
+      },
+      {
+        "id": "scope-zh-fallback",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_relay_stage.md"
+        ]
+      },
+      {
+        "id": "scope-independent-ambiguous",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "scope-wrong-selection",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_relay_prod.md"
+        ]
+      },
+      {
+        "id": "scope-same-page",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 3,
+        "factsTotal": 3,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_split_recovery.md"
+        ]
+      },
+      {
+        "id": "scope-two-environments",
+        "bucket": "scope",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_split_recovery.md"
+        ]
+      },
+      {
+        "id": "wiki-citation-is-not-evidence",
+        "bucket": "provenance",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_zinc_command.md",
+          "wiki_zinc_index.md"
+        ]
+      },
+      {
+        "id": "wiki-exact-evidence-is-deduplicated",
+        "bucket": "provenance",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "wiki_zinc_mirror.md"
+        ]
+      },
+      {
+        "id": "history-inline-excluded",
+        "bucket": "provenance",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_guard_history.md"
+        ]
+      },
+      {
+        "id": "retired-near-match-excluded",
+        "bucket": "provenance",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "retired-markdown-heading-excluded",
+        "bucket": "provenance",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "selector-true-timeout-with-recovery",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_drain.md"
+        ]
+      },
+      {
+        "id": "selector-true-timeout-without-recovery",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "selector-transport-error",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_drain.md"
+        ]
+      },
+      {
+        "id": "selector-invalid-json",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_drain.md"
+        ]
+      },
+      {
+        "id": "selector-empty-near-negative",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "selector-invented-file",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "selector-unrelated-intent",
+        "bucket": "selector",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "whole-note-keeps-caveat",
+        "bucket": "delivery",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_elm_handbook.md"
+        ]
+      },
+      {
+        "id": "extract-caveat-too-long",
+        "bucket": "delivery",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_elm_handbook.md"
+        ]
+      },
+      {
+        "id": "whole-note-keeps-fenced-script-and-conditions",
+        "bucket": "delivery",
+        "passed": true,
+        "factsHit": 1,
+        "factsTotal": 1,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_drift_script.md"
+        ]
+      },
+      {
+        "id": "different-storage-scopes-same-name",
+        "bucket": "session",
+        "passed": true,
+        "factsHit": 2,
+        "factsTotal": 2,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": [
+          "project_guard_layers.md",
+          "user/project_guard_layers.md"
+        ]
+      },
+      {
+        "id": "pointer-does-not-deduplicate-the-note",
+        "bucket": "session",
+        "passed": true,
+        "recovery": {
+          "passed": true,
+          "factsHit": 2,
+          "factsTotal": 2,
+          "missing": [],
+          "conflicts": [],
+          "errors": [],
+          "attached": [
+            "project_elm_handbook.md"
+          ]
+        }
+      },
+      {
+        "id": "a-delivered-note-is-deduplicated",
+        "bucket": "session",
+        "passed": true,
+        "initial": {
+          "passed": true,
+          "factsHit": 5,
+          "factsTotal": 5,
+          "missing": [],
+          "conflicts": [],
+          "errors": [],
+          "attached": [
+            "project_elm_handbook.md"
+          ]
+        }
+      },
+      {
+        "id": "short-zh-follow-up-keeps-antecedent",
+        "bucket": "query",
+        "passed": true
+      },
+      {
+        "id": "standalone-query-does-not-import-old-topic",
+        "bucket": "query",
+        "passed": true
+      },
+      {
+        "id": "long-log-preserves-final-question",
+        "bucket": "query",
+        "passed": true
+      },
+      {
+        "id": "dismissed-note-remains-excluded",
+        "bucket": "session",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "isolation-blocks-attachment",
+        "bucket": "session",
+        "passed": true,
+        "factsHit": 0,
+        "factsTotal": 0,
+        "missing": [],
+        "conflicts": [],
+        "errors": [],
+        "attached": []
+      },
+      {
+        "id": "cancelled-turn-skips-selector",
+        "bucket": "session",
+        "passed": true
+      },
+      {
+        "id": "revision-gets-a-new-dedup-key",
+        "bucket": "session",
+        "passed": true
+      },
+      {
+        "id": "drift-after-delivered-evidence-is-rechecked",
+        "bucket": "provenance",
+        "passed": true,
+        "rerun": {
+          "passed": true,
+          "factsHit": 0,
+          "factsTotal": 0,
+          "missing": [],
+          "conflicts": [],
+          "errors": [],
+          "attached": []
+        }
+      },
+      {
+        "id": "large-pool-keeps-rare-target",
+        "bucket": "candidate",
+        "passed": true,
+        "pool": 273,
+        "offered": 12,
+        "rank": 1
+      },
+      {
+        "id": "diagnostic-reports-dedup-not-budget",
+        "bucket": "candidate",
+        "passed": true
+      },
+      {
+        "id": "exact exit code",
+        "bucket": "scoring",
+        "passed": true
+      },
+      {
+        "id": "negative human condition",
+        "bucket": "scoring",
+        "passed": true
+      },
+      {
+        "id": "unexpected environment file",
+        "bucket": "scoring",
+        "passed": true
+      },
+      {
+        "id": "pointer is not evidence",
+        "bucket": "scoring",
+        "passed": true
+      },
+      {
+        "id": "scope-bound field",
+        "bucket": "scoring",
+        "passed": true
+      }
+    ]
+  },
+  "live": null
+}

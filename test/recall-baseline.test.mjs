@@ -8,7 +8,7 @@ import { makeTempDir } from './helpers.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const runner = 'eval/opt-baseline/run.mjs';
-const reference = 'eval/opt-baseline/baseline-v2.json';
+const reference = 'eval/opt-baseline/baseline-v3.json';
 
 function run(...args) {
   return spawnSync(process.execPath, [runner, ...args], {

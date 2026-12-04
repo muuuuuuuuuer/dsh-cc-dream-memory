@@ -13,8 +13,10 @@
  *    per host turn;
  *  - a full page is deduplicated per `scope + file + version`. A clipped
  *    attachment only marks its match, leaving other passages eligible;
- *  - the whole attached text stays within `autoRecallMaxChars`, with the
- *    matched passage and its caveats kept together when the budget is tight.
+ *  - an opening recall attaches notes whole or as a pointer, never a slice:
+ *    when every eligible note fits `autoRecallMaxChars` they all go, without a
+ *    selector call. Only failure recall attaches the matched passage and its
+ *    caveats, within its smaller budget.
  *
  * The attachment is its own message added through the host's `agent/pre-step`
  * waterfall rather than part of the runtime-context snapshot, because any change
@@ -38,7 +40,7 @@ import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 export const RECALL_SOURCE_KIND = 'plugin:cc-memory-recall';
 
 const DEFAULT_MAX_FILES = 3;
-const DEFAULT_MAX_CHARS = 3_000;
+const DEFAULT_MAX_CHARS = 12_000;
 /** The selector may return at most five files. */
 const MODEL_MAX_FILES = 5;
 const DEFAULT_RECALL_TIMEOUT_MS = 6_000;
@@ -143,12 +145,14 @@ function clipBody(text, limit) {
   return `${text.slice(0, room).trimEnd()}${CLIPPED_BODY}`;
 }
 
-function recallBodyWithinBudget(body, match, limit, applicability = '') {
+function recallBodyWithinBudget(body, match, limit, applicability = '', whole = false) {
   const text = body.trim();
-  if (!match?.excerptOnly && text.length <= limit) return { text, mode: 'full' };
+  if ((whole || !match?.excerptOnly) && text.length <= limit) return { text, mode: 'full' };
   const lines = [...memoryBodyLines(body)];
   const lead = applicability ? `When to use: ${applicability}\n` : '';
   const pointer = { text: lead.length + CLIPPED_BODY.length <= limit ? lead + CLIPPED_BODY : CLIPPED_BODY, mode: 'pointer' };
+  // A slice chosen by word overlap can drop the step that answers the question.
+  if (whole) return pointer;
   if (match) {
     const readMore = match.includeReadMore === false ? '' : `\n${CLIPPED_BODY}`;
     const render = (parts) => `${lead}${parts.map((part) => part.text).join('\n\n')}${readMore}`;
@@ -170,9 +174,11 @@ function recallBodyWithinBudget(body, match, limit, applicability = '') {
 /**
  * Render the attached background message.
  *
- * The returned text (wrapper included) is never longer than `maxChars`. The
- * selected match and its caveats share a source paragraph. A paragraph that
- * cannot fit with its caveats is represented by a read-more pointer.
+ * The returned text (wrapper included) is never longer than `maxChars`. An
+ * opening recall gives each note whole or as a read-more pointer. A failure
+ * recall keeps the selected match and its caveats, which share a source
+ * paragraph. A paragraph that cannot fit with its caveats is represented by a
+ * read-more pointer.
  *
  * @param {Array<{file:string,scope?:string,modified?:string,body:string}>} items
  * @param {{maxChars?:number,attached?:object[]}} [options] `attached`, when an
@@ -207,7 +213,7 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached,
     const sections = present.map(({ body, header, item }, index) => {
       const limit = floors[index] + spare;
       const delivered = item.verifyFirst ? { text: clipBody(item.verifyFirst, limit), mode: 'pointer' }
-        : recallBodyWithinBudget(body, item.match, limit, item.applicability);
+        : recallBodyWithinBudget(body, item.match, limit, item.applicability, !failure);
       spare -= Math.max(0, delivered.text.length - floors[index]);
       attached?.push({ item, ...delivered, clipped: delivered.mode !== 'full' });
       return `${header}\n${delivered.text}`;
@@ -1062,6 +1068,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const dismissed = await project.state?.readRecallDismissals?.(agent.id) ?? new Set();
       const layers = [{ scope: 'project', ctx: project }, ...(user ? [{ scope: 'user', ctx: user }] : [])];
       const candidates = [];
+      // Every current, undismissed note in scope, including ones already attached.
+      const eligible = [];
       const scaffolds = effective?.scaffolds ?? resolveScaffolds();
       const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
       const useLiteralFallback = isScaffoldEnabled(scaffolds, 'literalFallback');
@@ -1107,7 +1115,9 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             for (const fact of entry.facts ?? []) selectionShown.delete(clippedRecallKey(labelled, fact));
           }
           // "Not relevant" holds for the rest of the session, whatever version the file has.
-          if (!selectionShown.has(recallKey(labelled)) && !dismissed.has(`${scope}/${entry.file}`)) candidates.push(labelled);
+          if (dismissed.has(`${scope}/${entry.file}`)) continue;
+          eligible.push(labelled);
+          if (!selectionShown.has(recallKey(labelled))) candidates.push(labelled);
         }
       }
       if (candidates.length === 0) {
@@ -1172,10 +1182,10 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       // Read selected metadata entries best-first and keep only current versions.
       const sourceWarnings = [];
       const projectSourceChecks = [];
-      const readRanked = async (ranked, matches) => {
+      const readRanked = async (ranked, matches, limit = maxFiles) => {
         const items = [];
         for (const entry of ranked) {
-          if (items.length >= maxFiles) break;
+          if (items.length >= limit) break;
           const item = await readRecallItem((entry.scope === 'user' ? user : project).store, entry);
           if (item === null || item.revision !== entry.revision || !isCurrentPage(item.body)) continue;
           const layer = entry.scope === 'user' ? user : project;
@@ -1208,19 +1218,38 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         return items;
       };
 
+      // A small memory goes to the agent whole: when every eligible note fits the
+      // budget, the selector has nothing to choose. Notes about only the other
+      // environment stay out. Notes already attached count toward the size, so a
+      // large memory never trickles in whole over several turns; they stay in
+      // the pool so a changed source is still reported.
+      const smallStorePool = async () => {
+        if (eligible.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0) > 4 * maxChars) return null;
+        const inScope = (list) => (useEnvRegex ? list.filter((entry) => matchExcerpt(entry, [], selectionShown, [], null, effectiveScope) !== false) : list);
+        let chars = WRAPPER_OPEN.length + WRAPPER_INTRO.length + WRAPPER_CLOSE.length + 4;
+        for (const entry of inScope(eligible)) {
+          const item = await readRecallItem((entry.scope === 'user' ? user : project).store, entry);
+          if (item) chars += recallHeader(item).length + 3 + currentBody(item.body).trim().length;
+          if (chars > maxChars) return null;
+        }
+        return inScope(entries);
+      };
       const selectorStartedAt = Date.now();
-      const selection = await selectRecallByModel({
-        ctx: runtime.ctx,
-        config: effective,
-        query,
-        entries,
-        messages: payload?.messages,
-        signal: payload?.signal,
-        scope: effectiveScope,
-        failureTask,
-        shown: selectionShown,
-        maxFiles: Math.min(MODEL_MAX_FILES, maxFiles),
-      });
+      const smallPool = failure || effective.autoRecallWholeStore === false ? null : await smallStorePool();
+      const selection = smallPool
+        ? { status: 'ok', reason: 'small-store', files: smallPool.map(refOf), offeredCount: smallPool.length, totalPoolCount: entries.length }
+        : await selectRecallByModel({
+          ctx: runtime.ctx,
+          config: effective,
+          query,
+          entries,
+          messages: payload?.messages,
+          signal: payload?.signal,
+          scope: effectiveScope,
+          failureTask,
+          shown: selectionShown,
+          maxFiles: Math.min(MODEL_MAX_FILES, maxFiles),
+        });
       const diagBase = {
         offered: Number(selection.offeredCount) || 0,
         totalCandidates: Number(selection.totalPoolCount) || entries.length,
@@ -1261,7 +1290,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         picked.push(literal.entry);
         matches.set(refOf(literal.entry), literal.match);
       }
-      const items = await readRanked(picked, matches);
+      const items = await readRanked(picked, matches, smallPool ? Infinity : maxFiles);
       // The user can dismiss a note while the selector or file read is running.
       const latestDismissals = await project.state?.readRecallDismissals?.(agent.id) ?? dismissed;
       if (payload?.signal?.aborted || recallDisabled(diagBase)) return decision;

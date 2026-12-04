@@ -75,7 +75,9 @@ test('a description that links another page does not own that page\'s line', asy
 
 test('a clipped body always carries the read-more pointer', () => {
   const body = `# One\n\n${'x'.repeat(200)}`;
-  const text = buildRecallText([{ file: 'a.md', body }], { maxChars: 340 });
+  // Only failure recall clips a body; an opening recall attaches it whole or as a pointer.
+  assert.doesNotMatch(buildRecallText([{ file: 'a.md', body }], { maxChars: 340 }), /x{10}/u);
+  const text = buildRecallText([{ file: 'a.md', body }], { maxChars: 340, failure: true });
   assert.match(text, /a\.md/);
   const shown = text.split('\n').filter((line) => line.startsWith('x'));
   assert.equal(shown.length, 1);
@@ -83,7 +85,7 @@ test('a clipped body always carries the read-more pointer', () => {
 
   // Eight notes in the same budget leave no room for the pointer.
   const many = Array.from({ length: 8 }, (_, index) => ({ file: `note_${index}.md`, body }));
-  const tight = buildRecallText(many, { maxChars: 300 });
+  const tight = buildRecallText(many, { maxChars: 300, failure: true });
   for (const line of tight.split('\n').filter((item) => item.startsWith('x'))) {
     assert.ok(
       line.endsWith(CLIPPED) || line === 'x'.repeat(200),

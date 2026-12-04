@@ -25,7 +25,10 @@ export const DEFAULTS = Object.freeze({
   recallAfterToolFailure: true,
   recallMaxCandidates: 200,
   autoRecallMaxFiles: 3,
-  autoRecallMaxChars: 3_000,
+  // Whole notes, not slices. With autoRecallWholeStore, a memory that fits the
+  // budget is attached in full and the selector is skipped.
+  autoRecallMaxChars: 12_000,
+  autoRecallWholeStore: true,
   // End-of-turn extraction writes live notes directly through the memory_save
   // gates (no review step, unlike Dream), so it runs every few turns, not
   // after every one.
@@ -118,7 +121,11 @@ function choice(value, fallback, allowed) {
  * @returns {Readonly<typeof DEFAULTS>} frozen config.
  */
 export function resolveConfig(raw, { env } = {}) {
-  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawObj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const input = {};
+  for (const [key, value] of Object.entries(rawObj)) {
+    input[key] = value && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value;
+  }
   const environment = env && typeof env === 'object' ? env : {};
   // Claude Code parity: this environment variable turns auto memory off for
   // every session, whatever the row config says.
@@ -175,6 +182,7 @@ export function resolveConfig(raw, { env } = {}) {
     recallMaxCandidates: integer(input.recallMaxCandidates, DEFAULTS.recallMaxCandidates, { min: 1, max: 2_000 }),
     autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 5 }),
     autoRecallMaxChars: integer(input.autoRecallMaxChars, DEFAULTS.autoRecallMaxChars, { min: 200, max: 20_000 }),
+    autoRecallWholeStore: bool(input.autoRecallWholeStore, DEFAULTS.autoRecallWholeStore),
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     autoExtractEveryTurns: integer(input.autoExtractEveryTurns, DEFAULTS.autoExtractEveryTurns, { min: 1, max: 1000 }),
     autoExtractIdleMs: integer(input.autoExtractIdleMs, DEFAULTS.autoExtractIdleMs, { min: 0, max: 3_600_000 }),

@@ -8,7 +8,11 @@ import { resolveDshPaths } from '../dsh-paths.mjs';
 if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before running the live evaluation.');
 const single = process.argv.includes('--one');
 const lifecycle = process.argv.includes('--lifecycle');
-const hard = process.argv.includes('--hard');
+// --hard is --fixture=hard. Any named fixture runs the full manual-Dream flow.
+const fixtureArg = process.argv.find((arg) => arg.startsWith('--fixture='));
+const fixtureName = fixtureArg?.slice('--fixture='.length) ?? (process.argv.includes('--hard') ? 'hard' : '');
+if (fixtureArg && !/^[a-z0-9-]+$/u.test(fixtureName)) throw new Error('Use --fixture=<name> for eval/host-auto/fixture-<name>.mjs');
+const hard = Boolean(fixtureName);
 const executionArg = process.argv.find((arg) => arg.startsWith('--execution-recall='));
 const executionRecall = executionArg?.slice('--execution-recall='.length);
 if (executionArg && !['on', 'off', 'cycle', 'cycle-compact'].includes(executionRecall)) {
@@ -18,7 +22,7 @@ const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
 const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg)
-  && arg !== effortArg && arg !== executionArg);
+  && arg !== effortArg && arg !== executionArg && arg !== fixtureArg);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
 if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -62,7 +66,7 @@ const bundleDir = path.join(profileDir, 'node_modules', name);
 await fs.mkdir(bundleDir, { recursive: true });
 const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST_AUTO_ROOT: root, CC_HOST_AUTO_OUT: out,
   CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
-  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: hard ? 'hard' : '',
+  CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: fixtureName,
   CC_HOST_AUTO_EXECUTION_RECALL: executionRecall ?? '',
   CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: dreamEffort ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();

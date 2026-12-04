@@ -144,7 +144,7 @@ test('241-note recall brings older artifact digest note into candidate manifest 
 });
 
 test('attachRecall records distinguishable lastRecall statuses for invalid-reply, timeout, and isolated session', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model', userMemory: 'project', recallTimeoutMs: 120 });
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false, userMemory: 'project', recallTimeoutMs: 120 });
   await env.pctx.store.saveEntry({
     name: 'release-port',
     type: 'project',
@@ -184,7 +184,7 @@ test('attachRecall records distinguishable lastRecall statuses for invalid-reply
 });
 
 test('enabling isolation while the selector runs prevents its attachment', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model' });
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
   const { file } = await env.pctx.store.saveEntry({ name: 'test workflow', type: 'project', content: 'Run the workflow in staging.' });
   const started = Promise.withResolvers();
   const response = Promise.withResolvers();

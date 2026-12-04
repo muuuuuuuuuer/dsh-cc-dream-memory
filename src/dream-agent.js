@@ -15,9 +15,9 @@ import path from 'node:path';
 import { withFileLock } from './lock.js';
 import { mergeUsage } from './tool-loop.js';
 import { analyzeClaimSupport, bodyLineChanges, citationProofs, supportedParagraphEdits } from './dream-evidence.js';
-import { AGENT_NOTE_PREFIX, checkCitations as checkCitationList, eventText, isInjectedEvent } from './citation.js';
+import { AGENT_NOTE_PREFIX, checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine, summarizeToolOutput } from './citation.js';
 import { memoryHash, replacePassage } from './write-review.js';
-import { currentBody, currentFactLines, statusHidingMessage, statusHidingPage } from './memory-body.js';
+import { currentBody, currentFactLines, mergeObservedEvidence, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, duplicateWikiBody, wikiBatchProblems, wikiOverview, wikiSizeProblem, wikiUsage, wikiUsageLine } from './wiki.js';
 import { describeLlmError } from './llm-call.js';
@@ -42,7 +42,7 @@ import {
 import { totalTokensOf } from './dream.js';
 import { freezeTranscript, isSocialOnly, untilAborted } from './dream-transcript.js';
 import { dreamWorkerTools, resolveDreamPreset, runDreamChild } from './dream-subagent.js';
-import { buildSessionTranscript, countFailedToolResults, isReadOnlyExplorationTool, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
+import { buildSessionTranscript, countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, localDate, renderTranscriptPage, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { createDreamSearch, probeSearchAvailable, sessionTitles } from './dream-search.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { detectExplicitCorrections } from './dream-topics.js';
@@ -95,11 +95,11 @@ What Dream is for, most valuable first:
 2. Notes that stay correct: check notes against what actually happened, and correct, narrow or remove those that contradict it.
 3. A small, high-signal index: the index loads into every session, so merge duplicates, drop one-off and disposable content, and keep every note, page and index line compact. MEMORY.md lists a few wiki pages first, then notes; wiki_index.md, which the host generates and you can read with dream_read_note, lists every page by category. Keep the source notes when you create or update a wiki page. Propose removal of a genuinely redundant note separately when its evidence remains available.
 
-For a reusable recovery, keep the observed failure, working action, applicable conditions and how to verify the result. A successful repair command alone establishes that it ran. Use Memory kind: procedure or Memory kind: snapshot, with Applies when and Verify with lines when needed. A snapshot needs a current source or check before reuse.
+For a reusable recovery, keep the observed failure, working action, applicable conditions and how to verify the result. Record actual observed error codes, exit codes, thresholds, versions, and latest successful run/build IDs as concrete observed facts in direct notes (never hedge real observed values as "for example" or "例如"). Whenever you cite a tool-result event on a direct note, the host automatically appends a verbatim \`## Observed Evidence\` block preserving the exact command, exit code and output — so cite each distinct failure, refusal, warning and latest successful run directly. A successful repair command alone establishes that it ran. Use Memory kind: procedure or Memory kind: snapshot, with Applies when and Verify with lines when needed. A snapshot needs a current source or check before reuse.
 
 The Wiki is a project handbook for people and agents. Create one page per recurring task only when joining evidence from several notes or sessions saves a future reader a lookup or a decision. Search for an existing guide by task first. If a single note or an existing project document already answers the task, reuse it. Zero new pages is a valid outcome.
 - Name the task or symptom in the title. Use description (the one-line index entry) to say when to open it, with a task, symptom or condition the next reader would recognize. Start the body with when it applies and the first decision or next action. Then give the evidence-backed branches or sequence, exceptions and stop conditions, and how to verify completion.
-- Link the relevant source notes with [[file-name]] and cite the material needed to support each decision. Keep exact standalone facts in their direct notes. Update only the affected section of an existing guide and refresh the entry description if its applicability changed. Use rationale to say which repeated lookup or decision the page saves.
+- Link the relevant source notes with [[file-name]] and cite the material needed to support each decision. Keep exact standalone facts and observed values in their direct notes. A Wiki page names the command for each step (including verification commands) and links the note that holds its raw evidence rather than repeating long output lines. Update only the affected section of an existing guide and refresh the entry description if its applicability changed. Use rationale to say which repeated lookup or decision the page saves.
 
 ${MEMORY_SELECTION}
 
@@ -271,6 +271,113 @@ async function offerAgentNotes(stores, reviewed, settled) {
 function oneLine(value, max = 160) {
   const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function linkedCommandOf(event, events) {
+  if (event?.type !== 'tool/result') return '';
+  const id = toolCallIdOf(event);
+  if (!id) return '';
+  for (const other of events.values()) {
+    if (other?.type === 'tool/call' && other.seq < event.seq
+      && (toolCallIdOf(other) || textOf(other?.data?.id)) === id && !isInjectedEvent(other)) {
+      if (isMemoryToolName(other?.data?.name)) return '';
+      let args = other?.data?.arguments;
+      if (typeof args === 'string' && args.startsWith('{')) {
+        try { args = JSON.parse(args); } catch { return ''; }
+      }
+      const cmd = typeof args === 'string' ? args : textOf(args?.command ?? args?.cmd);
+      return cmd.length <= 2048 && scanSecrets(cmd).matches.length === 0 ? cmd.trim().replace(/\s+/gu, ' ') : '';
+    }
+  }
+  return '';
+}
+
+/**
+ * Pure-kernel physical inventory of verified tool results across offered
+ * sessions: distinct non-zero exit outcomes and the latest exit-0 outcome for
+ * commands that ran multiple times with different outputs. Domain-agnostic.
+ */
+export function collectToolObservations(sessions) {
+  const all = [];
+  for (const item of Array.isArray(sessions) ? sessions : []) {
+    const events = item?.bounds?.all;
+    if (!events) continue;
+    const minSeq = item.lookback ? 0 : (item.readSeq ?? -1) + 1;
+    for (const event of events.values()) {
+      if (event?.type !== 'tool/result' || event.seq < minSeq || isInjectedEvent(event)) continue;
+      const toolName = textOf(event?.data?.name ?? event?.data?.toolName ?? event?.data?.message?.toolName);
+      if (isMemoryToolName(toolName)) continue;
+      const exitCode = toolResultExitCode(event);
+      if (!Number.isSafeInteger(exitCode)) continue;
+      const output = summarizeToolOutput(eventText(event), 200);
+      if (!output) continue;
+      const command = linkedCommandOf(event, events);
+      const time = Number.isSafeInteger(event.time) ? event.time : (Number(item.createdAt) || 0);
+      all.push({ sessionId: item.id, seq: event.seq, time, createdAt: Number(item.createdAt) || 0, exitCode, command, output });
+    }
+  }
+  all.sort((a, b) => (a.time - b.time) || (a.createdAt - b.createdAt) || (a.seq - b.seq));
+  const nonzeroMap = new Map();
+  const successByCmd = new Map();
+  for (const obs of all) {
+    if (obs.exitCode !== 0) {
+      const headKey = `${obs.command.toLowerCase()}|${obs.exitCode}|${obs.output.slice(0, 60).toLowerCase()}`;
+      nonzeroMap.set(headKey, obs);
+    } else if (obs.command) {
+      const key = obs.command.toLowerCase();
+      const list = successByCmd.get(key) ?? [];
+      list.push(obs);
+      successByCmd.set(key, list);
+    }
+  }
+  const latestRepeatedSuccess = [];
+  for (const list of successByCmd.values()) {
+    if (new Set(list.map((obs) => obs.output)).size >= 2) latestRepeatedSuccess.push(list.at(-1));
+  }
+  return { all, nonzero: [...nonzeroMap.values()], successByCmd, latestRepeatedSuccess };
+}
+
+function formatToolObs(obs) {
+  const date = obs.time ? localDate(obs.time) : '';
+  const cmd = obs.command ? `\`${oneLine(obs.command, 100)}\` -> ` : '';
+  return `- ${obs.sessionId}#${obs.seq}${date ? ` (${date})` : ''} [exit ${obs.exitCode}] ${cmd}${oneLine(obs.output, 150)}`;
+}
+
+/**
+ * Transparent Coverage Meter: compare offered physical tool outcomes against
+ * what Dream has actually cited in this run.
+ */
+export function toolCoverageGaps(observations, evidence) {
+  if (!observations) return { uncitedNonzero: [], newerSuccess: [] };
+  const citedTool = (Array.isArray(evidence) ? evidence : [])
+    .filter((item) => item?.verified === true && item?.role === 'tool-result');
+  const citedKeys = new Set(citedTool.map((item) => `${item.sessionId}#${item.seq}`));
+  const citedCmdExit = new Set(citedTool
+    .filter((item) => Number.isSafeInteger(item.exitCode))
+    .map((item) => `${textOf(item.toolCommand).trim().toLowerCase()}|${item.exitCode}`));
+
+  const uncitedNonzero = observations.nonzero
+    .filter((obs) => !citedKeys.has(`${obs.sessionId}#${obs.seq}`)
+      && !citedCmdExit.has(`${obs.command.toLowerCase()}|${obs.exitCode}`))
+    .slice(0, 6);
+
+  const newerSuccess = [];
+  const seenCmds = new Set();
+  for (const item of citedTool) {
+    if (item.exitCode !== 0 || !item.toolCommand) continue;
+    const key = item.toolCommand.trim().toLowerCase();
+    if (seenCmds.has(key)) continue;
+    seenCmds.add(key);
+    const list = observations.successByCmd.get(key);
+    if (!list || list.length < 2) continue;
+    const latest = list.at(-1);
+    const citedThisCmd = citedTool.filter((e) => e.exitCode === 0 && textOf(e.toolCommand).trim().toLowerCase() === key);
+    if (citedThisCmd.some((e) => e.sessionId === latest.sessionId && e.seq === latest.seq)) continue;
+    const citedOutputs = new Set(citedThisCmd.map((e) => summarizeToolOutput(e.observedOutput || e.quote, 200)));
+    if (citedOutputs.has(latest.output)) continue;
+    newerSuccess.push(latest);
+  }
+  return { uncitedNonzero, newerSuccess: newerSuccess.slice(0, 4) };
 }
 
 function candidateState(state) {
@@ -557,17 +664,22 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
         if (edited.unchanged) return 'UNCHANGED ' + previous.file;
         body = edited.body;
       }
-      const content = !previous ? body.replace(REMEMBER_REQUEST, '').trim() : body;
-      if (content === '') return 'ERROR: the note needs a durable fact';
-      const hiding = args.retire === true ? '' : statusHidingPage(previous?.body, content);
+      const baseContent = !previous ? body.replace(REMEMBER_REQUEST, '').trim() : body;
+      if (baseContent === '') return 'ERROR: the note needs a durable fact';
+      const hiding = args.retire === true ? '' : statusHidingPage(previous?.body, baseContent);
       if (hiding) return `ERROR: ${file}: ${statusHidingMessage(hiding)}`;
+      // On direct notes, deterministically preserve verbatim tool-result
+      // observations from verified citations so exact exit codes, thresholds,
+      // and run/build IDs survive prose summarization losslessly.
+      const observedLines = !wiki ? valid.map(observedEvidenceLine).filter(Boolean) : [];
+      const content = observedLines.length > 0 ? mergeObservedEvidence(baseContent, observedLines) : baseContent;
       if (wiki) {
         if (!previous && !description) return `ERROR: ${file}: a wiki page needs a description; say when to open it in the index`;
         const problem = wikiSizeProblem({ body: content, previousChars: previous?.body.length ?? 0, usage: await wikiUsage(shadowStore, files), config });
         if (problem) return `ERROR: ${file}: ${problem}`;
       }
       // The single active fact is already the best short index entry.
-      const facts = !previous ? currentFactLines(content) : [];
+      const facts = !previous ? currentFactLines(stripObservedEvidence(content)) : [];
       const shortFact = facts.length === 1 && !facts[0].heading && !facts[0].fenced
         && facts[0].text.length <= 160 ? facts[0].text : '';
       const requestedSources = normalizeSources(args.sources);
@@ -1350,8 +1462,10 @@ export class DreamAgent {
             return settledNow;
           };
 
+          const toolObservations = collectToolObservations(sessions);
           let ended = false;
           let claimReviewSuggested = false;
+          let toolCoverageSuggested = false;
           let rollbackFailure;
           let queue = Promise.resolve();
           const submit = (args, exec) => {
@@ -1532,6 +1646,22 @@ export class DreamAgent {
               } else if (args.done === true && scope && claimFeedback.length > 0 && !claimReviewSuggested) {
                 claimReviewSuggested = true;
                 replies.push('Before finishing, add supporting quotes or narrow the flagged claims. Submit done: true again when the draft is ready for review.');
+              } else if (args.done === true && writes.length > 0 && !toolCoverageSuggested) {
+                const gaps = toolCoverageGaps(toolObservations, evidence);
+                if (gaps.uncitedNonzero.length > 0 || gaps.newerSuccess.length > 0) {
+                  toolCoverageSuggested = true;
+                  const meter = ['Coverage meter before finishing (not yet ended — cite any durable outcomes below on the matching direct note so verbatim evidence is preserved, or call dream_submit with done: true again if they are disposable):'];
+                  if (gaps.uncitedNonzero.length > 0) {
+                    meter.push('Uncited non-zero tool results:\n' + gaps.uncitedNonzero.map(formatToolObs).join('\n'));
+                  }
+                  if (gaps.newerSuccess.length > 0) {
+                    meter.push('Newer successful runs for commands you cited:\n' + gaps.newerSuccess.map(formatToolObs).join('\n'));
+                  }
+                  replies.push(meter.join('\n'));
+                } else {
+                  ended = true;
+                  replies.push((waiting.length ? 'Left for the next run: ' + waiting.join(', ') + '. ' : '') + 'Call structured_output with {"finished":true}.');
+                }
               } else if (args.done === true) {
                 ended = true;
                 replies.push((waiting.length ? 'Left for the next run: ' + waiting.join(', ') + '. ' : '') + 'Call structured_output with {"finished":true}.');
@@ -1659,6 +1789,17 @@ export class DreamAgent {
             inlineSessionBlocks.length
               ? 'Preloaded session digests (complete; already delivered — do not call dream_read_session for these unless you need raw mode:"work" lines; cite [seq N] directly in dream_submit and list any unchanged preloaded session in skipped_sessions):\n'
                 + inlineSessionBlocks.join('\n\n')
+              : '',
+            toolObservations.nonzero.length > 0 || toolObservations.latestRepeatedSuccess.length > 0
+              ? [
+                'Observed tool outcomes across offered sessions (physical facts; cite [session#seq] on direct notes so the host preserves exact exit codes, thresholds and IDs verbatim):',
+                toolObservations.nonzero.length > 0
+                  ? 'Distinct non-zero tool results:\n' + toolObservations.nonzero.slice(0, 10).map(formatToolObs).join('\n')
+                  : '',
+                toolObservations.latestRepeatedSuccess.length > 0
+                  ? 'Latest successful runs for repeated commands:\n' + toolObservations.latestRepeatedSuccess.slice(0, 6).map(formatToolObs).join('\n')
+                  : '',
+              ].filter(Boolean).join('\n')
               : '',
             rejected.length > 0
               ? 'Previously rejected proposals. Revisit these only with new evidence:\n'

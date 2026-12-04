@@ -316,6 +316,8 @@ export function normalizeStatus(raw) {
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
       recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
+      recallAfterToolFailure: config.recallAfterToolFailure !== false,
+      autoRecallWholeStore: config.autoRecallWholeStore !== false,
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),

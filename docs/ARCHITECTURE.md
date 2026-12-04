@@ -360,7 +360,8 @@ agent/pre-step（异步瀑布）
         → selector 只能选清单里的文件（开场最多选 5 篇，附加受 autoRecallMaxFiles 默认 3 约束；
           recentTools 降噪；完整页按版本去重，截断页在尚未展示的命中段落中挑选）
         → 选择失败时只允许满足适用范围的强词面匹配兜底；取消时跳过附加
-        → 选中项核对文件版本。短页保留顺序，长页优先附加命中段落及相邻条件，合计受 autoRecallMaxChars 限制
+        → 当前生效笔记合计装得进 autoRecallMaxChars 时（autoRecallWholeStore），跳过 selector，按排序整条附上全部未展示笔记；只适用于另一环境的笔记不附
+        → 选中项核对文件版本。开场召回整条附上笔记，装不下就给指针，不按命中段落切片；报错后召回仍附命中段落及相邻条件，合计受预算限制
         → 追加 {source.kind:'plugin:cc-memory-recall'} 消息（标明是背景、可能过时）
 ```
 
@@ -550,7 +551,8 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `recallProvider` / `recallModel` | `''` | selector 用的模型对；空 = 当前默认模型 |
 | `recallTimeoutMs` / `recallMaxCandidates` | `6000` / `200` | 选择器超时 / 候选上限 |
 | `recallAfterToolFailure` | `true` | 允许同一宿主轮在新工具失败后的模型请求前补一次定向召回；设为 `false` 时仅在用户输入后召回 |
-| `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `3000` | 每条消息最多附加的记忆数 / 总字符数（硬预算） |
+| `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数（硬预算）；开场召回整条附上或给指针 |
+| `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时，开场整条附上全部笔记、不调用 selector |
 | `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆；本 turn 已写记忆则跳过 |
 | `autoExtractEveryTurns` | `3` | 每 N 个主线 turn 最多抽一次 |
 | `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次抽取最多写入条数 / 最近转写字符预算 |

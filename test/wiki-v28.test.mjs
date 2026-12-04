@@ -533,7 +533,7 @@ test('the Wiki reader understands old and new session citations', () => {
 });
 
 test('a confirmed note correction holds its Wiki until a cited revision is adopted', async (t) => {
-  const env = await dreamSetup(t, { recallMode: 'model' });
+  const env = await dreamSetup(t, { recallMode: 'model', autoRecallWholeStore: false });
   const store = env.pctx.store;
   const service = env.mods.status.createStatusService(env.runtime);
   await writePage(store, 'release', {

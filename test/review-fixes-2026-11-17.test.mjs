@@ -237,7 +237,7 @@ test('cleanup rechecks a missing directory after acquiring the state lock', asyn
 });
 
 test('retired memories cannot consume the selector candidate budget', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', recallMaxCandidates: 1 });
+  const env = await toolsEnv(t, { recallMode: 'model', autoRecallWholeStore: false, recallMaxCandidates: 1 });
   const retired = await env.pctx.store.saveEntry({
     name: 'Rollback deployment', type: 'project', description: 'Rollback deployment method',
     content: 'STATUS: superseded\nOld approach.',

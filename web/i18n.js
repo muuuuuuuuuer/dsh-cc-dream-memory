@@ -3,7 +3,8 @@ import en from '../locale/en.json';
 import zh from '../locale/zh.json';
 
 export const NS = 'dsh-cc-dream-memory';
-const DICTIONARIES = { en, zh };
+const stripMeta = (dict) => Object.fromEntries(Object.entries(dict).filter(([key, value]) => key !== 'meta' && typeof value === 'string'));
+const DICTIONARIES = { en: stripMeta(en), zh: stripMeta(zh) };
 
 export function makeFallbackTranslate(ctx) {
   return (key, params) => {

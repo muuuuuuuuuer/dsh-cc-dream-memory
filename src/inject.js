@@ -24,39 +24,26 @@ import { attachRecall } from './recall.js';
 import { MEMORY_SELECTION } from './rules.js';
 
 export const CONTEXT_NAME = 'cc-memory';
+export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 'memory_read', 'memory_search']);
 const DEFAULT_ORDER = 850;
 /** Reasons that rebuild a session's snapshot; everything else leaves it frozen. */
 const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual']);
 
 /**
- * Claude Code's system prompt tells the model it owns a persistent memory
- * directory; without that sentence the four tools alone are easy to ignore.
- * This is the compact manual: the four note types, what not to save, the
- * frontmatter contract, absolute dates, and verify-before-recommending. It is
- * deliberately shorter than Claude Code's section (no team scope, no import or
- * rules prose) so first turns stay cheap. Paths stay out of the prompt (see the
- * injection tests).
+ * Compact memory manual injected on first turn. Tool parameter rules and
+ * frontmatter format live in the `memory_*` tool schemas (tool-design.md:
+ * say each fact once) so first turns stay lean.
  */
 export const MEMORY_INSTRUCTIONS = [
-  'You have a persistent memory directory for this project. MEMORY.md in it is your index: one line per note, `- [Title](file.md) — one-line hook`.',
-  'Write one topic file per note via memory_save (passing name, description, type, and Markdown content — the host writes the YAML frontmatter automatically; do not repeat `---` frontmatter inside content). Keep each index line short (about 150 characters) and move detail into the topic file.',
-  'Topic file metadata fields:',
-  '---',
-  'name: <stable short name>',
-  'description: <one line; a future session uses this to decide whether to read the note>',
-  'type: user | feedback | project | reference',
-  '---',
+  'You have a persistent memory directory for this project. MEMORY.md is your index (`- [Title](file.md) — one-line hook`). Keep each index line short (~150 chars) and put detail in one topic file per note via memory_save (never write `---` frontmatter inside content).',
   'Use the four types deliberately:',
-  '- user: who the user is: role, expertise, background. Shared by every project on this machine.',
-  '- feedback: how the user wants you to work: a correction, an approach the user confirmed, or how answers should be written. Keep a simple preference to one sentence. Include **Why:** or **How to apply:** only for a stated reason or non-obvious application the user confirmed.',
-  '- project: facts about this project that workspace files do not record: goals, deadlines, decisions, style or domain constraints, and how it is released or run. Add **Why:** and **How to apply:** when they are not obvious.',
-  '- reference: where external information lives (URLs, dashboards, docs) and what it is for.',
+  '- user: who the user is (role, expertise, background). Shared by every project on this machine.',
+  '- feedback: how the user wants you to work (corrections, confirmed approaches, style). Keep simple preferences to one sentence; include **Why:** or **How to apply:** when non-obvious.',
+  '- project: durable project facts not recorded in workspace files (goals, deadlines, decisions, domain constraints, release/ops procedures). Add **Why:** and **How to apply:** when helpful.',
+  '- reference: pointers to external resources (URLs, dashboards, docs) and what they are for.',
   MEMORY_SELECTION,
-  'Do not save secrets, one-off tasks, or anything a session can re-derive.',
-  'Do not save what memory-rules.md or this instruction block already states. Update an existing note instead of adding a near-duplicate; merge duplicates and delete notes that are no longer true.',
-  'When the user corrects something a note says, update that note now with memory_update: change only the wrong passage and keep the conditions that still hold.',
-  'Give `sources` (repo-relative paths, optionally `path#symbol`, at most 10) when a fact depends on specific files; they anchor the note, they are not a summary of the code. The host warns when a source is gone.',
-  'Write dates as absolute dates (2026-11-13), never "today" or "yesterday".',
+  'Do not save secrets, one-off tasks, or anything re-derivable from the repo, memory-rules.md, or these instructions. When the user corrects something a note says, update that note now with memory_update: change only the wrong passage and keep the conditions that still hold. Update existing notes instead of adding near-duplicates; delete notes that are no longer true.',
+  'Anchor file-dependent facts with repo-relative `sources` (`path` or `path#symbol`); the host warns if a source changes. Write absolute dates (e.g. 2026-11-13), never "today" or "yesterday".',
   'Before recommending from memory, verify the file, symbol, flag, or premise still holds. If memory conflicts with what you observe, trust the observation and update the note.',
   'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
 ].join('\n');
@@ -205,14 +192,18 @@ export function registerInjection(ctx, runtime) {
   };
 
   /** Build one agent's injected text from the current store contents. */
-  const buildText = async (agent) => {
+  const buildSnapshot = async (agent) => {
     const effective = configNow();
-    if (effective.enabled === false || effective.autoMemoryEnabled === false) return '';
-    if (!runtime.canWriteMemory(agent)) return '';
+    if (effective.enabled === false) return { text: '', allowTools: false };
+    if (!runtime.canWriteMemory(agent)) return { text: '', allowTools: false };
     const projectContext = await runtime.forAgent(agent);
-    if (!projectContext || disposed) return '';
-    // `/memory session use off`: this session loads no memory at all.
-    if (runtime.sessionFlags?.(projectContext, agent.id).use === false) return '';
+    if (!projectContext || disposed) return { text: '', allowTools: true };
+    const flags = runtime.sessionFlags?.(projectContext, agent.id);
+    const allowTools = flags?.isolate !== true;
+    if (effective.autoMemoryEnabled === false) return { text: '', allowTools };
+    // `/memory session use off`: this session loads no memory automatically,
+    // while memory tools remain available unless `isolate` is also on.
+    if (flags?.use === false) return { text: '', allowTools };
     const index = await injectedHead(projectContext);
     const user = await runtime.userContext?.(projectContext);
     const userIndex = user ? await injectedHead(user) : undefined;
@@ -227,7 +218,34 @@ export function registerInjection(ctx, runtime) {
     });
     // A metrics failure never blocks or changes the injected text.
     runtime.track(recordInjection(projectContext.paths));
-    return text;
+    return { text, allowTools };
+  };
+
+  const syncToolRestriction = (record, allow) => {
+    if (!record || disposed) return;
+    if (allow) {
+      if (record.disposeRestrict) {
+        try {
+          record.disposeRestrict();
+        } catch (error) {
+          warn('lift tool restriction', error);
+        }
+        record.disposeRestrict = null;
+      }
+      return;
+    }
+    if (record.disposeRestrict) return;
+    const agentCtx = record.agent?.ctx;
+    const tools = agentCtx?.get?.('tools');
+    if (!tools || typeof tools.restrict !== 'function') return;
+    try {
+      const dispose = typeof agentCtx?.effect === 'function'
+        ? agentCtx.effect(() => tools.restrict({ deny: MEMORY_TOOL_NAMES }), 'cc-memory.tool-restrict')
+        : tools.restrict({ deny: MEMORY_TOOL_NAMES });
+      record.disposeRestrict = typeof dispose === 'function' ? dispose : null;
+    } catch (error) {
+      warn('restrict memory tools', error);
+    }
   };
 
   /**
@@ -235,6 +253,10 @@ export function registerInjection(ctx, runtime) {
    * that arrives during a build schedules exactly one more build afterwards.
    */
   const build = (record) => {
+    if (record.restrictedOnly) {
+      syncToolRestriction(record, false);
+      return Promise.resolve();
+    }
     if (record.building) {
       record.again = true;
       return record.building;
@@ -244,13 +266,17 @@ export function registerInjection(ctx, runtime) {
         do {
           record.again = false;
           let text = '';
+          let allowTools = configNow().enabled !== false && runtime.canWriteMemory(record.agent);
           try {
-            text = await buildText(record.agent);
+            const built = await buildSnapshot(record.agent);
+            text = built.text;
+            allowTools = built.allowTools;
           } catch (error) {
             warn('build injection text', error);
           }
           if (disposed || !records.has(record.agent.id)) return;
           cache.set(record.agent.id, text);
+          syncToolRestriction(record, allowTools);
         } while (record.again && !disposed);
       } finally {
         record.building = null;
@@ -268,14 +294,25 @@ export function registerInjection(ctx, runtime) {
       existing.agent = agent;
       return existing.building ?? Promise.resolve();
     }
-    if (!runtime.canWriteMemory(agent)) return Promise.resolve();
+    if (!runtime.canWriteMemory(agent)) {
+      const restricted = {
+        agent, dispose: null, disposeRecall: null, disposeRestrict: null,
+        restrictedOnly: true, recallShown: new Set(), building: null, again: false,
+      };
+      records.set(sessionId, restricted);
+      syncToolRestriction(restricted, false);
+      return Promise.resolve();
+    }
     const agentCtx = agent.ctx;
     const systemPrompt = agentCtx?.get?.('systemPrompt');
     if (!systemPrompt || typeof systemPrompt.context !== 'function') {
       warn('systemPrompt.context', new Error(`no systemPrompt service in agent ${sessionId} scope`));
       return Promise.resolve();
     }
-    const record = { agent, dispose: null, disposeRecall: null, recallShown: new Set(), building: null, again: false };
+    const record = {
+      agent, dispose: null, disposeRecall: null, disposeRestrict: null,
+      restrictedOnly: false, recallShown: new Set(), building: null, again: false,
+    };
     try {
       const dispose = agentCtx.effect(
         () => systemPrompt.context({ name: CONTEXT_NAME, order, required: false, text: () => cache.get(sessionId) ?? '' }),
@@ -300,7 +337,7 @@ export function registerInjection(ctx, runtime) {
     const record = records.get(sessionId);
     if (record) {
       records.delete(sessionId);
-      for (const dispose of [record.disposeRecall, record.dispose]) {
+      for (const dispose of [record.disposeRestrict, record.disposeRecall, record.dispose]) {
         try {
           dispose?.();
         } catch (error) {

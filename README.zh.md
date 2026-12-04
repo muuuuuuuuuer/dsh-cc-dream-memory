@@ -23,18 +23,15 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 可以查看 Cedar 示例在 DSH Web 和 DeepSeek Flash 上的实际运行过程。[首次召回录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## 0.32.0 的主要更新
+## 0.33.0 的主要更新
 
-- **工具报错后可以步间召回。** Dream 提议保存带有失败现象、适用环境和验证步骤的修法。采纳后，新会话遇到匹配的工具报错，可以在代理执行下一步前补上修法。
-- **结果反馈账本记录修法有没有奏效。** 宿主区分执行了修法和原检查复验通过。能够归因的执行失败或用户纠正会让对应笔记进入 Dream 复查。
-- **Dream 模型和推理深度由你选。** 在「记忆 → 设置 → Dream 模型」配置，新开手动和自动 Dream 即可使用。开启自动 Dream 后，有证据的恢复或显式纠错可在轮末提前触发整理。
-- **Dream 提案独立排队。** Wiki 与同时修改的引用笔记一起审阅。旧提案等待确认时，新运行仍可整理其他主题。
-- **Dream 启动时带入更少上下文。** 宿主有 `minimal` 预设时优先使用，折叠重复的只读探查，并预加载小会话的精简记录。需要精确证据时仍可回读原始事件。[成本实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md#dream-成本与推理档位实验)
-- **召回改进了中文问法和精确错误码。** 候选保留更完整的简介，长笔记可以送达多段互补摘录，失败兜底能识别 Wiki 与被引用笔记的关系。
-- **显式纠正能更早拿到相关笔记。** 抽取开始时可带上最相关的现行笔记，无工具调用的短确认可跳过抽取。
-- **召回和 Dream 的启发式可逐项关闭做对照。** 冻结夹具和回放工具逐题核对证据送达、环境隔离、结果反馈、延迟与成本。[评测与减法消融](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
+- **小库整库召回与 12 KB 预算。** 默认开启 `autoRecallWholeStore` 并将默认预算提至 12,000 字符：当前有效记忆能装入预算时直接整库附带，跳过一次选择器模型调用；超出预算后再自动回退到模型挑选。开场召回始终按整篇笔记或指引指针交付，不再中途截断关键步骤。
+- **Dream 物理证据内核与跨领域泛化。** Dream 自动把经过宿主核验的工具输出与用户原话原文（`## Observed Evidence`）随笔记一起落盘，并新增物理工具事件覆盖度度量，避免命令、错误码、退出码和版本号在归纳中丢失（已在 Heron 与独立新增的 Kestrel 10 题夹具上通过实测）。
+- **聊天流专用记忆工具行。** `memory_save`、`memory_update`、`memory_read`、`memory_search` 拥有紧凑的专用工具卡片，支持流式参数展示、展开查看结果与轨迹跳转。
+- **全局设置页与即时同步状态角标。** 无需先打开会话，即可在「设置 → 内置插件 → 记忆」统一管理全部 6 个全局开关与 Dream 模型。输入框旁的记忆角标在写入、切换开关、Dream 审阅或忽略召回后立即刷新，点击可直接打开记忆标签页。
+- **更深度的 DSH 宿主集成。** 关闭插件、隔离会话与 `subagentMemory: 'off'` 子代理会通过 `agent.ctx.tools.restrict` 原生隐藏 `memory_*` 工具；开关状态同步写回 `configEditor`；新增可选 `ccMemoryActivity` 会话投影；插件市场与管理器补齐中英文详情页与自适应深浅色预览图。
 
-[0.32.0 完整更新日志、配置和升级说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
+[0.33.0 完整更新日志、配置和升级说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-03)
 
 ### 执行期召回演示
 
@@ -56,12 +53,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-要从 npm 固定安装 0.32.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`。
+要从 npm 固定安装 0.33.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`。
 
-桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.32.0 GitHub 发布包地址。
+桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.33.0 GitHub 发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
 ```
 
 启用插件，重启 DeepSeek Harness，然后新建会话。

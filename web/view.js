@@ -9,6 +9,7 @@ import { WIKI_INDEX_FILE, isWikiPage } from './wiki-model.js';
 import { WikiTab } from './wiki-tab.js';
 import { errorInfo, errorText, loadSummary, planWaiting, projectLabel } from './model.js';
 import { formatError } from './format.js';
+import { notifyMemoryStatusChanged } from './chip-bus.js';
 import { resolveBackend, resolveT } from './slot-props.js';
 
 const TABS = ['memories', 'wiki', 'tidy', 'settings'];
@@ -143,6 +144,7 @@ function MemoryView(props) {
       notifyError(error);
     }
     if (options.refresh !== false) await refresh();
+    if (outcome !== null && key !== 'refresh') notifyMemoryStatusChanged(backend?.sessionId);
     busyRef.current = '';
     if (alive.current) setBusy('');
     return outcome;

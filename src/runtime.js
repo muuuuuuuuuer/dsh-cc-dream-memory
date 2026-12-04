@@ -54,6 +54,8 @@ const OVERRIDE_KEYS = [
   'autoMemoryEnabled',
   'autoDreamEnabled',
   'autoExtract',
+  'recallAfterToolFailure',
+  'autoRecallWholeStore',
 ];
 
 function runtimeOverrides(data) {
@@ -181,8 +183,9 @@ export class MemoryRuntime {
    * @returns {Promise<object>} the persisted overrides.
    */
   async setOverrides(patch) {
+    const cleanPatch = runtimeOverrides(patch);
     const next = await withFileLock(`${this.overrideFile}.lock`, async () => {
-      const updated = { ...readOverrides(this.overrideFile), ...runtimeOverrides(patch) };
+      const updated = { ...readOverrides(this.overrideFile), ...cleanPatch };
       const temporary = `${this.overrideFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
       try {
         await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
@@ -194,6 +197,22 @@ export class MemoryRuntime {
       this._overrideCache = { at: Date.now(), data: updated };
       return updated;
     }, { strict: true });
+    // Also persist to the active DSH profile patch when configEditor is
+    // available (references/configuration.md), keeping one source of truth.
+    const editor = this.ctx?.get?.('configEditor');
+    const entry = this.ctx?.fiber?.entry;
+    if (editor && typeof editor.edit === 'function' && entry !== undefined && Object.keys(cleanPatch).length > 0) {
+      try {
+        await editor.edit(entry, (current) => ({
+          ...(current && typeof current === 'object' ? current : {}),
+          ...cleanPatch,
+        }));
+      } catch (error) {
+        // Higher-layer overrides or read-only profiles keep the local override active.
+        // eslint-disable-next-line no-console
+        console.warn('[cc-memory] configEditor.edit skipped:', error?.message ?? error);
+      }
+    }
     this.invalidateAllInjections("config");
     return next;
   }

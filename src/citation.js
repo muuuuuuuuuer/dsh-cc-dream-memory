@@ -8,11 +8,13 @@
  * quote is the model's call.
  */
 import { normalizeForMatch, splitEvidenceClauses } from './dream-evidence.js';
-import { contentToText, isMemoryToolName, looksPasted, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { contentToText, isMemoryToolName, localDate, looksPasted, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { scanSecrets } from './secrets.js';
 import { isWikiName } from './store.js';
 
 const MAX_QUOTE = 500;
+const MAX_OBSERVED_OUTPUT = 320;
+const EXIT_LINE_RE = /^\[exit\s+code:\s*-?\d+\]$/iu;
 /** Shorter quotes match too easily to count as a check; CJK text is denser. */
 const MIN_QUOTE_CHARS = 8;
 const MIN_CJK_QUOTE_CHARS = 4;
@@ -105,6 +107,45 @@ function commandOf(call) {
 }
 
 /**
+ * Compact, secret-free raw tool output for lossless kernel evidence attachment.
+ * Keeps both head and tail when truncated so opening errors and closing status
+ * markers both survive.
+ */
+export function summarizeToolOutput(rawText, max = MAX_OBSERVED_OUTPUT) {
+  const lines = String(rawText ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\s+/gu, ' ').trim())
+    .filter((line) => line !== '' && !EXIT_LINE_RE.test(line));
+  if (lines.length === 0) return '';
+  let joined = lines.join(' | ');
+  if (joined.length > max) {
+    const head = Math.floor(max * 0.65);
+    const tail = Math.max(40, max - head - 3);
+    joined = `${joined.slice(0, head).trimEnd()} … ${joined.slice(-tail).trimStart()}`;
+  }
+  return scanSecrets(joined).matches.length === 0 ? joined : '';
+}
+
+/**
+ * Deterministic single-line bullet for the host-managed `## Observed Evidence`
+ * block on direct notes. Returns '' for non-tool-result or sensitive evidence.
+ */
+export function observedEvidenceLine(evidence) {
+  if (!evidence || evidence.verified !== true || evidence.role !== 'tool-result') return '';
+  const output = summarizeToolOutput(evidence.observedOutput || evidence.quote);
+  if (!output) return '';
+  const date = Number.isSafeInteger(evidence.eventTime) ? localDate(evidence.eventTime) : '';
+  const exit = Number.isSafeInteger(evidence.exitCode) ? `[exit ${evidence.exitCode}]` : '';
+  const cmd = typeof evidence.toolCommand === 'string' && evidence.toolCommand.trim() !== ''
+    && scanSecrets(evidence.toolCommand).matches.length === 0
+    ? `\`${oneLine(evidence.toolCommand, 160)}\` ->`
+    : '';
+  const prefix = [date, exit, cmd].filter(Boolean).join(' ');
+  return `- ${prefix ? `${prefix} ` : ''}${output}`;
+}
+
+/**
  * Check one citation `{quote, session_id, seq?}` or `{quote, memory_file}`.
  * Existence and role only.
  *
@@ -150,11 +191,14 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     const linkedCall = linkedToolCall(event, events);
     const toolCommand = commandOf(linkedCall);
     const toolName = toolOrigin(event, events).trim();
+    const rawEventText = eventText(event);
+    const observedOutput = event.type === 'tool/result' ? summarizeToolOutput(rawEventText) : '';
     return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role: eventRole(event),
-      ...citationContext(eventText(event), wanted),
+      ...citationContext(rawEventText, wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
       ...(toolName ? { toolName } : {}),
       ...(toolCommand ? { toolCommand } : {}),
+      ...(observedOutput ? { observedOutput } : {}),
       ...(Number.isSafeInteger(event.time) ? { eventTime: event.time } : {}) } };
   };
   if (given || requireSeq) {

@@ -23,18 +23,15 @@ After setup, import two sample Cedar CI records into a demo workspace and ask wh
 
 See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## What’s new in 0.32.0
+## What’s new in 0.33.0
 
-- **Recall can help after a tool fails.** Dream proposes a repair with the observed failure, the applicable environment and the verification step. Once you adopt the proposal, a matching failure in a future chat can bring the repair into context before the next step.
-- **Memory tracks what worked.** The host distinguishes executing a recalled command from passing the original check. An attributable failure or user correction can send the relevant note back to Dream for review.
-- **Choose Dream’s model and reasoning level.** New manual and automatic runs use your choice in **Memory → Settings → Dream model**. With automatic Dream enabled, a verified recovery or explicit correction can bring the next review forward to the end of the turn.
-- **Dream proposals wait independently.** Review related Wiki and source edits together. New runs can bring in other work while earlier proposals wait for review.
-- **Dream starts with less context.** It uses the host’s minimal preset when available, folds repeated read-only probes and preloads small session digests. It can still read source events when it needs exact evidence. [Cost trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory#dream-cost-and-reasoning-trials)
-- **Recall handles Chinese queries and exact error codes.** The selector keeps fuller note descriptions, recall can attach complementary excerpts, and the fallback recognizes a Wiki guide and its cited note as related evidence.
-- **Corrections can reach the extractor earlier.** Relevant current notes can be preloaded for explicit corrections. Short acknowledgments without tool calls can skip extraction.
-- **Each recall and Dream heuristic can be tested separately.** Frozen fixtures and replay runners compare evidence delivery, scope, feedback, latency and cost. [Evaluation and ablation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/opt-baseline/README.md)
+- **Whole-store recall for small memories.** With `autoRecallWholeStore` enabled and a 12,000-character budget, opening recall attaches every current note in full without calling a selector model, falling back to model selection as memory grows. Opening recall delivers whole notes or pointers rather than mid-note slices.
+- **Stronger physical evidence in Dream notes.** Dream attaches verbatim host-verified quotes (`## Observed Evidence`) from tool results and user messages, tracks physical tool-event coverage, and generalizes across domains (verified on both Heron and the new independent Kestrel 10-question fixture).
+- **Dedicated memory tool rows in chat.** `memory_save`, `memory_update`, `memory_read`, and `memory_search` render compact native tool rows with streaming targets, expandable details, and trajectory inspect links.
+- **Global Settings tab and instant composer chip.** Configure all six memory switches and the Dream model under **Settings → Built-in plugins → Memory** even before opening a conversation. The composer Memory chip refreshes immediately after saves, toggles, or Dream reviews and jumps straight to the Memory tab when clicked.
+- **Deeper DSH host integration.** Isolated sessions, disabled plugins, and `subagentMemory: 'off'` subagents hide `memory_*` tools natively via `agent.ctx.tools.restrict`. Runtime toggles sync through `configEditor`, an optional `ccMemoryActivity` session projection tracks activity, and Plugin Manager metadata includes `DETAIL.md` and a light/dark preview diagram.
 
-[Full 0.32.0 changelog, configuration and upgrade notes](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
+[Full 0.33.0 changelog, configuration and upgrade notes](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-03)
 
 ### Execution-time recall in action
 
@@ -56,12 +53,12 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To pin version 0.32.0 on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`.
+To pin version 0.33.0 on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`.
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the 0.32.0 GitHub release archive URL.
+In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the 0.33.0 GitHub release archive URL.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
 ```
 
 Enable the plugin, restart DeepSeek Harness and open a new chat.

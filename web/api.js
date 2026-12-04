@@ -125,6 +125,14 @@ export function createBackend({ api, sessionId, connection }) {
     };
   }
 
+  async function globalStatus() {
+    const data = await get('/status', { view: 'global' });
+    return {
+      ...normalizeStatus(data),
+      projectCount: asNumber(data.projectCount, 0),
+    };
+  }
+
   /** The user marked a recalled note not relevant: recall stops attaching it in this conversation. */
   async function dismissRecall(file, scope) {
     return post('/recall-dismiss', { file, scope: scope === 'user' ? 'user' : 'project' });
@@ -256,6 +264,7 @@ export function createBackend({ api, sessionId, connection }) {
     status,
     dreamCoverage,
     chipStatus,
+    globalStatus,
     dismissRecall,
     fileHistory,
     file,

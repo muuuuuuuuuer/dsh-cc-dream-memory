@@ -80,7 +80,7 @@ test('the injected snapshot carries a separate user index and the privacy line',
 });
 
 test('recall offers user notes as scope user and reads them from the user store', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model' });
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
   const { store } = await env.runtime.userContext(env.pctx);
   // The same file name exists in both layers: the selector must be able to tell them apart.
   const person = await store.saveEntry({ name: 'role', type: 'user', description: 'who I am', content: 'STATUS: current\nUser is a Rust engineer.' });
