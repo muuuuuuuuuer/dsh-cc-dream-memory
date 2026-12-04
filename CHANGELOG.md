@@ -3,7 +3,7 @@
 ## 0.32.0 (2026-12-02)
 
 - The Memory settings panel can choose a Dream model and reasoning effort from the host's model catalog. New manual and automatic runs use the saved selection. Interrupted runs resume with their original selection.
-- Recall can follow up after a real mid-turn tool failure (`recallAfterToolFailure`, on by default), using a newly observed error code, exception, exit code and environment scope to attach one scoped remedy before the next tool step. DeepSeek recall selector calls explicitly pass `reasoningEffort: 'off'` while Dream keeps its full reasoning depth.
+- Recall can follow up after a real mid-turn tool failure (`recallAfterToolFailure`, on by default), using a newly observed error code, exception, exit code and environment scope to attach one scoped remedy before the next tool step. DeepSeek recall selector calls explicitly pass `reasoningEffort: 'off'`. Dream uses its separately configured reasoning level.
 - Dream queues independent proposals (`dreamPending`). Related Wiki and source edits are grouped and reviewed together, while stale or competing proposals stay isolated without blocking other notes.
 - Explicit corrections and observed recoveries can trigger the regular Dream pipeline at turn end whenever automatic Dream is enabled. Also added shared memory applicability rules for automatic recall and `memory_read`, and an execution Outcome Ledger that tracks recoveries and failures for Dream maintenance.
 - Dream prefers the host’s minimal agent preset when available. The digest folds repeated read-only probes and preloads small session histories, with raw events available for evidence checks.

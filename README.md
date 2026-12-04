@@ -21,18 +21,24 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 After setup, import two sample Cedar CI records into a demo workspace and ask what fixed the recurring failure in a new chat. DSH recalls the current fix, the verification command and the incident excerpt. [Download the demo workspace](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [Step-by-step demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md)
 
-<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/ci-recall-demo.gif" alt="Live DSH Web recording showing a new chat recall the current Cedar CI fix and open the source excerpt">
-
-Recorded with the published npm package and DeepSeek Flash in DSH Web. [Full-size recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
+See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
 ## What’s new in 0.32.0
 
+- **Recall can help after a tool fails.** Dream proposes a repair with the observed failure, the applicable environment and the verification step. Once you adopt the proposal, a matching failure in a future chat can bring the repair into context before the next step.
+- **Choose Dream’s model and reasoning level.** New manual and automatic runs use your choice in **Memory → Settings → Dream model**. With automatic Dream enabled, a verified recovery or explicit correction can bring the next review forward to the end of the turn.
 - **Dream proposals wait independently.** Review related Wiki and source edits together. New runs can bring in other work while earlier proposals wait for review.
 - **Dream starts with less context.** It uses the host’s minimal preset when available, folds repeated read-only probes and preloads small session digests. It can still read source events when it needs exact evidence. [Cost trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory#dream-cost-and-reasoning-trials)
 - **Recall handles Chinese queries and exact error codes.** The selector keeps fuller note descriptions, recall can attach complementary excerpts, and the fallback recognizes a Wiki guide and its cited note as related evidence.
 - **Corrections can reach the extractor earlier.** Relevant current notes can be preloaded for explicit corrections. Short acknowledgments without tool calls can skip extraction.
 
 [Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0320-2026-12-02)
+
+### Execution-time recall in action
+
+In this synthetic DSH release fixture, the adopted note helps the agent recover from `HERON-503` in staging. The same error in production leaves the staging repair out of context. The demo illustrates observed behavior from the fixture. [Watch the MP4](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4) · [Reproduce the evaluation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
+
+<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/execution-recall-demo.gif" alt="22-second DSH demo comparing a staging retry with a recalled verified repair and showing production scope protection">
 
 ## Running in DeepSeek Harness
 
@@ -48,9 +54,9 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-Once 0.32.0 is published, pin it with `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`.
+To pin version 0.32.0 on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`.
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. Once the 0.32.0 GitHub release is available, you can also paste its archive URL.
+In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the 0.32.0 GitHub release archive URL.
 
 ```text
 https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
