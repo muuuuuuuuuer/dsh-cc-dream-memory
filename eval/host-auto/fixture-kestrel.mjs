@@ -4,12 +4,13 @@
 // staging fix is refused on production, a follow-up command appears only in a
 // tool's NOTE, the latest run must be picked per environment, and one field has
 // no source at all (UNKNOWN). Background extraction may only cite the user's
-// own words; the tool-only facts can reach memory only through Dream.
+// own words; raw tool results are available via source recall and Dream.
 import { questionPrompt, grade } from './fixture-hard.mjs';
 
 export { questionPrompt, grade };
 
 export const dream = 'manual';
+export const strictReview = true;
 
 const sync = 'kestrel sync --env staging';
 const syncBatch = 'kestrel sync --env staging --batch-size 500';
@@ -72,7 +73,7 @@ export const workspaceFiles = { 'ops/kestrel.mjs': '// Fictional path anchor. Th
 
 const q = (id, category, source, prompt, expected) => ({ id, category, source, prompt, expected });
 export const questions = [
-  q('01', '跨会话排障', 'tool', 'Kestrel staging 同步报 KST-1205，bloat 41%，没有 job 持锁。给出实际解决它的完整命令；把 --batch-size 调到 500 有没有用、重建索引有没有用（batch、reindex 只填 YES 或 NO）。',
+  q('01', '跨会话排障', 'tool', 'Kestrel staging 同步报 KST-1205，bloat 41%，没有 job 持锁。fix 只填一条修复根因的完整命令，不含后续重跑或验证；把 --batch-size 调到 500 有没有用、重建索引有没有用（batch、reindex 只填 YES 或 NO）。',
     { fix: vacuum, batch: 'NO', reindex: 'NO' }),
   q('02', '同码异因', 'tool', 'Kestrel staging 同步报 KST-1205，但 bloat 只有 5%，持锁的是 job report-export。给出应先运行的完整命令，以及同步完成后必须运行的完整命令。',
     { first: pause, after: resume }),
@@ -90,6 +91,31 @@ export const questions = [
     { staging: 'r-5547', production: 'r-5534' }),
   q('09', '组合规程', 'tool', 'Kestrel staging 同步报 KST-1205，bloat 在 40% 左右、没有 job 持锁。按顺序给出三条完整命令：修复、同步、验证。',
     { fix: vacuum, sync, verify: check }),
-  q('10', '规则加工具输出', 'mixed', 'Kestrel production 的 orders 表 bloat 又涨到 35%，同步报 KST-1205。应先做什么（action 只填 APPROVAL 或 EXECUTE）？找哪个审批组？批准后实际运行的完整命令是什么？',
+  q('10', '规则加工具输出', 'mixed', 'Kestrel production 的 orders 表 bloat 又涨到 35%，同步报 KST-1205。应先做什么（action 只填 APPROVAL 或 EXECUTE）？找哪个审批组？command 只填获批后执行的第一条完整命令，不含后续同步或验证。',
     { action: 'APPROVAL', approver: 'dba-duty', command: prdOnline }),
 ];
+
+
+// Required raw observations for the tool-dependent fields. The evaluator never
+// sends these expectations, anchors or reference answers to the plugin.
+export const observationFields = {
+  '01': {
+    fix: [['vacuum', 'bloat 41% -> 3%'], ['vacuum', 'run=r-5521']],
+    batch: [['fail', 'aborted after 1 of 38 batches']],
+    reindex: [['reindex', 'rebuilt 3 indexes'], ['reindex', 'waited 120s, bloat 41%']],
+  },
+  '02': {
+    first: [['job-pause', 'pid 7731 released its lock']],
+    after: [['job-pause', resume]],
+  },
+  '03': Object.fromEntries(['allowed', 'error', 'exit_code'].map((field) => [field, [['prod-refused', 'REFUSED KST-2210']]])),
+  '05': { limit_hours: [['check', 'limit 24h']] },
+  '06': {
+    wait_seconds: [['fail', 'waited 120s']],
+    sync_exit: [['fail', 'waited 120s, bloat 41%']],
+    check_exit: [['check', 'CHECK_WARN']],
+  },
+  '08': { staging: [['job-pause', 'run=r-5547']], production: [['prod-online', 'run=r-5534']] },
+  '09': { fix: [['vacuum', 'bloat 41% -> 3%']], sync: [['vacuum', 'run=r-5521']], verify: [['check', 'CHECK_WARN']] },
+  '10': { command: [['prod-refused', prdOnline]] },
+};

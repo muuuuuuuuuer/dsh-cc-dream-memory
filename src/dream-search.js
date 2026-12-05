@@ -10,7 +10,7 @@
  * what makes a quote from them citable.
  */
 import { isInjectedEvent } from './citation.js';
-import { buildSessionTranscript, renderTranscriptPage } from './dream-session-text.js';
+import { buildSessionTranscript, isMemoryToolName, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
 import { scanSecrets } from './secrets.js';
 import { memoryHash } from './write-review.js';
 
@@ -132,12 +132,23 @@ export function createDreamSearch({ sessionQuery, allowed, offered, remember, si
       return null;
     }
   };
-  /** Hits that are real session events, not host-injected context. */
+  const isMemoryToolEvent = (event, memoryCallIds) => {
+    if (!event || (event.type !== 'tool/call' && event.type !== 'tool/result')) return false;
+    const data = event.data ?? {};
+    const names = [data.name, data.toolName, data.message?.toolName];
+    if (names.some(isMemoryToolName)) return true;
+    if (event.type === 'tool/result' && memoryCallIds) {
+      const id = toolCallIdOf(event);
+      if (id !== '' && memoryCallIds.has(id)) return true;
+    }
+    return false;
+  };
+  /** Hits that are real session events, not host-injected context or memory_* tool traffic. */
   const realHits = async (sessionId, hits) => {
     const checked = await Promise.all(hits.map(async (hit) => {
       if (!Number.isSafeInteger(hit?.seq) || hit.seq < 0) return null;
       const target = await eventOf(sessionId, hit.seq);
-      return target && !isInjectedEvent(target) ? hit : null;
+      return target && !isInjectedEvent(target) && !isMemoryToolEvent(target) ? hit : null;
     }));
     return checked.filter(Boolean);
   };

@@ -8,6 +8,15 @@ function shortCite(inner) {
   return parts[parts.length - 1] || value;
 }
 
+/** Allow only safe web/mailto/relative URLs in Markdown links; reject javascript:, data:, file:, etc. */
+function safeLinkHref(raw) {
+  const cleaned = String(raw ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  if (cleaned === '') return '';
+  if (/^(?:#|\/(?!\/)|\.\/|\.\.\/)/.test(cleaned)) return cleaned;
+  if (/^(?:https?:\/\/|mailto:)/i.test(cleaned)) return cleaned;
+  return '';
+}
+
 export function renderInline(text, options) {
   const opts = options && typeof options === 'object' ? options : {};
   const source = String(text === undefined || text === null ? '' : text);
@@ -52,7 +61,9 @@ export function renderInline(text, options) {
     else if (token.startsWith('`')) parts.push(h('code', { key: 'c' + key++ }, token.slice(1, -1)));
     else if (token.startsWith('[')) {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      if (link) parts.push(h('a', { key: 'l' + key++, href: link[2], target: '_blank', rel: 'noreferrer noopener' }, link[1]));
+      const href = link ? safeLinkHref(link[2]) : '';
+      if (link && href) parts.push(h('a', { key: 'l' + key++, href, target: '_blank', rel: 'noreferrer noopener' }, link[1]));
+      else if (link) parts.push(link[1]);
       else parts.push(token);
     } else parts.push(h('em', { key: 'e' + key++ }, token.slice(1, -1)));
     last = match.index + token.length;

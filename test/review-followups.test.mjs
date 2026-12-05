@@ -42,7 +42,12 @@ test('deferring a change keeps the page and records no rejection', async (t) => 
   assert.equal(result.decision, 'deferred');
   assert.match((await env.pctx.store.readEntry(file)).body, /用户偏好使用中文进行沟通/);
   assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
+  // The deferred change waits in the pending draft (it is neither applied nor
+  // rejected); discarding the draft is what finally drops it.
+  assert.deepEqual(env.pctx.state.snapshot().shadowPending.files.map((item) => item.file), [file]);
+  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
   assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
 });
 
 test('a relevant old page reaches the capped recall manifest ahead of newer ones', () => {

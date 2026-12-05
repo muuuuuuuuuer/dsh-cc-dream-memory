@@ -41,6 +41,31 @@ export function resolveModel(ctx, explicit = {}) {
   return null;
 }
 
+const DEEPSEEK_PROVIDER_RE = /^deepseek(?:[-_].+)?$/iu;
+
+/**
+ * Explicitly disable thinking (`reasoningEffort: 'off'`) for DeepSeek background
+ * calls (recall selector, auto-extract), because DSH's DeepSeek adapter defaults
+ * omitted effort to 'high'. Non-DeepSeek providers keep `reasoningEffort`
+ * omitted.
+ */
+export async function resolveBackgroundReasoningEffort(ctx, model, signal) {
+  if (!model?.provider || !model?.model || !DEEPSEEK_PROVIDER_RE.test(model.provider)) return undefined;
+  try {
+    const llm = ctx && typeof ctx.get === 'function' ? ctx.get('llm') : undefined;
+    if (typeof llm?.resolveModelInfo === 'function') {
+      const info = await llm.resolveModelInfo(model.provider, model.model, signal);
+      const efforts = Array.isArray(info?.reasoning?.efforts)
+        ? info.reasoning.efforts.map((item) => (typeof item === 'string' ? item : item?.id))
+        : null;
+      if (efforts) return efforts.includes('off') ? 'off' : undefined;
+    }
+  } catch {
+    // Fall back to explicit 'off' for DeepSeek routes when metadata lookup fails.
+  }
+  return 'off';
+}
+
 /**
  * Run one text completion and report its finish reason.
  * @param {{ctx:object, model:{provider:string,model:string,reasoningEffort?:unknown},

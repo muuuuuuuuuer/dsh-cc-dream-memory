@@ -147,10 +147,10 @@ export function createBackend({ api, sessionId, connection }) {
     return normalizeRules(data.rules);
   }
 
-  /** Saving empty text removes a layer; clear both so nothing extra is injected. */
-  async function resetRules() {
-    await post('/rules', { scope: 'project', text: '' });
-    const data = await post('/rules', { scope: 'global', text: '' });
+  /** Saving empty text removes one rules layer (project by default; never silently wipes global rules when resetting a project override). */
+  async function resetRules(scope = 'project') {
+    const target = scope === 'global' ? 'global' : 'project';
+    const data = await post('/rules', { scope: target, text: '' });
     return normalizeRules(data.rules);
   }
 

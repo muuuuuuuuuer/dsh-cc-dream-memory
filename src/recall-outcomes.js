@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { contentToText, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { environmentConflict, environmentsIn } from './memory-applicability.js';
+import { stripObservedEvidence } from './memory-body.js';
 
 const NEGATED = /\b(?:do not|don't|never|avoid|deprecated|superseded|instead of)\b|不要|不能|禁止|已废弃|已弃用/iu;
 const CORRECTION = /^\s*(?:no[,!:]|actually\b|correction\b|that(?:'s| is) (?:wrong|incorrect)\b|(?:不对|错了|更正|纠正一下)[\s，、。:：！!])/iu;
@@ -51,7 +52,7 @@ function resultOutcome(event) {
 
 export function recalledEvidence({ item, text, mode }) {
   if (mode === 'pointer' || !item?.revision || !text) return null;
-  const allowed = text.split('\n').filter((line) => !NEGATED.test(line));
+  const allowed = stripObservedEvidence(text).split('\n').filter((line) => !NEGATED.test(line));
   const commands = new Set();
   const actions = [];
   const correctionAnchors = [...text.matchAll(DISTINCT)].map((match) => match[0]);

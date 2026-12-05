@@ -259,8 +259,9 @@ test('deferring a new Wiki link target defers its whole proposal', async (t) => 
   assert.deepEqual([...deferred.deferred].sort(), ['wiki_deploy.md', 'wiki_release.md']);
   await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
   await assert.rejects(env.live('wiki_deploy.md'), { code: 'NOT_FOUND' });
-  const draft = await env.run();
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: draft.runId })).ok, true);
+  // Both pages stay together in the pending draft; passing it later applies them as one.
+  assert.deepEqual(env.pending().files.map(({ file }) => file).sort(), ['wiki_deploy.md', 'wiki_release.md']);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
   assert.match((await env.live('wiki_release.md')).body, /\[\[wiki_deploy\]\]/u);
 });
 

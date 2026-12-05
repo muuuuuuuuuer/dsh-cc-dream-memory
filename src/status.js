@@ -25,8 +25,9 @@ import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { memoryInstructions } from './inject.js';
 import { checkSources, encodeSourceVersions } from './sources.js';
-import { mergeIndexText, shadowPathsOf } from './dream-shadow.js';
+import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
+import { isUserLayerFile, userLayerNote } from './user-layer.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
@@ -41,6 +42,7 @@ import { NOTE_TYPES, WIKI_INDEX_FILE, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFi
 import { memoryHash } from './write-review.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { matchesRecord, readLedger, recordVerifiedEntry, removeVerification } from './verification-ledger.js';
+import { resolveEffectiveTrust } from './trust.js';
 
 /**
  * Version of the data contract between this backend and client.js. The page
@@ -65,6 +67,8 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoRecallMaxFiles',
   'autoRecallMaxChars',
   'autoRecallWholeStore',
+  'inlineSmallStore',
+  'dreamAutoApplySafe',
   'recallAfterToolFailure',
   'recallMode',
   'recallModel',
@@ -120,6 +124,8 @@ export const TOGGLE_FIELDS = Object.freeze([
   'autoExtract',
   'recallAfterToolFailure',
   'autoRecallWholeStore',
+  'inlineSmallStore',
+  'dreamAutoApplySafe',
 ]);
 
 /** Error codes that are caller mistakes (HTTP maps them to 400). */
@@ -329,7 +335,7 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
         contradicted: Number(outcomeRow.contradicted) || 0,
       }
       : null;
-    return {
+    const annotated = {
       ...entry,
       status,
       current: body === null ? true : isCurrentPage(body),
@@ -338,6 +344,10 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       verificationKind,
       ...(sourcesStatus ? { sourcesStatus } : {}),
       ...(outcomes ? { outcomes } : {}),
+    };
+    return {
+      ...annotated,
+      effectiveTrust: resolveEffectiveTrust(annotated),
     };
   });
 }
@@ -627,15 +637,38 @@ export function createStatusService(runtime) {
    * @param {{query:string,limit?:number,offset?:number,type?:string,scope?:string}} [options]
    */
   async function search(pctx, options = {}) {
-    const user = options.scope === 'user' ? await rt.userContext?.(pctx) : undefined;
-    if (options.scope === 'user' && !user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
-    const store = requireStore(user ?? pctx);
+    const requestedScope = typeof options.scope === 'string' ? options.scope.trim().toLowerCase() : '';
     const query = typeof options.query === 'string' ? options.query : '';
     if (query.trim() === '') throw coded('invalid-query', 'a search query is required');
     const limitValue = Number(options.limit);
     const limit = Number.isFinite(limitValue) && limitValue > 0 ? Math.min(200, Math.trunc(limitValue)) : 20;
     const offsetValue = Number(options.offset);
     const offset = Number.isFinite(offsetValue) && offsetValue > 0 ? Math.trunc(offsetValue) : 0;
+    const currentOnly = options.history !== true;
+    if (requestedScope === 'all') {
+      const projectStore = requireStore(pctx);
+      const user = await rt.userContext?.(pctx).catch(() => undefined);
+      const windowSize = Math.min(200, offset + limit);
+      const [projectPage, userPage] = await Promise.all([
+        projectStore.searchPage(query, { scope: 'project', type: options.type, limit: windowSize, offset: 0, currentOnly }),
+        user?.store
+          ? user.store.searchPage(query, { scope: 'project', type: options.type, limit: windowSize, offset: 0, currentOnly })
+          : Promise.resolve({ items: [], total: 0 }),
+      ]);
+      const merged = [
+        ...projectPage.items,
+        ...userPage.items.map((item) => ({ ...item, file: `user/${item.file}` })),
+      ].sort((left, right) => right.score - left.score || left.file.localeCompare(right.file));
+      return {
+        items: merged.slice(offset, offset + limit),
+        total: projectPage.total + userPage.total,
+        limit,
+        offset,
+      };
+    }
+    const user = requestedScope === 'user' ? await rt.userContext?.(pctx) : undefined;
+    if (requestedScope === 'user' && !user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
+    const store = requireStore(user ?? pctx);
     const page = await store.searchPage(query, {
       scope: user ? 'project' : normalizeScope(options.scope),
       type: options.type,
@@ -643,7 +676,7 @@ export function createStatusService(runtime) {
       offset,
       // Browsing the current value is the default; `history: true` is the
       // explicit way to look at what a page used to say.
-      currentOnly: options.history !== true,
+      currentOnly,
     });
     const items = user ? page.items.map((item) => ({ ...item, file: `user/${item.file}` })) : page.items;
     return { items, total: page.total, limit, offset };
@@ -740,11 +773,11 @@ export function createStatusService(runtime) {
     let sourceVersions;
     if (input.recheckSources === true && existing.frontmatter?.sources?.length > 0) {
       const sources = existing.frontmatter.sources;
-      const check = await checkSources(pctx.paths?.projectRoot, sources);
-      sourceVersions = encodeSourceVersions(check.items);
-      if (sourceVersions.length !== sources.length) {
+      const check = await checkSources(pctx.paths?.workspaceRoot || pctx.paths?.projectRoot, sources);
+      if (check.broken.length > 0) {
         throw coded('source-unavailable', 'Every source must be available to confirm its current version.');
       }
+      sourceVersions = encodeSourceVersions(check.items);
     }
     const result = await store.writeRawEntry(file, {
       scope,
@@ -760,7 +793,13 @@ export function createStatusService(runtime) {
     });
     const entry = await store.readEntry(result.file, scope);
     if (currentBody(entry.body) !== currentBody(existing.body)) {
-      await target.state?.noteCorrected?.(result.file, { confirmed: true });
+      // The note is already saved. A failed bookkeeping write must not make the
+      // editor report the save as failed; Dream just misses one correction hint.
+      try {
+        await target.state?.noteCorrected?.(result.file, { confirmed: true });
+      } catch (error) {
+        console.warn(`[cc-memory] noteCorrected after save: ${error?.message ?? error}`);
+      }
     }
     const verification = await recordUserConfirmedSave({
       store,
@@ -946,14 +985,22 @@ export function createStatusService(runtime) {
     }
     const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, pending.dir), getConfig: configOf });
     const raw = async (from) => (await from.readEntry(file, 'project')).raw;
+    // A shared user note's current text is in the user store, not the project's.
+    const liveRaw = async () => {
+      if (!isUserLayerFile(file)) return raw(store);
+      const user = await rt.userContext?.(pctx);
+      if (!user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
+      return (await user.store.readEntry(userLayerNote(file), 'project')).raw;
+    };
     const [before, draft] = await Promise.all(file === 'MEMORY.md'
       ? [store.indexText('project'), copy.indexText('project')]
-      : [change.action === 'added' ? '' : raw(store).catch((error) => {
+      : [change.action === 'added' ? '' : liveRaw().catch((error) => {
         if (error?.code !== 'NOT_FOUND') throw error;
         return '';
       }), change.action === 'removed' ? '' : raw(copy)]);
     const after = file === 'MEMORY.md' && pending.groups?.length
-      ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file))) : draft;
+      ? mergeIndexText(before, draft, new Set((group?.files ?? pending.files.map(({ file }) => file)).filter((name) => !isUserLayerFile(name))))
+      : draft;
     const proof = (pending.proofs ?? []).find((item) => item.file === file);
     if (pending.groups?.length && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
       throw coded('stale-dream', 'The reviewed draft changed. Refresh the Memory page.');
@@ -983,15 +1030,22 @@ export function createStatusService(runtime) {
   async function dreamHistory(pctx) {
     const switches = await listSwitches(pctx.paths);
     const target = switches.find((meta) => meta.undone !== true);
-    const items = switches.map((meta) => ({
-      ts: meta.batch,
-      appliedAt: Number(meta.appliedAt) || 0,
-      summary: typeof meta.summary === 'string' ? meta.summary : '',
-      files: Array.isArray(meta.files) ? meta.files : [],
-      ops: Array.isArray(meta.files) ? meta.files.length : 0,
-      undoable: meta === target,
-      undone: meta.undone === true,
-    }));
+    const items = switches.map((meta) => {
+      const projectFiles = Array.isArray(meta.files) ? meta.files : [];
+      const userFiles = Array.isArray(meta.userLayer)
+        ? meta.userLayer.map((item) => (typeof item?.name === 'string' && item.name ? `user-layer--${item.name}` : '')).filter(Boolean)
+        : [];
+      const allFiles = [...projectFiles, ...userFiles];
+      return {
+        ts: meta.batch,
+        appliedAt: Number(meta.appliedAt) || 0,
+        summary: typeof meta.summary === 'string' ? meta.summary : '',
+        files: allFiles,
+        ops: allFiles.length,
+        undoable: meta === target,
+        undone: meta.undone === true,
+      };
+    });
     return { ok: true, items };
   }
 
@@ -1128,7 +1182,7 @@ export function createStatusService(runtime) {
     const bodies = await readNoteBodies(store, entries);
     const snapshot = pctx?.state?.snapshot() ?? {};
     const [trustedEntries, health, userEntries] = await Promise.all([
-      annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.projectRoot, recallOutcomes: snapshot.recallOutcomes }).catch(() => entries),
+      annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.workspaceRoot || pctx?.paths?.projectRoot, recallOutcomes: snapshot.recallOutcomes }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
       user ? annotateTrust(user.store, await user.store.listEntries('project')) : [],
     ]);
@@ -1243,6 +1297,7 @@ export function createStatusService(runtime) {
     const target = scope === 'user' ? await rt.userContext?.(pctx) : pctx;
     if (!target) throw coded('invalid-scope', 'the user memory layer is off');
     if (await pctx.state.dismissRecall(sessionId, `${scope}/${file}`)) {
+      await rt.invalidateInjection?.(sessionId, 'recall-dismissed');
       await recordDismissal(target.paths, file);
     }
     return { ok: true, dismissed: true, file, scope, sessionId };
@@ -1252,11 +1307,13 @@ export function createStatusService(runtime) {
   async function setSessionFlag(pctx, request = {}) {
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
     if (sessionId === '') throw coded('invalid-id', 'a session id is required');
-    if (!['use', 'learn', 'isolate'].includes(request.key)) throw coded('invalid-name', 'flag must be use, learn, or isolate');
+    if (!['use', 'learn', 'isolate', 'revoke'].includes(request.key)) throw coded('invalid-name', 'flag must be use, learn, isolate, or revoke');
     if (typeof request.value !== 'boolean') throw coded('invalid-kind', 'value must be true or false');
+    if (request.key === 'revoke') await rt.sourceState?.().setSessionFlag(sessionId, 'revoke', request.value);
     await pctx.state.setSessionFlag(sessionId, request.key, request.value);
     // A frozen snapshot only rebuilds on an explicit user action: this is one.
     if (request.key === 'use' || request.key === 'isolate') rt.invalidateInjection(sessionId, 'manual');
+    if (request.key === 'revoke') rt.invalidateAllInjections?.('source-revocation');
     return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
   }
 
@@ -1528,34 +1585,18 @@ export function createStatusService(runtime) {
           previous: await readRestoreBytes(target, { optional: true }),
         });
       }
-      const indexes = await Promise.all(
-        [paths.indexFile ?? path.join(memoryDir, 'MEMORY.md'), path.join(memoryDir, WIKI_INDEX_FILE)]
-          .map(async (target) => ({ target, previous: await readRestoreBytes(target, { optional: true }) })),
-      );
-      const touched = [];
+      const commit = await startRestoreJournal(store, plan);
       let audit;
       try {
-        for (const item of plan) {
-          await store._atomicWrite(item.target, item.next);
-          touched.push(item);
-        }
-        touched.push(...indexes);
+        for (const item of plan) await store._atomicWrite(item.target, item.next);
         audit = await store.reconcileIndex('project');
+        await commit();
       } catch (error) {
-        const failures = [];
-        for (const { target, previous } of touched.reverse()) {
-          try {
-            if (previous === undefined) await fs.unlink(target).catch((cause) => {
-              if (cause.code !== 'ENOENT') throw cause;
-            });
-            else await store._atomicWrite(target, previous);
-          } catch {
-            failures.push(path.basename(target));
-          }
-        }
-        if (failures.length > 0) {
+        try {
+          await recoverDreamSwitch(store);
+        } catch (rollbackError) {
           invalidateAll('restore');
-          throw coded('restore-partial', `Restore failed: ${error.message}. Could not roll back: ${failures.join(', ')}`);
+          throw coded('restore-partial', rollbackError.message);
         }
         throw error;
       }

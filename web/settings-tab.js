@@ -47,7 +47,8 @@ export function SettingsTab(props) {
     if (done) setDraft(null);
   };
   const resetRules = async () => {
-    const done = await run('rules', () => backend.resetRules(), { success: t('notice.rulesReset') });
+    const scope = rules.source === 'global' ? 'global' : 'project';
+    const done = await run('rules', () => backend.resetRules(scope), { success: t('notice.rulesReset') });
     if (done) setDraft(null);
   };
 

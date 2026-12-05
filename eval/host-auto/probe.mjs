@@ -9,6 +9,8 @@ import { listRunManifests } from '../../src/dream-run.js';
 import { buildPaths } from '../../src/paths.js';
 import { checkSources, encodeSourceVersions } from '../../src/sources.js';
 import { toolResultExitCode } from '../../src/dream-session-text.js';
+import { eventText } from '../../src/citation.js';
+import { indexToolEvidence, readToolEvidenceIndex } from '../../src/tool-evidence.js';
 const fixture = await import(process.env.CC_HOST_AUTO_FIXTURE ? `./fixture-${process.env.CC_HOST_AUTO_FIXTURE}.mjs` : './fixture.mjs');
 const { questions, history, questionPrompt, grade } = fixture;
 const workspaceFiles = fixture.workspaceFiles ?? { 'ops/queue-check.mjs': '// Fictional path anchor. The workspace has no incident answers.\n' };
@@ -25,6 +27,7 @@ const single = process.env.CC_HOST_AUTO_ONE === '1';
 const lifecycle = process.env.CC_HOST_AUTO_LIFECYCLE === '1';
 const executionRecall = process.env.CC_HOST_AUTO_EXECUTION_RECALL;
 const memoryCycle = executionRecall === 'cycle' || executionRecall === 'cycle-compact';
+const treatment = process.env.CC_HOST_AUTO_TREATMENT ?? 'both';
 const confirmedFile = process.env.CC_HOST_AUTO_CONFIRM;
 
 async function write(name, value) {
@@ -53,16 +56,23 @@ async function until(check, timeout, describe) {
 function message(event) { return event.data?.message ?? event.data; }
 function content(row) { return (row?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text); }
 
+const hostProbe = Symbol.for('dsh-cc-dream-memory.host-auto-probe');
+
 export function apply(ctx) {
+  // The host can compose the same bundle into a child preset. Its fixture
+  // driver owns one temporary profile and must only run once in that host.
+  if (globalThis[hostProbe]) return;
+  globalThis[hostProbe] = true;
   const config = { memoryRoot: path.join(workRoot, previousPath && !lifecycle ? `memory-retry-${randomUUID()}` : 'memory'), userMemory: 'project', autoExtractIdleMs: 1800,
     autoDreamEnabled: false, minHours: 0, minSessions: 5, scanThrottleMs: 1000, recallTimeoutMs: 8000,
-    dreamMaxTasks: fixture.dream === 'manual' ? 12 : 5 };
+    recallToolEvidence: treatment !== 'dream', dreamMaxTasks: fixture.dream === 'manual' ? 12 : 5 };
   if (executionRecall) {
     config.autoExtract = false;
     config.recallAfterToolFailure = executionRecall !== 'off';
     if (memoryCycle) config.autoDreamEnabled = true;
-    // The trial needs the opening selector to miss; a whole small store would attach the note at the opening.
-    else config.autoRecallWholeStore = false;
+    // All execution-recall trials control the opening selector. A small-store
+    // fast path would attach the repair before the observed failure.
+    config.autoRecallWholeStore = false;
   }
   const plugin = createMemoryPlugin(ctx, config);
   const timer = setTimeout(() => {
@@ -70,7 +80,10 @@ export function apply(ctx) {
       .then(() => write('done.json', { complete: true }))
       .catch((error) => write('done.json', { complete: false, error: error?.stack ?? String(error) }));
   }, 600);
-  ctx.effect(() => () => { clearTimeout(timer); void plugin.dispose(); });
+  ctx.effect(() => async () => {
+    clearTimeout(timer);
+    await plugin.dispose();
+  });
 }
 
 async function run(ctx, runtime, config) {
@@ -82,6 +95,7 @@ async function run(ctx, runtime, config) {
   if (!model?.model) throw new Error('The isolated DSH profile did not resolve a model.');
   const selected = single ? questions.filter(({ id }) => id === '04') : questions;
   const report = { dsh: process.env.CC_HOST_AUTO_DSH, plugin: VERSION, fixture: process.env.CC_HOST_AUTO_FIXTURE || 'default', model, settings: {
+    treatment,
     autoExtractIdleMs: config.autoExtractIdleMs, recallTimeoutMs: config.recallTimeoutMs, autoDreamMinHours: config.minHours,
     autoDreamMinSessions: config.minSessions,
     ...(dreamEffort ? { dreamEffort } : {}),
@@ -101,7 +115,9 @@ async function run(ctx, runtime, config) {
     }
   }
   if (prior && !lifecycle) {
-    if (prior.history?.length !== history.length || !prior.baseline?.sha256 || prior.history.some(({ tools }) => tools.some(({ name }) => !frozenRoot || name !== fixture.tool?.name))) {
+    if (prior.history?.length !== history.length || !prior.baseline?.sha256
+      || new Set(prior.history.map(({ sessionId }) => sessionId)).size !== history.length
+      || prior.history.some(({ id, tools }, i) => id !== history[i][0] || tools.some(({ name }) => name !== fixture.tool?.name))) {
       throw new Error('Previous run has no uncontaminated automatic extraction snapshot.');
     }
     const previousMemory = buildPaths({ memoryRoot: path.join(frozenRoot || workRoot, 'memory'),
@@ -110,8 +126,8 @@ async function run(ctx, runtime, config) {
     await fs.mkdir(path.dirname(retryMemory.projectDir), { recursive: true });
     await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
     report.history = prior.history;
-    const historyDigest = frozenRoot ? createHash('sha256') : null;
-    if (historyDigest) {
+    const historyDigest = createHash('sha256');
+    {
       for (const { sessionId } of prior.history) {
         const snapshot = await query.readSession(sessionId);
         if (!snapshot?.events?.length) throw new Error(`Frozen native history unavailable: ${sessionId}`);
@@ -119,7 +135,7 @@ async function run(ctx, runtime, config) {
       }
     }
     report.recovery = { baseSha256: prior.baseline.sha256, reusedNativeHistory: true,
-      ...(historyDigest ? { eventsSha256: historyDigest.digest('hex'), sessionCount: prior.history.length } : {}) };
+      eventsSha256: historyDigest.digest('hex'), sessionCount: prior.history.length };
   }
   const source = await runtime.storeFor(dirs.C);
   const beforeDream = await runtime.storeFor(dirs.B);
@@ -383,6 +399,29 @@ async function run(ctx, runtime, config) {
   }
   if (typeof unregisterFixtureTool === 'function') unregisterFixtureTool();
 
+  const fieldSources = new Map();
+  if (fixture.observationFields) {
+    const sources = new Map(await Promise.all(report.history.map(async ({ id, sessionId }) => {
+      const trace = await events(sessionId);
+      if (prior) await indexToolEvidence({ ctx, pctx: source, sessionId, throughSeq: trace.at(-1)?.seq });
+      const rows = trace.filter(({ type }) => type === 'tool/result');
+      const index = await readToolEvidenceIndex(source, sessionId);
+      return [id, { sessionId, rows, indexed: new Set(index?.rows.map(({ seq }) => seq)) }];
+    })));
+    for (const [id, fields] of Object.entries(fixture.observationFields)) {
+      fieldSources.set(id, Object.fromEntries(Object.entries(fields).map(([field, requirements]) => [field,
+        requirements.map(([historyId, fragment]) => {
+          const source = sources.get(historyId);
+          const match = source?.rows.find((event) => eventText(event).includes(fragment));
+          return { sessionId: source?.sessionId, seq: match?.seq, fragment, captured: Boolean(match),
+            indexed: Boolean(match && source.indexed.has(match.seq)) };
+        }),
+      ])));
+    }
+    report.fieldSources = Object.fromEntries(fieldSources);
+    await save();
+  }
+
   report.baseline = await noteSnapshot(source);
   if (single) {
     const result = await answer(selected[0], 'B', dirs.C, source);
@@ -394,19 +433,23 @@ async function run(ctx, runtime, config) {
   if (!single) {
     await fs.mkdir(beforeDream.paths.memoryDir, { recursive: true });
     // Include source status/verification metadata and histories alongside exact Markdown bytes.
-    await fs.cp(source.paths.projectDir, beforeDream.paths.projectDir, { recursive: true });
+    await fs.cp(source.paths.projectDir, beforeDream.paths.projectDir, { recursive: true,
+      filter: (from) => path.basename(from) !== '.tool-observations' });
     report.fork = await noteSnapshot(beforeDream);
     if (report.fork.sha256 !== report.baseline.sha256) throw new Error('Pre-Dream note snapshots are not identical.');
   }
   const manualDream = fixture.dream === 'manual' && !single;
-  if (manualDream) {
+  if (manualDream && treatment === 'evidence') {
+    report.dream = { status: 'skipped', reason: 'isolated evidence treatment' };
+  } else if (manualDream) {
     // As `/memory dream run` in a new chat: the Dream worker is a subagent of that chat's agent.
     await runtime.setOverrides({ autoDreamEnabled: false, autoExtract: false });
     const dreamSession = await create(dirs.C);
     await source.state.setSessionFlag(dreamSession, 'learn', false);
     const { agent } = await ctl.resolveAgent(dreamSession);
     const startedAt = Date.now();
-    const treatment = dreamEffort ? { childReasoningEffort: dreamEffort, reviewSessionIds: prior.history.map(({ sessionId }) => sessionId) } : {};
+    const reviewSessionIds = report.history.map(({ sessionId }) => sessionId);
+    const treatment = { reviewSessionIds, ...(dreamEffort ? { childReasoningEffort: dreamEffort } : {}) };
     if (dreamEffort) {
       const resolved = await ctx.get('llm').resolveCallConfig({ ...model, reasoningEffort: dreamEffort });
       if (resolved?.reasoningEffort !== dreamEffort && resolved?.config?.reasoningEffort !== dreamEffort) {
@@ -423,7 +466,13 @@ async function run(ctx, runtime, config) {
     }
     report.dreamMs = Date.now() - startedAt;
     report.dream = (await listRunManifests(source.paths))[0]?.manifest ?? result;
+    const offered = report.dream.input?.sessions?.map(({ id }) => id) ?? [];
+    report.dreamInputs = { expected: reviewSessionIds, offered, missing: reviewSessionIds.filter((id) => !offered.includes(id)),
+      unexpected: offered.filter((id) => !reviewSessionIds.includes(id)) };
     await save();
+    if (report.dreamInputs.unexpected.length || (report.dream.status === 'ready' && report.dreamInputs.missing.length)) {
+      throw new Error('Manual Dream did not use exactly the pinned fixture sessions.');
+    }
   } else {
   await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false });
   const triggerSession = await create(dirs.C);
@@ -478,7 +527,9 @@ async function run(ctx, runtime, config) {
       // Leave deletions and changes requiring confirmation for a human. Only the host's normal evidence gate may adopt the rest.
       const gate = item.action === 'removed' || !proof || proof.kind === 'missing' || proof.highImpact === true || !!proof.unsupportedClaims?.length;
       // A manual run stands for a person who reviews the Dream tab and accepts every cited proposal, deletions excepted.
-      const defer = manualDream ? item.action === 'removed' || !proof || proof.kind === 'missing' : gate;
+      const defer = manualDream
+        ? item.action === 'removed' || !proof || proof.kind === 'missing' || (fixture.strictReview && !!proof.unsupportedClaims?.length)
+        : gate;
       report.review.push({ ...item, proof, draft, defer, gateWouldDefer: gate });
     }
     const deferred = report.review.filter(({ defer }) => defer).map(({ file }) => file);
@@ -491,7 +542,8 @@ async function run(ctx, runtime, config) {
   report.dreamChanged = Boolean(report.switch?.ok && report.after.sha256 !== report.baseline.sha256);
   report.wikiPages = Object.keys(report.after.notes).filter((file) => file.startsWith('wiki_'));
   await save();
-  progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, error=${report.dream?.error || '-'}, proposals=${report.review.length}, adopted=${report.review.filter(({ defer }) => !defer).length}, wiki=${report.wikiPages.length}, changed=${report.dreamChanged}`);
+  const adopted = Object.values(report.switch?.counts ?? {}).reduce((total, count) => total + count, 0);
+  progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, error=${report.dream?.error || '-'}, proposals=${report.review.length}, adopted=${adopted}, wiki=${report.wikiPages.length}, changed=${report.dreamChanged}`);
 
   // At most three simultaneous turns; rotate launch order and isolate every question in a fresh session.
   const arms = dreamEffort ? ['C'] : ['A', 'B', 'C'];
@@ -500,8 +552,23 @@ async function run(ctx, runtime, config) {
     let active = order;
     if (!report.dreamComparable) active = order.filter((arm) => arm !== 'C');
     // If the notes did not change, C would repeat B and spend budget without measuring a Dream treatment.
-    if (!report.dreamChanged) active = active.filter((arm) => arm !== 'C');
+    if (!report.dreamChanged && treatment !== 'evidence' && !fixture.strictReview) active = active.filter((arm) => arm !== 'C');
     const rows = await Promise.all(active.map((arm) => answer(question, arm, dirs[arm], projectOf[arm])));
+    for (const row of rows) {
+      const delivered = row.recallDecision?.observationSegments ?? [];
+      const fields = fieldSources.get(question.id);
+      if (!fields) continue;
+      row.fieldEvidence = Object.fromEntries(Object.entries(fields).map(([field, sources]) => [field, {
+        captured: sources.every((ref) => ref.captured),
+        indexed: sources.every((ref) => ref.indexed),
+        delivered: sources.every((ref) => delivered.some(({ sessionId, seq, digest }) => sessionId === ref.sessionId && seq === ref.seq
+          && row.recalled?.some((message) => message.split(/\n\n+/u).some((part) => {
+            const text = part.trim();
+            return text.includes(ref.fragment) && createHash('sha256').update(text).digest('hex') === digest;
+          })))),
+        correct: row.grade.fields?.[field] === true,
+      }]));
+    }
     report.trials.push(...rows);
     await save();
     progress(`Q${question.id}: ${rows.map((item) => `${item.arm}=${item.grade.status}/${item.recallDecision?.status ?? '-'}`).join(' ')}`);

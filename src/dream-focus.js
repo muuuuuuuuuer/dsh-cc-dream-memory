@@ -80,7 +80,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   const usedWithExpiredSource = (entry) => snapshot.recallSourceChecks?.[entry.file] === entry.revision;
   const cited = entries.filter((entry) => entry.sources?.length && (!onUse || usedWithExpiredSource(entry))).sort(byRecall);
   const broken = await mapNoteFiles(wikiOnly ? [] : cited.slice(0, MAX_SOURCE_CHECKS), async (entry) => {
-    const check = await checkSources(pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions });
+    const check = await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions });
     return check.broken.length ? { entry, check, reason: 'broken' } : undefined;
   });
   const knownFiles = new Set(entries.map(({ file }) => file));
@@ -113,7 +113,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     const note = await pctx.store.readEntry(file).catch(() => null);
     if (!note || note.revision !== entry.revision || (related && !isCurrentPage(note.body))) continue;
     const sources = check ?? ((!onUse || usedWithExpiredSource(entry))
-      ? await checkSources(pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions })
+      ? await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions })
       : { items: [], broken: [] });
     const version = memoryHash(note.raw);
     const inputs = [version, snapshot.correctionVersions?.[file], sources.items];

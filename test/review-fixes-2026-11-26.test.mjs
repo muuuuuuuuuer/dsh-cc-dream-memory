@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs, { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { startRestoreJournal, dreamSwitchJournalPath } from '../src/dream-shadow.js';
 import { ProjectState } from '../src/state.js';
 import { commandEnv, toolsEnv } from './v10-helpers.mjs';
 
@@ -285,4 +286,21 @@ test('a failed trash restore index update keeps the trash and restores the prior
   } finally {
     store.reconcileIndex = reconcile;
   }
+});
+
+test('an interrupted restore journals prior bytes until the next store read', async (t) => {
+  const { pctx } = await toolsEnv(t);
+  const { store, paths } = pctx;
+  const name = 'project_restore_receipt.md';
+  await store.writeRawEntry(name, { type: 'project', body: 'Original local note.' });
+  const original = (await store.readEntry(name)).raw;
+  const target = path.join(paths.memoryDir, name);
+  const revised = original.replace('Original local note.', 'Uncommitted restore.');
+  await store.withWriteTransaction(async () => {
+    await startRestoreJournal(store, [{ name, previous: Buffer.from(original), next: Buffer.from(revised) }]);
+    await store._atomicWrite(target, revised);
+  });
+  assert.equal(await exists(dreamSwitchJournalPath(paths)), true);
+  assert.equal((await store.readEntry(name)).raw, original);
+  assert.equal(await exists(dreamSwitchJournalPath(paths)), false);
 });

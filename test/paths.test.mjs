@@ -136,7 +136,7 @@ test('defaultMemoryRoot is <homeDir>/cc-memory', async (t) => {
 });
 
 test('buildPaths produces absolute paths with the documented layout', async (t) => {
-  const { buildPaths, defaultMemoryRoot, projectSlug, isInside } = await pathsModule();
+  const { buildPaths, defaultMemoryRoot, projectDirNameOf, isInside } = await pathsModule();
   const tmp = await makeTempDir(t);
   const home = path.join(tmp, 'home');
   const workspaceDir = path.join(tmp, 'workspace');
@@ -162,7 +162,7 @@ test('buildPaths produces absolute paths with the documented layout', async (t) 
 
   assert.equal(p.root, path.resolve(memoryRoot));
   assert.equal(p.projectRoot, path.resolve(workspaceDir));
-  assert.equal(p.projectDir, path.join(p.root, 'projects', projectSlug(p.projectRoot)));
+  assert.equal(p.projectDir, path.join(p.root, 'projects', projectDirNameOf(p.projectRoot)));
   assert.equal(p.memoryDir, path.join(p.projectDir, 'memory'));
   assert.equal(path.basename(p.memoryDir), 'memory');
   assert.equal(p.indexFile, path.join(p.memoryDir, 'MEMORY.md'));
@@ -189,7 +189,7 @@ test('buildPaths produces absolute paths with the documented layout', async (t) 
 });
 
 test('buildPaths expands a leading ~/ against homeDir and finds the git root', async (t) => {
-  const { buildPaths, projectSlug } = await pathsModule();
+  const { buildPaths, projectDirNameOf } = await pathsModule();
   const tmp = await makeTempDir(t);
   const home = path.join(tmp, 'home');
   const repo = path.join(tmp, 'repo');
@@ -200,7 +200,7 @@ test('buildPaths expands a leading ~/ against homeDir and finds the git root', a
   const p = buildPaths({ memoryRoot: '~/cc-memory-data', homeDir: home, workspaceDir: nestedWorkspace });
   assert.equal(p.root, path.join(home, 'cc-memory-data'));
   assert.equal(p.projectRoot, repo);
-  assert.equal(p.projectDir, path.join(p.root, 'projects', projectSlug(repo)));
+  assert.equal(p.projectDir, path.join(p.root, 'projects', projectDirNameOf(repo)));
 });
 
 test('isInside is a strict containment predicate', async (t) => {

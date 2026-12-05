@@ -29,6 +29,7 @@ import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
 import { isMemorySnapshot, memoryUseRules } from './memory-applicability.js';
 import { tokenize } from './policy.js';
+import { buildSearchSnippets, scoreSearchEntry, searchTokens } from './store-search.js';
 import { readMetrics } from './metrics.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { parseSourceVersions } from './sources.js';
@@ -60,7 +61,7 @@ function hasCompleteFrontmatter(raw) {
  * few times; every other failure surfaces immediately.
  */
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-async function renameWithRetry(from, to) {
+export async function renameWithRetry(from, to) {
   let lastError;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -81,6 +82,17 @@ const INDEX_NAME = 'MEMORY.md';
 const CHANGELOG_NAME = '.dream-log.md';
 /** Files the store never treats as topic entries nor lets callers rewrite raw. */
 const RESERVED_FILES = new Set([INDEX_NAME, CHANGELOG_NAME, 'SKILL.md']);
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+const WINDOWS_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+/** Maximum UTF-8 byte length of a generated topic slug (keeps full name + .tmp well below 255B NAME_MAX). */
+const MAX_SLUG_BYTES = 120;
+/** Cap append-only dream changelog so it never grows without bound. */
+const MAX_CHANGELOG_BYTES = 256 * 1024;
+/** True for a host-managed file name (index, changelog, SKILL.md), compared case-insensitively. */
+function isReservedName(name) {
+  const lower = String(name).toLowerCase();
+  return [...RESERVED_FILES].some((reserved) => reserved.toLowerCase() === lower);
+}
 /** Topic file names accepted from callers: any Unicode letters/digits plus `.`, `_`, `-`. */
 const MEMORY_FILE_RE = /^[\p{L}\p{N}._-]+\.md$/u;
 /** Supported memory types. */
@@ -109,21 +121,25 @@ export const WIKI_INDEX_PAGES = 10;
 export const WIKI_CATEGORY_MAX = 40;
 /** True for a wiki page file name (the generated index is not a page). */
 export function isWikiFile(file) {
-  return typeof file === 'string' && file.startsWith(WIKI_PREFIX) && file !== WIKI_INDEX_FILE;
+  if (typeof file !== 'string') return false;
+  const check = CASE_INSENSITIVE_FS ? file.toLowerCase() : file;
+  return check.startsWith(WIKI_PREFIX) && check !== WIKI_INDEX_FILE;
 }
 /** A restorable memory note, including Wiki pages but excluding generated files. */
 export function isMemoryNoteFile(file) {
   if (typeof file !== 'string' || !MEMORY_FILE_RE.test(file)) return false;
-  if (process.platform === 'win32') {
-    const lower = file.toLowerCase();
-    return lower !== WIKI_INDEX_FILE && ![...RESERVED_FILES].some((name) => name.toLowerCase() === lower);
+  if (WINDOWS_DEVICE_RE.test(file)) return false;
+  const lower = file.toLowerCase();
+  if (CASE_INSENSITIVE_FS) {
+    return lower !== WIKI_INDEX_FILE && !isReservedName(file);
   }
   return file !== WIKI_INDEX_FILE && !RESERVED_FILES.has(file);
 }
 
 /** True for anything under the wiki name space, the generated index included: no one else may write it. */
 export function isWikiName(file) {
-  return typeof file === 'string' && file.startsWith(WIKI_PREFIX);
+  if (typeof file !== 'string') return false;
+  return (CASE_INSENSITIVE_FS ? file.toLowerCase() : file).startsWith(WIKI_PREFIX);
 }
 const DEFAULT_TYPE = 'user';
 const FALLBACK_TYPE = 'project';
@@ -227,8 +243,12 @@ export function slugify(name) {
   const slug = normalized
     .replace(/[^\p{L}\p{N}]+/gu, '_')
     .replace(/^_+|_+$/g, '');
-  const capped = Array.from(slug).slice(0, MAX_SLUG_CHARS).join('');
-  return capped === '' ? 'memory' : capped;
+  let capped = Array.from(slug).slice(0, MAX_SLUG_CHARS).join('');
+  if (byteLength(capped) > MAX_SLUG_BYTES) {
+    capped = truncateBytes(capped, MAX_SLUG_BYTES).replace(/_+$/g, '');
+  }
+  if (capped === '' || WINDOWS_DEVICE_RE.test(`${capped}.md`)) return 'memory';
+  return capped;
 }
 
 /** Normalize a description to one line of at most 160 characters. */
@@ -270,6 +290,7 @@ function normalizeSource(source) {
   return {
     sessionId: cleanInline(value.sessionId).slice(0, 200),
     via: cleanInline(value.via).slice(0, 64),
+    evidenceSessions: Array.isArray(value.evidenceSessions) ? value.evidenceSessions : [],
   };
 }
 
@@ -279,6 +300,7 @@ function provenanceOf(data) {
   return {
     created: cleanInline(value.created),
     sourceSession: cleanInline(value.source_session),
+    evidenceSessions: Array.isArray(value.evidence_sessions) ? value.evidence_sessions : [],
     via: cleanInline(value.via),
   };
 }
@@ -363,6 +385,9 @@ function validateFileName(file) {
   if (!MEMORY_FILE_RE.test(name)) {
     throw memoryError('INVALID_NAME', `memory file must match ${MEMORY_FILE_RE.source}: ${name}`);
   }
+  if (WINDOWS_DEVICE_RE.test(name)) {
+    throw memoryError('INVALID_NAME', `reserved device name is not allowed: ${name}`);
+  }
   return name;
 }
 
@@ -397,6 +422,13 @@ function referencedFile(line) {
   if (match === null) return undefined;
   return match[1].trim();
 }
+
+/** What the injected index appends to the line of a note that needs a check before use. */
+const INDEX_MARKERS = Object.freeze({
+  sources: ' (source-linked: check the current source before use)',
+  evidence: ' (evidence-linked: inspect its sources before use)',
+  snapshot: ' (historical observation: verify the current state before use)',
+});
 
 /** True for the index line of a wiki page or of the wiki index. */
 function isWikiLine(line) {
@@ -475,28 +507,53 @@ function selectIndexLinesWithinBudget(lines, maxLines, maxBytes) {
 }
 
 /**
- * Reorder entry lines by use (most used first) without moving any other line:
+ * Reorder entry lines for an over-budget index without moving any other line:
  * entry lines are permuted among the positions entry lines already occupy.
- * Equal use keeps file order. The file on disk is never rewritten.
+ * Wiki lines stay first. The notes after them alternate between the most used
+ * and the most recently modified (skipping one already placed), so the
+ * notes the agent already uses stay in and a new note can still get in.
+ * Equal use or date keeps file order. The file on disk is never rewritten.
+ * @param {string[]} lines
+ * @param {Record<string, number>} usage file -> reads + recalls
+ * @param {Map<string, string>} [modified] file -> ISO modified date
  */
-function orderByUsage(lines, usage) {
+function orderByUsage(lines, usage, modified = new Map()) {
   const score = (line) => {
     const reference = referencedFile(line);
     return isIndexEntryReference(reference) ? Number(usage[reference]) || 0 : -1;
   };
-  // The wiki section stays ahead of the notes however much each is used.
-  const rank = (line) => (isWikiLine(line) ? 1 : 0);
   const slots = lines.map((line, index) => (score(line) >= 0 ? index : -1)).filter((index) => index >= 0);
-  const ranked = slots.map((index) => lines[index])
-    .map((line, order) => ({ line, order, used: score(line) }))
-    .sort((a, b) => rank(b.line) - rank(a.line) || b.used - a.used || a.order - b.order);
+  const entries = slots.map((index, order) => ({
+    line: lines[index],
+    order,
+    used: score(lines[index]),
+    at: Date.parse(modified.get(referencedFile(lines[index])) ?? '') || 0,
+  }));
+  const wiki = entries.filter(({ line }) => isWikiLine(line));
+  const notes = entries.filter(({ line }) => !isWikiLine(line));
+  const byUse = [...notes].sort((a, b) => b.used - a.used || a.order - b.order);
+  const byDate = [...notes].sort((a, b) => b.at - a.at || a.order - b.order);
+  const ranked = [...wiki.sort((a, b) => b.used - a.used || a.order - b.order)];
+  const placed = new Set();
+  const take = (list, cursor) => {
+    while (cursor.at < list.length && placed.has(list[cursor.at])) cursor.at += 1;
+    if (cursor.at >= list.length) return;
+    placed.add(list[cursor.at]);
+    ranked.push(list[cursor.at]);
+  };
+  const useCursor = { at: 0 };
+  const dateCursor = { at: 0 };
+  while (placed.size < notes.length) {
+    take(byUse, useCursor);
+    take(byDate, dateCursor);
+  }
   const result = [...lines];
   slots.forEach((index, position) => { result[index] = ranked[position].line; });
   return result;
 }
 
 /** Render one project's injected index head within the line/byte budget. */
-function buildIndexHead(text, maxLines, maxBytes, usage) {
+function buildIndexHead(text, maxLines, maxBytes, usage, modified) {
   const all = splitLines(text);
   const render = (lines) => (lines.length > 0 ? `${lines.join('\n')}\n` : '');
   const totalLines = all.length;
@@ -518,7 +575,7 @@ function buildIndexHead(text, maxLines, maxBytes, usage) {
     };
   }
   const selected = selectIndexLinesWithinBudget(
-    usage && typeof usage === 'object' ? orderByUsage(all, usage) : all, maxLines, maxBytes);
+    usage && typeof usage === 'object' ? orderByUsage(all, usage, modified) : all, maxLines, maxBytes);
   let head = render(selected);
   // Final safety net for a budget smaller than the marker itself: never emit a
   // broken UTF-8 or a half line, even if that means only the marker fits.
@@ -575,7 +632,7 @@ export class MemoryStore {
    *   setting through `getConfig` on demand, so runtime toggles take effect in
    *   an already-created store without a reload.
    */
-  constructor({ paths, getConfig } = {}) {
+  constructor({ paths, getConfig, writeRecovery } = {}) {
     if (!paths || typeof paths !== 'object') {
       throw new TypeError('MemoryStore requires a paths object');
     }
@@ -585,6 +642,7 @@ export class MemoryStore {
     this._paths = MemoryStore.resolvePaths(paths);
     if (typeof getConfig !== 'function') throw new TypeError('MemoryStore requires getConfig');
     this._getConfig = getConfig;
+    this._writeRecovery = writeRecovery;
     this._tail = Promise.resolve();
     this._ensured = null;
     // Content cache: one read per file per operation. Entries are validated
@@ -713,11 +771,13 @@ export class MemoryStore {
     return { name, target };
   }
 
-  /** On case-insensitive Windows filesystems, resolve an existing file to its exact on-disk casing. */
+  /** On case-insensitive filesystems (Windows/macOS), resolve an existing regular file to its exact on-disk casing without following symlinks. */
   async _canonicalTarget(file, scope) {
     const entry = this._entryTarget(file, scope);
-    if (process.platform !== 'win32') return entry;
+    if (!CASE_INSENSITIVE_FS) return entry;
     try {
+      const info = await fs.lstat(entry.target);
+      if (info.isSymbolicLink()) return entry;
       const actual = path.basename(await fs.realpath(entry.target));
       // Reuse the spelling; callers still validate the original directory and target.
       if (actual !== entry.name && actual.toLowerCase() === entry.name.toLowerCase()) {
@@ -756,14 +816,23 @@ export class MemoryStore {
   withWriteTransaction(operation) {
     const current = writeTransaction.getStore();
     if (current?.store === this && current.active) return operation();
-    return this._run(async () => {
-      const transaction = { store: this, active: true };
-      try {
-        return await writeTransaction.run(transaction, operation);
-      } finally {
-        transaction.active = false;
-      }
-    });
+    return this._run(() => this._insideWriteTransaction(operation));
+  }
+
+  async _insideWriteTransaction(operation) {
+    const transaction = { store: this, active: true };
+    try {
+      return await writeTransaction.run(transaction, operation);
+    } finally {
+      transaction.active = false;
+    }
+  }
+
+  async _recoverBeforeRead() {
+    if (!this._writeRecovery) return;
+    const transaction = writeTransaction.getStore();
+    if (transaction?.store === this && transaction.active) return;
+    if (await this._exists(this._writeRecovery.file)) await this.withWriteTransaction(() => {});
   }
 
   /**
@@ -773,10 +842,18 @@ export class MemoryStore {
    * @param {() => Promise<any>} operation
    */
   async _withWriteLock(operation) {
-    return withFileLock(this._paths.writeLockFile, operation, {
+    return withFileLock(this._paths.writeLockFile, async () => {
+      if (this._writeRecovery && await this._exists(this._writeRecovery.file)) {
+        await this._insideWriteTransaction(() => this._writeRecovery.recover(this));
+        this._contentCache.clear();
+        this._metaCache.clear();
+      }
+      return operation();
+    }, {
       ttlMs: 30_000,
       waitMs: 2_000,
       strict: true,
+      reclaimDeadOwner: true,
       onDegrade: (error) => warn('write lock degrade', error),
     });
   }
@@ -791,17 +868,37 @@ export class MemoryStore {
     }
   }
 
+  /** Read a text file without following a final symbolic link; returns `undefined` when missing. */
+  async _readSafeText(file, label = path.basename(file)) {
+    let info;
+    try {
+      info = await fs.lstat(file);
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      throw memoryError('PATH_ESCAPE', `refusing to follow symbolic link: ${label}`);
+    }
+    if (!info.isFile()) return undefined;
+    try {
+      return await fs.readFile(file, 'utf8');
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+  }
+
   /**
    * Read one file through the content cache so a single operation reads each
-   * topic file at most once. The cached copy is reused only while stat still
-   * reports the same mtime and size; any write through this store clears it.
+   * topic file at most once. Refuses symbolic links.
    * @param {string} file absolute path.
    * @returns {Promise<string|undefined>} `undefined` when the file is gone.
    */
   async _readContent(file) {
     let info;
     try {
-      info = await fs.stat(file);
+      info = await fs.lstat(file);
     } catch (error) {
       if (isMissing(error)) {
         this._contentCache.delete(file);
@@ -809,6 +906,10 @@ export class MemoryStore {
       }
       throw error;
     }
+    if (info.isSymbolicLink()) {
+      throw memoryError('PATH_ESCAPE', `refusing to follow symbolic link: ${path.basename(file)}`);
+    }
+    if (!info.isFile()) return undefined;
     const revision = fileRevision(info);
     const cached = this._contentCache.get(file);
     if (cached?.revision === revision) return cached.raw;
@@ -863,7 +964,7 @@ export class MemoryStore {
   async _loadMeta(name, target, currentOnly) {
     let info;
     try {
-      info = currentOnly ? await fs.lstat(target) : await fs.stat(target);
+      info = await fs.lstat(target);
     } catch (error) {
       if (isMissing(error)) {
         this._metaCache.delete(name);
@@ -890,13 +991,16 @@ export class MemoryStore {
     meta.bytes = info.size;
     meta.revision = revision;
     if (memoryStatusOf(parsed.body) === 'historical') meta.historical = true;
-    const useRules = /Memory kind|记忆类型/iu.test(parsed.body) ? memoryUseRules(parsed.body) : undefined;
+    const useRules = /Memory kind|记忆类型|Applies when|适用条件|Verify with|核实方式/iu.test(parsed.body)
+      ? memoryUseRules(parsed.body)
+      : undefined;
     if (isMemorySnapshot(useRules)) meta.snapshot = true;
     let recall;
     if (currentOnly) {
       recall = null;
+      const secretCheck = scanSecrets(`${meta.description ?? ''}\n${currentBody(parsed.body)}`);
       if (parsed.body.trim() !== '' && isCurrentPage(parsed.body)
-        && scanSecrets(`${meta.description ?? ''}\n${currentBody(parsed.body)}`).matches.length === 0) {
+        && secretCheck.matches.length === 0) {
         const facts = currentFactLines(parsed.body);
         recall = { ...meta, facts, useRules, bodyTerms: tokenize(facts.map(({ text }) => text).join('\n')) };
       }
@@ -1136,6 +1240,7 @@ export class MemoryStore {
    * @returns {Promise<string>}
    */
   async indexText(scope = 'project') {
+    await this._recoverBeforeRead();
     normalizeScope(scope);
     return (await this._readText(this._indexFile())) ?? '';
   }
@@ -1165,24 +1270,30 @@ export class MemoryStore {
     let text = await this.indexText(normalized);
     const lines = splitLines(text);
     const files = [...new Set(lines.map(referencedFile).filter(isMemoryNoteFile))];
+    const modified = new Map();
     const replacements = new Map(await mapNoteFiles(files, async (file) => {
       const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
       if (!entry) return undefined;
-      if (entry.historical) return [file, ''];
+      modified.set(file, entry.modified);
+      if (entry.historical || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
       if (isWikiFile(file) && limits.wikiCorrections !== undefined
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions)) return [file, ''];
-      if (entry.snapshot) return [file, `- [Historical observation](${file}) — verify the current state before use.`];
+      // The note keeps its own index line (name and description are what the
+      // agent and the recall selector rely on); a short marker is appended.
       // The prompt index is cached for the session, while source files can
-      // change independently. Keep its link and let memory_read check the note.
-      return entry.sources?.length > 0 ? [file, `- [Source-linked note](${file}) — check the current source before using.`] : undefined;
+      // change independently, so memory_read does the actual check.
+      if (entry.evidenceSessions?.length) return [file, { suffix: INDEX_MARKERS.evidence }];
+      if (entry.snapshot) return [file, { suffix: INDEX_MARKERS.snapshot }];
+      return entry.sources?.length > 0 ? [file, { suffix: INDEX_MARKERS.sources }] : undefined;
     }));
     if (replacements.size > 0) {
       text = lines.flatMap((line) => {
         const replacement = replacements.get(referencedFile(line));
-        return replacement === '' ? [] : [replacement ?? line];
+        if (replacement === '') return [];
+        return [replacement ? line.trimEnd() + replacement.suffix : line];
       }).join('\n') + '\n';
     }
-    return buildIndexHead(text, maxLines, maxBytes, limits.usage);
+    return buildIndexHead(text, maxLines, maxBytes, limits.usage, modified);
   }
 
   async entryBodyHash(file, scope = 'project') {
@@ -1235,6 +1346,7 @@ export class MemoryStore {
    *   modified:string,bytes:number,lines:number}>>}
    */
   async listEntries(scope = 'project', { currentOnly = false } = {}) {
+    await this._recoverBeforeRead();
     normalizeScope(scope);
     const dir = this._scopeDir();
     let names;
@@ -1248,7 +1360,7 @@ export class MemoryStore {
       throw error;
     }
     const indexName = this._indexName();
-    const noteNames = names.filter((name) => MEMORY_FILE_RE.test(name) && name !== indexName && name !== WIKI_INDEX_FILE && !RESERVED_FILES.has(name)).sort();
+    const noteNames = names.filter((name) => isMemoryNoteFile(name) && (CASE_INSENSITIVE_FS ? name.toLowerCase() !== indexName.toLowerCase() : name !== indexName)).sort();
     const present = new Set(noteNames);
     // Each remaining entry is checked against its own file revision below.
     for (const name of this._metaCache.keys()) {
@@ -1278,7 +1390,9 @@ export class MemoryStore {
       modified: cleanInline(data.modified),
       created: cleanInline(data.created),
       sourceSession: cleanInline(data.source_session),
+      evidenceSessions: provenanceOf(data).evidenceSessions,
       via: cleanInline(data.via),
+      ...(cleanInline(data.origin_project) !== '' ? { originProject: cleanInline(data.origin_project) } : {}),
       ...(wiki ? {
         category: wiki.category,
         hub: wiki.hub,
@@ -1301,6 +1415,7 @@ export class MemoryStore {
    *   description:string,type:string,modified:string},body:string,raw:string,bytes:number}>}
    */
   async readEntry(file, scope = 'project') {
+    await this._recoverBeforeRead();
     const normalized = normalizeScope(scope);
     const { name, target } = await this._canonicalTarget(file, normalized);
     await this._assertReadableFile(target, name);
@@ -1318,7 +1433,9 @@ export class MemoryStore {
         modified: meta.modified,
         created: meta.created,
         source_session: meta.sourceSession,
+        ...(meta.evidenceSessions?.length ? { evidence_sessions: meta.evidenceSessions } : {}),
         via: meta.via,
+        ...(meta.originProject ? { origin_project: meta.originProject } : {}),
         ...(meta.sources ? { sources: meta.sources } : {}),
         ...(sourceVersionsOf(parsed.data).length > 0 ? { source_versions: sourceVersionsOf(parsed.data) } : {}),
         ...(meta.type === WIKI_TYPE ? (() => {
@@ -1369,7 +1486,7 @@ export class MemoryStore {
    *   preserveCreatedAbsence?:boolean}} input
    * @returns {string} memory file text
    */
-  _composeFrontmatter({ name, description, type, modified, body, existing, source, sources, sourceVersions, wiki, preserveCreatedAbsence = false }) {
+  _composeFrontmatter({ name, description, type, modified, created: explicitCreated, body, existing, source, sources, sourceVersions, wiki, originProject, preserveCreatedAbsence = false }) {
     const src = normalizeSource(source);
     const prior = existing && typeof existing === 'object' ? existing : {};
     const hadProvenance =
@@ -1385,6 +1502,12 @@ export class MemoryStore {
       const keptVersions = sourceVersions === undefined ? sourceVersionsOf(prior) : sourceVersions;
       if (Array.isArray(keptVersions) && keptVersions.length > 0) fields.source_versions = keptVersions;
     }
+    const evidenceSessions = [...new Set([...provenanceOf(prior).evidenceSessions, ...(src.evidenceSessions ?? [])])]
+      .filter((id) => typeof id === 'string' && id.trim() !== '');
+    if (evidenceSessions.length > 0) fields.evidence_sessions = evidenceSessions;
+    // Where a shared (user layer) note came from; an update that does not name it keeps the old value.
+    const origin = originProject === undefined ? cleanInline(prior.origin_project) : cleanInline(originProject);
+    if (origin !== '') fields.origin_project = origin;
     if (type === WIKI_TYPE) {
       // A page keeps its category, hub flag and provenance across rewrites; `wiki` replaces what it names.
       const kept = { ...wikiFieldsOf(prior), ...(wiki ?? {}) };
@@ -1400,14 +1523,17 @@ export class MemoryStore {
       // keeps the existing one, and (only on the raw editor path) a legacy file
       // with no `created` stays without one.
       const priorCreated = cleanInline(prior.created);
+      const requestedCreated = cleanInline(explicitCreated);
       const isNewFile = existing === undefined || existing === null || typeof existing !== 'object';
       const created = priorCreated !== ''
         ? priorCreated
-        : isNewFile
-          ? modified
-          : preserveCreatedAbsence
-            ? ''
-            : modified;
+        : requestedCreated !== ''
+          ? requestedCreated
+          : isNewFile
+            ? modified
+            : preserveCreatedAbsence
+              ? ''
+              : modified;
       if (created !== '') fields.created = created;
       const via = src.via || cleanInline(prior.via);
       if (via !== '') fields.via = via;
@@ -1550,11 +1676,13 @@ export class MemoryStore {
         description,
         type,
         modified,
+        created: input.created,
         body,
         existing,
         source: input.source,
         sources: input.sources,
         sourceVersions: input.sourceVersions,
+        originProject: input.originProject,
       });
       // v12: keep the replaced version before overwriting an existing memory.
       if (!created) await this._recordHistory(file, await this._readText(target));
@@ -1624,11 +1752,11 @@ export class MemoryStore {
     return this._run(async () => {
       const scope = normalizeScope(changes.scope);
       const { name, target } = await this._canonicalTarget(file, scope);
-      if (name === WIKI_INDEX_FILE) throw wikiReadonlyError();
-      if (RESERVED_FILES.has(name)) {
+      if (name.toLowerCase() === WIKI_INDEX_FILE) throw wikiReadonlyError();
+      if (isReservedName(name)) {
         throw memoryError('RESERVED_NAME', `${name} is managed by the host; update or delete topic notes instead`);
       }
-      const raw = await this._readText(target);
+      const raw = await this._readSafeText(target, name);
       if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
       assertExpectedHash(raw, changes.expectedHash, name);
       const parsed = parseFrontmatter(raw);
@@ -1691,7 +1819,11 @@ export class MemoryStore {
     return this._run(async () => {
       const scope = normalizeScope(options.scope);
       const { name: oldFile, target } = await this._canonicalTarget(file, scope);
-      const raw = await this._readText(target);
+      if (oldFile.toLowerCase() === WIKI_INDEX_FILE) throw wikiReadonlyError();
+      if (isReservedName(oldFile)) {
+        throw memoryError('INVALID_NAME', `refusing to rename reserved memory file: ${oldFile}`);
+      }
+      const raw = await this._readSafeText(target, oldFile);
       if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${oldFile}`);
       assertExpectedHash(raw, options.expectedHash, oldFile);
       const parsed = parseFrontmatter(raw);
@@ -1721,7 +1853,7 @@ export class MemoryStore {
       // place instead of reporting a spurious conflict.
       const sameFile = newFile.toLowerCase() === oldFile.toLowerCase();
       const newTarget = sameFile ? target : this._entryTarget(newFile, scope).target;
-      if (!sameFile && (RESERVED_FILES.has(newFile) || (await this._exists(newTarget)))) {
+      if (!sameFile && (isReservedName(newFile) || newFile.toLowerCase() === WIKI_INDEX_FILE || (await this._exists(newTarget)))) {
         throw memoryError('CONFLICT', `a memory file already exists for name: ${cleanName}`);
       }
       // Validate body/description BEFORE touching disk so a rejected rename
@@ -1818,13 +1950,13 @@ export class MemoryStore {
     const newFile = `${newSlug}.md`;
     const changed = [];
     for (const name of names.sort()) {
-      if (!MEMORY_FILE_RE.test(name) || RESERVED_FILES.has(name)) continue;
+      if (!isMemoryNoteFile(name)) continue;
       const target = path.join(dir, name);
       let raw;
       try {
-        raw = await this._readText(target);
+        raw = await this._readSafeText(target, name);
       } catch (error) {
-        if (isMissing(error)) continue;
+        if (isMissing(error) || error?.code === 'PATH_ESCAPE') continue;
         throw error;
       }
       if (raw === undefined) continue;
@@ -1866,18 +1998,18 @@ export class MemoryStore {
    * @param {string} file topic file name.
    * @param {{scope?:'project',type?:string,name?:string,description?:string,
    *   body?:string,content?:string,createOnly?:boolean}} [input]
-   * @param {{preview?:boolean,onMutate?:()=>void}} [options] Preview skips disk changes. The callback runs before the first mutation.
+   * @param {{preview?:boolean,onMutate?:(raw:string)=>void|Promise<void>}} [options] The callback receives the final bytes before the first mutation.
    * @returns {Promise<object>} SaveResult
    */
   writeRawEntry(file, input = {}, { preview = false, onMutate } = {}) {
     return this._run(async () => {
       const scope = normalizeScope(input.scope);
       const { name: fileName, target } = await this._canonicalTarget(file, scope);
-      if (RESERVED_FILES.has(fileName)) {
+      if (isReservedName(fileName)) {
         throw memoryError('INVALID_NAME', `reserved memory file: ${fileName}`);
       }
-      if (fileName === WIKI_INDEX_FILE) throw wikiReadonlyError();
-      const existingRaw = await this._readText(target);
+      if (fileName.toLowerCase() === WIKI_INDEX_FILE) throw wikiReadonlyError();
+      const existingRaw = await this._readSafeText(target, fileName);
       if (input.createOnly === true && existingRaw !== undefined) {
         throw memoryError('ALREADY_EXISTS', `memory already exists: ${fileName}`);
       }
@@ -1926,16 +2058,18 @@ export class MemoryStore {
         description,
         type,
         modified,
+        created: input.created,
         body,
         existing: existingData,
         source: input.source,
         sources: input.sources,
         sourceVersions: input.sourceVersions,
         wiki: wikiInput,
+        originProject: input.originProject,
         preserveCreatedAbsence: true,
       });
       if (preview) return { file: fileName, raw, body, frontmatter: { name, type, description } };
-      onMutate?.();
+      await onMutate?.(raw);
       // v12: raw dream/apply writes also keep the overwritten version.
       if (existingRaw !== undefined) await this._recordHistory(fileName, existingRaw);
       await this._atomicWrite(target, raw);
@@ -1984,10 +2118,10 @@ export class MemoryStore {
     return this._run(async () => {
       const normalized = normalizeScope(options.scope);
       const { name, target } = await this._canonicalTarget(file, normalized);
-      if (RESERVED_FILES.has(name)) {
+      if (isReservedName(name)) {
         throw memoryError('INVALID_NAME', `refusing to trash reserved memory file: ${name}`);
       }
-      if (name === WIKI_INDEX_FILE) throw wikiReadonlyError();
+      if (name.toLowerCase() === WIKI_INDEX_FILE) throw wikiReadonlyError();
       await this._assertReadableFile(target, name);
       if (options.expectedHash !== undefined) assertExpectedHash(await this._readText(target), options.expectedHash, name);
       const trashDir = path.join(this.trashRoot, trashStamp());
@@ -2166,21 +2300,38 @@ export class MemoryStore {
       }
       // The wiki section leads, so the caps below drop notes before pages.
       kept.splice(0, kept.length, ...wikiLines, ...kept);
-      // Hard line cap: extra entry lines are dropped from the head, not written
-      // into the prompt. The topic files remain on disk and searchable.
+      // Hard line cap: when over it, the entry lines of the least recently
+      // modified notes are dropped, not written into the prompt. Wiki lines are
+      // dropped only after every note line, last line first. The topic files
+      // remain on disk and searchable.
       const isEntryLine = (line) => isIndexEntryReference(referencedFile(line));
-      let entryLines = kept.filter(isEntryLine).length;
-      for (let index = kept.length - 1; index >= 0 && entryLines > maxLines; index -= 1) {
-        if (!isEntryLine(kept[index])) continue;
-        kept.splice(index, 1);
-        entryLines -= 1;
-        pruned += 1;
-      }
       const modifiedByFile = new Map(entries.map((entry) => [entry.file, entry.modified ?? '']));
+      const dropEntryLine = () => {
+        let dropAt = -1;
+        let oldest = '';
+        for (let index = 0; index < kept.length; index += 1) {
+          const reference = referencedFile(kept[index]);
+          if (!isEntryLine(kept[index]) || isWikiName(reference) || reference === WIKI_INDEX_FILE) continue;
+          const at = String(modifiedByFile.get(reference) ?? '');
+          if (dropAt < 0 || at < oldest) {
+            dropAt = index;
+            oldest = at;
+          }
+        }
+        for (let index = kept.length - 1; dropAt < 0 && index >= 0; index -= 1) {
+          if (isEntryLine(kept[index])) dropAt = index;
+        }
+        if (dropAt < 0) return false;
+        kept.splice(dropAt, 1);
+        pruned += 1;
+        return true;
+      };
+      let entryLines = kept.filter(isEntryLine).length;
+      while (entryLines > maxLines && dropEntryLine()) entryLines -= 1;
       const missing = audit.missing.slice().sort((left, right) => {
         const leftAt = modifiedByFile.get(left.file) ?? '';
         const rightAt = modifiedByFile.get(right.file) ?? '';
-        const byTime = String(leftAt).localeCompare(String(rightAt));
+        const byTime = String(rightAt).localeCompare(String(leftAt));
         return byTime !== 0 ? byTime : left.file.localeCompare(right.file);
       });
       const appended = [];
@@ -2206,16 +2357,10 @@ export class MemoryStore {
       const render = () => (kept.length > 0 ? `${kept.join('\n')}\n` : '');
       let text = render();
       while (kept.length > 0 && Buffer.byteLength(text, 'utf8') > this.indexMaxBytes) {
-        let dropAt = -1;
-        for (let index = kept.length - 1; index >= 0; index -= 1) {
-          if (isEntryLine(kept[index])) {
-            dropAt = index;
-            break;
-          }
+        if (!dropEntryLine()) {
+          kept.pop();
+          pruned += 1;
         }
-        if (dropAt < 0) dropAt = kept.length - 1;
-        kept.splice(dropAt, 1);
-        pruned += 1;
         text = render();
       }
       await this._writeIndexLocked(normalized, text);
@@ -2283,37 +2428,7 @@ export class MemoryStore {
       // Current-only search excludes retired pages and superseded facts.
       if (currentOnly && !isCurrentPage(parsed.body)) return undefined;
       const body = currentOnly ? currentBody(parsed.body) : parsed.body;
-      const nameText = meta.name.toLowerCase();
-      const descriptionText = meta.description.toLowerCase();
-      const bodyText = body.toLowerCase();
-      let score = 0;
-      for (const token of tokens) {
-        if (nameText.includes(token)) score += 5;
-        if (descriptionText.includes(token)) score += 3;
-        if (bodyText.includes(token)) score += 1;
-      }
-      if (score === 0) return undefined;
-      if (phrase.length >= 2 && (nameText.includes(phrase) || descriptionText.includes(phrase) || bodyText.includes(phrase))) {
-        score += 2;
-      }
-      let recency = 0;
-      const modifiedAt = Date.parse(meta.modified);
-      if (Number.isFinite(modifiedAt) && now - modifiedAt <= recencyWindowMs) {
-        score += 0.5;
-        recency = 0.5;
-      }
-      return {
-        file: meta.file,
-        name: meta.name,
-        description: meta.description,
-        type: meta.type,
-        modified: meta.modified,
-        created: meta.created ?? '',
-        via: meta.via ?? '',
-        score: Math.round(score * 100) / 100,
-        recency,
-        snippets: this._snippets(body, tokens, phrase),
-      };
+      return scoreSearchEntry({ meta, body, tokens, phrase, now, maxSnippetLength: MAX_DESCRIPTION }) ?? undefined;
     });
     hits.sort((left, right) => right.score - left.score || left.file.localeCompare(right.file));
     return { items: hits.slice(offset, offset + limit), total: hits.length };
@@ -2324,34 +2439,14 @@ export class MemoryStore {
    * and CJK bigrams (a lone CJK character only when no bigram exists).
    */
   _searchTokens(text) {
-    const terms = [...tokenize(text)].map((term) => [term.slice(0, 2), term.slice(2)]);
-    if (terms.length === 0) {
-      // Exact searches such as C++ or a one-character identifier have no recall token.
-      return [...new Set(text.toLowerCase().split(/\s+/u).filter(Boolean))].slice(0, 8);
-    }
-    const hasBigram = terms.some(([kind]) => kind === 'c:');
-    return terms
-      .filter(([kind]) => kind !== 'u:' || !hasBigram)
-      .map(([, term]) => term)
-      .slice(0, 24);
+    return searchTokens(text);
   }
 
   /**
    * Up to two body lines that match the query phrase or one of its tokens.
    */
   _snippets(body, tokens, phrase) {
-    const snippets = [];
-    for (const line of normalizeNewlines(body).split('\n')) {
-      const trimmed = line.trim();
-      if (trimmed === '') continue;
-      const lower = trimmed.toLowerCase();
-      const matched =
-        (phrase.length >= 2 && lower.includes(phrase)) || tokens.some((token) => lower.includes(token));
-      if (!matched) continue;
-      snippets.push(trimmed.slice(0, MAX_DESCRIPTION));
-      if (snippets.length >= 2) break;
-    }
-    return snippets;
+    return buildSearchSnippets(body, tokens, phrase, MAX_DESCRIPTION);
   }
 
   /**
@@ -2426,6 +2521,17 @@ export class MemoryStore {
       await fs.mkdir(path.dirname(file), { recursive: true });
       const chunk = payload.endsWith('\n') ? payload : `${payload}\n`;
       await fs.appendFile(file, chunk, 'utf8');
+      try {
+        const info = await fs.stat(file);
+        if (info.size > MAX_CHANGELOG_BYTES) {
+          const all = await fs.readFile(file, 'utf8');
+          const tail = all.slice(-Math.floor(MAX_CHANGELOG_BYTES * 0.75));
+          const cut = tail.indexOf('\n');
+          await this._atomicWrite(file, cut >= 0 ? tail.slice(cut + 1) : tail);
+        }
+      } catch {
+        /* best-effort log rotation */
+      }
     });
   }
 }

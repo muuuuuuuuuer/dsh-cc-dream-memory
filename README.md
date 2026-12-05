@@ -11,6 +11,8 @@ Claude Code-style auto memory and Dream for DeepSeek Harness. Keep project memor
 - **Warns before stale memory is used.** If a file a note cites has changed, the chat says so before the note affects the answer.
 - **Brings your Claude Code memory along.** `/memory import ~/.claude/projects/<your-project>` reads an existing Claude Code memory folder.
 
+**What remembers “the fix that worked”?** By default, the chat model itself: its recording rule tells it to call `memory_save` with a procedure note (the failure signature, the action that worked, when it applies, how it was verified) once a fix is verified. No Dream run is needed for that. Background auto-extract (`autoExtract`, on by default, every few turns) is narrower: it records only what you said yourself (preferences, decisions, corrections), never a fix it read from tool output. Dream is separate and off unless you start it (`autoDreamEnabled` is false by default): it reads past chats afterwards to find lessons that span sessions, merge or correct existing notes, and write Wiki guides, and you review its proposals before anything changes. If the model never saves a note, the fix is not remembered until a Dream run proposes one.
+
 ## Try your first recall in about a minute
 
 In DSH Desktop, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. For DSH Web, run the following command.

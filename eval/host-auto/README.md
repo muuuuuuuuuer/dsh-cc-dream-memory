@@ -20,9 +20,15 @@ A 为空记忆，B 为自动抽取后的自动召回，C 为自动 Dream 草稿�
 node eval/host-auto/run.mjs
 ```
 
-使用 `node eval/host-auto/run.mjs --hard` 跑另一组 10 道难题（虚构 Heron 部署流水线，10 段历史，见 `fixture-hard.mjs`）。其中 7 段由前台代理调用脚本化的 `heron_ops` 工具，错误码、退出码、有效修法、成功标记和命令打印的警告只出现在工具输出里。后台抽取只能引用用户原话，这些事实要靠 Dream 跨会话引用工具结果才能进入记忆。另外几题考用户亲口说的更正、按环境区分的例外和未定的想法。C 组在抽取快照上手动运行一次 Dream（同 `/memory dream run`），按审阅者的做法采纳所有带有效引文的提案，删除除外；结果里同时记录更严格的证据门控会暂缓哪些。总时限 50 分钟。
+使用 `node eval/host-auto/run.mjs --hard` 跑另一组 10 道难题（虚构 Heron 部署流水线，10 段历史，见 `fixture-hard.mjs`）。其中 7 段由前台代理调用脚本化的 `heron_ops` 工具，错误码、退出码、有效修法、成功标记和命令打印的警告只出现在工具输出里。后台抽取只能引用用户原话，这些事实可由历史证据回查送达，也可由 Dream 引用工具结果写进经审核的笔记。另外几题考用户亲口说的更正、按环境区分的例外和未定的想法。C 组在抽取快照上手动运行一次 Dream（同 `/memory dream run`），按审阅者的做法采纳所有带有效引文的提案，删除除外；结果里同时记录更严格的证据门控会暂缓哪些。总时限 50 分钟。
 
 `--fixture=<name>` 加载 `fixture-<name>.mjs`，走同样的完整流程（`--hard` 等同 `--fixture=hard`）。`node eval/host-auto/run.mjs --fixture=kestrel` 跑第二组 10 道难题：虚构 Kestrel 夜间同步，11 段历史，其中 8 段调用 `kestrel_ops`。比 Heron 组多考几种情况：同一错误码对应两种原因（表膨胀，或有 job 持锁）；staging 的修法在 production 会被拒绝；一条后续命令只出现在工具输出的 NOTE 里；最近一次运行要按环境分别取；还有一个字段没有任何依据，应答 UNKNOWN。
+
+Kestrel 的 C 组从固定的 11 段真实会话构建工具证据并运行 Dream。评测对引用不足的改动保持暂缓，日志中的 `adopted` 来自实际切换计数。`fieldSources` 记录每个工具字段所需的原始事件和索引状态，`trials[].fieldEvidence` 记录这些事件片段是否确实进入答题上下文，以及答案字段是否正确。预期值和证据要求只供评分使用。
+
+复用首次完整运行的命名 fixture 时，传入新输出目录、之前的 `results.json` 和该轮 `host.json` 里的 `sandbox`。重跑使用新宿主目录，只复制结果中固定的原生会话，并校验 Dream 前的笔记快照。C 组重新建立证据索引。
+
+命名 fixture 可在同一冻结历史上分别使用 `--treatment=evidence`、`--treatment=dream` 和 `--treatment=both`。三组分别启用原始证据、Dream 草稿审核或两者，均保留普通抽取的基线。字段送达以对应事件实际发送的片段指纹核对，其他笔记出现相同文字不计入该字段的工具证据送达。
 
 要比较 Dream 推理档位，复用同一个已完成的 `--hard` 输出和其 `host.json` 中的合成环境目录。每组只复制该次运行的十段原生会话及 Dream 前的笔记快照，校验笔记和会话指纹，并只复跑评估所需的 C 组。档位只作用于 Dream 子代理。
 

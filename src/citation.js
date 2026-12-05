@@ -21,7 +21,7 @@ const MIN_CJK_QUOTE_CHARS = 4;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_CITATIONS = 20;
 /** When no seq is given, the event with the strongest provenance wins. */
-const ROLE_ORDER = ['user', 'user-pasted', 'assistant', 'tool-result', 'tool-call', 'tool'];
+const ROLE_ORDER = ['user', 'user-pasted', 'tool-result', 'assistant', 'tool-call', 'tool'];
 
 /** A note in a subagent's private store is named `agent:<preset>/<file>`. */
 export const AGENT_NOTE_PREFIX = 'agent:';
@@ -161,8 +161,11 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
   const quote = oneLine(textOf(citation?.quote), MAX_QUOTE);
   const wanted = normalizeForMatch(quote);
   if (scanSecrets(quote).matches.length > 0) return { problem: 'the quote contains a sensitive passage' };
-  const minimum = CJK.test(quote) ? MIN_CJK_QUOTE_CHARS : MIN_QUOTE_CHARS;
-  if (quote.length < minimum || wanted === '') return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
+  const minimum = CJK.test(wanted) ? MIN_CJK_QUOTE_CHARS : MIN_QUOTE_CHARS;
+  const minNormalized = CJK.test(wanted) ? MIN_CJK_QUOTE_CHARS : 6;
+  if (quote.length < minimum || wanted.length < minNormalized) {
+    return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
+  }
   const requestedFile = textOf(citation?.memory_file ?? citation?.memoryFile);
   if (requestedFile !== '') {
     const memoryFile = resolveNote ? await resolveNote(requestedFile) : requestedFile;
@@ -192,8 +195,11 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     const toolCommand = commandOf(linkedCall);
     const toolName = toolOrigin(event, events).trim();
     const rawEventText = eventText(event);
+    const role = eventRole(event);
+    const verbatimUserText = role === 'user' && rawEventText.trim() === quote;
     const observedOutput = event.type === 'tool/result' ? summarizeToolOutput(rawEventText) : '';
-    return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role: eventRole(event),
+    return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role,
+      ...(verbatimUserText ? { verbatimUserText: true } : {}),
       ...citationContext(rawEventText, wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
       ...(toolName ? { toolName } : {}),

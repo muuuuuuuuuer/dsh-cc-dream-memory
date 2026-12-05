@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { correctionFeedback, executionFeedback, recalledEvidence, recallOutcomeWeight } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
-import { rankForQuery } from '../src/recall.js';
+import { attachRecall, rankForQuery } from '../src/recall.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { toolsEnv } from './v10-helpers.mjs';
 
@@ -86,6 +86,38 @@ test('scheduler persists one receipt and targets only the failed revision for re
   const after = await env.pctx.store.readEntry(file);
   assert.notEqual(after.revision, current.revision);
   assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
+});
+
+test('a unique remedy in opening recall still earns a receipt after the observed failure and recheck', async (t) => {
+  const { runtime, host, pctx, workspaceDir } = await toolsEnv(t, {
+    autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
+  });
+  await pctx.store.writeRawEntry(file, { type: 'project', body:
+    'Memory kind: procedure\nApplies when: staging\n\nHERON-503: Run ' + '`' + repair + '`' + '.',
+  });
+  const session = { id: 'whole-store-session', header: { cwd: workspaceDir } };
+  const agent = { id: session.id, session };
+  const listeners = new Map();
+  const agentCtx = { on(event, listener) { listeners.set(event, listener); return () => {}; } };
+  t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
+  t.after(registerScheduler(host, runtime));
+
+  const payload = { turn: 1, step: 0, messages: [attempted[0].data.message] };
+  const preStep = (step) => listeners.get('agent/pre-step')({ ...payload, step }, () => ({ kind: 'enter', messages: payload.messages }));
+  assert.equal((await preStep(0)).messages.length, 2);
+  const failure = ev(2, 'tool/result', { message: { toolCallId: 'initial', content: [
+    { type: 'text', text: 'HERON-503 stale manifest\n[exit code: 17]' },
+  ] } });
+  for (const event of [attempted[1], failure]) listeners.get('session/event')(session, event);
+  assert.equal((await preStep(1)).messages.length, 1);
+  assert.equal(runtime.recallFeedback(session.id, pctx)[0].failure.seq, 2);
+
+  const events = [attempted[0], attempted[1], failure, call(3, 'fix', repair), result(4, 'fix', 0),
+    call(5, 'verify', original), result(6, 'verify', 0)];
+  host.services.sessionQuery = { readSession: async () => ({ events }) };
+  host.emit('session/event', session, ev(7, 'turn/end', {}));
+  await runtime.drain();
+  assert.equal(pctx.state.snapshot().recallOutcomes[file]?.helped, 1);
 });
 
 test('verified repeat recoveries break a relevant tie; weak success and stale versions do not', () => {

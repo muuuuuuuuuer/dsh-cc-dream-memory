@@ -33,6 +33,7 @@ function normalizeEntry(entry) {
     lines: asNumber(meta.lines, 0),
     via: typeof meta.via === 'string' ? meta.via : '',
     sourceSession: typeof meta.sourceSession === 'string' ? meta.sourceSession : '',
+    originProject: typeof meta.originProject === 'string' ? meta.originProject : '',
     created: typeof meta.created === 'string' ? meta.created : '',
     status: typeof meta.status === 'string' ? meta.status.toLowerCase() : '',
     current: meta.current !== false,
@@ -42,6 +43,7 @@ function normalizeEntry(entry) {
       ? meta.verificationKind
       : (verified ? (verified.source === 'user-explicit' ? 'user-confirmed' : 'quote-found') : 'none'),
     sourcesStatus: typeof meta.sourcesStatus === 'string' ? meta.sourcesStatus : '',
+    effectiveTrust: typeof meta.effectiveTrust === 'string' ? meta.effectiveTrust : '',
     outcomes: meta.outcomes && typeof meta.outcomes === 'object'
       ? {
           helped: asNumber(meta.outcomes.helped, 0),
@@ -318,6 +320,8 @@ export function normalizeStatus(raw) {
       recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
       recallAfterToolFailure: config.recallAfterToolFailure !== false,
       autoRecallWholeStore: config.autoRecallWholeStore !== false,
+      inlineSmallStore: config.inlineSmallStore === true,
+      dreamAutoApplySafe: config.dreamAutoApplySafe === true,
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
@@ -467,6 +471,13 @@ export function normalizeFile(raw) {
       : frontmatter && typeof frontmatter.source_session === 'string'
         ? frontmatter.source_session
         : '';
+  // Where a shared user note was first saved (only user-layer notes carry it).
+  const originProject =
+    typeof record.originProject === 'string'
+      ? record.originProject
+      : frontmatter && typeof frontmatter.origin_project === 'string'
+        ? frontmatter.origin_project
+        : '';
   return {
     file: typeof record.file === 'string' ? record.file : '',
     frontmatter,
@@ -478,6 +489,7 @@ export function normalizeFile(raw) {
     expectedHash: typeof record.expectedHash === 'string' ? record.expectedHash : '',
     via,
     sourceSession,
+    originProject,
     created:
       typeof record.created === 'string'
         ? record.created

@@ -179,127 +179,83 @@ test('P0: inject uses agent.ctx.tools.restrict to hide memory_* tools from block
 // P1: configEditor integration in MemoryRuntime.setOverrides
 // ---------------------------------------------------------------------------
 
-test('P1: setOverrides syncs toggles to ctx.get("configEditor") and degrades cleanly on error', async (t) => {
+test('P1: settings use the native editor only for volatile fields', async (t) => {
   const dir = await makeTempDir(t, 'p1-config-editor-');
   const edits = [];
-  const fakeEntry = { id: 'cc-memory-entry' };
-  const runtime = new MemoryRuntime(
-    {
-      fiber: { entry: fakeEntry },
-      get(name) {
-        if (name === 'configEditor') {
-          return {
-            async edit(entry, updater) {
-              assert.equal(entry, fakeEntry);
-              const next = updater({ enabled: true });
-              edits.push(next);
-              return next;
-            },
-          };
-        }
-        return undefined;
-      },
+  const entry = { id: 'cc-memory-entry' };
+  let dream = false;
+  let fail = false;
+  const ctx = { fiber: { entry }, get: (name) => name === 'configEditor' ? {
+    async edit(target, updater) {
+      assert.equal(target, entry);
+      if (fail) throw new Error('read-only config');
+      const next = updater({ enabled: true });
+      edits.push(next);
+      dream = next.autoDreamEnabled;
     },
-    resolveConfig({ memoryRoot: dir }),
-  );
+  } : undefined };
+  const rawConfig = { memoryRoot: dir, autoDreamEnabled: { get: () => dream } };
+  const runtime = new MemoryRuntime(ctx, resolveConfig(rawConfig), { rawConfig });
 
   await runtime.setOverrides({ autoDreamEnabled: true, recallAfterToolFailure: false });
-  assert.equal(edits.length, 1);
-  assert.equal(edits[0].autoDreamEnabled, true);
-  assert.equal(edits[0].recallAfterToolFailure, false);
+  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true }]);
   assert.equal(runtime.config.autoDreamEnabled, true);
   assert.equal(runtime.config.recallAfterToolFailure, false);
 
-  // When configEditor throws, runtime overrides must still persist cleanly.
-  const failingRuntime = new MemoryRuntime(
-    {
-      fiber: { entry: fakeEntry },
-      get(name) {
-        if (name === 'configEditor') {
-          return {
-            async edit() { throw new Error('read-only config'); },
-          };
-        }
-        return undefined;
-      },
-    },
-    resolveConfig({ memoryRoot: path.join(dir, 'fallback') }),
-  );
-  await failingRuntime.setOverrides({ autoRecallWholeStore: false });
-  assert.equal(failingRuntime.config.autoRecallWholeStore, false);
+  // A legacy-only setting must not remount the host row through ConfigEditor.
+  await runtime.setOverrides({ autoRecallWholeStore: false });
+  assert.equal(edits.length, 1);
+  assert.equal(runtime.config.autoRecallWholeStore, false);
+
+  fail = true;
+  await assert.rejects(runtime.setOverrides({ autoDreamEnabled: false }), /read-only config/);
+  assert.equal(runtime.config.autoDreamEnabled, true);
+  assert.equal(runtime.overrides().autoDreamEnabled, undefined);
 });
 
 // ---------------------------------------------------------------------------
 // P1: Optional sessionProjections unit
 // ---------------------------------------------------------------------------
 
-test('P1: memory sessionProjection folds purely, preserves references on ignored events, and mounts optionally', () => {
+test('P1: session projection publishes completed writes and disposes the asynchronous host handle', async () => {
   const s0 = initialMemoryProjectionState();
-  // Ignored event returns exact same reference.
+  const def = MEMORY_PROJECTION_DEFINITION;
+  const view = def.wire.view;
   assert.equal(applyMemoryProjectionEvent(s0, { type: 'assistant/text', seq: 1 }), s0);
 
-  // Turn end
-  const s1 = applyMemoryProjectionEvent(s0, { type: 'turn/end', seq: 2 });
-  assert.equal(s1.turns, 1);
-  assert.equal(s1.recalls, 0);
-
-  // Recall attachment
-  const s2 = applyMemoryProjectionEvent(s1, {
-    type: 'user/message',
-    seq: 3,
-    data: {
-      source: { kind: 'plugin:cc-memory-recall' },
-      content: [{ type: 'text', text: '## project/fix.md\nUse --port 4173' }],
-    },
+  const turn = applyMemoryProjectionEvent(s0, { type: 'turn/end', seq: 2 });
+  const recalled = applyMemoryProjectionEvent(turn, {
+    type: 'user/message', seq: 3, data: { source: { kind: 'plugin:cc-memory-recall' } },
   });
-  assert.equal(s2.recalls, 1);
-
-  // Non-memory tool failure (exit code != 0)
-  const s3 = applyMemoryProjectionEvent(s2, {
-    type: 'tool/result',
-    seq: 4,
-    data: { name: 'bash', content: [{ type: 'text', text: 'ERROR\n[exit code: 2]' }] },
+  const failed = applyMemoryProjectionEvent(recalled, {
+    type: 'tool/result', seq: 4, data: { name: 'bash', content: [{ type: 'text', text: 'ERROR\n[exit code: 2]' }] },
   });
-  assert.equal(s3.toolFailures, 1);
-  assert.equal(s3.memoryWrites, 0);
-
-  // Memory write call
-  const s4 = applyMemoryProjectionEvent(s3, {
-    type: 'tool/call',
-    seq: 5,
-    data: { name: 'memory_save' },
+  const call = (state, seq, callId) => applyMemoryProjectionEvent(state, {
+    type: 'tool/call', seq, data: { name: 'memory_save', callId, arguments: '{"name":"requested-name"}' },
   });
-  assert.equal(s4.memoryWrites, 1);
-
-  const view = MEMORY_PROJECTION_DEFINITION.wire.view(s4);
-  assert.deepEqual(view, {
-    turns: 1,
-    recalls: 1,
-    toolFailures: 1,
-    memoryWrites: 1,
-    lastSeq: 5,
+  const finish = (state, seq, toolCallId, value, isError = false) => applyMemoryProjectionEvent(state, {
+    type: 'tool/result', seq, data: { message: { toolCallId, isError, content: [{ type: 'text', text: JSON.stringify(value) }] } },
+  });
+  const requested = call(failed, 5, 'no-op');
+  assert.equal(view(requested), view(failed));
+  const unchanged = finish(requested, 6, 'no-op', { ok: true, written: false, file: 'existing.md' });
+  const rejected = finish(call(unchanged, 7, 'rejected'), 8, 'rejected', { ok: false }, true);
+  assert.equal(view(rejected), view(failed));
+  const saved = finish(call(rejected, 9, 'saved'), 10, 'saved', { ok: true, written: true, file: 'project_actual.md' });
+  assert.deepEqual(def.stateSchema.parse(JSON.parse(JSON.stringify(saved))), saved);
+  assert.deepEqual(def.wire.viewSchema.parse(view(saved)), {
+    turns: 1, recalls: 1, toolFailures: 1, memoryWrites: 1, lastWriteFile: 'project_actual.md', lastRecallSeq: 3, lastSeq: 10,
   });
 
-  // Mount test
-  const registered = [];
   let disposed = false;
-  const fakeCtx = {
-    get(name) {
-      if (name === 'sessionProjections') {
-        return {
-          register(def) {
-            registered.push(def);
-            return () => { disposed = true; };
-          },
-        };
-      }
-      return undefined;
+  const fakeCtx = { get: (name) => name === 'sessionProjections' ? {
+    async register(definition) {
+      assert.equal(definition.key, MEMORY_PROJECTION_KEY);
+      assert.equal(definition.stateVersion, 2);
+      return { async dispose() { disposed = true; } };
     },
-  };
-  const stop = registerMemoryProjection(fakeCtx);
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].key, MEMORY_PROJECTION_KEY);
-  stop();
+  } : undefined };
+  await registerMemoryProjection(fakeCtx)();
   assert.equal(disposed, true);
 });
 
@@ -435,4 +391,101 @@ test('P2: client.js registers tool.call.toolview for all 4 memory tools, setting
   unsub();
   internals.notifyMemoryStatusChanged('sess-99');
   assert.deepEqual(received, ['sess-42']);
+});
+
+// ---------------------------------------------------------------------------
+// Bug A & Bug B regressions
+// ---------------------------------------------------------------------------
+
+test('Bug A regression: session opened while enabled=false rebuilds and lifts tools.restrict when enabled=true', async (t) => {
+  const dir = await makeTempDir(t, 'bug-a-enable-after-boot-');
+  let createdHandler;
+  const hostCtx = {
+    on(event, fn) {
+      if (event === 'agent/created') createdHandler = fn;
+      return () => {};
+    },
+    get(name) {
+      if (name === 'workingDirectory') return { ensure: async () => dir };
+      return undefined;
+    },
+  };
+  const runtime = new MemoryRuntime(
+    hostCtx,
+    resolveConfig({ memoryRoot: path.join(dir, 'store'), enabled: false }),
+  );
+
+  const restrictedCalls = [];
+  let disposedCount = 0;
+  const systemPrompt = { context() { return () => {}; } };
+  const tools = {
+    restrict(spec) {
+      restrictedCalls.push(spec);
+      return () => { disposedCount += 1; };
+    },
+  };
+  const agent = {
+    id: 'sess-disabled-boot',
+    session: { id: 'sess-disabled-boot', header: { cwd: dir }, on() { return () => {}; } },
+    ctx: {
+      on() { return () => {}; },
+      get(name) {
+        if (name === 'systemPrompt') return systemPrompt;
+        if (name === 'tools') return tools;
+        return undefined;
+      },
+      effect(fn) {
+        const d = fn();
+        return () => { if (typeof d === 'function') d(); };
+      },
+    },
+  };
+
+  const dispose = registerInjection(hostCtx, runtime);
+  await createdHandler({ agent });
+  await runtime.drain();
+
+  assert.equal(runtime.bySession.has('sess-disabled-boot'), false, 'disabled boot skips runtime.forAgent');
+  assert.equal(restrictedCalls.length, 1);
+  assert.deepEqual(restrictedCalls[0], { deny: MEMORY_TOOL_NAMES });
+  assert.equal(runtime.getInjectedText('sess-disabled-boot'), '');
+
+  // Now turn memory on via runtime override: the already-open session MUST lift
+  // tool restrictions and rebuild its injected index snapshot.
+  await runtime.setOverrides({ enabled: true });
+  await runtime.drain();
+
+  assert.equal(disposedCount, 1, 'enabling memory must lift tools.restrict on sessions opened while disabled');
+  assert.match(runtime.getInjectedText('sess-disabled-boot'), /<system-reminder>/);
+
+  dispose();
+});
+
+test('Bug B regression: live Schemastery .volatile() updates take effect without reload and supersede stale overrides', async (t) => {
+  const dir = await makeTempDir(t, 'bug-b-volatile-live-');
+  let dreamFlag = false;
+  let enabledFlag = true;
+  const rawConfig = {
+    memoryRoot: dir,
+    enabled: { get: () => enabledFlag },
+    autoDreamEnabled: { get: () => dreamFlag },
+  };
+  const runtime = new MemoryRuntime(null, resolveConfig(rawConfig), { rawConfig });
+  assert.equal(runtime.config.autoDreamEnabled, false);
+  assert.equal(runtime.config.enabled, true);
+
+  // Persist an older override in .plugin-state.json.
+  await runtime.setOverrides({ autoDreamEnabled: false });
+  assert.equal(runtime.config.autoDreamEnabled, false);
+
+  // Host mutates .volatile() externally without reloading the plugin.
+  dreamFlag = true;
+  enabledFlag = false;
+  assert.equal(runtime.config.autoDreamEnabled, true, 'live volatile edit must supersede older .plugin-state.json');
+  assert.equal(runtime.config.enabled, false, 'live volatile edit must take effect without plugin reload');
+
+  // A subsequent explicit Web UI toggle still overrides cleanly.
+  await runtime.setOverrides({ autoDreamEnabled: false, enabled: true });
+  assert.equal(runtime.config.autoDreamEnabled, false);
+  assert.equal(runtime.config.enabled, true);
 });

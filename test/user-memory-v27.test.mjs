@@ -81,10 +81,11 @@ test('the injected snapshot carries a separate user index and the privacy line',
 
 test('recall offers user notes as scope user and reads them from the user store', async (t) => {
   const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
+  // Reference notes: feedback and user notes are always attached beyond the budget, so they would never reach the selector.
   const { store } = await env.runtime.userContext(env.pctx);
   // The same file name exists in both layers: the selector must be able to tell them apart.
-  const person = await store.saveEntry({ name: 'role', type: 'user', description: 'who I am', content: 'STATUS: current\nUser is a Rust engineer.' });
-  await env.pctx.store.saveEntry({ name: 'role', type: 'user', description: 'project-local role', content: 'STATUS: current\nProject-local role note.' });
+  const person = await store.saveEntry({ name: 'role', type: 'reference', description: 'who I am', content: 'STATUS: current\nUser is a Rust engineer.' });
+  await env.pctx.store.saveEntry({ name: 'role', type: 'reference', description: 'project-local role', content: 'STATUS: current\nProject-local role note.' });
   const prompts = [];
   env.host.services.llm = {
     stream(options) {
@@ -100,7 +101,7 @@ test('recall offers user notes as scope user and reads them from the user store'
   const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
   assert.match(prompts[0], new RegExp(`user/${person.file.replace('.', '\\.')}`));
   const text = decision.messages.at(-1).content[0].text;
-  assert.match(text, /## user\/user_role\.md/);
+  assert.match(text, /## user\/reference_role\.md/);
   assert.match(text, /Rust engineer/);
   assert.doesNotMatch(text, /Project-local role note/);
 });

@@ -90,6 +90,9 @@ export function normalizeMetrics(raw) {
   };
   // Added by the first automatic recall.
   if (source.recalls && typeof source.recalls === 'object') {
+    const lastOutcome = typeof source.recalls.lastOutcome === 'string' && source.recalls.lastOutcome.trim() !== ''
+      ? source.recalls.lastOutcome.trim()
+      : undefined;
     metrics.recalls = {
       count: nonNegativeInt(source.recalls.count, 0),
       files: nonNegativeInt(source.recalls.files, 0),
@@ -99,6 +102,10 @@ export function normalizeMetrics(raw) {
         timeouts: nonNegativeInt(source.recalls.timeouts, 0),
         lastTimeoutAt: nonNegativeInt(source.recalls.lastTimeoutAt, 0),
       } : {}),
+      ...(source.recalls.invalidReplies > 0 ? { invalidReplies: nonNegativeInt(source.recalls.invalidReplies, 0) } : {}),
+      ...(source.recalls.errors > 0 ? { errors: nonNegativeInt(source.recalls.errors, 0) } : {}),
+      ...(source.recalls.budgetTruncated > 0 ? { budgetTruncated: nonNegativeInt(source.recalls.budgetTruncated, 0) } : {}),
+      ...(lastOutcome ? { lastOutcome } : {}),
     };
   }
   metrics.dreams = {
@@ -114,8 +121,15 @@ export function normalizeMetrics(raw) {
     source.entries && typeof source.entries === 'object' && !Array.isArray(source.entries)
       ? source.entries
       : {};
-  for (const [file, value] of Object.entries(entries)) {
-    if (typeof file !== 'string' || file === '' || !value || typeof value !== 'object') continue;
+  const rawEntryList = Object.entries(entries)
+    .filter(([file, value]) => typeof file === 'string' && file !== '' && value && typeof value === 'object');
+  const boundedEntries = rawEntryList.length > 2000
+    ? rawEntryList
+      .sort(([, a], [, b]) => Math.max(nonNegativeInt(b.lastReadAt, 0), nonNegativeInt(b.lastWriteAt, 0), nonNegativeInt(b.lastRecallAt, 0))
+        - Math.max(nonNegativeInt(a.lastReadAt, 0), nonNegativeInt(a.lastWriteAt, 0), nonNegativeInt(a.lastRecallAt, 0)))
+      .slice(0, 2000)
+    : rawEntryList;
+  for (const [file, value] of boundedEntries) {
     metrics.entries[file] = {
       reads: nonNegativeInt(value.reads, 0),
       writes: nonNegativeInt(value.writes, 0),
@@ -176,15 +190,16 @@ const queues = new Map();
  * @returns {Promise<T>}
  */
 function serialized(key, task) {
-  const previous = queues.get(key) ?? Promise.resolve();
+  const mapKey = process.platform === 'win32' || process.platform === 'darwin' ? String(key).toLowerCase() : key;
+  const previous = queues.get(mapKey) ?? Promise.resolve();
   const next = previous.then(task, task);
   const tail = next.then(
     () => undefined,
     () => undefined,
   );
-  queues.set(key, tail);
+  queues.set(mapKey, tail);
   tail.then(() => {
-    if (queues.get(key) === tail) queues.delete(key);
+    if (queues.get(mapKey) === tail) queues.delete(mapKey);
   });
   return next;
 }
@@ -206,22 +221,37 @@ async function writeMetricsAtomic(file, metrics) {
   // if the project directory is being removed concurrently, rename fails with
   // ENOENT and never leaves a stray file inside the project tree.
   const temporary = path.join(os.tmpdir(), `cc-memory-metrics-${process.pid}-${Math.random().toString(36).slice(2, 10)}.json`);
+  let moved = false;
   try {
-    await fs.writeFile(temporary, `${JSON.stringify(metrics, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const payload = `${JSON.stringify(metrics, null, 2)}\n`;
+    await fs.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600 });
     try {
-      await fs.rename(temporary, file);
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          await fs.rename(temporary, file);
+          moved = true;
+          break;
+        } catch (renameErr) {
+          if (!['EPERM', 'EACCES', 'EBUSY'].includes(renameErr?.code) || attempt === 4) throw renameErr;
+          await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+        }
+      }
     } catch (error) {
       if (error?.code !== 'EXDEV') throw error;
-      // Cross-device project root: fall back to a direct atomic-enough write.
-      await fs.writeFile(file, `${JSON.stringify(metrics, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      // Cross-device project root: write temp beside target and rename atomically on the same filesystem.
+      const localTmp = path.join(dir, `.metrics.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
+      try {
+        await fs.writeFile(localTmp, payload, { encoding: 'utf8', mode: 0o600 });
+        await fs.rename(localTmp, file);
+      } catch (localErr) {
+        await fs.unlink(localTmp).catch(() => {});
+        throw localErr;
+      }
     }
-  } catch (error) {
-    try {
-      await fs.unlink(temporary);
-    } catch {
-      /* the temporary file may never have been created */
+  } finally {
+    if (!moved) {
+      await fs.unlink(temporary).catch(() => {});
     }
-    throw error;
   }
 }
 

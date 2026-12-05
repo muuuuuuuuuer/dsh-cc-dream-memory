@@ -60,11 +60,13 @@ const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
 const STEP_REFERENCE = /\b(?:see|repeat|return to|go (?:back )?to|follow) step \d+\b|(?:见|重复|返回|回到)第?\s*\d+\s*步/giu;
 const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
 
-/** Compare text ignoring case, whitespace, markdown and punctuation. */
+/** Compare text ignoring case, whitespace, markdown and punctuation, while keeping signed numeric minus signs. */
 export function normalizeForMatch(value) {
   return String(value ?? '')
     .toLowerCase()
-    .replace(/[\\\s`*_#>|\-—:：,，.。;；!！?？()（）[\]{}"'“”‘’「」…/]+/g, '');
+    .replace(/(?<![a-z0-9_])-(?=\d)/g, '\uE000')
+    .replace(/[\\\s`*_#>|\-—:：,，.。;；!！?？()（）[\]{}"'“”‘’「」…/]+/g, '')
+    .replace(/\uE000/g, '-');
 }
 
 /**
@@ -483,6 +485,18 @@ export function bodyLineChanges(before, after) {
 }
 
 /**
+ * Auto-adoption accepts a literal new note quoting one complete user message.
+ * Preserve punctuation and case, and bind the index summary too. Inferences
+ * and synthesized observations still use the ordinary Dream review.
+ */
+function isVerbatimUserNote(entry, evidence) {
+  if (!entry) return false;
+  const quoteText = entry.body.replace(/^STATUS: current[ \t]*\r?\n/iu, '').trim();
+  if (!quoteText || entry.frontmatter?.description !== quoteText) return false;
+  return evidence.some((item) => item.verbatimUserText === true && item.role === 'user' && item.quote === quoteText);
+}
+
+/**
  * What the reviewer applies is the exact shadow bytes of each changed page. A
  * page counts as sourced when at least one checked citation was recorded for it;
  * a changed page without one stays 'missing' and needs a direct confirmation.
@@ -525,6 +539,8 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
       : analysis.impactKinds;
     const highImpact = impactKinds.length > 0;
     const unsupportedClaims = kind === 'citation' ? analysis.unsupportedClaims : [];
+    const assistantOnly = kind === 'citation'
+      && fileEvidence.every((item) => item.source === 'citation' && (item.role === 'assistant' || item.role === 'tool-call'));
     const dest = action === 'removed' && Object.hasOwn(links, file) ? endOfMove(file) : null;
     proofs.push({
       file, action,
@@ -533,7 +549,9 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
       claimReviews: analysis.claimReviews,
       highImpact,
       impactKinds,
+      ...(assistantOnly ? { assistantOnly: true } : {}),
       requiresExplicitReview: kind === 'missing' || unsupportedClaims.length > 0 || highImpact,
+      ...(action === 'added' && isVerbatimUserNote(next, fileEvidence) ? { verbatimUserNote: true } : {}),
       kind,
       ...(dest && dest !== file ? { dependsOn: dest } : {}),
     });

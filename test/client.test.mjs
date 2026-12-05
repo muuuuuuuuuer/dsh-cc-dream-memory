@@ -1357,7 +1357,9 @@ test('client: each change of a dream result is passed or rejected', async () => 
   assert.deepEqual(second.actions, ['switch']);
   assert.deepEqual(second.bodies.at(-1).reject, ['release.md', 'style.md']);
   const third = await dreamTabHarness({ pending });
-  const defer = findNode(third.render().tree, (node) => node.type === 'button' && collectText(node) === 'Defer');
+  // The footer button discards the whole draft (its label says so); per-change
+  // deferral is the unconfirmed state of a change, not a separate button.
+  const defer = findNode(third.render().tree, (node) => node.type === 'button' && collectText(node) === 'Discard this draft');
   await defer.props.onClick();
   assert.deepEqual(third.actions, ['discard']);
 });

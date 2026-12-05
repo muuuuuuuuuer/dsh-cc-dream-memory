@@ -1,7 +1,7 @@
 # dsh-cc-dream-memory 架构与 DSH 集成手册
 
-- 版本 **0.20.0**（2026-11-13）
-- 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
+- 版本 **0.33.0**（2026-12-04）
+- 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
 
 ---
@@ -39,9 +39,12 @@
 │      ▼                                                                         │
 │  ┌────────────────────────────── DSH Web UI ───────────────────────────────┐  │
 │  │  client.js (browser half, window.__ModuleLoader__)                      │  │
-│  │   ├─ conversation.view  id=cc-memory, order=40   「记忆」页              │  │
-│  │   └─ conversation.composer.dock  id=cc-memory-status, order=50  状态 chip│  │
-│  │  fetch → GET/POST /api/cc-memory/*（x-cc-memory-token）                 │  │
+│  │   ├─ conversation.view         id=cc-memory          「记忆」页          │  │
+│  │   ├─ conversation.composer.dock id=cc-memory-status  可点击状态 chip     │  │
+│  │   ├─ conversation.chat.node    key=cc-memory-recall  召回附带行          │  │
+│  │   ├─ tool.call.toolview        key=memory_*          4 个专用工具卡      │  │
+│  │   └─ settings.plugins.tab      id=cc-memory-global   全局设置页          │  │
+│  │  fetch → GET/POST /api/cc-memory/* + BroadcastChannel 跨窗口实时同步     │  │
 │  └─────────────────────────────────────────────────────────────────────────┘  │
 └───────────────────────────────────────────────────────────────────────────────┘
                     │ 只读/读写
@@ -59,12 +62,16 @@
 
 | 文件 | 职责 | 关键导出 |
 |---|---|---|
-| `index.js` | 插件入口：resolveConfig → MemoryRuntime → `mount()` 各能力；整体 try/catch；统一清理 | `apply`, `inject=['tools','systemPrompt']` |
-| `src/config.js` | 行配置校验/默认值/clamp/冻结（不用 Schemastery，纯 JS） | `DEFAULTS`, `resolveConfig(raw)` |
-| `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存，repo/子目录共享）、会话→项目解析、运行时 overrides、rules 读写、dream 入口、注入失效广播 | `MemoryRuntime` |
-| `src/store.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性、中文 bigram 检索；单次操作内复用已解析正文（`_readContent`：stat 命中即复用，写后清空），`contentReads` 可统计真实读盘次数 | `MemoryStore`, `MEMORY_TYPES`, `slugify`, `normalizeScope`, `normalizeType`, `entryVersion` |
-| `src/state.js` | 项目状态 JSON：lastDreamAt、sessionsSince、dreamProcessedSessions（水位线）、lastPlanPath、pendingProposal、连续失败数 | `ProjectState` |
-| `src/inject.js` | 每 agent 注册 `systemPrompt.context`；加载 `MEMORY.md` 会话快照；按会话压缩、显式刷新、配置和规则变更重建 | `registerInjection`, `buildInjectionText`, `CONTEXT_NAME` |
+| `index.js` | 插件入口：可选导出 Schemastery `Config`（含 `.volatile()` 动态开关）、`resolveConfig` → `MemoryRuntime` → `mount()` 各能力（含可选 `sessionProjections`）；整体 try/catch；统一清理 | `apply`, `Config`, `inject=['tools','systemPrompt']` |
+| `src/config.js` | 行配置校验/默认值/clamp/冻结（解包 Schemastery `.volatile()` 包装器，包含 `autoRecallWholeStore`、`inlineSmallStore`、`dreamAutoApplySafe`、`recallAfterToolFailure`） | `DEFAULTS`, `resolveConfig(raw)` |
+| `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存）、live `.volatile()` 同步 + `configEditor` 单源写回（自动清理已同步的 `.plugin-state.json` 键）、rules 读写、持久化召回暴露反馈、dream 入口、含全局 `all:true` 的注入失效广播 | `MemoryRuntime` |
+| `src/store.js` + `src/store-search.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性；`store-search.js` 独立负责分词、相关性打分与片段提取 | `MemoryStore`, `searchTokens`, `scoreSearchEntry`, `buildSearchSnippets` |
+| `src/state.js` | 项目状态 JSON：dream 节奏、独立 `dreamPending` 提案队列、水位线、`recallOutcomes` 执行结果账本、`recallExposures` 跨重启暴露记录、`extractSeqs` 游标与会话标志 | `ProjectState` |
+| `src/inject.js` | 每 agent 注册 `systemPrompt.context`（支持 `inlineSmallStore` 将无需按任务判断适用性的笔记放入会话运行时上下文）、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
+| `src/trust.js` | 统一可信度优先级状态机（`stale > disputed > source-drifted > changed > verified > unverified`），防止执行失败或代码源漂移被绿色已核实徽章遮蔽 | `resolveEffectiveTrust` |
+| `src/projection.js` | 可选 DSH `ctx.sessionProjections` 纯同步投影（`ccMemoryActivity`）：追踪轮次、召回、工具失败、记忆写入与最近写入目标，忽略事件原引用返回 | `registerMemoryProjection`, `applyMemoryProjectionEvent` |
+| `src/scaffolds.js` | 可移除脚手架注册表（8 项：`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`、`localeHeuristics`），支持按 `config.scaffolds` 或环境变量独立消融 | `SCAFFOLD_REGISTRY`, `resolveScaffolds`, `isScaffoldEnabled` |
+| `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计，以及 `selectSafeAutoApplyGroups`（低风险新增笔记逐字引用核验） | `collectToolObservations`, `toolCoverageGaps`, `selectSafeAutoApplyGroups` |
 | `src/write-review.js` | 正文合成：`STATUS: current` 标记、`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
 | `src/policy.js` | 写入策略：重复/相反停止写入，其余 advisory | `evaluateWrite`, `loadPolicyEntries` |
 | `src/tools.js` | 4 个 `memory_*` 工具（JSON Schema + output.render）；关闭态门控 | `registerTools` |
@@ -80,6 +87,7 @@
 | `src/dream-evidence.js` | `normalizeForMatch`（忽略大小写/空白/标点的引用匹配）、正文行级增删对比、每个改动页的来源记录（有已核对引用即 `citation`，否则 `missing` 需人工确认） | `normalizeForMatch`, `bodyLineChanges`, `citationProofs` |
 | `src/citation.js` | **唯一的出处核验**：引用的原话是否存在于该会话的非宿主注入事件（或笔记当前正文），并记下说话人（`user` / `user-pasted` / `assistant` / `tool-call` / `tool-result`；只有工具结果是观察，工具调用是智能体自己的动作。本插件自己的 `memory_*` 工具的调用与结果不可引用，以免把笔记洗成证据）。Dream 的 `dream_submit` 与主会话 `memory_save`/`memory_update`（含自动抽取）共用同一函数；主会话只给 `{quote, seq?}`，会话固定为调用者自己的会话。只核存在与说话人，不判断笔记是否由引文推出。工具调用事件的文本是其参数。Dream 中，被提供的会话按冻结的事件核对，本项目其他允许的会话只核对 `dream_read_event` 已展示的事件。引用 `agent:<preset>/<file>` 时核对的是子代理私有笔记的当前正文，证据记为 `source:'agent-memory'`、`role:'subagent'`（子代理自己的说法，不产生 ledger 与 `STATUS: current`） | `checkCitation`, `checkCitations`, `checkSessionCitations` |
 | `src/recall.js` | 自动召回：`recallMode` 为 `model`（默认）或 `off`。开场按用户输入召回，同一轮遇到新工具失败时最多补一次，且只附一条适用的记忆。按会话去重，选择器出错时可用明确标识兜底 | `selectRecallByModel`, `recallManifest`, `buildRecallText`, `attachRecall`, `RECALL_SOURCE_KIND` |
+| `src/tool-evidence.js` | 由 DSH 原始会话重建的项目级工具证据索引；按事件时间、命令和环境检索，送达前回读来源。询问历史提议是否决定或验证时可回查近期用户原话 | `indexToolEvidence`, `lookupToolEvidence` |
 | `src/auto-extract.js` | 官方式自动抽取：turn/end 后只读上次游标之后的转写，在进程内跑 5-turn 工具循环（`memory_read/search/save/update`），主 agent 本 turn 已写记忆则跳过；写入直接走 `memory_save` 门，不创建 live Agent | `runAutoExtract` |
 | `src/tool-loop.js` | 进程内工具循环：`llm.stream` + `tools` + `tool-call`/tool 消息；不建 session/Agent | `runToolLoop` |
 | `src/rules.js` | 注入规则文件读取（project > global > default）、保存/清除、8000 字符上限；`MEMORY_SELECTION` 是主会话、自动抽取与 Dream 共用的唯一记录标准：记录未来会话无法从仓库、其历史或指令文件中恢复的内容；事实在仓库文件里时，记录它为什么重要，并用笔记的 `sources`（路径或 路径#符号）指向文件，而不是抄下取值 | `DEFAULT_RULES`, `MEMORY_SELECTION`, `loadRules`, `saveRulesFile` |
@@ -114,14 +122,16 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
 ├── .plugin-state.json                    # 运行时开关覆盖（enabled/autoMemoryEnabled/autoDreamEnabled）
 ├── .api-token                            # 静默 API token（0600，跨重载稳定）
 ├── memory-rules.md                       # 可选：全局注入规则覆盖
-└── projects/<project-slug>/              # slug 形如 --C-Users-me-repo--
+└── projects/<project-dir>/               # 目录名形如 --C-Users-me-repo-1a2b3c4d--（可读 slug + 规范化根路径的 8 位哈希，见 4.4）
     ├── memory/                           # ★ 只有人类可读的记忆文件
     │   ├── MEMORY.md                     # 索引：一行一条 `- [name](file) — description`
     │   ├── user_user_language.md         # topic 文件：frontmatter + 正文
     │   └── ...
     ├── memory-rules.md                   # 可选：项目级注入规则覆盖
     ├── .memory-rules.log                 # rules 变更审计（scope/source/bytes/sha256）
-    ├── .state.json                       # Dream 节奏、待审队列和成本摘要
+    ├── .project-root                     # 这个目录属于哪个项目根（迁移与冲突检查用，见 4.4）
+    ├── .state.json                       # Dream 节奏、待审队列和成本摘要（不再含会话开关）
+    ├── .session-flags.json               # 会话开关 use/learn/isolate/revoke（独立文件、独立锁，见第 16 节）
     ├── .metrics.json                     # 效果指标（注入/读写/search/召回/dream，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
     ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
@@ -192,7 +202,7 @@ Dream 在每轮独立的工作副本中生成改动。完成后只保留改动�
   "sessions": ["session-…"] }
 ```
 
-待审时可以继续运行 Dream。新运行会看到待审目标和摘要，并去掉完全相同的提案。相同文件的不同提案显示为备选。采纳在项目锁和写事务内复核本组文件以及引用依赖的基线哈希，随后备份、应用改动和合并索引。基线变动时该组留在队列，其余提案可继续审阅。已有的 `.dreams/shadow/` 草稿按一组旧提案保留。
+待审时可以继续运行 Dream。新运行会看到待审目标和摘要，并去掉完全相同的提案。相同文件的不同提案显示为备选。采纳在项目锁和写事务内复核本组文件以及引用依赖的基线哈希，随后备份并写入恢复记录，再应用改动和合并索引。结算回执与提案状态一起写入；重启时回执决定保留已完成的改动或恢复未完成的采纳。基线变动时该组留在队列，其余提案可继续审阅。已有的 `.dreams/shadow/` 草稿按一组旧提案保留。
 
 ```json
 // .dreams/<ts>/meta.json
@@ -264,7 +274,7 @@ Dream 在每轮独立的工作副本中生成改动。完成后只保留改动�
 | `GET /api/cc-memory/bridge` | 返回 `{ok,base,token}` | 页面启动时凭同源凭据发现 API |
 | `ctx.agents` / `workingDirectory.ensure(agent)` | 会话 ↔ 工作目录解析 | 决定项目记忆目录 |
 | `ctx.sessionQuery` | dream gather：`filterSessions` / `readSession` | 只读历史 transcript |
-| `ctx.llm.stream` | 单元分析 `cc-memory-dream-analyze` | 只产出 claims/verify，不直接写盘 |
+| `ctx.llm.stream` | 召回选择器 `cc-memory-recall`、自动抽取 `cc-memory-extract` | 单次调用；Dream 不走它（旧的单元分析 `cc-memory-dream-analyze` 已随分析管线删除），Dream 通过 `ctx.subagents.startActivation` 启动子智能体 |
 | `ctx.agentDefaultModel.currentSelection()` | dream 的 provider/model 回退 | 与当前会话模型一致 |
 | `agent.session.header` | 识别 `parentSession` / `origin:'subagent'` | 子会话过滤/注入开关 |
 
@@ -272,8 +282,9 @@ Dream 在每轮独立的工作副本中生成改动。完成后只保留改动�
 
 1. 取会话工作目录（`workingDirectory.ensure(agent)`）；缺失时该会话记忆功能禁用，**不回退** `process.cwd()`。
 2. 向上最多 30 层找 `.git`（目录或 worktree 的 `.git` 文件）；worktree 解析到共享主仓库，项目根归一化盘符大小写；没有则用工作目录本身。
-3. `projectSlug()` 把绝对路径转成 `--C-Users-me-repo--`（与 `~/.dsh/sessions/<slug>` 同款命名）。
-4. 记忆目录 = `<memoryRoot>/projects/<slug>/memory`；runtime 以 **projectRoot** 为缓存键，同仓库不同子目录共享 store/state。
+3. `projectDirNameOf(root)`（`src/paths.js`）先把根路径规范化（`realpath.native`、盘符大写；Windows/macOS 上路径解析不到时按小写折叠），再取 `projectSlug()` 的可读前缀（`--C-Users-me-repo-…`，与 `~/.dsh/sessions/<slug>` 同款）并追加规范化路径 sha1 的前 8 位，得到 `--C-Users-me-repo-1a2b3c4d--`。只靠 slug 会把 `my-app\api` 与 `my\app-api` 映射到同一目录，加哈希后两者分开；Windows/macOS 上 `Repo` 与 `repo` 仍归同一目录。显式 `projectId` 不加哈希。
+4. 记忆目录 = `<memoryRoot>/projects/<dir>/memory`；runtime 以最终的 **projectDir** 为缓存键，同仓库不同子目录共享 store/state。
+5. **旧目录迁移**在打开记忆文件前执行。插件按旧版算法定位目录，包括旧长度阈值和哈希后缀。没有归属标记时会检查现存的项目路径。发现多个匹配的根或无法完成检查时，旧目录留在原位，Memory 健康状态会提示归属待确认。迁移在同一旧目录的跨进程锁下进行。确认归属后先写 `.project-root`，再整体移动目录。改名失败时会告警，并继续使用已标记的旧目录。
 
 ---
 
@@ -367,6 +378,14 @@ agent/pre-step（异步瀑布）
 
 `autoRecall`、`autoRecallBody`、`recallMode:'lexical'` 已删除。Dream 的转写按 `source.kind` 过滤掉召回消息，所以召回内容不会被当成用户的话再写回记忆。计数在 `/memory metrics`。
 
+#### 历史工具结果与决定状态
+
+- `.tool-observations/` 记录原生事件编号、索引水位、时间、环境、调用特征、退出状态及内容指纹。原文仍保留在 DSH。决定和尝试状态也按事件建立检索索引，输出时回读原文。
+- 历史查询有时限和来源数量上限。大项目先从宿主检索和轮转补扫中选出有限候选。查询最近成功时重新检查候选会话的水位，按环境与操作取符合条件的最新事件。若未核对完整范围，随结果显示覆盖不全。宿主工具错误排除出成功查询。
+- `/memory session learn off` 停止继续学习。`/memory session revoke on` 撤回该会话作为后续记忆来源，影响可追溯的已生效笔记、原始证据及待审提案。笔记文件继续留在本机供管理。旧 Dream 笔记可利用保留下来的采纳记录追溯来源。采纳前会复查原始引用。
+- `switch --defer` 保留当前待审版本。`discard` 丢弃该版本并保留来源供后续复查。普通备份或回收站还原与 Dream 切换使用同一恢复日志。
+- 原文片段占用 `autoRecallMaxChars` 的同一预算，上限 3,600 字符。诊断区分查无匹配、覆盖不全、宿主不可用和超时。实际执行仍需当前授权及验证。
+
 ### 5.6 与 Claude Code auto memory 的对照
 
 基线：Claude Code 官方文档与系统提示（2026-11-13）。存储布局、索引预算、项目/worktree 共享这些「骨架」已对齐；v23/v24 完成了单一路径清理：模型召回、默认开启的 5-turn 自动抽取、元数据目录、子代理枚举、Dream 输入预算与索引/历史硬上限。团队能力与 Dream 形态仍有差距，另有一些有意偏离。
@@ -378,7 +397,7 @@ agent/pre-step（异步瀑布）
 | 3 | 写什么/怎么写 | 系统提示含完整 auto-memory 段：四类型与 private/team、保存/不保存清单、`**Why:**`/`**How to apply:**`、漂移核验 | 19 行紧凑手册：四类型、保存/不保存、`**Why:**`/`**How to apply:**`、绝对日期、推荐前核验；无 team 段 | 低中：覆盖了写入质量规则，仍是紧凑版 |
 | 4 | 子代理记忆 | 主记忆不注入子代理（fork 例外）；子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并，Write/Edit 白名单 | 单一 `subagentMemory:'off'|'shared'|'own'`：`off` 不注入/不可写；`shared` 读写项目库；`own` 用 `agents/<preset>/memory`（`agentMemoryPresets` 可限制），只注入该子代理、只写自己目录；无快照合并 | 中：多代理可隔离，但没有官方多 scope/快照语义 |
 | 5 | 团队记忆 | `team/` + 服务器同步 + secret scanner；类型带 private/team 默认 | 无 | 中（取决于 DSH 是否有团队场景） |
-| 6 | Dream 形态 | 4 阶段 agent：grep transcript、对照代码库、CLAUDE.md 对账、直接落盘 | `DreamAgent`：prompt 只给索引头 + 元数据 + 候选 session id，模型用 `session_search/read` 和 `memory_read` 按需读，只写 shadow；不读代码库；结束时 diff + 人工 `switch`/`undo`，人工确认后落盘 | 低中：读法对齐；保留人工闸门，故不是官方直接落盘 |
+| 6 | Dream 形态 | 4 阶段 agent：grep transcript、对照代码库、CLAUDE.md 对账、直接落盘 | `DreamAgent`：prompt 只给索引头 + 元数据 + 候选 session id，子智能体用 `dream_read_session`、（宿主支持搜索时）`dream_search_sessions`/`dream_search_events`/`dream_read_event`、`dream_list_notes`/`dream_read_note` 按需读（没有 `session_search` 这个工具），经 `dream_submit` 提案，只写 shadow；不读代码库；结束时 diff + 人工 `switch`/`undo`，人工确认后落盘 | 低中：读法对齐；保留人工闸门，故不是官方直接落盘 |
 | 7 | Dream 触发/应用 | Claude Code 的 [官方维护者说明](https://github.com/anthropics/claude-code/issues/39135) 描述后台自动整理及 `/memory` 开关 | 自动 Dream 默认关闭；启用后的 24 小时、5 会话是插件默认值。结果由用户切换或丢弃 | 本插件保留人工切换 |
 | 8 | 配置 | `autoMemoryDirectory`（任意 settings scope）、`CLAUDE_CODE_PROJECT_DIR_NAME`、每项目开关；后台会话只能关不能开 | 全局 `memoryRoot`/`projectId`；子代理目录按 preset；`/memory on/off` + env；无 per-project 开关/目录 | 低中 |
 | 9 | 文件工具 | 标准 Read/Write/Edit；记忆就是普通文件 | `memory_save`/`memory_update`/`memory_read`/`memory_search`（评估时另有 `memory_eval_dream`）；模型不直接用文件工具写 | 架构差异：可控 vs 通用 |
@@ -400,7 +419,7 @@ agent/pre-step（异步瀑布）
   - 自动 Dream 焦点：`dream-focus.js` 按“被纠正 > 来源失效”选出维护目标（`buildFocus`），经 `startDream({trigger:'auto', focus, maintenance})` 交给 Dream；列表为空且没有待整理会话则不启动，`state.lastDreamSkipReason = 'no-focus'`。每次运行（含手动）由 `buildSuspects` 另外加上召回中被标“不相关”的笔记和久未读取的归档候选，写进 prompt 的可疑笔记清单。宿主不判断这些笔记对不对。
   - 来源：`sources.js` 只做文件读取（路径必须在项目根内，`path#symbol` 要求符号出现在文件文本里，超过 1 MiB 的文件记 `unknown`）；召回不附加来源失效的笔记，`memory_read` 带 `sourcesCheck`/`sourcesNote`，写入回执在 `warnings` 里提示。
   - 用户层：`runtime.userContext(pctx)` 返回全局唯一的一份用户库（第二个 `MemoryStore`）；`memory_read/update/search` 先项目后用户，召回候选带 `scope:'user'`（selector 里写作 `user/<file>`），注入多一个 `<user-index>`。
-  - 会话开关：`state.sessionFlags`（只存关闭项，最多 200 个会话）；`use:false` 让该会话快照为空、召回为空；`learn:false` 让自动抽取跳过、Dream 候选会话排除。
+  - 会话开关：只存关闭项（`use:false`、`learn:false`、`isolate`、`revoke`），不设会话数上限；存放在项目目录的 `.session-flags.json`（`ProjectState.readSessionFlags/setSessionFlag/flagsOf` 接口不变，`state.sessionFlags` 只是内存镜像），旧 `.state.json` 里的 `sessionFlags` 在首次读取时迁移过来；`use:false` 让该会话快照为空、召回为空；`learn:false` 让自动抽取跳过、Dream 候选会话排除。
   - 聊天里的召回行：`client.js` 用 `uiConversation.events.register` 认领 `source.kind === 'plugin:cc-memory-recall'` 的 `user/message`（`exclusive:true`），在 `conversation.chat.node` 槽里渲染；文件名从召回文本的 `## <scope>/<file>` 标题解析。「不相关」按会话 ID 和 `scope/file` 保存在项目 `.state.json` 的 `recallDismissals` 中，重开会话后仍生效。
   - 索引：`injectedIndex(scope,{usage})` 在超预算时把条目行按（读取+召回）次数重排后再截断，磁盘上的 `MEMORY.md` 不变。
 - 提示词始终包含 `MEMORY_INSTRUCTIONS`，说明四种类型、保存规则、Why/How、绝对日期和核验。
@@ -550,6 +569,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `recallMode` | `model` | 自动召回：`model`（唯一 selector）/ `off`；删除了 `lexical` 与旧 `autoRecall` 别名 |
 | `recallProvider` / `recallModel` | `''` | selector 用的模型对；空 = 当前默认模型 |
 | `recallTimeoutMs` / `recallMaxCandidates` | `6000` / `200` | 选择器超时 / 候选上限 |
+| `recallWaitMs` | `2500` | 一个用户消息的第一步最多等选择器这么久；没等到就先不带召回放行，结果在同一 turn 的后续步骤迟到附加（见第 16 节）。不大于 0 或不小于 `recallTimeoutMs` 时等于等完整个选择；范围 0–120000 |
 | `recallAfterToolFailure` | `true` | 允许同一宿主轮在新工具失败后的模型请求前补一次定向召回；设为 `false` 时仅在用户输入后召回 |
 | `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数（硬预算）；开场召回整条附上或给指针 |
 | `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时，开场整条附上全部笔记、不调用 selector |
@@ -690,9 +710,9 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 
 ## 13. 版本、测试与验证
 
-- 版本：`package.json` **0.11.0**；语义化 + `CHANGELOG.md`。
-- 测试：`test/*.test.mjs` 当前 **601 条断言 / 80 个文件**，`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
-- **0.11.0 待真机确认**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
+- 版本：`package.json` **0.33.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
+- 测试：`test/*.test.mjs` 当前 **1065 个测试 / 118 个文件**（`npm test` 的 `tests` 计数，不是断言数），`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
+- **0.11.0 待真机确认（历史，当时的版本）**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
 - 覆盖率（v7 前基线）：all files ≈ 79% line / 62% branch / 82% funcs；v7 起 `client.js` 已有入库测试（vm + React shim），scheduler/commands/tools 分支覆盖仍偏低。
 - 真实宿主已验收（v4/v5/v6）：注入/冻结/中文名/长文件截断/subagent 过滤/dry-run→applyLastPlan/apply 回滚/索引一致性/UI 开关与 rules 编辑；Host 重启后自动加载且数据延续；v6 已在真实宿主确认 v0.5.0 + token 持久化。
 - **v7 待真机确认**：客户端新增的 diff/恢复 UI 需页面刷新后目视确认（仓库内已有 vm+shim 测试，但不是浏览器 E2E）。
@@ -700,12 +720,12 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 ## 14. 文档与版本
 
 - 本文件只描述**当前行为**（当前版本）；每轮修复与版本历史见 [CHANGELOG.md](CHANGELOG.md)。
-- 已知边界：`.write.lock` 与 `.consolidate-lock` 都是 **best-effort 跨进程锁**，不是严格 mutex（等待 2s 超时后降级运行、30s TTL 可接管但会先检查持有进程是否存活）；模型覆写保留历史（`.history/`）；dream apply 的失败回滚只处理 touched 文件并按应用后哈希校验，不丢弃并发写入。
+- 已知边界：记忆写锁 `.write.lock`、Dream 锁 `.consolidate-lock`、状态文件锁和会话开关锁都是**严格的跨进程互斥锁**（`withFileLock(..., {strict:true, reclaimDeadOwner:true})`）：等待超时（写锁 2s、状态/开关锁 3s）抛 `LOCK_BUSY`，**不再降级为无锁运行**；过期锁只在持有进程已不存在时才会被接管。只有锁文件本身无法创建（父目录不可写等非争用错误）才降级并告警；指标文件（`.metrics.json`）、运行时开关覆盖文件等的锁仍是 best-effort，争用时宁可丢一次计数也不让记忆操作失败；模型覆写保留历史（`.history/`）；dream apply 的失败回滚只处理 touched 文件并按应用后哈希校验，不丢弃并发写入。
 
 
 ## 0.11.1 可靠性边界修订
 
-模型 save/update 的执行边界统一到 write-review.js；底层 policy 提供按语句的词面评估，工具边界将冲突放入待审队列，不将 advisory 当成写入授权。更新与待审批准使用存储写锁内的 SHA-256 比较保护并发编辑。
+模型 save/update 的执行边界统一到 write-review.js；底层 policy 提供按语句的词面评估，不将 advisory 当成写入授权。更新使用存储写锁内的 SHA-256 比较（`expectedHash`）保护并发编辑。（本节原先写的“冲突放入待审队列”已过期：待审队列和 `pending-writes` 接口在 v24 删除，现在没有写入审批队列，需要人看的只有 Dream 提案。）
 
 Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来源位置由宿主输入确定，包含短会话和长会话笔记的 sessionId/seq。检查证明引用存在，不证明语义蕴含。自动 Dream 的语义修改先进入提案；纯机械修改才直接应用。既有用户类原句可以搬运，改写转审阅；每次预览列出正文删行，已有提案阻止后续生成覆盖。`POST /dream {action:'estimate'}` 和 `/memory dream estimate` 只读估算输入、不调用模型；界面在付费 dry-run 前展示估算并要求确认。
 
@@ -733,7 +753,9 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - **Read-only query**：`wiki-query.js` + `wiki-tools.js` 注册 `wiki_search`、`wiki_read`、`wiki_links`、`wiki_answer`；没有任何 wiki 写工具，`wiki_answer` 由 host 校验 page/quote。
 - **注入**：存在 `memory/SKILL.md` 时注入前 24 行；存在 `wiki/_index.md` 时注入一行只读 wiki 提示。UI 仍冻结。
 
-## 未发布：移除 Knowledge Wiki
+## 历史：移除旧的 Knowledge Wiki（已被取代）
+
+> 当前行为：Wiki 以另一种形态回到了插件里。`src/wiki.js`（加上 `wiki-citations.js`，`store.js` 里的 `isWikiFile`）把 `wiki_<slug>.md` 页面放在**项目的 `memory/` 目录里**，`type: wiki`，只有 Dream 能写（`wiki_index.md` 由宿主生成）；主会话只读和召回它们；界面有 Wiki 标签（`web/wiki-tab.js`）。旧版独立的 `wiki/` 根目录、`wiki-build.js`、`wiki-query.js`、`wiki-store.js`、`wiki-tools.js`、`/memory wiki build`、`POST /wiki` 没有恢复。下面一节记录的是当时的删除，不再描述当前行为。
 
 - 删除 `wiki-build.js`、`wiki-query.js`、`wiki-store.js`、`wiki-tools.js`，以及四个只读 wiki 工具、`/memory wiki` 命令、`POST /wiki` 接口、首轮的 wiki 提示和记忆页的 Wiki 标签（UI-FREEZE 变更）。所有 `wiki*` 配置项一并移除；`paths` 不再给出 `wikiDir` 等路径。
 - `wiki-core.js` 随旧 Wiki 实现移除。记忆面板仍可渲染笔记正文中的已有链接。
@@ -756,3 +778,46 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 3. **可卸载脚手架（Removable Scaffolds — 集中登记于 `src/scaffolds.js`）**
    - 所有针对当前模型短板编写的词典、正则、启发式兜底与压缩折叠（`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`）均统一登记在 `src/scaffolds.js`，并支持通过 `config.scaffolds` 或 `CC_MEMORY_DISABLE_SCAFFOLDS=<id1,id2>` 独立关闭。
    - **减法消融流程**：每当底层模型升级，运行 `node eval/opt-baseline/ablate.mjs`（加 `--live` 跑真实模型），对照关闭每块脚手架后的离线/在线得分与延迟；凡是关闭后新模型得分不降反升且无内核安全退化的脚手架，即按其 `exitCriteria` 退役删除。
+
+---
+
+## 16. 本批变更（未发布，见 CHANGELOG 的 Unreleased）
+
+### 16.1 状态文件恢复与会话开关文件（`src/state.js`）
+
+- `.state.json` 内容无法解析（空文件、截断、不是对象）时：把原文按内容命名备份为 `.state.json.corrupt-<sha256 前 12 位>`（`wx`，相同内容不重复备份），用全新状态继续，并在状态里记 `stateRecovery: {at, backup}`；控制台对每个损坏内容只告警一次。`/memory status` 的健康信息（`src/meta.js` 的 `buildHealth`）在 14 天内显示“状态文件曾损坏并被重置，旧文件保存在 …”。
+- 瞬时读错误（`EBUSY`/`EPERM`/`EACCES`）先重试 4 次，仍失败就抛出，**不写盘**：读不到不等于文件坏了，不能拿默认状态覆盖。
+- 状态和开关文件写入：临时文件 `open → write → fsync → close`，再 `renameWithRetry`，掉电后不会留下“改名了但内容没落盘”的文件。
+- 会话开关（`use`/`learn`/`isolate`/`revoke`）保存在独立加锁的 `.session-flags.json`，旧状态文件里的开关在首次读取时迁移。每次保存维护恢复副本。若写入中断，副本保留写入前和写入中的限制。主文件损坏时使用恢复副本，两份数据均无法确认时暂停受影响的记忆功能，并保留损坏文件供恢复。
+- `/memory session …` 在 `setSessionFlag` 抛错时返回明确的失败（“开关没有改变”）；`status.js` 里写笔记后的 `noteCorrected` 失败只告警，不再让保存报失败。
+- `scheduler.js`：自动抽取失败进入退避时，在退避结束处（+50ms）设一个 `unref` 的定时器重试，无需等下一个事件；关闭 runtime 时清除。定时器触发时先确认这条记录仍是当前的（没被新结果取代）。
+
+### 16.2 项目目录名与迁移
+
+见 4.4 第 3–5 点（哈希目录名、`.project-root` 标记、迁移与失败回退）。`memory_save` 中带 `sources` 的 `type: user` 笔记留在项目里（来源只对这个项目有意义），回执说明“仍在项目、未进共享层”；真正写入用户层的保存会带上 `origin_project`（规范化的项目根）。
+
+### 16.3 索引
+
+- `injectedIndex` 保留每条笔记原有的索引行，并在有来源（`sources`）、有证据会话（`evidence_sessions`）或是历史观察（snapshot）时追加一个简短标记（`(source-linked: …)`、`(evidence-linked: …)`、`(historical observation: …)`）。以前这类笔记的描述不出现在注入的索引里（见 `test/recall-optimization-v32.test.mjs` 和 `test/audit-v29-verification-sources.test.mjs` 改动前的断言），模型无从判断是否要读它。
+- 超预算截断前的排序（`orderByUsage`）：wiki 行先，然后交替取“使用最多”和“最近修改”，去重；磁盘上的 `MEMORY.md` 不变。
+- 用户层笔记的 `origin_project` 随笔记保存（`_composeFrontmatter`，之后的写入若不传该字段则保留）、出现在解析结果（`originProject`）里，并随完整备份导出/导入；记忆详情页显示“共享笔记，最初保存于项目 …”。
+
+### 16.4 召回（`src/recall.js`）
+
+- **有限等待与迟到附加**：`recallWaitMs`（默认 2500，超过 `recallTimeoutMs` 或 ≤0 时等完整个选择）。选择器在一个用户消息的第一个 `agent/pre-step` 启动，最多等这么久；没等到则该步不带召回放行，结果保存在 `pendingLate` 里，**同一宿主 turn 的后续 pre-step** 在不再等待的前提下检查：已完成就走与正常路径相同的所有检查（会话开关、关闭状态、用户已标记的“不相关”、预算、已展示）后附加，结果记为 `late: true`；turn 结束（`session/event` 的 `turn/end`）或遇到别的用户消息而没来得及附加，则丢弃并记为 `late-unused`。小库（整库内联）路径仍是同步的。工具失败后的跟进召回在附加之前先处理迟到结果，且永不并发运行两个选择。宿主若不发 `turn/end` 事件，丢弃要等到下一次 pre-step。
+- **固定笔记**：库不算小（整库内联不适用，或 `autoRecallWholeStore` 关闭）时，除工具失败后的跟进召回外，每次召回除选择器的结果外，总是附上本会话尚未展示的 `feedback` 与 `user` 类笔记（最新修改优先，在范围、不相关标记和已展示的约束内，总量不超过字符预算的一半、不超过 `min(5, autoRecallMaxFiles)-1` 篇），并给选择器至少留一个名额；`lastRecall.pinned` 列出它们。
+- 等待选择器后会重新读取选中的笔记并核对版本。期间删除或改写的旧正文不会进入模型上下文。
+- 选择器提示里“智能体已经看到每个文件的一行描述”的说法已改为实情：索引超长会被截断，所以智能体可能不知道某个笔记存在，需要时选它。
+- 召回附带的来源变化提示现在带处理办法：核对后调用 `memory_update` 并传 `recheckSources: true`（`src/sources.js` 的 `RECHECK_HINT`，`memory_read` 同样附上）。
+
+### 16.5 `memory_update` 的 `recheckSources`
+
+`recheckSources: true` 先检查笔记当前的所有 `sources`：没有来源返回 `NO_SOURCES`，有任一来源不可用返回 `SOURCE_UNAVAILABLE`（列出 `来源 (状态)`）；都可用才把 `source_versions` 刷新为当前指纹，笔记不再被标为“来源已变”。它不修改正文；是否真的核对过由调用的模型负责，所以提示总是先要求核对。
+
+### 16.6 用户层与 Dream（`src/user-layer.js`）
+
+- `userMemory: 'global'` 时，Dream 的影子副本里除了项目笔记，还有共享用户笔记，名字加前缀 `user-layer--<file>`（提示词里有一段说明）。`prepareShadow` 把它们和项目笔记一起复制并记基线哈希；Dream 用同样的读、`dream_submit` 工具和引用规则**只能修改或删除**它们（不能新建、不能作为 `moved_to`/`merges` 的两端）。
+- 这类改动的 proof 一律标 `highImpact` 和 `requiresExplicitReview`，切换时必须在 `confirm` 里点名；`selectSafeAutoApplyGroups` 也显式排除（它本来只收新增的文件），所以 `dreamAutoApplySafe` 永远不会自动采纳它们。
+- 切换时的陈旧性检查：先在发布任何东西之前，核对实时用户笔记的 SHA-256 等于运行开始时记下的基线（`pending.base`）、且影子页等于审阅过的版本（proof 的 revision），否则整个切换返回 `conflict`，什么都不写；写入时再用 `expectedHash` 在用户库的写锁内核对一次。这是比较基线哈希，没有重走一遍证据流程，因为引用检查在项目侧已做过。
+- 项目发布期间持有用户库写锁。先备份共享笔记并在用户库记录即将写入正文和元数据的哈希，再发布到用户库。发布中断后，下一次从任何项目打开用户库都会先检查发布结果。恢复在用户库写锁下回滚未提交的改动，只修改本次涉及的索引行。`meta.json` 保留发布后版本的哈希。`/undo` 在恢复项目前检查共享笔记当前版本。用户已经编辑或重建该笔记时会报冲突，部分撤销后的重试也会识别已恢复的版本。
+- 审阅界面的 diff（`status.js` 的 `dreamDiff`）对这类文件用用户库里的当前文本做“之前”。

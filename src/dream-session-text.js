@@ -105,6 +105,7 @@ export function toolCallIdOf(event) {
   const data = event?.data ?? {};
   return (
     (typeof data.message?.toolCallId === 'string' && data.message.toolCallId)
+    || (typeof data.message?.callId === 'string' && data.message.callId)
     || (typeof data.toolCallId === 'string' && data.toolCallId)
     || (typeof data.message?.source?.callId === 'string' && data.message.source.callId)
     || (typeof data.callId === 'string' && data.callId)
@@ -112,7 +113,7 @@ export function toolCallIdOf(event) {
   );
 }
 
-function isErrorResult(event) {
+export function isErrorResult(event) {
   const data = event?.data ?? {};
   return data.message?.isError === true || data.isError === true || data.message?.error != null || data.error != null;
 }
@@ -123,8 +124,11 @@ const SCRIPT_EXIT_MARKER = /^[ \t]*EXIT(?:_?CODE)?=(-?\d+)[ \t\r]*$/gmu;
 /** Prefer the host marker over a standalone exit status printed by a script. */
 export function toolResultExitCode(event) {
   const text = contentToText(event?.data?.message?.content ?? event?.data?.content);
+  const data = event?.data ?? {};
+  const structured = data.exitCode ?? data.message?.exitCode;
   const marker = [...text.matchAll(HOST_EXIT_MARKER)].at(-1) ?? [...text.matchAll(SCRIPT_EXIT_MARKER)].at(-1);
-  return marker ? Number(marker[1]) : undefined;
+  const code = Number.isSafeInteger(structured) ? structured : marker ? Number(marker[1]) : undefined;
+  return code === 0 && isErrorResult(event) ? undefined : code;
 }
 
 /** Whether a tool result reports an error or a non-zero exit status. */

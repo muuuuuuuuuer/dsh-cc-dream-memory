@@ -13,7 +13,7 @@ export const HISTORY_HEADING = '## History';
 const STATUS_LINE_RE = /^\s*status:\s*([a-z-]+)\s*$/iu;
 /** Engineering-note lines that stay with the current value across a correction. */
 /** Includes the `**Why:**` / `**How to apply:**` lines the save prompt asks for. */
-const NOTE_LINE_RE = /^\s*(?:\*\*)?(APPLIES WHEN|HOW TO VERIFY|HOW TO APPLY|VERIFY|OBSERVED|EXCEPTION|WHY):(?:\*\*)?\s*(.+)$/iu;
+const NOTE_LINE_RE = /^\s*(?:[-*]\s+)?(?:\*\*)?(APPLIES WHEN|HOW TO VERIFY|HOW TO APPLY|VERIFY WITH|VERIFY|MEMORY KIND|OBSERVATION|OBSERVED|EXCEPTION|WHY|适用条件|核实方式|记忆类型|观察(?:与有效动作)?|原因|用法)\s*[:：](?:\*\*)?\s*(.+)$/iu;
 /** A superseded value is collapsed onto one history line and capped for size. */
 const MAX_SUPERSEDED_CHARS = 1000;
 /** Inline history is a short audit trail, not an append-only log. */

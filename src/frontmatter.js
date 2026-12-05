@@ -90,7 +90,7 @@ function decodeScalar(raw) {
 }
 
 /** List-valued fields: repo-relative anchors, their recorded fingerprints, and wiki citations. */
-const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions']);
+const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions', 'evidence_sessions']);
 
 /** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {

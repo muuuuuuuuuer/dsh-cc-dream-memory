@@ -229,3 +229,31 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     errors: manifest.errors ?? [],
   };
 }
+
+/**
+ * Every Dream switch recorded under `.dreams/`, newest first. This is the only
+ * reader of switch metadata: undo takes the newest one not undone yet, and the
+ * history lists them all. A folder without switch metadata is a run artifact,
+ * not a switch.
+ * @param {{dreamsDir:string}} paths
+ * @returns {Promise<Array<object>>} each meta plus `batch` (its folder name)
+ */
+export async function listSwitches(paths) {
+  let names = [];
+  try {
+    names = await fs.readdir(paths.dreamsDir);
+  } catch {
+    return [];
+  }
+  const metas = [];
+  for (const name of names) {
+    const file = path.join(paths.dreamsDir, name, 'meta.json');
+    try {
+      const meta = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (meta?.kind === 'dream-switch') metas.push({ ...meta, file, batch: name });
+    } catch {
+      /* not a switch */
+    }
+  }
+  return metas.sort((left, right) => (Number(right.appliedAt) || 0) - (Number(left.appliedAt) || 0));
+}

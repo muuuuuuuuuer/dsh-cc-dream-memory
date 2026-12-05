@@ -2,17 +2,28 @@
  * Path resolution and project identity for dsh-cc-dream-memory.
  *
  * Memory is per project: the repository root (or, without git, the workspace
- * directory) maps to a slug that mirrors the harness's own session directory
- * naming (`--C-Users-name-repo--`), so one project shares one memory directory
- * across all of its sessions.
+ * directory) maps to a directory name made of a readable slug in the harness's
+ * session directory style plus a hash of the canonical root
+ * (`--C-Users-name-repo-1a2b3c4d--`), so one project shares one memory
+ * directory across all of its sessions and two roots whose slugs collide do
+ * not. Nothing reads the memory directory name back as a session directory.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 
-/** Maximum slug length before a hash suffix replaces the tail. */
-const MAX_SLUG = 120;
+/** Maximum slug length (UTF-8 bytes) before a hash suffix replaces the tail. */
+const MAX_SLUG = 80;
+
+/** Truncate a UTF-8 string to at most `maxBytes` without splitting a code point or surrogate pair. */
+function truncateUtf8(text, maxBytes) {
+  const bytes = Buffer.from(String(text ?? ''), 'utf8');
+  if (bytes.length <= maxBytes) return String(text ?? '');
+  let end = Math.max(0, Math.trunc(maxBytes));
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString('utf8');
+}
 
 /**
  * Turn an absolute directory into the harness-style project slug.
@@ -21,15 +32,70 @@ const MAX_SLUG = 120;
  * @returns {string} slug, never empty.
  */
 export function projectSlug(absPath) {
-  let resolved = normalizeDriveLetter(path.resolve(String(absPath ?? '.')));
-  let body = resolved.replace(/^([A-Za-z]):/, '$1').replace(/[\\/]+/g, '-').replace(/-+/g, '-');
-  body = body.replace(/^-+|-+$/g, '');
-  if (body === '') body = 'root';
-  if (body.length > MAX_SLUG) {
+  const resolved = normalizeDriveLetter(path.resolve(String(absPath ?? '.')));
+  let body = projectPathStem(resolved) || 'root';
+  if (Buffer.byteLength(body, 'utf8') > MAX_SLUG) {
     const digest = createHash('sha1').update(resolved).digest('hex').slice(0, 10);
-    body = `${body.slice(0, MAX_SLUG - 11)}-${digest}`;
+    body = `${truncateUtf8(body, MAX_SLUG - 11).replace(/-+$/g, '')}-${digest}`;
   }
   return `--${body}--`;
+}
+
+export function projectPathStem(resolved) {
+  return resolved.replace(/^([A-Za-z]):/, '$1').replace(/[\\/]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** The directory name produced by releases before the project-root hash. */
+export function legacyProjectSlug(absPath) {
+  const resolved = normalizeDriveLetter(path.resolve(String(absPath ?? '.')));
+  const body = projectPathStem(resolved) || 'root';
+  if (body.length <= 120) return '--' + body + '--';
+  const digest = createHash('sha1').update(resolved).digest('hex').slice(0, 10);
+  return '--' + body.slice(0, 109) + '-' + digest + '--';
+}
+
+/**
+ * The root a project directory is named after: symbolic links, junctions and
+ * 8.3 short names resolved when the directory exists, the drive letter
+ * uppercased. A root that cannot be resolved is used as given.
+ * @param {string} root absolute project root.
+ * @returns {string}
+ */
+export function canonicalProjectRoot(root) {
+  const resolved = normalizeDriveLetter(path.resolve(String(root ?? '.')));
+  try {
+    return normalizeDriveLetter(fs.realpathSync.native(resolved));
+  } catch {
+    // Not on disk (yet): the true case is unknown, so fold it where case does not matter.
+    return foldsCase() ? normalizeDriveLetter(resolved.toLowerCase()) : resolved;
+  }
+}
+
+/** Whether paths that differ only in case name the same file (Windows, macOS). */
+function foldsCase() {
+  return process.platform === 'win32' || process.platform === 'darwin';
+}
+
+/** Hash input of a canonical root: lowercased where the file system ignores case. */
+function rootIdentity(canonicalRoot) {
+  return foldsCase() ? canonicalRoot.toLowerCase() : canonicalRoot;
+}
+
+/**
+ * Directory name of a path-derived project: the readable slug of the canonical
+ * root plus a short hash of it, e.g. `--C-Users-me-repo-1a2b3c4d--`. The slug
+ * alone is lossy (`my-app\api` and `my\app-api` give the same one) and
+ * case-sensitive, so the hash tells such roots apart and, on Windows and macOS,
+ * keeps `Repo` and `repo` in one directory.
+ * @param {string} root absolute project root.
+ * @returns {string}
+ */
+export function projectDirNameOf(root) {
+  const canonical = canonicalProjectRoot(root);
+  const digest = createHash('sha1').update(rootIdentity(canonical)).digest('hex').slice(0, 8);
+  const slug = projectSlug(canonical);
+  const body = truncateUtf8(slug.slice(2, -2), MAX_SLUG - 9).replace(/-+$/g, '') || 'root';
+  return `--${body}-${digest}--`;
 }
 
 /**
@@ -90,6 +156,29 @@ function worktreeMainRoot(worktreeDir) {
   } catch {
     return worktreeDir;
   }
+}
+
+/**
+ * Find the checkout/working-tree root: the nearest ancestor containing a `.git`
+ * directory or file, WITHOUT chasing `commondir` into a bare `.git` directory
+ * or a different linked worktree. Used to verify repo-relative `sources` anchors.
+ * @param {string} workspaceDir session working directory.
+ * @returns {string} absolute checkout root.
+ */
+export function resolveWorkspaceRoot(workspaceDir) {
+  let dir = normalizeDriveLetter(path.resolve(String(workspaceDir ?? '.')));
+  const fallback = dir;
+  for (let depth = 0; depth < 30; depth += 1) {
+    try {
+      if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    } catch {
+      return fallback;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return fallback;
 }
 
 /**
@@ -181,14 +270,20 @@ export function buildPaths({ memoryRoot = '', homeDir = '', workspaceDir = '.', 
   const home = homeDir || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
   const root = resolveMemoryRoot(memoryRoot, home);
   const projectRoot = resolveProjectRoot(workspaceDir);
+  const workspaceRoot = resolveWorkspaceRoot(workspaceDir);
   // Explicit identity (config.projectId or a workspace marker) wins over the
   // path-derived slug, so non-git workspaces and monorepos can be split.
   const explicitId = sanitizeProjectId(projectId);
-  const projectDirName = explicitId !== '' ? explicitId : projectSlug(projectRoot);
+  const canonicalRoot = canonicalProjectRoot(projectRoot);
+  const projectDirName = explicitId !== '' ? explicitId : projectDirNameOf(projectRoot);
   return {
     root,
     homes: { home, memoryRoot: root },
     projectRoot,
+    workspaceRoot,
+    // Set for a path-derived project only: the root that names the directory,
+    // and the pre-hash directory name older versions used (see project-dir.js).
+    ...(explicitId === '' ? { canonicalRoot, legacyProjectDirName: legacyProjectSlug(projectRoot) } : {}),
     projectId: explicitId,
     projectDirName,
     ...projectLayout(path.join(root, 'projects', projectDirName)),

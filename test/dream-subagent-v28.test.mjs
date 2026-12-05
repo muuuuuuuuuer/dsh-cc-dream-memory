@@ -292,7 +292,9 @@ test('deferred work rotates behind unseen sessions and stays eligible without ad
   for (const expected of ['s1', 's2', 's1']) {
     assert.equal((await run()).ready, true);
     assert.equal(offeredIn(env.starts.at(-1))[0], expected);
-    assert.equal((await env.runtime.switchDream({ pctx: env.pctx, defer: [NOTE.file] })).ok, true);
+    // "Discard this draft" is what defers a whole run; switchDream({ defer })
+    // now keeps the deferred change in the pending draft instead.
+    assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
     await env.pctx.state.read();
     assert.equal((await env.runtime.dreamCoverage(env.pctx)).counts.todo, 2);
   }
@@ -302,7 +304,7 @@ test('auto Dream waits for new activity on a deferred session', async (t) => {
   const env = await setup(t);
   const run = (trigger) => env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger });
   assert.equal((await run('manual')).ready, true);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, defer: [NOTE.file] })).ok, true);
+  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
   await run('auto');
   assert.equal(env.starts.length, 1);
   assert.equal((await env.runtime.dreamCoverage(env.pctx)).counts.todo, 1);
@@ -315,7 +317,7 @@ test('auto Dream waits for new activity on a deferred session', async (t) => {
 test('the last unseen session does not share a batch with already deferred work', async (t) => {
   const env = await setup(t, { dreamMaxTasks: 2 }, ['s1', 's2', 's3']);
   await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, defer: [NOTE.file] })).ok, true);
+  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
   await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
   assert.deepEqual(env.prompts.map((text) => sessionOf({ prompt: [{ text }] })), ['s1', 's2', 's3']);
 });
@@ -684,7 +686,15 @@ test('a partial switch settles the session whose changes went live and holds the
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, defer: ['feedback_style.md'] })).ok, true);
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s1']);
   const { sessions } = await env.runtime.dreamCoverage(env.pctx);
-  assert.deepEqual(sessions.map(({ id, status }) => [id, status]).sort(), [['s1', 'done'], ['s2', 'todo']]);
+  // The deferred change stays in the pending draft, so its session is still
+  // under review rather than back in the queue.
+  assert.deepEqual(sessions.map(({ id, status }) => [id, status]).sort(), [['s1', 'done'], ['s2', 'review']]);
+  assert.deepEqual(env.pctx.state.snapshot().shadowPending.files.map(({ file }) => file), ['feedback_style.md']);
+  // Discarding the draft is what releases the session for another Dream.
+  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
+  await env.pctx.state.read();
+  const after = await env.runtime.dreamCoverage(env.pctx);
+  assert.deepEqual(after.sessions.map(({ id, status }) => [id, status]).sort(), [['s1', 'done'], ['s2', 'todo']]);
 });
 
 for (const userMemory of ['global', 'project']) {

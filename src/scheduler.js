@@ -6,6 +6,8 @@ import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
 import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
 import { projectSessions } from './dream-agent.js';
 import { isInjectedEvent } from './citation.js';
+import { indexToolEvidence, isDecisionEvidenceEvent } from './tool-evidence.js';
+import { isErrorResult, toolResultExitCode } from './dream-session-text.js';
 import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
 import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
@@ -13,6 +15,15 @@ import { isDelegated } from './session-kind.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { IMMEDIATE_DREAM, latestDreamTrigger } from './dream-trigger.js';
 import { correctionFeedback, executionFeedback, isRecallCorrection } from './recall-outcomes.js';
+
+// runAutoExtract results that are not failures: nothing to read, nothing durable, or extraction off.
+const BENIGN_EXTRACT_REASONS = new Set([
+  'disabled', 'learn-off', 'no-session-query', 'no-new-events', 'empty-transcript',
+  'external-tools', 'no-user-material', 'no-model', 'no-tools', 'no-writes',
+]);
+const EXTRACT_BACKOFF_BASE_MS = 60_000;
+const EXTRACT_BACKOFF_MAX_MS = 3_600_000;
+const EXTRACT_TIMED_RETRIES = 4;
 
 function warn(scope, error) {
   // eslint-disable-next-line no-console
@@ -29,26 +40,43 @@ export function registerScheduler(ctx, runtime) {
   const topicCache = new Map();
   const focusInputs = new Map();
   const activity = new Map();
+  const observed = new Map();
+  const lastImmediateAt = new Map();
+  const extractBackoff = new Map();
+  /** One retry timer per session, set when a failure starts a backoff. */
+  const backoffTimers = new Map();
   let disposed = false;
 
   const onSessionEvent = (session, event) => {
     if (disposed) return;
-    if (!event || !['turn/end', 'user/message'].includes(event.type) || isDelegated(session) || isInjectedEvent(event)) return;
+    if (!event || !['tool/result', 'turn/end', 'user/message'].includes(event.type) || isDelegated(session) || isInjectedEvent(event)) return;
     const sessionId = typeof session?.id === 'string' ? session.id : event?.data?.sessionId;
     if (typeof sessionId !== 'string' || sessionId === '') return;
+    if (event.type === 'tool/result') {
+      if (Number.isSafeInteger(event.seq) && (isErrorResult(event) || Number.isSafeInteger(toolResultExitCode(event)))) {
+        observed.set(sessionId, event.seq);
+        if (observed.size > 1024) observed.delete(observed.keys().next().value);
+      }
+      return;
+    }
     clearTimeout(idle.get(sessionId));
     idle.delete(sessionId);
     activity.delete(sessionId);
     if (event.type === 'user/message') {
+      if (Number.isSafeInteger(event.seq) && isDecisionEvidenceEvent(event)) {
+        observed.set(sessionId, event.seq);
+        if (observed.size > 1024) observed.delete(observed.keys().next().value);
+      }
       if (runtime.config.autoExtract && isDirectMemoryEvent(event)) {
         direct.add(sessionId);
         if (direct.size > 1024) direct.delete(direct.values().next().value);
       }
-      const exposures = runtime.recallFeedback?.(sessionId);
-      if (exposures?.length && Number.isSafeInteger(event.seq) && isRecallCorrection(event)) {
+      if (Number.isSafeInteger(event.seq) && isRecallCorrection(event)) {
         const cwd = session?.header?.cwd ?? session?.cwd;
         runtime.track(runtime.forSessionId(sessionId, cwd).then((projectContext) => {
           if (!projectContext) return;
+          const exposures = runtime.recallFeedback?.(sessionId, projectContext);
+          if (!exposures?.length) return;
           return queueProject(projectContext, () => recordFeedback(projectContext, sessionId, event.seq, exposures, event));
         }).catch((error) => warn('recall outcome ledger', error)));
       }
@@ -60,7 +88,9 @@ export function registerScheduler(ctx, runtime) {
     const at = Number(event?.time) || Date.now();
     const urgent = direct.delete(sessionId);
     const throughSeq = Number.isSafeInteger(event.seq) ? event.seq : Infinity;
-    runtime.track(handleTurnEnd(sessionId, cwd, at, session, { urgent, throughSeq, turnEvent }).catch((error) => warn('turn-end handling', error)));
+    const hasObservations = observed.has(sessionId) && observed.get(sessionId) <= throughSeq;
+    if (hasObservations) observed.delete(sessionId);
+    runtime.track(handleTurnEnd(sessionId, cwd, at, session, { urgent, throughSeq, turnEvent, hasObservations }).catch((error) => warn('turn-end handling', error)));
   };
 
   function queueProject(projectContext, job) {
@@ -77,12 +107,17 @@ export function registerScheduler(ctx, runtime) {
     const projectContext = await runtime.forSessionId(sessionId, cwd);
     if (!projectContext) return;
     return queueProject(projectContext, async () => {
+      await projectContext.state.read?.();
       if (projectContext.state.flagsOf(sessionId).learn === false) {
         if (activity.get(sessionId) === options.turnEvent) activity.delete(sessionId);
         return;
       }
       await projectContext.state.ensureSession(sessionId, at);
-      await recordFeedback(projectContext, sessionId, options.throughSeq, runtime.recallFeedback?.(sessionId));
+      if (options.hasObservations && runtime.config.enabled !== false && runtime.config.autoMemoryEnabled !== false) {
+        await indexToolEvidence({ ctx, pctx: projectContext, sessionId, throughSeq: options.throughSeq })
+          .catch((error) => warn('tool observation index', error));
+      }
+      await recordFeedback(projectContext, sessionId, options.throughSeq, runtime.recallFeedback?.(sessionId, projectContext));
       await maybeAutoExtract(projectContext, sessionId, at, session, options);
       await maybeAutoDream(projectContext, sessionId, options.throughSeq);
     });
@@ -197,7 +232,10 @@ export function registerScheduler(ctx, runtime) {
     const correctionPrefix = sessionId + ':';
     const settledCorrections = new Set(snapshot.settledCorrections.filter(({ id }) => id.startsWith(correctionPrefix))
       .map(({ id }) => Number(id.slice(correctionPrefix.length).split(':', 1)[0])));
-    const immediate = turnEvents !== null && latestDreamTrigger(turnEvents, afterTrigger, settledCorrections) >= 0;
+    const immediateSignal = turnEvents !== null && latestDreamTrigger(turnEvents, afterTrigger, settledCorrections) >= 0;
+    const immediateCooldownMs = Math.max(0, Math.min(Number(runtime.config.scanThrottleMs) || 300_000, 300_000));
+    const immediateCooledDown = (Date.now() - (lastImmediateAt.get(key) ?? 0)) >= immediateCooldownMs;
+    const immediate = immediateSignal && immediateCooledDown;
     if (!immediate && focus && (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0))) {
       const correctionSessions = canReviewDialogue
         ? focus.correctionSessions.filter((id) => !awaiting.has(id)).slice(0, runtime.config.dreamMaxTasks) : [];
@@ -258,7 +296,47 @@ export function registerScheduler(ctx, runtime) {
         : topic?.focus ?? (backlog.length ? 'Check the listed sessions for durable facts missed when extraction hit its write limit.' : ''),
       reviewSessionIds, noSessions: false, sessionId, ...(immediate ? { sessionThroughSeq: throughSeq } : {}),
     });
+    if (immediate && run?.started) lastImmediateAt.set(key, Date.now());
     observeDream(projectContext, run);
+  }
+
+  /**
+   * Track failed extraction windows. A failure starts a backoff; `retry` lets
+   * the scheduler run the window once more when the backoff ends, so a
+   * conversation that stopped during the backoff is not left unextracted
+   * until its next turn.
+   */
+  function noteExtractOutcome(sessionId, ok, retry) {
+    clearTimeout(backoffTimers.get(sessionId));
+    backoffTimers.delete(sessionId);
+    if (ok) {
+      extractBackoff.delete(sessionId);
+      return;
+    }
+    const failures = (extractBackoff.get(sessionId)?.failures ?? 0) + 1;
+    extractBackoff.delete(sessionId);
+    const entry = {
+      failures,
+      until: Date.now() + Math.min(EXTRACT_BACKOFF_BASE_MS * 2 ** (failures - 1), EXTRACT_BACKOFF_MAX_MS),
+    };
+    extractBackoff.set(sessionId, entry);
+    if (extractBackoff.size > 1024) extractBackoff.delete(extractBackoff.keys().next().value);
+    // A few timed retries (1, 2, 4, 8 min); a window that keeps failing waits for the next turn.
+    if (!retry || disposed || failures > EXTRACT_TIMED_RETRIES) return;
+    // Still the current backoff when it fires: any later extraction (success or
+    // another failure) replaced the entry and owns its own retry.
+    const current = () => !disposed && extractBackoff.get(sessionId) === entry;
+    const timer = setTimeout(() => {
+      if (backoffTimers.get(sessionId) !== timer) return;
+      backoffTimers.delete(sessionId);
+      if (!current()) return;
+      runtime.track(queueProject(retry.projectContext, async () => {
+        if (!current()) return;
+        await maybeAutoExtract(retry.projectContext, sessionId, retry.at, retry.session, { throughSeq: retry.throughSeq, idlePass: true });
+      }).catch((error) => warn('extract retry', error)));
+    }, Math.max(0, entry.until - Date.now()) + 50);
+    timer.unref?.();
+    backoffTimers.set(sessionId, timer);
   }
 
   function maybeAutoExtract(projectContext, sessionId, at, session, { urgent = false, throughSeq, idlePass = false, turnEvent } = {}) {
@@ -289,8 +367,11 @@ export function registerScheduler(ctx, runtime) {
       }
     }
     if (turnEvent && activity.get(sessionId) === turnEvent) activity.delete(sessionId);
+    // Failed windows are retried with a growing delay; explicit requests skip it.
+    if (!urgent && (extractBackoff.get(sessionId)?.until ?? 0) > Date.now()) return;
     runtime.resetExtractTurns?.(sessionId);
     const state = projectContext.state;
+    const retry = { projectContext, at, session, throughSeq };
     const work = runAutoExtract({
       ctx: runtime.ctx,
       runtime,
@@ -299,8 +380,10 @@ export function registerScheduler(ctx, runtime) {
       agent: session ?? projectContext.agent ?? { id: sessionId },
       trigger: urgent ? 'explicit' : idlePass ? 'idle' : 'auto',
       throughSeq,
+      signal: runtime.disposeSignal,
     })
       .then(async (result) => {
+        noteExtractOutcome(sessionId, result?.ok === true || BENIGN_EXTRACT_REASONS.has(result?.reason), retry);
         await state.markExtractResult({
           ok: result?.ok === true,
           reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),
@@ -310,6 +393,7 @@ export function registerScheduler(ctx, runtime) {
         });
       })
       .catch(async (error) => {
+        noteExtractOutcome(sessionId, false, retry);
         warn('auto extract', error);
         try {
           await state.markExtractResult({ reason: 'error' });
@@ -335,6 +419,11 @@ export function registerScheduler(ctx, runtime) {
     queuedDreamChecks.clear();
     focusInputs.clear();
     activity.clear();
+    observed.clear();
+    lastImmediateAt.clear();
+    extractBackoff.clear();
+    for (const timer of backoffTimers.values()) clearTimeout(timer);
+    backoffTimers.clear();
     for (const cleanup of cleanups.splice(0)) {
       try {
         cleanup();

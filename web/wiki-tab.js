@@ -68,6 +68,15 @@ export function WikiTab(props) {
     const done = await run('delete', () => backend.deleteFile(selected), { success: t('notice.deleted') });
     if (done) setSelected('');
   };
+  const reviseSelected = async () => {
+    await run(
+      'dream-revise',
+      () => backend.dream('start', {
+        focus: `Review and update ${selected} against current notes and recent sessions.`,
+      }),
+      { success: t('wiki.reviseStarted') },
+    );
+  };
   const onKeyDown = (event) => {
     if (event.key === 'Escape' && selected !== '') setSelected('');
   };
@@ -241,6 +250,19 @@ export function WikiTab(props) {
         { className: 'ccm-detail-bar' },
         h('button', { type: 'button', className: 'ccm-btn ccm-btn-ghost ccm-btn-sm ccm-only-narrow', onClick: () => setSelected('') }, icon('back', 14), t('btn.back')),
         h('span', { className: 'ccm-spacer' }),
+        readOnly || isIndex || !status.config.enabled || !status.config.autoMemoryEnabled
+          ? null
+          : h(
+              'button',
+              {
+                type: 'button',
+                className: 'ccm-btn ccm-btn-sm',
+                disabled: !idle || doc.phase === 'error',
+                onClick: reviseSelected,
+              },
+              icon('sparkle', 13),
+              t('wiki.revise'),
+            ),
         readOnly || isIndex || !status.config.dreamAllowDelete
           ? null
           : h(ConfirmButton, {

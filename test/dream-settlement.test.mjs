@@ -98,6 +98,8 @@ test('deferring one sourced proposal lets an independent accepted proposal settl
   assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s2']);
   await assert.rejects(pctx.store.readEntry(release), { code: 'NOT_FOUND' });
   assert.equal((await pctx.store.readEntry(reports)).body, facts.s2);
+  const [retained] = pendingProposalViews(pctx.state.snapshot());
+  assert.deepEqual(retained.files.map(({ file }) => file), [release]);
   assert.equal((await runtime.undoLastDream(pctx)).ok, true);
   assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions, []);
 });
@@ -168,4 +170,24 @@ test('Dream sees pending targets and does not publish the same edit twice', asyn
   assert.match(prompts.slice(before).join('\n'), /Pending human review[\s\S]*project_release\.md/u);
   assert.equal(pctx.state.snapshot().dreamPending.length, 1);
   assert.equal(pctx.state.snapshot().dreamProcessedSessions.length, 0);
+});
+
+test('a draft cannot publish after its cited session is withdrawn by another state owner', async (t) => {
+  const { pctx, runtime, run } = await setup(t);
+  const result = await run([read('s1'), write(release, 's1'), review('s1')], 'run-withdrawn-source');
+  assert.equal(result.ready, true);
+  await runtime.sourceState().setSessionFlag('s1', 'revoke', true);
+  assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).error, 'evidence-required');
+  await assert.rejects(pctx.store.readEntry(release), { code: 'NOT_FOUND' });
+  assert.equal(pendingProposalViews(pctx.state.snapshot()).length, 1);
+});
+
+test('revoking a source blocks a previously published note from model-facing reads', async (t) => {
+  const { pctx, runtime, definitions, run } = await setup(t);
+  const result = await run([read('s1'), write(release, 's1'), review('s1')], 'run-withdrawn-after-publish');
+  assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).ok, true);
+  await runtime.sourceState().setSessionFlag('s1', 'revoke', true);
+  const response = await definitions.get('memory_read').execute({ file: release }, { agent: { id: 'reader' } });
+  assert.equal(response.error, 'SOURCE_WITHDRAWN');
+  assert.equal((await pctx.store.readEntry(release)).body, facts.s1);
 });

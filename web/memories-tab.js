@@ -17,7 +17,7 @@ export function rowKeyDown(event) {
 }
 
 /** The trust sentence under a note's title. */
-function TrustLine(props) {
+export function TrustLine(props) {
   const { entry, t } = props;
   const trust = trustOf(entry);
   let text;
@@ -26,6 +26,9 @@ function TrustLine(props) {
   if (trust === 'stale') {
     const name = STATUS_NAMES.includes(entry.status) ? t('status.' + entry.status) : t('trust.stale');
     text = t('detail.stale', { status: name });
+  } else if (trust === 'verified' && !entry.verified) {
+    // Trusted by execution outcomes alone: there is no ledger record to cite.
+    text = t('detail.verifiedByOutcome');
   } else if (trust === 'verified') {
     text = t(entry.verified.source === 'user-explicit' ? 'detail.userConfirmed' : 'detail.verified',
       { date: entry.verified.date || '—' });
@@ -580,6 +583,7 @@ export function MemoriesTab(props) {
     const updated = selectedEntry ? formatTime(timeOf(selectedEntry.modified)) : '';
     const created = formatTime(timeOf((file && file.created) || (selectedEntry && selectedEntry.created)));
     const session = (file && file.sourceSession) || (selectedEntry && selectedEntry.sourceSession) || '';
+    const origin = (file && file.originProject) || (selectedEntry && selectedEntry.originProject) || '';
     let body;
     if (doc.phase === 'error') body = h('div', { className: 'ccm-inline-error' }, doc.error || t('detail.missing'));
     else if (!file) body = h('div', { className: 'ccm-md ccm-muted' }, t('detail.loading'));
@@ -726,6 +730,7 @@ export function MemoriesTab(props) {
           created && created !== updated ? h('span', null, t('detail.created', { time: created })) : null,
           via ? h('span', null, via) : null,
           session ? h('span', { title: session }, t('detail.session', { id: session.slice(0, 8) })) : null,
+          origin ? h('span', { title: origin }, t('detail.origin', { project: origin.split(/[\\/]/u).filter(Boolean).pop() || origin })) : null,
           h('span', { className: 'ccm-mono' }, selected),
         ),
       ),
@@ -735,6 +740,11 @@ export function MemoriesTab(props) {
   const recallNotice = (() => {
     const lr = status.session?.lastRecall;
     if (!lr) return null;
+    const evidenceStatus = lr.evidenceLookup?.status;
+    if (['timeout', 'error', 'partial', 'unavailable', 'no-match'].includes(evidenceStatus)) {
+      return h('div', { className: 'ccm-banner' }, icon('info', 15),
+        h('span', { className: 'ccm-banner-text' }, t('recall.evidence.' + evidenceStatus)));
+    }
     if (['timeout', 'invalid-reply', 'incomplete-reply', 'no-model', 'error'].includes(lr.status)) {
       return h('div', { className: 'ccm-banner ccm-banner-error' },
         icon('alert', 15),

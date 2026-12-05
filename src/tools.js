@@ -23,19 +23,21 @@
  *
  * @module dsh-cc-dream-memory/tools
  */
+import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, statusHidingMessage, statusHidingPage, stripVerification } from './memory-body.js';
 import { recordRead, recordSearch, recordWrite } from './metrics.js';
 import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
-import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, normalizeSources, parseSourceVersions } from './sources.js';
+import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
 import { evaluateApplicability, memoryUseRules } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
 import { recordVerifiedEntry, removeVerification, verifiedPage } from './verification-ledger.js';
 import { composeCorrection, ensureCurrentStatus, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
+import { isScaffoldEnabled } from './scaffolds.js';
 
 /**
  * Record that a page cites words the user wrote.
@@ -604,7 +606,10 @@ export function registerTools(ctx, runtime) {
       const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       let projectContext = resolved.projectContext;
+      const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       const projectRoot = projectContext.paths?.projectRoot ?? '';
+      // The project this save runs in, recorded on a note that goes to the shared layer.
+      const originRoot = projectContext.paths?.canonicalRoot ?? projectRoot;
       let scope = 'project';
       let label = 'project';
       let type;
@@ -621,13 +626,19 @@ export function registerTools(ctx, runtime) {
         content: input.content,
       });
       try {
-        const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, normalizeSources(input.sources));
+        const { sources, dropped: droppedSources } = await dropUnresolvedSources(sourceRoot, normalizeSources(input.sources));
         // Type user notes belong to the person, not the project: they go to the shared layer.
+        // A note anchored to repo files (`sources`) is project-specific by definition, so it stays here.
+        let keptInProject = false;
         if (type === 'user') {
-          const user = await userLayer(runtime, projectContext);
-          if (user) {
-            projectContext = user;
-            label = 'user';
+          if ((normalizeSources(input.sources) ?? []).length > 0) {
+            keptInProject = true;
+          } else {
+            const user = await userLayer(runtime, projectContext);
+            if (user) {
+              projectContext = user;
+              label = 'user';
+            }
           }
         }
         const cited = await citedBy(runtime, exec, input.citations);
@@ -643,11 +654,12 @@ export function registerTools(ctx, runtime) {
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value only when the claim matches the quote.
         const historical = Boolean(exec?.extractionEvidence) && memoryStatusOf(input.content) === 'historical'
-          && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
+          && (!isScaffoldEnabled(config.scaffolds, 'localeHeuristics')
+            || cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase())));
         const writeContent = cited.userHeld && !historical ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
         if (hiding && !historical) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
-        const sourceVersions = await captureSourceVersions(projectRoot, sources);
+        const sourceVersions = await captureSourceVersions(sourceRoot, sources);
         const save = () => projectContext.store.saveEntry({
           scope,
           name: input.name,
@@ -658,6 +670,8 @@ export function registerTools(ctx, runtime) {
           source,
           sources,
           sourceVersions,
+          // A shared note records the project it came from; the project's own notes need no origin.
+          ...(label === 'user' && originRoot ? { originProject: originRoot } : {}),
         });
         const result = exec?.extractionEvidence ? await projectContext.store.withWriteTransaction(async () => {
           const citedFiles = runtime.memoryWritesFor?.(sessionIdOf(exec), label, cited.userQuotes.map(({ seq }) => seq)) ?? [];
@@ -691,9 +705,15 @@ export function registerTools(ctx, runtime) {
           });
         }
         return {
-          ...(await withSourceWarnings(result, projectRoot, sources, droppedSources)),
+          ...(await withSourceWarnings(result, sourceRoot, sources, droppedSources)),
           written: true,
           ...scopeNoticeFields(label, projectContext),
+          ...(label === 'user' ? {
+            scopeNotice: `Saved to the shared user layer: this note is injected into every project on this machine (shared across all projects), recorded as coming from ${originRoot || 'this project'}. Directory: ${projectContext.paths?.memoryDir ?? ''}`,
+          } : {}),
+          ...(keptInProject ? {
+            scopeNotice: 'Kept in this project, not the shared user layer: a note with sources is project-specific.',
+          } : {}),
           verification,
           ...cited.fields,
           ...advisory,
@@ -718,6 +738,8 @@ export function registerTools(ctx, runtime) {
         old_text: { type: 'string', description: 'Exact passage to replace with content; kept in History.' },
         description: { type: 'string', description: 'New index summary; omit to keep it.' },
         sources: sourcesSchema('Replaces sources; same rules.'),
+        // No description: the tool schemas have a 3000 character budget, and memory_read and recall say when to use it.
+        recheckSources: { type: 'boolean' },
         expectedHash: { type: 'string', description: 'Hash from your memory_read result.' },
         delete: { type: 'boolean', description: 'Remove this memory.' },
         citations: CITATIONS_SCHEMA,
@@ -738,7 +760,7 @@ export function registerTools(ctx, runtime) {
       const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       let projectContext = resolved.projectContext;
-      const projectRoot = projectContext.paths?.projectRoot ?? '';
+      const projectRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       let scope = 'project';
       let label = 'project';
       const source = sourceOf(exec, 'memory_update');
@@ -752,6 +774,13 @@ export function registerTools(ctx, runtime) {
           existing = null;
         }
         if (!existing) return { ok: false, error: 'NOT_FOUND', message: `memory file not found: ${input.file}` };
+        if (label === 'user' && Array.isArray(requestedSources) && requestedSources.length > 0) {
+          return {
+            ok: false,
+            error: 'INVALID_SOURCES',
+            message: 'Shared user notes cannot carry repo-relative sources; save project code references as a project note.',
+          };
+        }
         const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, requestedSources, existing.frontmatter?.sources ?? []);
         if (existing.frontmatter?.type === WIKI_TYPE) return { ok: false, error: 'WIKI_READONLY', message: WIKI_READONLY_MESSAGE };
         const batch = exec?.extractionEvidence && Array.isArray(input.edits) && input.edits.length > 0;
@@ -875,7 +904,26 @@ export function registerTools(ctx, runtime) {
           typeof input.name === 'string' &&
           input.name.trim() !== '' &&
           input.name !== existing?.frontmatter?.name;
-        const sourceVersions = await captureSourceVersions(projectRoot, sources, existing.frontmatter);
+        let sourceVersions = await captureSourceVersions(projectRoot, sources, existing.frontmatter);
+        if (input.recheckSources === true) {
+          // The model says it verified the note against the files: record what they are now.
+          // Checked before any write, so a missing source leaves the note untouched.
+          const current = sources ?? existing.frontmatter?.sources ?? [];
+          if (current.length === 0) {
+            return { ok: false, error: 'NO_SOURCES', message: 'This note has no sources to recheck.', file: existing.file };
+          }
+          const check = await checkSources(projectRoot, current);
+          if (check.broken.length > 0) {
+            return {
+              ok: false,
+              error: 'SOURCE_UNAVAILABLE',
+              message: 'Every source must be available to confirm its current version: '
+                + check.broken.map((item) => `${item.source} (${item.status})`).join(', '),
+              file: existing.file,
+            };
+          }
+          sourceVersions = encodeSourceVersions(check.items);
+        }
         if (wantsRename) {
           // Rename + body/description are one store operation: validation runs
           // before any file is touched, so a rejected update cannot leave a
@@ -1056,6 +1104,8 @@ export function registerTools(ctx, runtime) {
       try {
         // Project store first, then the user store.
         const { ctx: layer, label, entry } = await locate(runtime, resolved.projectContext, input.file);
+        const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
+        if (!await allowEntry(entry)) return { ok: false, error: 'SOURCE_WITHDRAWN', message: 'The note has a withdrawn or unavailable source.' };
         const hashes = readsFor(exec);
         const key = readHashKey(exec, layer, entry.file);
         hashes.delete(key);
@@ -1083,7 +1133,7 @@ export function registerTools(ctx, runtime) {
         const expectedVersions = entry.frontmatter?.source_versions
           ? parseSourceVersions(entry.frontmatter.source_versions)
           : undefined;
-        const check = await checkSources(resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources, { expectedVersions });
+        const check = await checkSources(resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources, { expectedVersions });
         const applicability = evaluateApplicability(memoryUseRules(entry.body), {
           query: typeof input.context === 'string' ? input.context.slice(0, 4000) : '',
           current: isCurrentPage(entry.body), sourceChanged: Boolean(held || check.broken.length),
@@ -1154,12 +1204,16 @@ export function registerTools(ctx, runtime) {
         // Project hits and user-layer hits, merged by score and labelled with their scope.
         const user = await userLayer(runtime, resolved.projectContext);
         const hits = [];
+        const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
         for (const [scope, layer] of [['project', resolved.projectContext], ...(user ? [['user', user]] : [])]) {
           const found = await layer.store.search(input.query, {
             limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
           });
           await recordSearch(layer.paths, found.length);
-          hits.push(...found.map((hit) => ({ ...hit, scope })));
+          for (const hit of found) {
+            const entry = await layer.store.readEntry(hit.file).catch(() => null);
+            if (entry && await allowEntry(entry)) hits.push({ ...hit, scope });
+          }
         }
         hits.sort((a, b) => b.score - a.score);
         hits.length = Math.min(hits.length, Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 20);

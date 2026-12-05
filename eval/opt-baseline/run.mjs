@@ -281,8 +281,18 @@ function createRecallSession({ store, paths, user, streamImpl, configOverrides =
       const decision = await preStepHandler({ messages, signal }, async () => ({ kind: 'enter', messages: [...messages] }));
       const elapsedMs = Math.round(performance.now() - startedAt);
       await Promise.allSettled(background.splice(0));
-      const text = decision.messages.find((message) => message?.source?.kind === RECALL_SOURCE_KIND)
+      let text = decision.messages.find((message) => message?.source?.kind === RECALL_SOURCE_KIND)
         ?.content?.map((block) => block.text ?? '').join('\n') ?? '';
+      // Not-yet-shown feedback and user notes are always attached (src/recall.js, `pinned`), whatever the
+      // query. These metrics score what the selector and the fallback chose, so leave the pinned notes out.
+      if (lastRecall?.pinned?.length) {
+        const nameOf = (section) => /^## (?:project\/)?(\S+\.md)/u.exec(section)?.[1];
+        const pinnedNames = new Set(lastRecall.pinned.map((ref) => ref.replace(/^project\//u, '')));
+        text = text.split(/^(?=## )/mu).filter((section) => !pinnedNames.has(nameOf(section))).join('');
+        const attached = (lastRecall.attached ?? []).filter((ref) => !lastRecall.pinned.includes(ref));
+        const status = attached.length > 0 ? 'attached' : lastRecall.filteredSources?.length > 0 ? 'filtered-out' : 'no-match';
+        lastRecall = { ...lastRecall, attached, status };
+      }
       return { text, lastRecall, elapsedMs };
     },
   };

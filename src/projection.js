@@ -1,63 +1,77 @@
-/**
- * Optional DSH Session projection (`ctx.sessionProjections`) tracking pure
- * log-derived memory activity per session: turns, recall attachments,
- * non-zero tool failures, and memory tool writes.
- *
- * Follows `dsh-doc/references/practices.md`:
- * - pure synchronous `apply(state, event)` returning the exact same reference
- *   on ignored events so untouched state costs nothing downstream;
- * - plain JSON state with explicit `stateVersion` for incremental checkpoints;
- * - `wire.view` exposes the compact derived summary to browser clients without
- *   rescanning session logs.
- */
-import { isMemoryToolName, toolResultExitCode } from './dream-session-text.js';
+/** Session-log projection of completed writes, recall and tool activity. */
+import { z } from 'zod';
+import { contentToText, isMemoryToolName, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { RECALL_SOURCE_KIND } from './recall.js';
 
 export const MEMORY_PROJECTION_KEY = 'ccMemoryActivity';
-export const MEMORY_PROJECTION_VERSION = 1;
+export const MEMORY_PROJECTION_VERSION = 2;
+
+const viewSchema = z.object({
+  turns: z.int().nonnegative(),
+  recalls: z.int().nonnegative(),
+  toolFailures: z.int().nonnegative(),
+  memoryWrites: z.int().nonnegative(),
+  lastWriteFile: z.string().max(160),
+  lastRecallSeq: z.int().min(-1),
+  lastSeq: z.int().min(-1),
+});
+const stateSchema = z.object({ activity: viewSchema, pendingTools: z.array(z.tuple([z.string(), z.string()])).max(128) });
 
 export function initialMemoryProjectionState() {
   return {
-    turns: 0,
-    recalls: 0,
-    toolFailures: 0,
-    memoryWrites: 0,
-    lastSeq: -1,
+    activity: {
+      turns: 0, recalls: 0, toolFailures: 0, memoryWrites: 0, lastWriteFile: '', lastRecallSeq: -1, lastSeq: -1,
+    },
+    pendingTools: [],
   };
 }
 
-/**
- * Pure synchronous fold over committed Session events.
- * Returns the exact input `state` reference when an event does not matter.
- */
+function committedWrite(result) {
+  if (result?.isError) return null;
+  try {
+    const value = JSON.parse(contentToText(result?.content));
+    return value?.ok === true && (value.written === true || value.deleted === true || value.renamed === true)
+      && typeof value.file === 'string' && value.file !== ''
+      ? value.file.slice(0, 160) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function applyMemoryProjectionEvent(state, event) {
   if (!event || typeof event !== 'object') return state;
-  const seq = Number.isSafeInteger(event.seq) ? event.seq : state.lastSeq;
+  const { activity, pendingTools } = state;
+  const seq = Number.isSafeInteger(event.seq) ? event.seq : activity.lastSeq;
   if (event.type === 'turn/end') {
-    return { ...state, turns: state.turns + 1, lastSeq: seq };
+    return { activity: { ...activity, turns: activity.turns + 1, lastSeq: seq }, pendingTools: [] };
   }
+  const data = event.data ?? {};
   if (event.type === 'user/message') {
-    const kind = event?.data?.message?.source?.kind ?? event?.data?.source?.kind;
+    const kind = data.message?.source?.kind ?? data.source?.kind;
     if (kind === RECALL_SOURCE_KIND) {
-      return { ...state, recalls: state.recalls + 1, lastSeq: seq };
+      return { ...state, activity: { ...activity, recalls: activity.recalls + 1, lastRecallSeq: seq, lastSeq: seq } };
     }
-    return state;
   }
-  if (event.type === 'tool/call') {
-    const name = event?.data?.name;
-    if (name === 'memory_save' || name === 'memory_update') {
-      return { ...state, memoryWrites: state.memoryWrites + 1, lastSeq: seq };
-    }
-    return state;
+  if (event.type === 'tool/call' && isMemoryToolName(data.name)) {
+    const id = toolCallIdOf(event) || data.id;
+    if (typeof id !== 'string' || id === '') return state;
+    return { ...state, pendingTools: [...pendingTools.filter(([key]) => key !== id), [id, data.name]].slice(-128) };
   }
   if (event.type === 'tool/result') {
-    const name = event?.data?.name ?? event?.data?.toolName ?? event?.data?.message?.toolName;
-    if (isMemoryToolName(name)) return state;
+    const id = toolCallIdOf(event);
+    const entry = pendingTools.find(([key]) => key === id);
+    const name = entry?.[1] ?? data.name ?? data.toolName ?? data.message?.toolName;
+    if (isMemoryToolName(name)) {
+      const remaining = entry ? pendingTools.filter(([key]) => key !== id) : pendingTools;
+      const file = !data.isError && !data.error && (name === 'memory_save' || name === 'memory_update')
+        ? committedWrite(data.message ?? data) : null;
+      if (file) return { activity: { ...activity, memoryWrites: activity.memoryWrites + 1, lastWriteFile: file, lastSeq: seq }, pendingTools: remaining };
+      return entry ? { ...state, pendingTools: remaining } : state;
+    }
     const code = toolResultExitCode(event);
     if (Number.isSafeInteger(code) && code !== 0) {
-      return { ...state, toolFailures: state.toolFailures + 1, lastSeq: seq };
+      return { ...state, activity: { ...activity, toolFailures: activity.toolFailures + 1, lastSeq: seq } };
     }
-    return state;
   }
   return state;
 }
@@ -65,28 +79,23 @@ export function applyMemoryProjectionEvent(state, event) {
 export const MEMORY_PROJECTION_DEFINITION = Object.freeze({
   key: MEMORY_PROJECTION_KEY,
   stateVersion: MEMORY_PROJECTION_VERSION,
+  stateSchema,
   init: initialMemoryProjectionState,
   apply: applyMemoryProjectionEvent,
-  wire: {
-    view: (state) => state,
-  },
+  wire: { viewSchema, view: (state) => state.activity },
 });
 
-/**
- * Register the projection on `ctx.sessionProjections` when the host provides it.
- * Degrades to a no-op in headless or standalone test environments.
- */
+/** Await the Host handle even when the plugin is disposed during registration. */
 export function registerMemoryProjection(ctx) {
   const projections = ctx?.get?.('sessionProjections');
-  if (!projections || typeof projections.register !== 'function') return () => {};
-  try {
-    const dispose = projections.register(MEMORY_PROJECTION_DEFINITION);
-    return typeof dispose === 'function' ? dispose : () => {};
-  } catch (error) {
-    // Some host builds validate stateSchema with zod; degrade cleanly without
-    // disturbing the rest of the plugin.
-    // eslint-disable-next-line no-console
-    console.warn('[cc-memory] sessionProjections.register skipped:', error?.message ?? error);
-    return () => {};
-  }
+  if (typeof projections?.register !== 'function') return () => {};
+  const registration = Promise.resolve().then(() => projections.register(MEMORY_PROJECTION_DEFINITION))
+    .catch((error) => {
+      console.warn('[cc-memory] sessionProjections.register skipped:', error?.message ?? error);
+    });
+  return async () => {
+    const handle = await registration;
+    if (typeof handle?.dispose === 'function') await handle.dispose();
+    else if (typeof handle === 'function') await handle();
+  };
 }

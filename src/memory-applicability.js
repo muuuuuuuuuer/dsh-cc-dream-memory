@@ -9,7 +9,7 @@ const LOCAL = 8;
 export function environmentsIn(text) {
   const value = String(text ?? '');
   const staging = /\b(?:staging|pre[- ]?prod(?:uction)?|stage environment)\b|预发布|预生产|預發佈|預生產/iu.test(value);
-  const production = /(?<!(?:non|pre)[- ])\b(?:production|prod)\b|(?<![预預])生产|(?<![预預])生產|线上|線上/iu.test(value);
+  const production = /(?<!(?:non|pre)[- ])\b(?:production|prod)\b|(?<![预預非])生产|(?<![预預非])生產|(?<!非)线上|(?<!非)線上/iu.test(value);
   return (staging ? STAGING : 0) | (production ? PRODUCTION : 0);
 }
 
@@ -17,13 +17,13 @@ export function environmentConflict(scope, candidate) {
   return scope !== 0 && candidate !== 0 && (scope & candidate) === 0;
 }
 
-function declaredEnvironments(text) {
+export function declaredEnvironments(text) {
   return environmentsIn(text)
     | (/\bpreview\b|预览环境|預覽環境/iu.test(text) ? PREVIEW : 0)
     | (/\blocal(?:host| development| environment)?\b|本地/iu.test(text) ? LOCAL : 0);
 }
 
-const COMPONENT = /\bcomponent\s*[:=]\s*([\w.-]+)|组件\s*[:：=]\s*([\w.-]+)/iu;
+const COMPONENT = /\bcomponent\s*[:=]\s*([\p{L}\p{N}._-]+)|组件\s*[:：=]\s*([\p{L}\p{N}._-]+)/iu;
 const componentIn = (text) => text.match(COMPONENT)?.slice(1).find(Boolean)?.toLowerCase();
 
 const FIELD = /^\s*(?:[-*]\s+)?(Applies when|适用条件|Verify with|核实方式|Memory kind|记忆类型|Observation|观察(?:与有效动作)?)\s*[:：]\s*(.+)$/iu;
@@ -33,6 +33,7 @@ export const isMemorySnapshot = (rules) => SNAPSHOT.test(rules?.kind ?? '');
 
 export function memoryUseRules(body) {
   const rules = {};
+  const allApplies = [];
   const fields = new Map([
     ['applies when', 'appliesWhen'], ['适用条件', 'appliesWhen'],
     ['verify with', 'verifyWith'], ['核实方式', 'verifyWith'],
@@ -43,28 +44,69 @@ export function memoryUseRules(body) {
     const match = !fenced && line.match(FIELD);
     if (!match) continue;
     const key = fields.get(match[1].toLowerCase());
-    rules[key] ??= match[2].trim();
+    const val = match[2].trim();
+    if (key === 'appliesWhen') allApplies.push(val);
+    rules[key] ??= val;
   }
+  if (allApplies.length > 1) rules.multiAppliesWhen = allApplies;
   return rules;
 }
 
+/**
+ * The session runtime context is built before seeing a question. Leave notes
+ * with a time, scope or source condition to per-turn recall.
+ */
+export function isTaskIndependentMemory(entry, body) {
+  const { appliesWhen, verifyWith, kind } = memoryUseRules(body);
+  return !entry.cited?.length && !entry.evidenceSessions?.length && !entry.sourceSession && !entry.sources?.length && !appliesWhen && !verifyWith
+    && !STRUCTURED_KIND.test(kind ?? '')
+    && declaredEnvironments([entry.description, currentBody(body)].filter(Boolean).join(' ')) === 0;
+}
+
 /** Shared use policy. Source drift and retired pages remain readable for inspection. */
-export function evaluateApplicability(rules = {}, { query = '', sourceChanged = false, current = true } = {}) {
+export function evaluateApplicability(rules = {}, { query = '', observedEnvironment, sourceChanged = false, current = true } = {}) {
   const { appliesWhen = '', verifyWith = '', kind = '' } = rules;
   const result = (verdict, reason = '') => ({ verdict, ...(reason ? { reason } : {}),
     ...(appliesWhen ? { appliesWhen } : {}), ...(verifyWith ? { verifyWith } : {}) });
   if (!current) return result('stale', 'The memory page has been retired.');
   if (sourceChanged) return result('stale', 'A cited source has changed. Check the current source.');
-  if (!STRUCTURED_KIND.test(kind)) return result('usable');
-  const negativeCondition = /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非/iu.test(appliesWhen);
-  const declared = negativeCondition ? 0 : declaredEnvironments(appliesWhen);
-  const observed = declaredEnvironments(query);
-  const component = componentIn(appliesWhen);
+  if (!STRUCTURED_KIND.test(kind) && !appliesWhen) return result('usable');
+  const observed = observedEnvironment ?? declaredEnvironments(query);
   const requestedComponent = componentIn(query);
-  if (environmentConflict(observed, declared)) return result('scope-mismatch', 'The requested environment differs from the stated applicability.');
-  if (component && requestedComponent && component !== requestedComponent) {
-    return result('scope-mismatch', 'The requested component differs from the stated applicability.');
+  // Multi-section notes can carry separate `Applies when:` clauses per section
+  // (e.g., one section for staging and another for production). Only reject the
+  // whole page when EVERY declared clause conflicts with the query.
+  const clauses = Array.isArray(rules.multiAppliesWhen) && rules.multiAppliesWhen.length > 1
+    ? rules.multiAppliesWhen
+    : [appliesWhen];
+  const clauseConflicts = (clause) => {
+    const neg = /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(clause);
+    const decl = neg ? 0 : declaredEnvironments(clause);
+    const comp = componentIn(clause);
+    if (neg && observed) {
+      const negatedClause = clause.match(/(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|除外|仅限非|非)[^,;。.；)]*/giu)?.join(' ') ?? '';
+      const negatedEnv = declaredEnvironments(negatedClause)
+        | (/非(?:生产|生產|线上|線上)/iu.test(negatedClause) ? PRODUCTION : 0);
+      if (negatedEnv && (observed & negatedEnv) !== 0 && (observed & ~negatedEnv) === 0) return 'env';
+    }
+    if (environmentConflict(observed, decl)) return 'env';
+    if (comp && requestedComponent && comp !== requestedComponent) return 'component';
+    return '';
+  };
+  const conflictKinds = clauses.map(clauseConflicts);
+  if (conflictKinds.every((k) => k !== '')) {
+    const firstKind = conflictKinds[0];
+    return result(
+      'scope-mismatch',
+      firstKind === 'component'
+        ? 'The requested component differs from the stated applicability.'
+        : 'The requested environment differs from the stated applicability.',
+    );
   }
+  if (!STRUCTURED_KIND.test(kind)) return result('usable');
+  const negativeCondition = /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(appliesWhen);
+  const declared = negativeCondition ? 0 : declaredEnvironments(appliesWhen);
+  const component = componentIn(appliesWhen);
   if (isMemorySnapshot(rules)) {
     return result('verify-first', 'Historical observation. Check current state before reuse.');
   }

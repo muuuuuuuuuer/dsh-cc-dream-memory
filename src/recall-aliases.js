@@ -13,7 +13,7 @@ import { tokenize } from './policy.js';
 export const ALIAS_GROUPS = Object.freeze([
   ['artifact', 'binary', 'build', 'bundle', 'package', '产物', '构建产物', '二进制', '打包'],
   ['digest', 'fingerprint', 'checksum', 'hash', 'sha256', '摘要', '指纹', '校验和', '哈希'],
-  ['staging', 'stage', 'pre-release', 'preprod', '预发布', '灰度'],
+  ['staging', 'stage', 'pre-release', 'preprod', '预发布', '预生产', '預發佈', '預生產', '灰度'],
   ['production', 'prod', 'live', '生产', '线上'],
   ['testing', 'test', 'qa', 'spec', 'fixture', 'mock', '测试', '用例'],
   ['development', 'dev', 'local', '开发', '本地'],
@@ -54,7 +54,11 @@ const GROUP_INDEX = new Map();
 for (const group of ALIAS_GROUPS) {
   const tokenSet = new Set();
   for (const term of group) {
-    for (const token of tokenize(term)) tokenSet.add(token);
+    for (const token of tokenize(term)) {
+      // Exclude single-CJK unigrams from alias expansion so they do not exhaust
+      // maxExpanded or trigger noisy single-character metadata matches.
+      if (!token.startsWith('u:')) tokenSet.add(token);
+    }
   }
   for (const term of group) {
     const lower = term.toLowerCase();
@@ -78,9 +82,14 @@ function queryCandidates(query) {
   for (const m of text.matchAll(/[a-z0-9][a-z0-9_-]{1,}|[\u4e00-\u9fff]{2,}/gu)) {
     const word = m[0];
     if (/[\u4e00-\u9fff]/u.test(word)) {
-      if (word.length <= 8) found.add(word);
+      if (word.length <= 8 && GROUP_INDEX.has(word)) found.add(word);
+      let remaining = word;
       for (const alias of CJK_ALIAS_TERMS) {
-        if (word.includes(alias)) found.add(alias);
+        if (remaining.includes(alias)) {
+          found.add(alias);
+          // Mask matched spans longest-first so "预生产" does not also match "生产".
+          remaining = remaining.split(alias).join('\u0000');
+        }
       }
       continue;
     }

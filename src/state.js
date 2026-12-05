@@ -12,8 +12,9 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withFileLock } from './lock.js';
+import { renameWithRetry } from './store.js';
 
 const STATE_VERSION = 1;
 const MAX_SESSIONS = 200;
@@ -29,6 +30,8 @@ const EXTRACT_DAILY_FIELDS = ['attempts', 'maxTurns', 'maxTurnsWithoutWrites', '
 const EXTRACT_DAILY_LIMIT = 30;
 const MAX_RECALL_OUTCOMES = 200;
 const MAX_RECALL_RECEIPTS = 512;
+const MAX_RECALL_EXPOSURE_SESSIONS = 32;
+const MAX_RECALL_EXPOSURES_PER_SESSION = 2;
 
 function normalizeRecallOutcomes(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -101,6 +104,9 @@ function emptyState() {
     extractDaily: {},
     recallOutcomes: {},
     recallOutcomeReceipts: [],
+    // Recent recall exposures per session (bounded) so outcome attribution
+    // survives plugin reload or host restart mid-conversation.
+    recallExposures: {},
     legacyDreamTriggerSeqs: {},
     // Per-session extraction cursors survive a Host restart. The in-memory
     // runtime map is only the fast path.
@@ -112,6 +118,7 @@ function emptyState() {
     // Explicit user corrections that auto-extract skipped or could not write.
     correctionQueue: [],
     settledCorrections: [],
+    dreamSwitchReceipt: '',
     recallSourceChecks: {},
     // v0.24: note files whose body the user corrected in a live session since
     // the last Dream switch; the automatic Dream's focus list.
@@ -123,12 +130,76 @@ function emptyState() {
     dreamMaintenance: {},
     // v0.24: why the last automatic Dream did not start ('no-focus', ...).
     lastDreamSkipReason: '',
-    // v0.24: per-session switches; only the off values are stored,
-    // `{ [sessionId]: { use?: false, learn?: false } }`.
+    // Per-session switches; only the off values are kept,
+    // `{ [sessionId]: { use?: false, learn?: false, isolate?: true, revoke?: true } }`.
+    // In memory only: they persist in `.session-flags.json` (see ProjectState),
+    // so resetting this file never drops a learn-off or isolate. An old state
+    // file may still carry them; they are moved over once.
     sessionFlags: {},
+    // Set when an unreadable state file was replaced by a fresh one:
+    // `{ at, backup }` names the content-addressed copy of the old file.
+    stateRecovery: null,
     // Files excluded from automatic recall by the user, keyed by session ID.
     recallDismissals: {},
   };
+}
+
+/** Only the off values are kept; an id with no off value has no record. */
+function normalizeSessionFlags(value) {
+  return Object.fromEntries(
+    Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})
+      .map(([id, flags]) => [id, {
+        ...(flags?.use === false ? { use: false } : {}),
+        ...(flags?.learn === false ? { learn: false } : {}),
+        ...(flags?.isolate === true ? { isolate: true } : {}),
+        ...(flags?.revoke === true ? { revoke: true } : {}),
+      }])
+      .filter(([id, flags]) => id !== '' && Object.keys(flags).length > 0),
+  );
+}
+
+/** Console warning that never throws. */
+function warn(scope, error) {
+  try {
+    console.warn(`[cc-memory] ${scope}: ${error?.message ?? error}`);
+  } catch {
+    // stderr may be unavailable
+  }
+}
+
+/** Read a text file; `undefined` when it is missing. A transient lock error is retried, then thrown. */
+async function readTextRetry(file) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fs.readFile(file, 'utf8');
+    } catch (error) {
+      if (error?.code === 'ENOENT') return undefined;
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(error?.code) || attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+    }
+  }
+}
+
+/** Corrupt files already warned about in this process: one warning per backup. */
+const warnedCorrupt = new Set();
+
+/**
+ * Keep a copy of an unreadable file named by its content (retries against the
+ * same bytes share one copy), warn once, and describe the recovery.
+ * @returns {Promise<{at:number, backup:string}>}
+ */
+async function backupUnreadable(file, text, reason, action = 'starting fresh') {
+  const backup = `${file}.corrupt-${createHash('sha256').update(text).digest('hex').slice(0, 12)}`;
+  try {
+    await fs.writeFile(backup, text, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if (error?.code !== 'EEXIST') warn('state backup', error);
+  }
+  if (!warnedCorrupt.has(backup)) {
+    warnedCorrupt.add(backup);
+    warn('state', `${path.basename(file)} was unreadable (${reason}); ${action}, the old content is kept in ${backup}`);
+  }
+  return { at: Date.now(), backup };
 }
 
 function normalize(raw) {
@@ -202,23 +273,28 @@ function normalize(raw) {
     return typeof version === 'string' && version !== '' ? [[file, version]] : [];
   }));
   state.wikiCorrections = Object.fromEntries(Object.entries(raw.wikiCorrections ?? {})
-    .filter(([file, version]) => file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version)));
+    .filter(([file, version]) => file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version))
+    .slice(-500));
   state.dreamMaintenance = Object.fromEntries(Object.entries(raw.dreamMaintenance ?? {})
     .filter(([file, key]) => file.endsWith('.md') && typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key))
     .slice(-MAX_MAINTENANCE));
   state.lastDreamSkipReason = typeof raw.lastDreamSkipReason === 'string' ? raw.lastDreamSkipReason : '';
-  state.sessionFlags = Object.fromEntries(
-    Object.entries(raw.sessionFlags && typeof raw.sessionFlags === 'object' && !Array.isArray(raw.sessionFlags) ? raw.sessionFlags : {})
-      .map(([id, flags]) => [id, {
-        ...(flags?.use === false ? { use: false } : {}),
-        ...(flags?.learn === false ? { learn: false } : {}),
-        ...(flags?.isolate === true ? { isolate: true } : {}),
-      }])
-      .filter(([id, flags]) => id !== '' && Object.keys(flags).length > 0),
-  );
+  const allSessionFlags = normalizeSessionFlags(raw.sessionFlags);
+  const flagEntries = Object.entries(allSessionFlags);
+  if (flagEntries.length > 1000) {
+    // Always retain privacy-critical revoke/isolate entries plus the newest ordinary flags.
+    const critical = flagEntries.filter(([, value]) => value.revoke === true || value.isolate === true);
+    const ordinary = flagEntries.filter(([, value]) => value.revoke !== true && value.isolate !== true).slice(-500);
+    state.sessionFlags = Object.fromEntries([...critical, ...ordinary]);
+  } else {
+    state.sessionFlags = allSessionFlags;
+  }
+  state.stateRecovery = typeof raw.stateRecovery?.backup === 'string' && Number.isFinite(Number(raw.stateRecovery.at))
+    ? { at: Number(raw.stateRecovery.at), backup: raw.stateRecovery.backup } : null;
   state.recallDismissals = Object.fromEntries(
     Object.entries(raw.recallDismissals ?? {})
       .filter(([id, files]) => id !== '' && Array.isArray(files))
+      .slice(-500)
       .map(([id, files]) => [id, [...new Set(files.filter((file) => typeof file === 'string'))]]),
   );
   state.dreamRejected = Array.isArray(raw.dreamRejected)
@@ -331,6 +407,13 @@ export class ProjectState {
     this.paths = paths;
     this.stateFile = paths.stateFile;
     this.lockFile = `${paths.stateFile}.lock`;
+    // Per-session privacy flags live beside the state file, so resetting the
+    // (busy, rebuildable) scheduling state never drops a learn-off or isolate.
+    this.flagsFile = path.join(path.dirname(paths.stateFile), '.session-flags.json');
+    this.flagsBackupFile = `${this.flagsFile}.backup`;
+    this.flagsLockFile = `${this.flagsFile}.lock`;
+    this.flagsUnavailable = false;
+    this.flagsMirrored = false;
     this.state = emptyState();
     this.loaded = false;
     this.saving = Promise.resolve();
@@ -339,57 +422,181 @@ export class ProjectState {
   async load() {
     if (this.loaded) return this.state;
     this.loaded = true;
-    try {
-      const text = await fs.readFile(this.stateFile, 'utf8');
-      this.state = normalize(JSON.parse(text));
-    } catch {
-      this.state = emptyState();
-    }
-    return this.state;
+    return this.read();
   }
 
   snapshot() {
     return JSON.parse(JSON.stringify(this.state));
   }
 
-  /** Read the authoritative state from disk (used by mutations and callers). */
+  /** Read the authoritative state and session flags from disk (used by mutations and callers). */
   async read() {
+    let raw;
+    let stateError;
     try {
-      const text = await fs.readFile(this.stateFile, 'utf8');
-      this.state = normalize(JSON.parse(text));
+      raw = await this._readForMutation();
+      if (raw !== undefined) this.state = normalize(raw);
+    } catch (error) {
+      stateError = error;
+      // Transient read error: keep the in-memory state (first writer wins).
+    }
+    try {
+      this.state.sessionFlags = await this._syncFlags(raw?.sessionFlags, stateError);
     } catch {
-      // Missing/unreadable file: keep the in-memory state (first writer wins).
+      // Keep the flags already in memory.
     }
     this.loaded = true;
     return this.state;
   }
 
-  async _writeState(state) {
-    const payload = JSON.stringify(state, null, 2);
-    await fs.mkdir(path.dirname(this.stateFile), { recursive: true });
-    const tmp = `${this.stateFile}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await fs.writeFile(tmp, payload, 'utf8');
-    await fs.rename(tmp, this.stateFile);
+  /** Atomically replace `file` with `value` as JSON; the data is synced before the rename. */
+  async _writeJson(file, value) {
+    const payload = JSON.stringify(value, null, 2);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      // fsync before the rename: after a power loss the target is the old file
+      // or the complete new one, never an empty file.
+      const handle = await fs.open(tmp, 'w');
+      try {
+        await handle.writeFile(payload, 'utf8');
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await renameWithRetry(tmp, file);
+    } catch (error) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async _writeState(state, { keepFlags = false } = {}) {
+    const { sessionFlags, ...persisted } = state;
+    // Until the flags file holds them, an old state file's flags stay where they are.
+    await this._writeJson(this.stateFile, keepFlags ? state : persisted);
   }
 
   /** Mutate the latest persisted state under a cross-process lock. */
   async _mutate(mutator) {
     return withFileLock(this.lockFile, async () => {
-      const fresh = normalize(await this._readForMutation());
+      const raw = await this._readForMutation();
+      const fresh = normalize(raw);
+      // The flags are not part of this file; refresh them from their own file.
+      // An old state file's flags are moved over before this write drops them.
+      let flagsMoved = true;
+      fresh.sessionFlags = await this._syncFlags(raw?.sessionFlags).catch(() => {
+        flagsMoved = false;
+        return normalizeSessionFlags(raw?.sessionFlags ?? this.state.sessionFlags);
+      });
       await mutator(fresh);
-      await this._writeState(fresh);
+      await this._writeState(fresh, { keepFlags: !flagsMoved });
       this.state = fresh;
       this.loaded = true;
       return fresh;
     }, { ttlMs: LOCK_TTL_MS, waitMs: LOCK_MAX_WAIT_MS, strict: true, reclaimDeadOwner: true });
   }
 
+  /**
+   * Read the persisted state for a mutation. A missing file means fresh state.
+   * A transient lock error (EBUSY, EPERM, EACCES) is retried and then thrown, so
+   * nothing is written over state that could not be read. A file that is
+   * readable but not a JSON object (for example zero bytes after a power loss)
+   * is copied aside under a content-named backup and replaced by a fresh state
+   * that records the recovery, so one bad file cannot block every later write.
+   */
   async _readForMutation() {
+    const raw = await readTextRetry(this.stateFile);
+    if (raw === undefined) return undefined;
+    let parsed;
     try {
-      return JSON.parse(await fs.readFile(this.stateFile, 'utf8'));
-    } catch {
-      return undefined;
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      return { stateRecovery: await backupUnreadable(this.stateFile, raw, error.message) };
     }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { stateRecovery: await backupUnreadable(this.stateFile, raw, 'not a JSON object') };
+    }
+    return parsed;
+  }
+
+  async _readFlagCopy(file) {
+    const raw = await readTextRetry(file);
+    if (raw === undefined) return undefined;
+    try {
+      const flags = JSON.parse(raw)?.sessionFlags;
+      if (!flags || typeof flags !== 'object' || Array.isArray(flags)
+        || Object.values(flags).some((value) => !value || typeof value !== 'object' || Array.isArray(value))) {
+        throw new Error('invalid session flags');
+      }
+      return normalizeSessionFlags(flags);
+    } catch (error) {
+      await backupUnreadable(file, raw, error.message, 'preserving privacy settings');
+      throw Object.assign(new Error('Unreadable session privacy settings: ' + file), { code: 'SESSION_FLAGS_CORRUPT' });
+    }
+  }
+
+  async _readFlags() {
+    let corrupt;
+    try {
+      const primary = await this._readFlagCopy(this.flagsFile);
+      if (primary !== undefined) return primary;
+    } catch (error) {
+      if (error.code !== 'SESSION_FLAGS_CORRUPT') throw error;
+      corrupt = error;
+    }
+    const backup = await this._readFlagCopy(this.flagsBackupFile);
+    if (backup === undefined && corrupt) throw corrupt;
+    return backup;
+  }
+
+  /**
+   * The session flags to use. When the flags file is missing, the flags an
+   * older state file carried (`legacy`) are moved over once.
+   */
+  async _syncFlags(legacy, stateError) {
+    try {
+      let stored = await this._readFlags();
+      if (stored === undefined) {
+        if (stateError) throw stateError;
+        const moved = normalizeSessionFlags(legacy);
+        stored = Object.keys(moved).length > 0 ? await this._mutateFlags(() => {}) : moved;
+      } else if (!this.flagsMirrored) {
+        const backup = await this._readFlagCopy(this.flagsBackupFile).catch(() => undefined);
+        if (backup === undefined) stored = await this._mutateFlags(() => {});
+        this.flagsMirrored = true;
+      }
+      this.flagsUnavailable = false;
+      return stored;
+    } catch (error) {
+      this.flagsUnavailable = true;
+      throw error;
+    }
+  }
+
+  /** Change the flags under their own cross-process lock; same discipline as the state file. */
+  async _mutateFlags(mutator) {
+    return withFileLock(this.flagsLockFile, async () => {
+      let flags = await this._readFlags();
+      if (flags === undefined) {
+        flags = normalizeSessionFlags((await this._readForMutation())?.sessionFlags);
+      }
+      const before = { ...flags };
+      mutator(flags);
+      flags = normalizeSessionFlags(flags);
+      const record = (sessionFlags) => ({ version: STATE_VERSION, sessionFlags });
+      // An interruption between replacements may keep extra restrictions, but
+      // the fallback must never lose one present before or during the change.
+      const ids = new Set([...Object.keys(before), ...Object.keys(flags)]);
+      const protectedFlags = Object.fromEntries([...ids].map((id) => [id, { ...before[id], ...flags[id] }]));
+      await this._writeJson(this.flagsBackupFile, record(protectedFlags));
+      await this._writeJson(this.flagsFile, record(flags));
+      await this._writeJson(this.flagsBackupFile, record(flags)).catch((error) => warn('privacy settings backup', error));
+      this.state.sessionFlags = flags;
+      this.flagsUnavailable = false;
+      this.flagsMirrored = true;
+      return flags;
+    }, { ttlMs: LOCK_TTL_MS, waitMs: LOCK_MAX_WAIT_MS, strict: true, reclaimDeadOwner: true });
   }
 
   /** Write the current in-memory state (kept for callers that need an explicit flush). */
@@ -673,7 +880,7 @@ export class ProjectState {
   }
 
   /** Save the human decision and any accepted progress in one state write. */
-  async settleShadowPending(runId, decision, rejected = [], { reads, appliedFiles, remaining, groupOnly } = {}) {
+  async settleShadowPending(runId, decision, rejected = [], { reads, appliedFiles, remaining, groupOnly, switchReceipt } = {}) {
     await this._mutate((state) => {
       const pending = state.dreamPending.find((item) => item.runId === runId);
       if (!pending) throw new Error('pending Dream changed before settlement');
@@ -708,6 +915,7 @@ export class ProjectState {
           return false;
         });
       }
+      if (switchReceipt) state.dreamSwitchReceipt = switchReceipt;
       state.lastDreamDecision = { runId, decision, reads: settled, at: Date.now() };
       const appliedSome = pending.appliedSome || decision === 'applied' || decision === 'partially-applied';
       const leftSome = pending.leftSome || decision !== 'applied';
@@ -760,7 +968,7 @@ export class ProjectState {
 
   /** Read dismissals without refreshing the unrelated cached project state. */
   async readRecallDismissals(sessionId) {
-    const state = await this._readForMutation() ?? this.state;
+    const state = await this._readForMutation().catch(() => undefined) ?? this.state;
     const files = state.recallDismissals?.[sessionId];
     return new Set(Array.isArray(files) ? files : []);
   }
@@ -815,7 +1023,7 @@ export class ProjectState {
 
   /** Carry a source's correction to its new file name before relinking Wiki citations. */
   async carryWikiCorrection(oldFile, newFile) {
-    if (!this.state.wikiCorrections[oldFile] && !(await this._readForMutation())?.wikiCorrections?.[oldFile]) return;
+    if (!this.state.wikiCorrections[oldFile] && !(await this._readForMutation().catch(() => undefined))?.wikiCorrections?.[oldFile]) return;
     await this._mutate((state) => {
       const version = state.wikiCorrections[oldFile];
       if (version) state.wikiCorrections = { ...state.wikiCorrections, [newFile]: version };
@@ -824,31 +1032,67 @@ export class ProjectState {
 
   /** The per-session switches of one session (`true` = on, the default). */
   flagsOf(sessionId) {
+    if (this.flagsUnavailable) return { use: false, learn: false, isolate: true };
     const stored = this.state.sessionFlags?.[sessionId] ?? {};
-    if (stored.isolate === true) return { use: false, learn: false, isolate: true };
-    return { use: stored.use !== false, learn: stored.learn !== false };
+    if (stored.isolate === true) return { use: false, learn: false, isolate: true, ...(stored.revoke ? { revoke: true } : {}) };
+    return { use: stored.use !== false, learn: stored.learn !== false && stored.revoke !== true, ...(stored.revoke ? { revoke: true } : {}) };
+  }
+
+  /** The flags on disk (fresh, for decisions that must not use a stale copy). */
+  async readSessionFlags() {
+    let stateError;
+    const raw = await this._readForMutation().catch((error) => { stateError = error; });
+    const flags = await this._syncFlags(raw?.sessionFlags, stateError);
+    this.state.sessionFlags = flags;
+    return flags;
   }
 
   /** Whether this session is fully isolated from memory tools as well as automatic features. */
   isSessionIsolated(sessionId) {
-    return this.state.sessionFlags?.[sessionId]?.isolate === true;
+    return this.flagsOf(sessionId).isolate === true;
   }
 
   /** Switch one session's `use`, `learn`, or `isolate`; default values drop the record. */
   async setSessionFlag(sessionId, key, value) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !['use', 'learn', 'isolate'].includes(key)) return;
-    await this._mutate((state) => {
-      const flags = { ...(state.sessionFlags[sessionId] ?? {}) };
-      if (key === 'isolate') {
-        if (value === true) flags.isolate = true;
-        else delete flags.isolate;
+    if (typeof sessionId !== 'string' || sessionId === '' || !['use', 'learn', 'isolate', 'revoke'].includes(key)) return;
+    await this._mutateFlags((all) => {
+      const flags = { ...(all[sessionId] ?? {}) };
+      if (key === 'isolate' || key === 'revoke') {
+        if (value === true) flags[key] = true;
+        else delete flags[key];
       } else if (value === false) {
         flags[key] = false;
       } else {
         delete flags[key];
       }
-      delete state.sessionFlags[sessionId];
-      if (Object.keys(flags).length > 0) state.sessionFlags = { ...state.sessionFlags, [sessionId]: flags };
+      delete all[sessionId];
+      if (Object.keys(flags).length > 0) all[sessionId] = flags;
+    });
+  }
+
+  /** Read persisted recent recall exposures for one session. */
+  recallExposuresOf(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return [];
+    const list = this.state.recallExposures?.[sessionId];
+    return Array.isArray(list) ? list : [];
+  }
+
+  /** Persist a compact recent recall exposure so feedback attribution survives restarts. */
+  async recordRecallExposure(sessionId, exposure) {
+    if (typeof sessionId !== 'string' || sessionId === '' || !exposure || typeof exposure !== 'object' || typeof exposure.key !== 'string') return;
+    await this._mutate((state) => {
+      const current = state.recallExposures && typeof state.recallExposures === 'object' ? { ...state.recallExposures } : {};
+      const existing = Array.isArray(current[sessionId]) ? current[sessionId] : [];
+      const previous = existing.find((item) => item?.key === exposure.key);
+      const next = [...existing.filter((item) => item && item.key !== exposure.key),
+        { ...previous, ...exposure }].slice(-MAX_RECALL_EXPOSURES_PER_SESSION);
+      delete current[sessionId];
+      current[sessionId] = next;
+      const keys = Object.keys(current);
+      while (keys.length > MAX_RECALL_EXPOSURE_SESSIONS) {
+        delete current[keys.shift()];
+      }
+      state.recallExposures = current;
     });
   }
 

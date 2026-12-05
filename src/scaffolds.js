@@ -41,7 +41,7 @@ export const SCAFFOLD_REGISTRY = Object.freeze({
   envRegex: Object.freeze({
     id: 'envRegex',
     layer: 'recall',
-    compensates: 'Hard-coded staging/production regex filtering before the model sees candidates.',
+    compensates: 'Infer staging or production scope for unstructured notes. Explicit note applicability is always checked.',
     evalGate: 'eval/opt-baseline (guardrails scope) + eval/host-auto/execution-recall.mjs',
     exitCriteria: 'Model respects stated applicability directly with 0 cross-environment leaks.',
     defaultEnabled: true,
@@ -68,6 +68,14 @@ export const SCAFFOLD_REGISTRY = Object.freeze({
     compensates: 'Collapsing repetitive read-only probes and preloading short session digests into Dream prompt.',
     evalGate: 'eval/host-auto/run.mjs --hard (tokens, latency, strict score)',
     exitCriteria: 'Long-context fast models read raw transcripts at negligible cost/latency without accuracy loss.',
+    defaultEnabled: true,
+  }),
+  localeHeuristics: Object.freeze({
+    id: 'localeHeuristics',
+    layer: 'extract',
+    compensates: 'Hardcoded Chinese/English social-chatter skip regex and historical-word marker regex.',
+    evalGate: 'test/auto-extract-v20.test.mjs + test/contradictions-batch3.test.mjs',
+    exitCriteria: 'Fast models skip trivial chatter and classify historical notes directly without regex pre-filters.',
     defaultEnabled: true,
   }),
 });

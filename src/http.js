@@ -4,8 +4,12 @@
  * The client view must not execute slash commands for every refresh: command
  * runs are appended to the session log and the Trajectory view renders each one
  * as a `memory · …` row. This module exposes the same operations over a
- * loopback HTTP route authenticated with a per-process random token. The page
- * gets the token from `GET /api/cc-memory/bridge` (loopback only). Nothing here
+ * loopback HTTP route authenticated with a random token that is persisted in
+ * `<memoryRoot>/.api-token` (mode 0600) and reused across restarts, so an open
+ * page keeps working after the host restarts; a new token is generated only
+ * when the file is missing or malformed (and is per-process if it cannot be
+ * written). The page gets the token from `GET /api/cc-memory/bridge` (loopback
+ * only). Nothing here
  * writes session events.
  *
  * All project-facing reads and mutations go through `src/status.js` so the HTTP
@@ -74,20 +78,37 @@ function hasLoopbackHost(req) {
   return true;
 }
 
-/** Reject cross-origin mutations; same-origin (or loopback host) is required. */
+/** Reject cross-origin mutations; require exact host:port (or matching loopback port) and deny Origin: null / cross-site fetches. */
 function isSameOriginRequest(req) {
+  const secFetchSite = String(req.headers?.['sec-fetch-site'] ?? '').toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
   const origin = req.headers?.origin;
-  if (typeof origin !== 'string' || origin === '' || origin === 'null') return true;
+  if (origin === 'null') return false;
+  if (typeof origin !== 'string' || origin === '') return true;
   let parsed;
   try {
     parsed = new URL(origin);
   } catch {
     return false;
   }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
   const host = req.headers?.host;
-  if (typeof host === 'string' && parsed.host === host) return true;
-  const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
-  return loopbackHosts.has(parsed.hostname);
+  const loopbackHosts = new Set(['127.0.0.1', '::1', '[::1]', 'localhost']);
+  if (typeof host === 'string' && host !== '') {
+    if (parsed.host.toLowerCase() === host.toLowerCase()) return true;
+    // Allow loopback alias (e.g., localhost:<port> -> 127.0.0.1:<port>) only on the SAME port.
+    let hostUrl;
+    try {
+      hostUrl = new URL(`http://${host}`);
+    } catch {
+      return false;
+    }
+    const defaultPort = (u) => u.port || (u.protocol === 'https:' ? '443' : '80');
+    return loopbackHosts.has(parsed.hostname.toLowerCase())
+      && loopbackHosts.has(hostUrl.hostname.toLowerCase())
+      && defaultPort(parsed) === defaultPort(hostUrl);
+  }
+  return loopbackHosts.has(parsed.hostname.toLowerCase());
 }
 
 /** Stable per-profile API token: survives plugin reloads (open pages keep working). */
@@ -276,6 +297,9 @@ export function createHttpHandler({ runtime, token }) {
       if (remoteAddress !== undefined && !isLoopbackAddress(remoteAddress)) {
         return sendJson(res, 403, { ok: false, error: 'forbidden' });
       }
+      if (!isSameOriginRequest(req)) {
+        return sendJson(res, 403, { ok: false, error: 'bad-origin', message: 'cross-origin bridge requests are not allowed' });
+      }
       return sendJson(res, 200, { ok: true, base: API_PREFIX, token });
     }
     const provided = req.headers?.['x-cc-memory-token'];
@@ -406,7 +430,8 @@ export function createHttpHandler({ runtime, token }) {
       }
       if (route === '/dream-diff' && method === 'GET') {
         const query = url.searchParams;
-        const project = await resolveProject(query.get('sessionId') ?? undefined);
+        const resolved = await resolveProject(query.get('sessionId') ?? undefined);
+        const project = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
         if (!project) return sendJson(res, 400, { ok: false, error: 'no-project' });
         try {
           const diff = await service.dreamDiff(project, query.get('runId'), query.get('file'));
@@ -416,7 +441,8 @@ export function createHttpHandler({ runtime, token }) {
         }
       }
       if (route === '/dream-history' && method === 'GET') {
-        const projectContext = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
+        const resolved = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
+        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         const result = await service.dreamHistory(projectContext);
         return sendJson(res, 200, { ok: true, items: result.items });
@@ -498,7 +524,8 @@ export function createHttpHandler({ runtime, token }) {
         }
       }
       if (route === '/backups' && method === 'GET') {
-        const projectContext = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
+        const resolved = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
+        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         const result = await service.backups(projectContext);
         return sendJson(res, 200, { ok: true, items: result.items });
@@ -521,7 +548,8 @@ export function createHttpHandler({ runtime, token }) {
       }
       if (route === '/restore' && method === 'POST') {
         const body = await readBody(req);
-        const projectContext = await resolveProject(body.sessionId);
+        const resolved = await resolveProject(body.sessionId);
+        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         try {
           const result = await service.restore(projectContext, {

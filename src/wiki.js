@@ -85,10 +85,29 @@ export function duplicateWikiBody(body, { bodies, noteBodies }) {
   return '';
 }
 
+/** Minimum direct note count before Dream is encouraged to create new Wiki guides in small stores. */
+export const WIKI_SCALE_MIN_NOTES = 8;
+
 /** One line the model sees with every submit and in the prompt. */
 export function wikiUsageLine(usage, config) {
   const { page, total } = wikiLimits(config);
   return `Wiki: ${usage.pages} page(s) hold ${usage.chars} chars; the notes hold ${usage.notesChars ?? 0} chars. One page holds at most ${page} chars${total > 0 ? `, and all pages together at most ${total}` : ''}. A page synthesizes and links; it does not copy notes or transcripts.`;
+}
+
+/**
+ * Scale-threshold guidance: for small memory stores that already fit inside the
+ * recall budget, advise Dream to keep facts in direct notes unless the user
+ * explicitly asked for a handbook guide via focus.
+ */
+export function wikiCreationGuidance({ usage, config, explicitFocus = false } = {}) {
+  if (explicitFocus || !usage || usage.pages > 0) return '';
+  const directNotes = usage.noteBodies instanceof Map ? usage.noteBodies.size : 0;
+  const notesChars = Number(usage.notesChars) || 0;
+  const recallBudget = Number(config?.autoRecallMaxChars) > 0 ? Number(config.autoRecallMaxChars) : DEFAULTS.autoRecallMaxChars;
+  if (directNotes < WIKI_SCALE_MIN_NOTES && notesChars <= recallBudget) {
+    return `Small memory store (${directNotes} direct notes, ${notesChars} chars <= ${recallBudget} recall budget): keep facts in direct notes and skip creating new Wiki pages unless explicitly requested, avoiding duplicate coverage.`;
+  }
+  return '';
 }
 
 export function affectsWikiLinks(files, changes) {
@@ -151,7 +170,7 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
       }
     }
     for (const [file, pages] of linkers) {
-      problems.push(`${file}: cannot be deleted while ${[...pages].join(', ')} link(s) to it. Edit those pages to drop or retarget the link.`);
+      problems.push(`${file}: cannot be deleted while ${[...pages].join(', ')} link(s) to it. Run Dream to update or retire those wiki pages before deleting this note.`);
     }
   }
   return problems;
@@ -161,7 +180,8 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
 export async function assertWikiDeletes(store, names) {
   const entries = await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
-  const caseInsensitiveNames = process.platform === 'win32' ? new Map([...files].map((file) => [file.toLowerCase(), file])) : null;
+  const caseInsensitiveNames = (process.platform === 'win32' || process.platform === 'darwin')
+    ? new Map([...files].map((file) => [file.toLowerCase(), file])) : null;
   const changes = names.map((file) => ({
     file: files.has(file) ? file : caseInsensitiveNames?.get(file.toLowerCase()) ?? file,
     op: 'delete',

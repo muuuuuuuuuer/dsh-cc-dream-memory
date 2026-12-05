@@ -137,8 +137,10 @@ export function dreamReadiness(pctx, options = {}) {
   const lastAttemptAt = toTimestamp(snapshot.lastDreamAttemptAt);
   const lastAutoCancelAt = toTimestamp(snapshot.lastAutoCancelAt);
   const failures = Math.max(0, Math.trunc(positiveNumber(snapshot.consecutiveFailures, 0)));
-  // One pending copy at a time: the human switches to it or discards it. It
-  // never expires on its own, because discarding it is their decision.
+  // Pending drafts form a queue (`dreamPending`); `shadowPending` is its oldest
+  // entry, which is what is reported here. The gate is informational: a pending
+  // draft does not block the next run. Nothing expires a draft; it leaves the
+  // queue only when the human switches to it or discards it.
   const pendingSwitch = snapshot.shadowPending && typeof snapshot.shadowPending === 'object'
     && typeof snapshot.shadowPending.dir === 'string' && snapshot.shadowPending.dir !== ''
     ? snapshot.shadowPending

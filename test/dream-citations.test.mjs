@@ -187,6 +187,9 @@ test('a Dream keeps an independent verified paragraph and holds the unsupported 
   assert.ok(entry.body.startsWith(staging + '\n\n' + production));
   assert.doesNotMatch(entry.body, /ship-prod/u);
   assert.doesNotMatch(entry.frontmatter.description, /Cherry|ship-prod/u);
+  // The description is derived from the kept text, not left empty.
+  assert.equal(entry.frontmatter.description, staging);
+  assert.deepEqual(entry.frontmatter.evidence_sessions, ['s1'], 'the held-paragraph rewrite keeps the evidence sessions');
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
 });
 
@@ -206,6 +209,34 @@ test('Dream retains transcript evidence when a newly proposed repository anchor 
   const { frontmatter } = await env.pctx.store.readEntry('project_release.md');
   assert.deepEqual(frontmatter.sources, [actual]);
   assert.equal(frontmatter.source_versions.length, 1);
+});
+
+test('a Dream rewrite re-checks the anchors it lists and keeps the baseline of the others', async (t) => {
+  const env = await setup(t);
+  const { writeFile } = await import('node:fs/promises');
+  const { checkSources, parseSourceVersions } = await import('../src/sources.js');
+  await writeFile(path.join(env.workspaceDir, 'a.txt'), 'one\n');
+  await writeFile(path.join(env.workspaceDir, 'b.txt'), 'one\n');
+  const exec = { agent: { id: 'lead-1' }, sessionId: 'lead-1' };
+  const saved = await env.definitions.get('memory_save').execute({
+    name: 'Release', type: 'project', description: 'release notes', content: 'Release notes are anchored.', sources: ['a.txt', 'b.txt'],
+  }, exec);
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  await writeFile(path.join(env.workspaceDir, 'a.txt'), 'two\n');
+  await writeFile(path.join(env.workspaceDir, 'b.txt'), 'two\n');
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    // The missing new anchor makes the host merge the known anchors back in, so b.txt stays unlisted but kept.
+    await submit(invoke, [note({ file: saved.file, body: `Release notes are anchored.\n\n${USER}`, sources: ['a.txt', 'missing.json'], citations: [cite(0, USER)] })]);
+  });
+  const result = await env.run();
+  assert.equal(result.ready, true, result.error);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
+  const { frontmatter } = await env.pctx.store.readEntry(saved.file);
+  assert.deepEqual([...frontmatter.sources].sort(), ['a.txt', 'b.txt']);
+  const check = await checkSources(env.workspaceDir, frontmatter.sources, { expectedVersions: parseSourceVersions(frontmatter.source_versions) });
+  const status = Object.fromEntries(check.items.map((item) => [item.source, item.status]));
+  assert.deepEqual(status, { 'a.txt': 'ok', 'b.txt': 'changed' });
 });
 
 test('a citation whose quote is in a user event is recorded with its role', async (t) => {

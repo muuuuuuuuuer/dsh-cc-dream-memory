@@ -91,8 +91,10 @@ test('scoped procedures skip other environments and snapshots deliver only verif
     yield { type: 'finish', reason: { kind: 'stop' } };
   })();
   await write('snapshot');
-  assert.doesNotMatch((await store.injectedIndex()).text, /8812/u);
-  assert.match((await store.injectedIndex()).text, /Historical observation/u);
+  // The index keeps the note's own line (the agent and the selector read its
+  // description) and marks it; the observed value is still held back from recall below.
+  const indexLine = (await store.injectedIndex()).text;
+  assert.match(indexLine, /\[Preview deployment state\]\(project_preview_state.md\) — Preview deployment build 8812 \(historical observation: verify the current state before use\)/u);
   const preview = await runPreStep({ store, paths, query: 'What is the current preview deployment build?', streamImpl: select });
   assert.match(preview.text, /Verify with: check the current build log/u);
   assert.doesNotMatch(preview.text, /8812/u);

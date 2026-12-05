@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { renameWithRetry } from './store.js';
 
 /** No built-in block: the index is the whole memory surface on the first turn. */
 export const DEFAULT_RULES = '';
@@ -18,6 +19,13 @@ export const DEFAULT_RULES = '';
  * the Dream worker: what memory is for, said once.
  */
 export const MEMORY_SELECTION = 'Record what a future session cannot recover from the repository, its history or its instruction files (or, in non-code workspaces, from existing workspace documents). When a fact lives in a repository or workspace file, record why it matters and point to the file with the note\'s `sources` field (path or path#symbol) instead of copying the value. Keep a fact when it will change a later answer or action: an explicit standing preference, style or workflow constraint, correction, dated change of state, continuing goal, decision, or useful external reference. Preserve who, when, and whether something was planned or actually happened. A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Skip facts already recorded with the same meaning.';
+
+/**
+ * For the main agent only: it saw the failure and the check that passed. The
+ * turn extractor may cite only the user's words, and Dream has its own
+ * recovery guidance, so neither gets this line.
+ */
+export const VERIFIED_FIX_RULE = 'After a fix is verified by a passing test, a command result or another check you ran, save a procedure note: the failure signature (the error or symptom as it appeared), the action that worked, when it applies and when it does not, and how it was verified. A fix that was only attempted or only claimed is not a procedure.';
 
 /** Upper bound accepted for one rules override (characters). */
 export const RULES_MAX_CHARS = 8000;
@@ -84,7 +92,12 @@ export async function saveRulesFile(file, text, { maxChars = RULES_MAX_CHARS } =
   }
   await fsp.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-  await fsp.writeFile(temporary, `${value}\n`, 'utf8');
-  await fsp.rename(temporary, file);
+  try {
+    await fsp.writeFile(temporary, `${value}\n`, 'utf8');
+    await renameWithRetry(temporary, file);
+  } catch (error) {
+    await fsp.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
   return true;
 }

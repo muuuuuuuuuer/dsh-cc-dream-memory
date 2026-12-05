@@ -13,6 +13,11 @@ const fixtureArg = process.argv.find((arg) => arg.startsWith('--fixture='));
 const fixtureName = fixtureArg?.slice('--fixture='.length) ?? (process.argv.includes('--hard') ? 'hard' : '');
 if (fixtureArg && !/^[a-z0-9-]+$/u.test(fixtureName)) throw new Error('Use --fixture=<name> for eval/host-auto/fixture-<name>.mjs');
 const hard = Boolean(fixtureName);
+const treatmentArg = process.argv.find((arg) => arg.startsWith('--treatment='));
+const treatment = treatmentArg?.slice('--treatment='.length) ?? 'both';
+if (treatmentArg && (!hard || !['both', 'evidence', 'dream'].includes(treatment))) {
+  throw new Error('Use --treatment=both, evidence, or dream with a named fixture.');
+}
 const executionArg = process.argv.find((arg) => arg.startsWith('--execution-recall='));
 const executionRecall = executionArg?.slice('--execution-recall='.length);
 if (executionArg && !['on', 'off', 'cycle', 'cycle-compact'].includes(executionRecall)) {
@@ -22,7 +27,7 @@ const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
 const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg)
-  && arg !== effortArg && arg !== executionArg && arg !== fixtureArg);
+  && arg !== treatmentArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
 if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -35,18 +40,21 @@ if (single && lifecycle) throw new Error('Choose --one or --lifecycle.');
 if (hard && (single || lifecycle)) throw new Error('--hard runs the full ten-question flow only.');
 if (Boolean(confirmedFile) !== Boolean(lifecycle && priorResults)) throw new Error('A lifecycle recovery needs the exact draft filename an operator reviewed.');
 const original = priorResults ? path.resolve(priorSandbox) : '';
-if (dreamEffort && (!hard || !original)) throw new Error('A Dream effort trial needs --hard, a prior results.json, and its original sandbox');
-const root = original && !dreamEffort ? original : await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-host-auto-'));
+if (dreamEffort && (!hard || !original || treatment === 'evidence')) throw new Error('A Dream effort trial needs --hard, a prior results.json, and its original sandbox');
+const freezeHistory = Boolean(original && hard);
+const root = original && !freezeHistory ? original : await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-host-auto-'));
 if (original && (!path.basename(original).startsWith('dsh-host-auto-') || path.dirname(original) !== path.resolve(os.tmpdir()))) {
   throw new Error('A recovery must use a sandbox created by this runner in the system temporary directory.');
 }
 const home = path.join(root, 'home');
-if (dreamEffort) {
+if (freezeHistory) {
   const prior = JSON.parse(await fs.readFile(priorResults, 'utf8'));
+  const { history } = await import('./fixture-' + fixtureName + '.mjs');
   const ids = prior.history?.map(({ sessionId }) => sessionId) ?? [];
-  if (prior.fixture !== 'hard' || ids.length !== 10 || new Set(ids).size !== 10
-    || ids.some((id) => typeof id !== 'string' || !/^session-[a-f0-9-]+$/u.test(id))) {
-    throw new Error('The archived hard run does not contain ten valid, distinct native session IDs');
+  if (prior.fixture !== fixtureName || ids.length !== history.length || new Set(ids).size !== ids.length
+    || ids.some((id) => typeof id !== 'string' || !/^session-[a-f0-9-]+$/u.test(id))
+    || prior.history.some(({ id }, index) => id !== history[index][0])) {
+    throw new Error('The archived fixture does not contain the expected distinct native session IDs');
   }
   const sessionsRoot = path.join(original, 'home', 'sessions');
   const folders = (await fs.readdir(sessionsRoot, { withFileTypes: true }))
@@ -68,7 +76,8 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST
   CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
   CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: fixtureName,
   CC_HOST_AUTO_EXECUTION_RECALL: executionRecall ?? '',
-  CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: dreamEffort ? original : '' };
+  CC_HOST_AUTO_TREATMENT: treatment,
+  CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: freezeHistory ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });

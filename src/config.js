@@ -22,13 +22,24 @@ export const DEFAULTS = Object.freeze({
   recallProvider: '',
   recallModel: '',
   recallTimeoutMs: 6_000,
+  // How long a new user message waits for the selector before the step goes on
+  // without it; a result that finishes later is attached at the next step of
+  // the same host turn. 0 waits for the whole selection. Capped by recallTimeoutMs.
+  recallWaitMs: 2_500,
   recallAfterToolFailure: true,
+  recallToolEvidence: true,
   recallMaxCandidates: 200,
   autoRecallMaxFiles: 3,
   // Whole notes, not slices. With autoRecallWholeStore, a memory that fits the
   // budget is attached in full and the selector is skipped.
   autoRecallMaxChars: 12_000,
   autoRecallWholeStore: true,
+  // Opt in to putting a small, task-independent store in session runtime context.
+  inlineSmallStore: false,
+  // Opt-in low-risk Dream adoption: auto-switch strictly additive, physically
+  // cited, non-high-impact, non-wiki Dream proposal groups (still backed up and
+  // reversible via /memory undo).
+  dreamAutoApplySafe: false,
   // End-of-turn extraction writes live notes directly through the memory_save
   // gates (no review step, unlike Dream), so it runs every few turns, not
   // after every one.
@@ -178,11 +189,15 @@ export function resolveConfig(raw, { env } = {}) {
     recallProvider: recallPair ? recallProvider : '',
     recallModel: recallPair ? recallModel : '',
     recallTimeoutMs: integer(input.recallTimeoutMs, DEFAULTS.recallTimeoutMs, { min: 100, max: 120_000 }),
+    recallWaitMs: integer(input.recallWaitMs, DEFAULTS.recallWaitMs, { min: 0, max: 120_000 }),
     recallAfterToolFailure: bool(input.recallAfterToolFailure, DEFAULTS.recallAfterToolFailure),
+    recallToolEvidence: bool(input.recallToolEvidence, DEFAULTS.recallToolEvidence),
     recallMaxCandidates: integer(input.recallMaxCandidates, DEFAULTS.recallMaxCandidates, { min: 1, max: 2_000 }),
     autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 5 }),
     autoRecallMaxChars: integer(input.autoRecallMaxChars, DEFAULTS.autoRecallMaxChars, { min: 200, max: 20_000 }),
     autoRecallWholeStore: bool(input.autoRecallWholeStore, DEFAULTS.autoRecallWholeStore),
+    inlineSmallStore: bool(input.inlineSmallStore, DEFAULTS.inlineSmallStore),
+    dreamAutoApplySafe: bool(input.dreamAutoApplySafe, DEFAULTS.dreamAutoApplySafe),
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     autoExtractEveryTurns: integer(input.autoExtractEveryTurns, DEFAULTS.autoExtractEveryTurns, { min: 1, max: 1000 }),
     autoExtractIdleMs: integer(input.autoExtractIdleMs, DEFAULTS.autoExtractIdleMs, { min: 0, max: 3_600_000 }),

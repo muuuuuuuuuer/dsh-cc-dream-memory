@@ -16,7 +16,7 @@ const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference'])
 /** Fast membership check for the supported frontmatter types. */
 const TYPE_SET = new Set(MEMORY_TYPES);
 
-const MEMORY_HINT = '[search <query> | dream [action] | undo | session [use|learn|isolate on|off] | import <path> | export <path>]';
+const MEMORY_HINT = '[search <query> | dream [action] | undo | session [use|learn|isolate on|off | revoke on|off] | import <path> | export <path>]';
 const DREAM_HINT = 'run|status|estimate|resume|cancel|diff|switch|discard';
 /** Notes this similar to a /remember are listed for the user to compare. */
 const RELATED_SIMILARITY = 0.35;
@@ -667,13 +667,17 @@ usage: /memory dream ${DREAM_HINT}`);
     const { flags, positional } = splitFlags(args);
     const query = positional.join(' ').trim() || (typeof flags.q === 'string' ? flags.q.trim() : '');
     if (query === '') {
-      return fail('usage: /memory search <query> [--type=user|feedback|project|reference] [--limit=10]');
+      return fail('usage: /memory search <query> [--type=user|feedback|project|reference] [--scope=all|project|user] [--limit=10]');
     }
     const pctx = await requireProject(invocation);
+    const scopeFlag = typeof flags.scope === 'string' && ['all', 'project', 'user'].includes(flags.scope.toLowerCase())
+      ? flags.scope.toLowerCase()
+      : 'all';
     let result;
     try {
       result = await service.search(pctx, {
         query,
+        scope: scopeFlag,
         type: flags.type,
         limit: Number(flags.limit) || 10,
       });
@@ -791,16 +795,21 @@ usage: /memory dream ${DREAM_HINT}`);
     }
   }
 
-  /** `/memory session [status | use on|off | learn on|off | isolate on|off]`: per-conversation switches. */
+  /** `/memory session [status | use on|off | learn on|off | isolate on|off | revoke on|off]`: per-conversation switches. */
   async function memorySession(invocation, args) {
     const sessionId = invocation?.agent?.id;
     if (typeof sessionId !== 'string' || sessionId === '') return fail('session: there is no active conversation');
     const [sub = 'status', value] = args.map((item) => String(item).toLowerCase());
-    const usage = 'usage: /memory session [status | use on|off | learn on|off | isolate on|off]';
+    const usage = 'usage: /memory session [status | use on|off | learn on|off | isolate on|off | revoke on|off]';
     const pctx = await requireProject(invocation);
     if (sub !== 'status') {
-      if (!['use', 'learn', 'isolate'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
-      await service.setSessionFlag(pctx, { sessionId, key: sub, value: value === 'on' });
+      if (!['use', 'learn', 'isolate', 'revoke'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
+      try {
+        await service.setSessionFlag(pctx, { sessionId, key: sub, value: value === 'on' });
+      } catch (error) {
+        // The switch was not saved, so do not show the unchanged flags as if it had been.
+        return fail(`session: could not save "${sub} ${value}" (${errorText(error)}); the switch is unchanged`);
+      }
     }
     const flags = runtime.sessionFlags(pctx, sessionId);
     const isolated = flags.isolate === true;
@@ -809,6 +818,7 @@ usage: /memory dream ${DREAM_HINT}`);
       `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (auto only: OFF stops auto-extract and Dream; memory_save still works unless isolate is ON)`,
       `isolate this session: ${isolated ? 'ON' : 'OFF'}   (ON: blocks automatic inject/recall/extract/Dream AND blocks memory_read, memory_search, memory_save, memory_update tools)`,
     ];
+    lines.push('withdraw this session as a source: ' + (flags.revoke ? 'ON' : 'OFF'));
     if (!flags.use && !flags.learn && !isolated) {
       lines.push('note: auto-use and auto-learn are both OFF, but foreground memory tools remain enabled. Run `/memory session isolate on` for full memory isolation.');
     }

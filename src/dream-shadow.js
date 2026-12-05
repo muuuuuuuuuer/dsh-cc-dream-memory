@@ -16,10 +16,12 @@ import path from 'node:path';
 import { MemoryStore, WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 import { validRunId } from './dream-run.js';
+import { USER_LAYER_PREFIX, isUserLayerFile } from './user-layer.js';
+import { buildUserPaths, projectLayout } from './paths.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
 function hashText(value) {
-  return crypto.createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex');
+  return crypto.createHash('sha256').update(Buffer.isBuffer(value) ? value : String(value ?? ''), 'utf8').digest('hex');
 }
 
 /** Directory holding the pending copy, beside the run artifacts. */
@@ -52,20 +54,25 @@ export async function clearShadow(paths, runId) {
  * @param {{store: import('./store.js').MemoryStore, paths: Record<string, string>}} input
  * @returns {Promise<{shadowStore: import('./store.js').MemoryStore, base: Record<string, string>}>}
  */
-export async function prepareShadow({ store, paths, config, runId }) {
+export async function prepareShadow({ store, paths, config, runId, userStore }) {
   await clearShadow(paths, runId);
   const shadowPaths = shadowPathsOf(paths, shadowDirOf(paths, runId));
   await fs.mkdir(shadowPaths.memoryDir, { recursive: true });
-  const snapshots = await mapNoteFiles(await store.listEntries('project'), async ({ file }) => {
+  const copyFrom = (from, prefix) => async ({ file }) => {
     try {
-      const live = await store.readEntry(file, 'project');
-      await fs.writeFile(path.join(shadowPaths.memoryDir, file), live.raw, 'utf8');
-      return { file, hash: hashText(live.raw) };
+      const live = await from.readEntry(file, 'project');
+      await fs.writeFile(path.join(shadowPaths.memoryDir, prefix + file), live.raw, 'utf8');
+      return { file: prefix + file, hash: hashText(live.raw) };
     } catch (error) {
       // Wait for the other copy workers before a caller can clean up the shadow.
       return { error };
     }
-  });
+  };
+  const snapshots = [
+    ...await mapNoteFiles(await store.listEntries('project'), copyFrom(store, '')),
+    // Shared user notes, under a prefix: Dream may propose changes to them, held for review (user-layer.js).
+    ...(userStore ? await mapNoteFiles(await userStore.listEntries('project'), copyFrom(userStore, USER_LAYER_PREFIX)) : []),
+  ];
   const failed = snapshots.find(({ error }) => error);
   if (failed) throw failed.error;
   const base = Object.fromEntries(snapshots.map(({ file, hash }) => [file, hash]));
@@ -92,7 +99,8 @@ export async function sealDreamDraft(paths, runId, shadowStore, files) {
   for (const { file, raw } of draft.pages) {
     if (raw !== null) await fs.writeFile(path.join(dir, file), raw, 'utf8');
   }
-  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, new Set(files)), 'utf8');
+  const projectFiles = new Set([...files].filter((file) => !isUserLayerFile(file)));
+  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, projectFiles), 'utf8');
   return dir;
 }
 
@@ -269,6 +277,158 @@ export function mergeIndexText(liveText, shadowText, passed) {
   return `${[...out, ...added].join('\n').replace(/\n+$/u, '')}\n`;
 }
 
+export function dreamSwitchJournalPath(paths) {
+  return path.join(paths.projectDir, '.dream-switch.json');
+}
+
+function recoveryUserStore(projectStore) {
+  const paths = buildUserPaths({ memoryRoot: projectStore.paths.root });
+  return new MemoryStore({ paths, getConfig: () => projectStore.config,
+    writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch } });
+}
+
+/** A shared store can recover its own interrupted publication before serving any project. */
+export async function journalSharedDream(store, project, stamp, entries) {
+  const owner = path.basename(project.projectDir);
+  if (path.dirname(project.projectDir) !== path.join(project.root, 'projects')) {
+    throw new Error('Unsupported owner of a shared Dream transaction');
+  }
+  await store._atomicWrite(dreamSwitchJournalPath(store.paths), JSON.stringify({ mode: 'shared', owner, stamp, entries }));
+}
+
+async function recoverSharedDream(store, { owner, stamp, entries }) {
+  const { paths } = store;
+  if (paths.projectDir !== buildUserPaths({ memoryRoot: paths.root }).projectDir
+    || typeof owner !== 'string' || !/^[^/\\:]+$/u.test(owner) || owner === '.' || owner === '..'
+    || !/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(entries)) {
+    throw new Error('Invalid shared Dream switch journal');
+  }
+  const project = projectLayout(path.join(paths.root, 'projects', owner));
+  const raw = await store._readText(project.stateFile);
+  if (!raw || JSON.parse(raw)?.dreamSwitchReceipt !== stamp) {
+    await recoverUserLayer(store, path.join(project.dreamsDir, stamp), entries);
+  }
+  await fs.rm(dreamSwitchJournalPath(paths), { force: true });
+}
+
+async function recoverUserLayer(store, backupBatch, entries) {
+  const userPaths = store.paths;
+  const backupRoot = path.join(backupBatch, 'user-layer');
+  await store.withWriteTransaction(async () => {
+    const restore = [];
+    const touched = new Set();
+    for (const item of entries) {
+      if (!item || typeof item.name !== 'string' || !isMemoryNoteFile(item.name)
+        || (item.userDir !== undefined && path.relative(userPaths.memoryDir, item.userDir) !== '')) {
+        throw new Error('Invalid shared Dream recovery record');
+      }
+      const target = path.join(userPaths.memoryDir, item.name);
+      const current = await store._readText(target);
+      const currentHash = current === undefined ? null : hashText(current);
+      if (currentHash !== item.before && currentHash !== item.after) {
+        console.warn('[cc-memory] shared Dream recovery preserved a newer edit of ' + item.name);
+        continue;
+      }
+      touched.add(item.name);
+      if (currentHash === item.before) continue;
+      const original = item.before === null ? null : await fs.readFile(path.join(backupRoot, item.name), 'utf8');
+      if (original !== null && hashText(original) !== item.before) throw new Error('Shared Dream backup changed for ' + item.name);
+      restore.push({ target, original });
+    }
+    if (touched.size === 0) return;
+    const backupIndex = await fs.readFile(path.join(backupRoot, 'MEMORY.md'), 'utf8');
+    for (const { target, original } of restore) {
+      if (original === null) await fs.rm(target, { force: true });
+      else await store._atomicWrite(target, original);
+    }
+    await store.writeIndex(mergeIndexText(await store.indexText('project'), backupIndex, touched), 'project');
+    await store.refreshIndex('project');
+  });
+}
+
+/** The caller holds the project write lock, including during startup recovery. */
+export async function recoverDreamSwitch(store, userStore) {
+  const { paths } = store;
+  const journalPath = dreamSwitchJournalPath(paths);
+  const raw = await store._readText(journalPath);
+  if (raw === undefined) return;
+  const journal = JSON.parse(raw);
+  if (journal.mode === 'shared') return recoverSharedDream(store, journal);
+  const { stamp, files, mode, committed, userLayer, sharedUser } = journal;
+  if (!/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(files)
+    || files.some(({ file }) => !isMemoryNoteFile(file))) {
+    throw new Error('Invalid Dream switch recovery record');
+  }
+  const restoreMode = mode === 'restore';
+  let state = {};
+  if (!restoreMode) {
+    try {
+      const stateRaw = await store._readText(paths.stateFile);
+      state = stateRaw ? JSON.parse(stateRaw) : {};
+    } catch {
+      state = {};
+    }
+  }
+  const backupBatch = path.join(paths.dreamsDir, restoreMode ? 'restore-' + stamp : stamp);
+  const backup = path.join(backupBatch, 'memory');
+  if (!restoreMode && sharedUser === true) {
+    await (userStore ?? recoveryUserStore(store)).withWriteTransaction(() => {});
+  }
+  if (restoreMode ? !committed : state?.dreamSwitchReceipt !== stamp) {
+    // Check all targets before restoring any. A manual edit while the host was
+    // stopped is neither the published revision nor the one we backed up.
+    const restore = [];
+    for (const { file, before, after } of files) {
+      const target = path.join(paths.memoryDir, file);
+      const current = restoreMode ? await fs.readFile(target).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return undefined;
+      }) : await store._readText(target);
+      const currentHash = current === undefined ? null : hashText(current);
+      if (currentHash === before) continue;
+      if (currentHash !== after) throw new Error('Dream recovery conflicts with an external edit of ' + file);
+      const original = before === null ? null : await fs.readFile(path.join(backup, file), restoreMode ? undefined : 'utf8');
+      if (original !== null && hashText(original) !== before) throw new Error('Dream recovery backup changed for ' + file);
+      restore.push({ target, original });
+    }
+    const index = await fs.readFile(path.join(backup, 'MEMORY.md'), 'utf8');
+    for (const { target, original } of restore) {
+      if (original === null) await fs.rm(target, { force: true });
+      else await store._atomicWrite(target, original);
+    }
+    await store._atomicWrite(paths.indexFile, index);
+    await store.syncWikiIndexFile();
+    if (!restoreMode && Array.isArray(userLayer) && userLayer.length > 0) {
+      await recoverUserLayer(userStore ?? recoveryUserStore(store), backupBatch, userLayer);
+    }
+    await fs.rm(path.join(backupBatch, 'meta.json'), { force: true });
+  }
+  await fs.rm(journalPath, { force: true });
+  if (restoreMode) await fs.rm(backupBatch, { recursive: true, force: true }).catch(() => {});
+}
+
+/** Use the same durable publication journal for an ordinary backup or trash restore. */
+export async function startRestoreJournal(store, plan) {
+  const { paths } = store;
+  const stamp = String(Date.now()) + '-' + String(crypto.randomInt(100_000_000));
+  const backup = path.join(paths.dreamsDir, 'restore-' + stamp, 'memory');
+  await fs.mkdir(backup, { recursive: true });
+  await fs.copyFile(paths.indexFile, path.join(backup, 'MEMORY.md'));
+  for (const { name, previous } of plan) {
+    if (previous !== undefined) await store._atomicWrite(path.join(backup, name), previous);
+  }
+  const files = plan.map(({ name, previous, next }) => ({
+    file: name, before: previous === undefined ? null : hashText(previous), after: hashText(next),
+  }));
+  const journal = { stamp, files, mode: 'restore' };
+  const file = dreamSwitchJournalPath(paths);
+  await store._atomicWrite(file, JSON.stringify(journal));
+  return async () => {
+    await store._atomicWrite(file, JSON.stringify({ ...journal, committed: true }));
+    await recoverDreamSwitch(store).catch((error) => console.warn('[cc-memory] clear restore journal:', error?.message ?? error));
+  };
+}
+
 /**
  * Apply the passed changes of the pending copy to the live notes.
  *
@@ -279,87 +439,86 @@ export function mergeIndexText(liveText, shadowText, passed) {
  * @param {{store:object, shadowStore:object, paths:object, base?:Record<string,string>, stamp?:string, files:Iterable<string>}} input
  * @returns {Promise<{ok: boolean, error?: string, conflicts?: Array<{file:string,reason:string}>, backupDir?: string, counts?: Record<string, number>}>}
  */
-export async function switchShadow({ store, shadowStore, paths, base, stamp = '', files, revisions, dependencies = [], recordSwitch, rollbackSwitch }) {
+export async function switchShadow({ store, readStore, userStore, shadowStore, paths, base, stamp = '', files, revisions, dependencies = [], beforePublish, recordSwitch }) {
   const passed = new Set(files);
   return store.withWriteTransaction(async () => {
     // Only a passed file can be overwritten, so only its live edits conflict.
     const required = new Set([...passed, ...dependencies]);
-    const conflicts = await shadowConflicts({ store, base, files: required });
+    const conflicts = await shadowConflicts({ store: readStore ?? store, base, files: required });
     if (conflicts.length > 0) return { ok: false, error: 'conflict', conflicts };
     const live = new Map((await store.listEntries('project')).map((entry) => [entry.file, entry]));
     const copy = new Map((await shadowStore.listEntries('project')).map((entry) => [entry.file, entry]));
     const liveFiles = new Set(live.keys());
     const changes = [...passed].map((file) => ({ file, op: copy.has(file) ? 'write' : 'delete' }));
-    if (affectsWikiLinks(liveFiles, changes)) {
-      for (const change of changes) {
-        if (change.op === 'write' && isWikiFile(change.file)) change.body = (await shadowStore.readEntry(change.file, 'project')).body;
+    const staged = new Map();
+    for (const change of changes) {
+      let page;
+      try {
+        page = change.op === 'write' ? await shadowStore.readEntry(change.file, 'project') : null;
+      } catch (error) {
+        return { ok: false, error: 'switch-failed', cause: error?.message ?? String(error) };
       }
+      const fingerprint = page ? hashText(page.raw) : 'removed';
+      if (revisions && revisions.get(change.file) !== fingerprint) {
+        return { ok: false, error: 'stale-dream', cause: 'The reviewed copy changed: ' + change.file };
+      }
+      staged.set(change.file, page);
+      if (page && isWikiFile(change.file)) change.body = page.body;
+    }
+    if (affectsWikiLinks(liveFiles, changes)) {
       const problems = await wikiBatchProblems({ store, files: liveFiles, changes });
       if (problems.length > 0) return { ok: false, error: 'wiki-links', message: problems.join('\n') };
     }
-    const backupDir = path.join(paths.dreamsDir, stamp || `switch-${Date.now()}`, 'memory');
+    const revoked = await beforePublish?.() ?? [];
+    if (revoked.length > 0) return { ok: false, error: 'evidence-required', files: revoked,
+      message: 'A cited session was changed, withdrawn, or could not be read. Rebuild this proposal from available sources.' };
+    const backupStamp = stamp || Date.now().toString();
+    const backupDir = path.join(paths.dreamsDir, backupStamp, 'memory');
     await fs.mkdir(backupDir, { recursive: true });
     await fs.cp(paths.memoryDir, backupDir, { recursive: true });
+    const journalPath = dreamSwitchJournalPath(paths);
+    const journal = {
+      stamp: backupStamp,
+      files: [...staged].map(([file, page]) => ({
+        file,
+        before: base?.[file] ?? null,
+        after: page ? hashText(page.raw) : null,
+      })),
+    };
+    await store._atomicWrite(journalPath, JSON.stringify(journal));
     const counts = { added: 0, changed: 0, removed: 0 };
-    const touched = [];
     try {
-      for (const file of passed) {
-        if (copy.has(file)) {
-          const page = await shadowStore.readEntry(file, 'project');
-          if (revisions && revisions.get(file) !== hashText(page.raw)) {
-            throw Object.assign(new Error('The reviewed copy changed: ' + file), { code: 'stale-dream' });
-          }
-          touched.push(file);
+      for (const [file, page] of staged) {
+        if (page) {
           await store._atomicWrite(path.join(paths.memoryDir, file), page.raw);
           counts[live.has(file) ? 'changed' : 'added'] += 1;
-        } else {
-          if (revisions && revisions.get(file) !== 'removed') {
-            throw Object.assign(new Error('The reviewed copy changed: ' + file), { code: 'stale-dream' });
-          }
-          if (live.has(file)) {
-            touched.push(file);
-            await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
-            counts.removed += 1;
-          }
+        } else if (live.has(file)) {
+          await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
+          counts.removed += 1;
         }
       }
       await store.writeIndex(mergeIndexText(await store.indexText('project'), await shadowStore.indexText('project'), passed), 'project');
       await store.refreshIndex('project');
-      await recordSwitch?.({ backupDir, counts });
+      const updateJournal = async (patch) => {
+        Object.assign(journal, patch);
+        await store._atomicWrite(journalPath, JSON.stringify(journal));
+      };
+      await recordSwitch?.({ backupDir, counts, switchReceipt: backupStamp, updateJournal });
     } catch (error) {
       const rollbackFailed = [];
-      for (const file of touched.reverse()) {
-        try {
-          const target = path.join(paths.memoryDir, file);
-          if (live.has(file)) {
-            await store._atomicWrite(target, await fs.readFile(path.join(backupDir, file), 'utf8'));
-          } else {
-            await fs.rm(target, { force: true });
-          }
-        } catch (rollbackError) {
-          rollbackFailed.push({ file, error: String(rollbackError?.message ?? rollbackError) });
-        }
-      }
       try {
-        const index = await fs.readFile(path.join(backupDir, 'MEMORY.md'), 'utf8');
-        // The write lock covers the whole switch. Restore its exact snapshot,
-        // including the order of removed entries and surrounding prose.
-        await store.writeIndex(index, 'project');
-        // The restored pages decide what the wiki index says.
-        await store.syncWikiIndexFile();
+        await recoverDreamSwitch(store, userStore);
       } catch (rollbackError) {
-        rollbackFailed.push({ file: 'MEMORY.md', error: String(rollbackError?.message ?? rollbackError) });
+        rollbackFailed.push({ file: '.dream-switch.json', error: String(rollbackError?.message ?? rollbackError) });
       }
-      if (rollbackFailed.length === 0) {
-        try {
-          await rollbackSwitch?.({ backupDir });
-        } catch (rollbackError) {
-          rollbackFailed.push({ file: 'meta.json', error: String(rollbackError?.message ?? rollbackError) });
-        }
-      }
-      return { ok: false, error: error.code === 'stale-dream' ? error.code : 'switch-failed', partial: rollbackFailed.length > 0,
+      return { ok: false, error: 'switch-failed', partial: rollbackFailed.length > 0,
         backupDir, rollbackFailed, cause: error?.message ?? String(error) };
     }
+    // If cleanup is interrupted, the state receipt tells the next opener that
+    // publication committed and the live pages must be kept.
+    await fs.rm(journalPath, { force: true }).catch((error) => {
+      console.warn('[cc-memory] clear committed Dream journal:', error?.message ?? error);
+    });
     return { ok: true, backupDir, counts };
   });
 }

@@ -27,16 +27,40 @@ function hashSnippet(text) {
 
 /**
  * Fingerprint a source file or symbol region so value edits (e.g. changing
- * `DEPLOY_REGION = "west"` to `"central"`) are detected even when the file and
- * symbol name stay intact.
+ * `DEPLOY_REGION = "west"` to `"central"` or modifying lines inside a
+ * multi-line function body) are detected even when the file and symbol name
+ * stay intact.
  */
 export function sourceFingerprint(content, symbol = '') {
   const normalized = String(content ?? '').replace(/\r\n?/g, '\n');
   if (symbol === '') return hashSnippet(normalized);
-  const matching = normalized.split('\n')
-    .filter((line) => line.includes(symbol))
-    .map((line) => line.trim());
-  return hashSnippet(matching.join('\n'));
+  const lines = normalized.split('\n');
+  const selected = new Set();
+  const MAX_BODY_LINES = 15;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].includes(symbol)) continue;
+    selected.add(i);
+    // If this line opens a block (function/class/const object/etc.), include its
+    // immediate body lines so edits inside the symbol body change the fingerprint.
+    const trimmed = lines[i].trim();
+    const opensBlock = /[{([:]\s*$/.test(trimmed) || /^(?:export\s+)?(?:async\s+)?(?:function|class|def|fn|func|interface|type|const|let|var)\b/.test(trimmed);
+    if (!opensBlock) continue;
+    let depth = (trimmed.match(/\{/g)?.length ?? 0) - (trimmed.match(/\}/g)?.length ?? 0);
+    for (let j = i + 1; j < Math.min(lines.length, i + 1 + MAX_BODY_LINES); j += 1) {
+      const next = lines[j];
+      const nextTrim = next.trim();
+      if (nextTrim === '' && depth <= 0) break;
+      selected.add(j);
+      if (depth > 0) {
+        depth += (nextTrim.match(/\{/g)?.length ?? 0) - (nextTrim.match(/\}/g)?.length ?? 0);
+        if (depth <= 0) break;
+      } else if (/^(?:export\s+)?(?:async\s+)?(?:function|class|def|fn|func)\b/.test(nextTrim)) {
+        break;
+      }
+    }
+  }
+  const region = [...selected].sort((a, b) => a - b).map((idx) => lines[idx].trim());
+  return hashSnippet(region.join('\n'));
 }
 
 export function parseSourceVersions(list) {
@@ -171,8 +195,11 @@ export async function dropUnresolvedSources(root, requested, known = []) {
   return { sources: kept.length === 0 && dropped.length > 0 ? undefined : kept, dropped };
 }
 
+/** What to do once a note whose source changed has been checked against the current file. */
+export const RECHECK_HINT = 'Verify the note against the current file, then call memory_update with recheckSources: true (or fix the note).';
+
 /** One short line naming the broken sources, or ''. */
 export function brokenNote(check) {
   if (!check || check.broken.length === 0) return '';
-  return `sources changed; verify before relying: ${check.broken.map((item) => `${item.source} (${item.status})`).join(', ')}`;
+  return `sources changed; verify before relying: ${check.broken.map((item) => `${item.source} (${item.status})`).join(', ')}. ${RECHECK_HINT}`;
 }

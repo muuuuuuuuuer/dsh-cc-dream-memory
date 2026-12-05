@@ -26,6 +26,9 @@ function readPackageVersion() {
 /** Plugin version from `package.json`. */
 export const VERSION = readPackageVersion();
 
+/** How long a state-file recovery stays in the health warnings. */
+const STATE_RECOVERY_SHOWN_MS = 14 * 24 * 60 * 60 * 1000;
+
 /** Optional Host services whose absence degrades one capability only. */
 const OPTIONAL_SERVICES = ['commands', 'agents', 'workingDirectory', 'webServer'];
 
@@ -60,8 +63,18 @@ export async function buildHealth({ runtime, projectContext, rules, entries } = 
   }
   try {
     const snapshot = projectContext?.state?.snapshot() ?? {};
+    if (projectContext?.paths?.migrationWarning) warnings.push(projectContext.paths.migrationWarning);
+    if (projectContext?.state?.flagsUnavailable || runtime?.sourceState?.()?.flagsUnavailable) {
+      warnings.push('session privacy settings could not be read; affected memory operations are paused');
+    }
     if (snapshot && snapshot.lastError) warnings.push(`last dream failed: ${String(snapshot.lastError).slice(0, 200)}`);
     if (snapshot && snapshot.shadowPending) warnings.push('a dream result is waiting for the human to switch to it or discard it');
+    // An unreadable state file was replaced by a fresh one (queue and cursors restart;
+    // session privacy flags are kept in their own file). Shown for two weeks.
+    const recovery = snapshot?.stateRecovery;
+    if (recovery?.backup && Date.now() - Number(recovery.at) < STATE_RECOVERY_SHOWN_MS) {
+      warnings.push(`the state file was unreadable and was reset on ${new Date(Number(recovery.at)).toISOString().slice(0, 10)}; the old file is kept at ${recovery.backup}`);
+    }
   } catch (error) {
     warnings.push(`state unreadable: ${error?.message ?? error}`);
   }

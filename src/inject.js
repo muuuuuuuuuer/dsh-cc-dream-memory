@@ -19,15 +19,27 @@
  *
  * @module dsh-cc-dream-memory/inject
  */
+import { memorySourcePolicy } from './memory-source-policy.js';
 import { readMetrics, recordInjection } from './metrics.js';
-import { attachRecall } from './recall.js';
-import { MEMORY_SELECTION } from './rules.js';
+import { attachRecall, currentBody, isCurrentPage, recallKey } from './recall.js';
+import { MEMORY_SELECTION, VERIFIED_FIX_RULE } from './rules.js';
+import { isTaskIndependentMemory } from './memory-applicability.js';
+import { scanSecrets, secretScanDecision } from './secrets.js';
 
 export const CONTEXT_NAME = 'cc-memory';
 export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 'memory_read', 'memory_search']);
 const DEFAULT_ORDER = 850;
 /** Reasons that rebuild a session's snapshot; everything else leaves it frozen. */
-const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual']);
+const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual', 'recall-dismissed', 'source-revocation']);
+const INLINE_CHANGES = new Set(['memory-write', 'memory-delete', 'memory-rename', 'memory-correction', 'dream-switch', 'undo']);
+
+/** Neutralize closing/opening prompt-envelope tags embedded in untrusted note/rule text. */
+function escapePromptTags(text) {
+  return String(text ?? '').replace(
+    /<(\/?(?:system-reminder|rules|instructions|index|user-index|memory-store|budget-notice|preloaded-notes|transcript)\b)/giu,
+    '&lt;$1',
+  );
+}
 
 /**
  * Compact memory manual injected on first turn. Tool parameter rules and
@@ -42,6 +54,7 @@ export const MEMORY_INSTRUCTIONS = [
   '- project: durable project facts not recorded in workspace files (goals, deadlines, decisions, domain constraints, release/ops procedures). Add **Why:** and **How to apply:** when helpful.',
   '- reference: pointers to external resources (URLs, dashboards, docs) and what they are for.',
   MEMORY_SELECTION,
+  VERIFIED_FIX_RULE,
   'Do not save secrets, one-off tasks, or anything re-derivable from the repo, memory-rules.md, or these instructions. When the user corrects something a note says, update that note now with memory_update: change only the wrong passage and keep the conditions that still hold. Update existing notes instead of adding near-duplicates; delete notes that are no longer true.',
   'Anchor file-dependent facts with repo-relative `sources` (`path` or `path#symbol`); the host warns if a source changes. Write absolute dates (e.g. 2026-11-13), never "today" or "yesterday".',
   'Before recommending from memory, verify the file, symbol, flag, or premise still holds. If memory conflicts with what you observe, trust the observation and update the note.',
@@ -94,9 +107,16 @@ export function buildInjectionText(input = {}) {
   lines.push('<system-reminder>');
   lines.push('Auto memory is enabled for this project (managed by the dsh-cc-dream-memory plugin).');
   lines.push('');
-  lines.push(
-    'MEMORY.md is an index of durable notes written by you in earlier sessions. Topic files load only when you read them.',
-  );
+  const inlineStore = typeof input.inlineStore === 'string' ? input.inlineStore.trim() : '';
+  if (inlineStore !== '') {
+    lines.push(
+      'The current notes available in this session are loaded below as background. Follow current user instructions and check applicability before using a note.',
+    );
+  } else {
+    lines.push(
+      'MEMORY.md is an index of durable notes written by you in earlier sessions. Topic files load only when you read them.',
+    );
+  }
   lines.push(
     'Save with memory_save (new note) or memory_update (existing note); search with memory_search; read with memory_read. Skip anything the repository already records.',
   );
@@ -115,7 +135,7 @@ export function buildInjectionText(input = {}) {
   if (rulesText !== '' && input.rulesSource !== 'default') {
     lines.push('');
     lines.push('<rules>');
-    lines.push(rulesText);
+    lines.push(escapePromptTags(rulesText));
     lines.push('</rules>');
   }
   const instructions = memoryInstructions(input);
@@ -125,15 +145,21 @@ export function buildInjectionText(input = {}) {
   lines.push('</instructions>');
 
   lines.push('');
-  lines.push('<index>');
-  const head = typeof index.text === 'string' ? index.text : '';
-  lines.push(head === '' ? '(empty — no memories saved yet)' : head.replace(/\n$/, ''));
-  lines.push('</index>');
-  const userHead = typeof input.userIndex?.text === 'string' ? input.userIndex.text.trim() : '';
-  if (userHead !== '') {
-    lines.push('<user-index scope="all projects on this machine">');
-    lines.push(userHead);
-    lines.push('</user-index>');
+  if (inlineStore !== '') {
+    lines.push('<memory-store>');
+    lines.push(escapePromptTags(inlineStore));
+    lines.push('</memory-store>');
+  } else {
+    lines.push('<index>');
+    const head = typeof index.text === 'string' ? index.text : '';
+    lines.push(head === '' ? '(empty — no memories saved yet)' : escapePromptTags(head.replace(/\n$/, '')));
+    lines.push('</index>');
+    const userHead = typeof input.userIndex?.text === 'string' ? input.userIndex.text.trim() : '';
+    if (userHead !== '') {
+      lines.push('<user-index scope="all projects on this machine">');
+      lines.push(escapePromptTags(userHead));
+      lines.push('</user-index>');
+    }
   }
   const actualLines = Number(index.totalLines ?? index.lines ?? 0);
   const actualBytes = Number(index.totalBytes ?? index.bytes ?? 0);
@@ -185,32 +211,82 @@ export function registerInjection(ctx, runtime) {
   const agentsService = () => ctx.get('agents');
 
   /** The injected index head; an over-budget index keeps its most used entries (reads + recalls) first. */
-  const injectedHead = async ({ store, paths, state }) => {
+  const injectedHead = async ({ store, paths, state }, allowEntry) => {
     const { entries } = await readMetrics(paths);
     const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
-    return store.injectedIndex('project', { usage, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {} });
+    return store.injectedIndex('project', { usage, allowEntry, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {} });
+  };
+
+  /**
+   * Load a small store once in the runtime context only if every eligible
+   * entry can be delivered safely without knowing the current question.
+   */
+  const buildInlineSmallStore = async (projectContext, user, effective, sessionId) => {
+    if (effective.inlineSmallStore !== true || effective.autoRecallWholeStore === false || effective.recallMode !== 'model') return null;
+    const budget = Number(effective.autoRecallMaxChars) > 0 ? Number(effective.autoRecallMaxChars) : 12_000;
+    const allowEntry = await memorySourcePolicy(runtime, projectContext);
+    const dismissed = await projectContext.state?.readRecallDismissals?.(sessionId) ?? new Set();
+    const layers = [{ scope: 'project', ctx: projectContext }, ...(user ? [{ scope: 'user', ctx: user }] : [])];
+    const sections = [];
+    const keys = [];
+    let total = 0;
+    for (const { scope, ctx: layer } of layers) {
+      const entries = await layer.store.listEntries('project', { currentOnly: true }).catch(() => null);
+      if (!entries) return null;
+      for (const entry of entries) {
+        if (!await allowEntry(entry)) continue;
+        if (dismissed.has(`${scope}/${entry.file}`)) continue;
+        const read = await layer.store.readEntry(entry.file).catch(() => null);
+        if (!read || typeof read.body !== 'string' || read.revision !== entry.revision) return null;
+        if (!isCurrentPage(read.body)) continue;
+        if (!isTaskIndependentMemory(entry, read.body)) return null;
+        const body = currentBody(read.body).trim();
+        if (body === '' || scanSecrets(body).matches.length !== 0) continue;
+        const header = `## ${scope}/${entry.file}`;
+        const section = `${header}\n${body}`;
+        total += section.length + 2;
+        if (total > budget) return null;
+        sections.push(section);
+        keys.push(recallKey({
+          project: layer.paths?.projectDir,
+          scope,
+          file: entry.file,
+          revision: read.revision ?? entry.revision,
+          modified: entry.modified,
+        }));
+      }
+    }
+    return sections.length > 0 ? { text: sections.join('\n\n'), keys } : null;
   };
 
   /** Build one agent's injected text from the current store contents. */
   const buildSnapshot = async (agent) => {
     const effective = configNow();
-    if (effective.enabled === false) return { text: '', allowTools: false };
-    if (!runtime.canWriteMemory(agent)) return { text: '', allowTools: false };
+    if (effective.enabled === false) return { text: '', allowTools: false, inlinedKeys: [] };
+    if (!runtime.canWriteMemory(agent)) return { text: '', allowTools: false, inlinedKeys: [] };
     const projectContext = await runtime.forAgent(agent);
-    if (!projectContext || disposed) return { text: '', allowTools: true };
+    if (!projectContext || disposed) return { text: '', allowTools: true, inlinedKeys: [] };
+    await projectContext.state?.read?.();
     const flags = runtime.sessionFlags?.(projectContext, agent.id);
     const allowTools = flags?.isolate !== true;
-    if (effective.autoMemoryEnabled === false) return { text: '', allowTools };
+    if (effective.autoMemoryEnabled === false) return { text: '', allowTools, inlinedKeys: [] };
     // `/memory session use off`: this session loads no memory automatically,
     // while memory tools remain available unless `isolate` is also on.
-    if (flags?.use === false) return { text: '', allowTools };
-    const index = await injectedHead(projectContext);
+    if (flags?.use === false) return { text: '', allowTools, inlinedKeys: [] };
+    const allowEntry = await memorySourcePolicy(runtime, projectContext).catch((error) => {
+      warn('read source privacy settings', error);
+      return null;
+    });
+    if (!allowEntry) return { text: '', allowTools: false, inlinedKeys: [] };
+    const index = await injectedHead(projectContext, allowEntry);
     const user = await runtime.userContext?.(projectContext);
-    const userIndex = user ? await injectedHead(user) : undefined;
+    const userIndex = user ? await injectedHead(user, allowEntry) : undefined;
+    const inline = await buildInlineSmallStore(projectContext, user, effective, agent.id);
     const rules = runtime.rulesFor(projectContext);
     const text = buildInjectionText({
       index,
       userIndex,
+      inlineStore: inline?.text ?? '',
       rules: rules?.text,
       rulesSource: rules?.source,
       userMemory: effective.userMemory,
@@ -218,7 +294,7 @@ export function registerInjection(ctx, runtime) {
     });
     // A metrics failure never blocks or changes the injected text.
     runtime.track(recordInjection(projectContext.paths));
-    return { text, allowTools };
+    return { text, allowTools, inlinedKeys: inline?.keys ?? [] };
   };
 
   const syncToolRestriction = (record, allow) => {
@@ -267,14 +343,18 @@ export function registerInjection(ctx, runtime) {
           record.again = false;
           let text = '';
           let allowTools = configNow().enabled !== false && runtime.canWriteMemory(record.agent);
+          let inlinedKeys = [];
           try {
             const built = await buildSnapshot(record.agent);
             text = built.text;
             allowTools = built.allowTools;
+            inlinedKeys = Array.isArray(built.inlinedKeys) ? built.inlinedKeys : [];
           } catch (error) {
             warn('build injection text', error);
           }
           if (disposed || !records.has(record.agent.id)) return;
+          record.inlineShown.clear();
+          for (const key of inlinedKeys) record.inlineShown.add(key);
           cache.set(record.agent.id, text);
           syncToolRestriction(record, allowTools);
         } while (record.again && !disposed);
@@ -311,7 +391,7 @@ export function registerInjection(ctx, runtime) {
     }
     const record = {
       agent, dispose: null, disposeRecall: null, disposeRestrict: null,
-      restrictedOnly: false, recallShown: new Set(), building: null, again: false,
+      restrictedOnly: false, recallShown: new Set(), inlineShown: new Set(), building: null, again: false,
     };
     try {
       const dispose = agentCtx.effect(
@@ -325,7 +405,9 @@ export function registerInjection(ctx, runtime) {
     }
     records.set(sessionId, record);
     try {
-      record.disposeRecall = attachRecall({ agent, agentCtx, runtime, config: configNow, shown: record.recallShown });
+      record.disposeRecall = attachRecall({
+        agent, agentCtx, runtime, config: configNow, shown: record.recallShown, inlined: record.inlineShown,
+      });
     } catch (error) {
       warn('attach recall', error);
     }
@@ -353,7 +435,7 @@ export function registerInjection(ctx, runtime) {
     const record = records.get(sessionId);
     if (!record) return;
     if (agent) record.agent = agent;
-    runtime.track(build(record));
+    return runtime.track(build(record));
   };
 
   // Existing agents (plugin load through HMR).
@@ -383,12 +465,26 @@ export function registerInjection(ctx, runtime) {
   }));
 
   // Only explicit user actions rebuild a frozen snapshot; ordinary memory
-  // writes leave it alone.
+  // writes leave it alone. Global broadcasts (`all: true`) also reach sessions
+  // attached while the plugin was disabled (never resolved into `bySession`).
   cleanups.push(runtime.onInvalidate((info) => {
-    const sessionId = info?.sessionId;
-    if (typeof sessionId !== 'string' || sessionId === '') return;
-    if (!REBUILD_REASONS.has(info?.reason)) return;
-    rebuild(sessionId, info?.agent);
+    const reason = info?.reason;
+    const update = (sessionId, agent) => {
+      const record = records.get(sessionId);
+      if (!record || (!REBUILD_REASONS.has(reason) && !((record.inlineShown?.size || record.building)
+        && INLINE_CHANGES.has(reason)))) return;
+      if (record.inlineShown?.size || reason === 'config' || reason === 'manual') {
+        cache.delete(sessionId);
+        record.inlineShown?.clear();
+      }
+      if (reason === 'config' && configNow().enabled === false) syncToolRestriction(record, false);
+      return rebuild(sessionId, agent);
+    };
+    if (info?.all === true) {
+      const notified = info.notified instanceof Set ? info.notified : new Set();
+      return Promise.all([...records.keys()].filter((id) => !notified.has(id)).map((id) => update(id)));
+    }
+    if (typeof info?.sessionId === 'string') return update(info.sessionId, info.agent);
   }));
 
   // Status surfaces (`/memory refresh`) read the snapshot through the runtime.

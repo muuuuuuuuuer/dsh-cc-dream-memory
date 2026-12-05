@@ -10,20 +10,36 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
-import { buildPaths, buildUserPaths, isInside, projectLayout, resolveMemoryRoot } from './paths.js';
+import { buildPaths, buildUserPaths, isInside, projectLayout, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
+import { prepareProjectDir } from './project-dir.js';
 import { resolveIdentity } from './identity.js';
-import { MemoryStore } from './store.js';
+import { MemoryStore, renameWithRetry } from './store.js';
 import { DreamEngine } from './dream.js';
+import { dreamSwitchJournalPath, recoverDreamSwitch } from './dream-shadow.js';
 import { DreamAgent } from './dream-agent.js';
 import { SubagentTracker } from './dream-subagent.js';
 import { isDelegated } from './session-kind.js';
 import { ProjectState } from './state.js';
 import { withFileLock } from './lock.js';
 import { loadRules, saveRulesFile } from './rules.js';
+import { resolveConfig } from './config.js';
 
 function warn(scope, error) {
   // eslint-disable-next-line no-console
   console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
+}
+
+/** Case-folded canonical path key on Windows/macOS so differing path casing shares one cache entry. */
+function canonicalMapKey(dir) {
+  const resolved = path.resolve(String(dir ?? ''));
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+}
+
+function sameWorkspacePath(a, b) {
+  if (!a || !b) return false;
+  return canonicalMapKey(a) === canonicalMapKey(b);
 }
 
 /**
@@ -56,6 +72,8 @@ const OVERRIDE_KEYS = [
   'autoExtract',
   'recallAfterToolFailure',
   'autoRecallWholeStore',
+  'inlineSmallStore',
+  'dreamAutoApplySafe',
 ];
 
 function runtimeOverrides(data) {
@@ -93,12 +111,37 @@ export class MemoryRuntime {
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx
    * @param {Readonly<Record<string, unknown>>} config
+   * @param {{rawConfig?:unknown, env?:Record<string, string|undefined>}} [options]
    */
-  constructor(ctx, config) {
+  constructor(ctx, config, options = {}) {
     this.ctx = ctx;
     this.baseConfig = config;
+    this._rawConfig = options?.rawConfig && typeof options.rawConfig === 'object' && !Array.isArray(options.rawConfig)
+      ? options.rawConfig
+      : null;
+    this._configEnv = options?.env && typeof options.env === 'object' ? options.env : {};
+    this._volatileKeys = this._rawConfig
+      ? Object.entries(this._rawConfig)
+        .filter(([, value]) => value && typeof value === 'object' && typeof value.get === 'function')
+        .map(([key]) => key)
+      : [];
+    this._volatileRawValues = new Map();
+    for (const key of this._volatileKeys) {
+      try {
+        this._volatileRawValues.set(key, this._rawConfig[key].get());
+      } catch {
+        this._volatileRawValues.set(key, undefined);
+      }
+    }
+    // A native, editable volatile value owns its key even across restarts.
+    this._nativeConfigKeys = new Set(
+      typeof ctx?.get?.('configEditor')?.edit === 'function' && ctx?.fiber?.entry !== undefined
+        ? this._volatileKeys : [],
+    );
+    this._volatileSupersedes = new Set();
     /** Host subagent runs; Dream's own children are kept apart. */
     this.subagents = new SubagentTracker();
+    this._disposeController = new AbortController();
     this.homeDir = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
     /** Global runtime override file; toggles apply immediately, no reload. */
     this.overrideFile = path.join(resolveMemoryRoot(config.memoryRoot, this.homeDir), '.plugin-state.json');
@@ -140,13 +183,50 @@ export class MemoryRuntime {
   }
 
   /**
-   * Effective configuration: the resolved row config merged with the live
-   * runtime overrides written by `/memory plugin on|off` and the Web UI.
-   * Read `runtime.config` everywhere so toggles apply without a reload.
+   * Poll any Schemastery `.volatile()` getters attached to `rawConfig` so live
+   * host config edits take effect immediately without requiring a plugin reload
+   * and are not silently shadowed by older `.plugin-state.json` entries.
+   */
+  _syncVolatileConfig() {
+    if (this._volatileKeys.length === 0 || !this._rawConfig) return;
+    const changedKeys = [];
+    for (const key of this._volatileKeys) {
+      let current;
+      try {
+        current = this._rawConfig[key]?.get?.();
+      } catch {
+        continue;
+      }
+      if (!Object.is(current, this._volatileRawValues.get(key))) {
+        this._volatileRawValues.set(key, current);
+        changedKeys.push(key);
+      }
+    }
+    if (changedKeys.length === 0) return;
+    this.baseConfig = resolveConfig(this._rawConfig, { env: this._configEnv });
+    const localKeys = changedKeys.filter((key) => !this._nativeConfigKeys.has(key));
+    for (const key of localKeys) this._volatileSupersedes.add(key);
+    if (localKeys.length > 0) {
+      this.track(this._editOverrides((current) => {
+        for (const key of localKeys) {
+          if (this._volatileSupersedes.has(key)) delete current[key];
+        }
+      }).catch((error) => warn('persist volatile update', error)));
+    }
+    this.invalidateAllInjections('config');
+  }
+
+  /**
+   * Effective configuration: the resolved row config (including live Schemastery
+   * `.volatile()` updates) merged with runtime overrides written by `/memory`
+   * and the Web UI. Read `runtime.config` everywhere so toggles apply without reload.
    */
   get config() {
-    const overrides = this.overrides();
-    return Object.freeze(Object.keys(overrides).length ? { ...this.baseConfig, ...overrides } : this.baseConfig);
+    this._syncVolatileConfig();
+    const local = Object.entries(this.overrides()).filter(([key]) =>
+      !this._nativeConfigKeys.has(key) && !this._volatileSupersedes.has(key));
+    if (local.length === 0) return this.baseConfig;
+    return Object.freeze({ ...this.baseConfig, ...Object.fromEntries(local) });
   }
 
   /** Track one background promise so `drain()` can wait for it. */
@@ -177,43 +257,44 @@ export class MemoryRuntime {
     return clean;
   }
 
-  /**
-   * Merge and persist runtime overrides, then refresh every prompt cache.
-   * @param {object} patch validated runtime overrides
-   * @returns {Promise<object>} the persisted overrides.
-   */
-  async setOverrides(patch) {
-    const cleanPatch = runtimeOverrides(patch);
-    const next = await withFileLock(`${this.overrideFile}.lock`, async () => {
-      const updated = { ...readOverrides(this.overrideFile), ...cleanPatch };
-      const temporary = `${this.overrideFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-      try {
-        await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
-        await fs.rename(temporary, this.overrideFile);
-      } catch (error) {
-        await fs.rm(temporary, { force: true }).catch(() => {});
-        throw error;
+  async _editOverrides(edit) {
+    return withFileLock(`${this.overrideFile}.lock`, async () => {
+      const current = readOverrides(this.overrideFile);
+      const updated = { ...current };
+      edit(updated);
+      if (JSON.stringify(updated) !== JSON.stringify(current)) {
+        const temporary = `${this.overrideFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+        try {
+          await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
+          await renameWithRetry(temporary, this.overrideFile);
+        } catch (error) {
+          await fs.rm(temporary, { force: true }).catch(() => {});
+          throw error;
+        }
       }
       this._overrideCache = { at: Date.now(), data: updated };
       return updated;
-    }, { strict: true });
-    // Also persist to the active DSH profile patch when configEditor is
-    // available (references/configuration.md), keeping one source of truth.
+    }, { strict: true, reclaimDeadOwner: true });
+  }
+
+  /** Persist native keys in the profile and keep a local fallback for legacy hosts. */
+  async setOverrides(patch) {
+    const cleanPatch = runtimeOverrides(patch);
+    const native = Object.keys(cleanPatch).filter((key) => this._nativeConfigKeys.has(key));
+    const legacy = Object.keys(cleanPatch).filter((key) => !this._nativeConfigKeys.has(key));
     const editor = this.ctx?.get?.('configEditor');
     const entry = this.ctx?.fiber?.entry;
-    if (editor && typeof editor.edit === 'function' && entry !== undefined && Object.keys(cleanPatch).length > 0) {
-      try {
-        await editor.edit(entry, (current) => ({
-          ...(current && typeof current === 'object' ? current : {}),
-          ...cleanPatch,
-        }));
-      } catch (error) {
-        // Higher-layer overrides or read-only profiles keep the local override active.
-        // eslint-disable-next-line no-console
-        console.warn('[cc-memory] configEditor.edit skipped:', error?.message ?? error);
-      }
+    if (native.length > 0) {
+      const nativePatch = Object.fromEntries(native.map((key) => [key, cleanPatch[key]]));
+      await editor.edit(entry, (current) => ({ ...current, ...nativePatch }));
     }
-    this.invalidateAllInjections("config");
+    this._syncVolatileConfig();
+    for (const key of legacy) this._volatileSupersedes.delete(key);
+    const next = await this._editOverrides((current) => {
+      for (const key of native) delete current[key];
+      for (const key of legacy) current[key] = cleanPatch[key];
+    });
+    this.invalidateAllInjections('config');
     return next;
   }
 
@@ -256,10 +337,19 @@ export class MemoryRuntime {
     }
   }
 
-  /** Refresh every known session's injected prompt text. */
+  /** Refresh every known session's injected prompt text (including attached sessions not yet in bySession). */
   invalidateAllInjections(reason = "config") {
+    const notified = new Set();
     for (const sessionId of [...this.bySession.keys()]) {
+      notified.add(sessionId);
       this.invalidateInjection(sessionId, reason);
+    }
+    for (const listener of [...this.listeners]) {
+      try {
+        listener({ all: true, reason, notified });
+      } catch (error) {
+        warn('invalidate listener', error);
+      }
     }
   }
 
@@ -290,18 +380,30 @@ export class MemoryRuntime {
     return this._lastRecalls.get(sessionId) ?? null;
   }
 
-  rememberRecallFeedback(sessionId, key, patch) {
-    const recent = this._recallFeedback.get(sessionId) ?? [];
+  rememberRecallFeedback(sessionId, key, patch, projectContext) {
+    const recent = this.recallFeedback(sessionId, projectContext);
     const previous = recent.find((item) => item.key === key);
+    const merged = { ...previous, ...patch, key };
     this._recallFeedback.delete(sessionId);
-    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), { ...previous, ...patch, key }].slice(-4));
+    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), merged].slice(-4));
     while (this._recallFeedback.size > this.maxSessionCache) {
       this._recallFeedback.delete(this._recallFeedback.keys().next().value);
     }
+    if (projectContext?.state?.recordRecallExposure) {
+      this.track(projectContext.state.recordRecallExposure(sessionId, { ...patch, key })
+        .catch((error) => warn('persist recall exposure', error)));
+    }
   }
 
-  recallFeedback(sessionId) {
-    return this._recallFeedback.get(sessionId) ?? [];
+  recallFeedback(sessionId, projectContext) {
+    const inMemory = this._recallFeedback.get(sessionId);
+    if (inMemory && inMemory.length > 0) return inMemory;
+    const persisted = projectContext?.state?.recallExposuresOf?.(sessionId);
+    if (Array.isArray(persisted) && persisted.length > 0) {
+      this._recallFeedback.set(sessionId, persisted);
+      return persisted;
+    }
+    return [];
   }
 
   /** Keep the recent files and evidence events a main-agent write already covered. */
@@ -376,11 +478,29 @@ export class MemoryRuntime {
 
   async forAgent(agent) {
     if (!agent || typeof agent !== 'object' || typeof agent.id !== 'string') return undefined;
-    if (this.isMemoryWorkspace(agent.id, agent.session?.header?.cwd)) return undefined;
+    const headerCwd = typeof agent.session?.header?.cwd === 'string' && agent.session.header.cwd.trim() !== ''
+      ? agent.session.header.cwd
+      : (typeof agent.cwd === 'string' && agent.cwd.trim() !== '' ? agent.cwd : '');
+    if (this.isMemoryWorkspace(agent.id, headerCwd || agent.session?.header?.cwd)) return undefined;
     const cached = this.bySession.get(agent.id);
     if (cached) {
-      cached.agent = agent;
-      return cached;
+      let liveCwd = headerCwd;
+      if (!liveCwd) {
+        try {
+          const wd = this.ctx.get?.('workingDirectory');
+          if (typeof wd?.current === 'function') liveCwd = await wd.current(agent) ?? '';
+          else if (typeof wd?.get === 'function') liveCwd = await wd.get(agent) ?? '';
+          else if (typeof wd?.ensure === 'function') liveCwd = await wd.ensure(agent) ?? '';
+        } catch {
+          liveCwd = '';
+        }
+      }
+      if (!liveCwd || sameWorkspacePath(cached.workspaceDir, liveCwd)) {
+        cached.agent = agent;
+        return cached;
+      }
+      this.bySession.delete(agent.id);
+      this.invalidateInjection(agent.id, 'config');
     }
     const pending = this.agentPromises.get(agent.id);
     if (pending) return pending;
@@ -448,14 +568,15 @@ export class MemoryRuntime {
   async _agentContextFor(base, agent, name) {
     const dirName = safeAgentDirName(name);
     const agentsDir = path.join(base.paths.projectDir, 'agents');
-    const key = path.resolve(path.join(agentsDir, dirName));
+    const key = canonicalMapKey(path.join(agentsDir, dirName));
     const cached = this.agentProjects.get(key);
     if (cached) return cached;
     const pending = this.agentProjectPromises.get(key);
     if (pending) return pending;
     const promise = (async () => {
       const paths = { ...base.paths, ...projectLayout(path.join(agentsDir, dirName)) };
-      const store = new MemoryStore({ paths, getConfig: () => this.config });
+      const store = new MemoryStore({ paths, getConfig: () => this.config,
+        writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch } });
       await store.ensure();
       const projectContext = {
         ...base,
@@ -486,7 +607,8 @@ export class MemoryRuntime {
     if (this.config.userMemory !== 'global' || !pctx || pctx.agentMemory === true) return undefined;
     this._userContext ??= (async () => {
       const paths = buildUserPaths({ memoryRoot: this.config.memoryRoot, homeDir: this.homeDir });
-      const store = new MemoryStore({ paths, getConfig: () => this.config });
+      const store = new MemoryStore({ paths, getConfig: () => this.config,
+        writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch } });
       await store.ensure();
       return { paths, store };
     })().catch((error) => {
@@ -496,9 +618,39 @@ export class MemoryRuntime {
     return this._userContext;
   }
 
+  sourceState() {
+    this._sourceState ??= new ProjectState(buildUserPaths({ memoryRoot: this.config.memoryRoot, homeDir: this.homeDir }));
+    return this._sourceState;
+  }
+
+  async readEvidenceFlags(pctx) {
+    const local = await pctx?.state?.readSessionFlags?.() ?? {};
+    const profile = await this.sourceState().readSessionFlags();
+    return { ...local, ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value.revoke === true)
+      .map(([id]) => [id, { ...local[id], revoke: true }])) };
+  }
+
   /** Per-session switches (`use` loads memory and recall, `learn` allows auto-extract and Dream, `isolate` also blocks tools). */
-  sessionFlags(pctx, sessionId) {
-    return pctx?.state?.flagsOf?.(sessionId) ?? { use: true, learn: true };
+  sessionFlags(pctx, sessionId, agent) {
+    const own = pctx?.state?.flagsOf?.(sessionId) ?? { use: true, learn: true };
+    const liveAgent = agent
+      ?? (pctx?.agent?.id === sessionId ? pctx.agent : undefined)
+      ?? this.ctx?.get?.('agents')?.get?.(sessionId);
+    const parentId = liveAgent?.session?.header?.parentSession;
+    if (typeof parentId !== 'string' || parentId === '' || parentId === sessionId) return own;
+    const parent = pctx?.state?.flagsOf?.(parentId);
+    if (!parent) return own;
+    const isolate = own.isolate === true || parent.isolate === true;
+    const revoke = own.revoke === true || parent.revoke === true;
+    const use = !isolate && !revoke && own.use !== false && parent.use !== false;
+    const learn = !isolate && !revoke && own.learn !== false && parent.learn !== false;
+    return {
+      ...own,
+      use,
+      learn,
+      ...(isolate ? { isolate: true } : {}),
+      ...(revoke ? { revoke: true } : {}),
+    };
   }
 
   /** Resolve one agent once; `forAgent` dedupes concurrent first calls. */
@@ -518,13 +670,22 @@ export class MemoryRuntime {
       warn('workingDirectory', new Error('no working directory for this session; memory features are disabled for it'));
       return undefined;
     }
-    let projectContext = { ...(await this.storeFor(workspaceDir)), workspaceDir, agent, sessionId: agent.id };
+    const bindWorkspace = (ctxObj, dir) => {
+      const wsRoot = resolveWorkspaceRoot(dir);
+      return ctxObj.paths?.workspaceRoot === wsRoot
+        ? { ...ctxObj, workspaceDir: dir }
+        : { ...ctxObj, workspaceDir: dir, paths: { ...ctxObj.paths, workspaceRoot: wsRoot } };
+    };
+    let projectContext = { ...bindWorkspace(await this.storeFor(workspaceDir), workspaceDir), agent, sessionId: agent.id };
     const agentMemoryName = this.agentMemoryName(agent);
     if (agentMemoryName) {
       try {
         projectContext = await this._agentContextFor(projectContext, agent, agentMemoryName);
       } catch (error) {
+        // Fail closed: never hand a private-memory subagent the main project or
+        // global user store if its isolated store failed to initialize.
         warn('agent memory', error);
+        return undefined;
       }
     }
     this.bySession.delete(agent.id);
@@ -542,7 +703,13 @@ export class MemoryRuntime {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined;
     if (this.isMemoryWorkspace(sessionId, cwdHint)) return undefined;
     const cached = this.bySession.get(sessionId);
-    if (cached) return cached;
+    if (cached) {
+      if (typeof cwdHint !== 'string' || cwdHint.trim() === '' || sameWorkspacePath(cached.workspaceDir, cwdHint)) {
+        return cached;
+      }
+      this.bySession.delete(sessionId);
+      this.invalidateInjection(sessionId, 'config');
+    }
     const pending = this.agentPromises.get(sessionId);
     if (pending) return pending;
     const promise = this._resolveSession(sessionId, cwdHint).finally(() => this.agentPromises.delete(sessionId));
@@ -559,11 +726,44 @@ export class MemoryRuntime {
     } catch (error) {
       warn('agents.get', error);
     }
-    const cwd = cwdHint || (await this._persistedCwd(sessionId));
+    const header = await this._persistedHeader(sessionId);
+    const cwd = cwdHint || (typeof header?.cwd === 'string' ? header.cwd : '');
     if (!cwd || this.isMemoryWorkspace(sessionId, cwd)) return undefined;
+    const syntheticAgent = header ? { id: sessionId, session: { header } } : null;
+    if (syntheticAgent && isDelegated(syntheticAgent)) {
+      if (this.config.subagentMemory === 'off') return undefined;
+      const base = { ...(await this.storeFor(cwd)), workspaceDir: cwd, sessionId };
+      const name = this.agentMemoryName(syntheticAgent);
+      if (this.config.subagentMemory === 'own') {
+        if (!name) return undefined;
+        try {
+          const isolated = await this._agentContextFor(base, syntheticAgent, name);
+          this.bySession.set(sessionId, isolated);
+          return isolated;
+        } catch (error) {
+          warn('agent memory', error);
+          return undefined;
+        }
+      }
+      this.bySession.set(sessionId, base);
+      return base;
+    }
     const projectContext = { ...(await this.storeFor(cwd)), workspaceDir: cwd, sessionId };
     this.bySession.set(sessionId, projectContext);
     return projectContext;
+  }
+
+  async _persistedHeader(sessionId) {
+    try {
+      const sessionQuery = this.ctx.get('sessionQuery');
+      if (!sessionQuery || typeof sessionQuery.filterSessions !== 'function') return null;
+      const records = await sessionQuery.filterSessions([{ kind: 'id', values: [sessionId] }]);
+      const record = Array.isArray(records) ? records.find((item) => item?.header?.id === sessionId) : undefined;
+      return record?.header ?? null;
+    } catch (error) {
+      warn('sessionQuery.filterSessions', error);
+      return null;
+    }
   }
 
   /**
@@ -572,17 +772,8 @@ export class MemoryRuntime {
    * names its own project, so it never has to borrow whichever one is loaded.
    */
   async _persistedCwd(sessionId) {
-    try {
-      const sessionQuery = this.ctx.get('sessionQuery');
-      if (!sessionQuery || typeof sessionQuery.filterSessions !== 'function') return '';
-      const records = await sessionQuery.filterSessions([{ kind: 'id', values: [sessionId] }]);
-      const record = Array.isArray(records) ? records.find((item) => item?.header?.id === sessionId) : undefined;
-      const cwd = record?.header?.cwd;
-      return typeof cwd === 'string' ? cwd : '';
-    } catch (error) {
-      warn('sessionQuery.filterSessions', error);
-      return '';
-    }
+    const header = await this._persistedHeader(sessionId);
+    return typeof header?.cwd === 'string' ? header.cwd : '';
   }
 
   /**
@@ -595,36 +786,38 @@ export class MemoryRuntime {
    */
   /** Resolve (and cache) the project identity for a workspace. */
   identityFor(workspaceDir) {
-    const key = path.resolve(String(workspaceDir || process.cwd()));
+    const resolved = path.resolve(String(workspaceDir || process.cwd()));
+    const key = canonicalMapKey(resolved);
     const cached = this.identityByWorkspace.get(key);
     if (cached) return cached;
-    const identity = resolveIdentity({ workspaceDir: key, config: this.config });
+    const identity = resolveIdentity({ workspaceDir: resolved, config: this.config });
     this.identityByWorkspace.set(key, identity);
     return identity;
   }
 
   async storeFor(workspaceDir) {
-    const key = path.resolve(String(workspaceDir || process.cwd()));
+    const resolved = path.resolve(String(workspaceDir || process.cwd()));
+    const key = canonicalMapKey(resolved);
     const cached = this.byWorkspace.get(key);
     if (cached) return cached;
     const pending = this.workspacePromises.get(key);
     if (pending) return pending;
-    const identity = this.identityFor(key);
-    const promise = this._openProject(key, identity).finally(() => this.workspacePromises.delete(key));
+    const identity = this.identityFor(resolved);
+    const promise = this._openProject(resolved, key, identity).finally(() => this.workspacePromises.delete(key));
     this.workspacePromises.set(key, promise);
     return promise;
   }
 
   /** Open and cache one project; concurrent opens of one project share one promise. */
-  async _openProject(workspaceKey, identity) {
-    const resolvedIdentity = identity || this.identityFor(workspaceKey);
-    const paths = buildPaths({
+  async _openProject(workspaceDir, workspaceKey, identity) {
+    const resolvedIdentity = identity || this.identityFor(workspaceDir);
+    const planned = buildPaths({
       memoryRoot: this.config.memoryRoot,
       homeDir: this.homeDir,
-      workspaceDir: workspaceKey,
+      workspaceDir,
       projectId: resolvedIdentity.projectId,
     });
-    const projectKey = path.resolve(paths.projectDir);
+    const projectKey = canonicalMapKey(planned.projectDir);
     const resident = this.byProject.get(projectKey);
     if (resident) {
       this.byWorkspace.set(workspaceKey, resident);
@@ -637,12 +830,17 @@ export class MemoryRuntime {
       return shared;
     }
     const promise = (async () => {
+      // Move an older-named directory first: nothing may open files in the new one before that.
+      const paths = await prepareProjectDir(planned);
       // Live provider: runtime toggles must reach an already-open store.
-      const store = new MemoryStore({ paths, getConfig: () => this.config });
+      const store = new MemoryStore({
+        paths, getConfig: () => this.config,
+        writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch },
+      });
       await store.ensure();
       const state = new ProjectState(paths);
       await state.load();
-      const projectContext = { workspaceDir: workspaceKey, paths, store, state, identity: resolvedIdentity };
+      const projectContext = { workspaceDir, paths, store, state, identity: resolvedIdentity };
       this.byProject.set(projectKey, projectContext);
       return projectContext;
     })().finally(() => this.projectPromises.delete(projectKey));
@@ -659,13 +857,16 @@ export class MemoryRuntime {
 
   /** Notify prompt-cache owners that one session's memory changed. */
   invalidateInjection(sessionId, reason = "memory-write") {
+    const updates = [];
     for (const listener of [...this.listeners]) {
       try {
-        listener({ sessionId, agent: this.bySession.get(sessionId)?.agent, reason });
+        const update = listener({ sessionId, agent: this.bySession.get(sessionId)?.agent, reason });
+        if (update) updates.push(update);
       } catch (error) {
         warn('invalidate listener', error);
       }
     }
+    return Promise.allSettled(updates);
   }
 
   /** Force one session's injected snapshot to be rebuilt now (manual refresh). */
@@ -681,9 +882,24 @@ export class MemoryRuntime {
     return () => this.listeners.delete(listener);
   }
 
+  get disposeSignal() {
+    return this._disposeController.signal;
+  }
+
+  /** Abort in-flight Dream runs and auto-extract loops before unloading. */
+  async abortBackground(reason = new Error('plugin disposed')) {
+    if (!this._disposeController.signal.aborted) {
+      this._disposeController.abort(reason);
+    }
+    await this.#dreamAgent.abortAll(reason);
+  }
+
   /** Start a fresh Dream or continue an identified checkpoint in the background. */
   async startDream(pctx, options = {}) {
-    return this.#dreamAgent.start({ pctx, ...options });
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, this._disposeController.signal])
+      : this._disposeController.signal;
+    return this.#dreamAgent.start({ pctx, ...options, signal });
   }
 
   /** Run ids a Dream worker in this process is executing. */
@@ -731,11 +947,11 @@ export class MemoryRuntime {
    * memory is backed up first, so {@link undoLastDream} can put it back.
    * @param {{agent?:object, pctx?:object, reject?:string[]}} [options]
    */
-  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
+  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '', autoApply = false } = {}) {
     const projectContext = pctx ?? (agent ? await this.forAgent(agent) : undefined);
     if (!projectContext) return { ok: false, error: 'no-project' };
     try {
-      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, agent: agent ?? projectContext.agent, reject, defer, confirm, runId });
+      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, agent: agent ?? projectContext.agent, reject, defer, confirm, runId, autoApply });
       if (result?.ok === true) {
         try {
           this.invalidateAllInjections('dream-switch');

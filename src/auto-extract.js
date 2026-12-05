@@ -15,11 +15,12 @@ import { MEMORY_SELECTION } from './rules.js';
 import { checkCitations, eventRole, eventText, isInjectedEvent } from './citation.js';
 import { normalizeForMatch } from './dream-evidence.js';
 import { committedCorrectionEvidence, correctionCovered, historicalRequest } from './correction-coverage.js';
-import { resolveModel, describeLlmError } from './llm-call.js';
+import { resolveModel, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
 import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.js';
 import { isCurrentPage } from './memory-body.js';
 import { rankForQuery, recallManifest } from './recall.js';
+import { isScaffoldEnabled } from './scaffolds.js';
 import { scanSecrets } from './secrets.js';
 
 export { isDirectMemoryEvent };
@@ -186,7 +187,8 @@ async function preloadCorrectionNotes({ pctx, runtime, sessionId, agent, request
  * One turn-end extraction attempt. Returns a structured result so the caller
  * can record it; never throws.
  */
-export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto', throughSeq = Infinity }) {
+export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto', throughSeq = Infinity, signal } = {}) {
+  if (signal?.aborted) return { ok: false, reason: 'aborted' };
   const config = runtime.config;
   if (config.enabled === false || !config.autoExtract || !config.autoMemoryEnabled) return { ok: false, reason: 'disabled' };
   if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off' };
@@ -229,7 +231,8 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   const userExcerpts = new Map((chunk.evidenceBlocks ?? []).filter(({ tag }) => tag === 'user')
     .map(({ seq, text }) => [seq, text.replace(/^\[user\]\s*/u, '')]));
   const userBlocks = new Map([...userExcerpts].map(([seq, text]) => [seq, normalizeForMatch(text)]));
-  if (userBlocks.size === 0 || (fresh.every((event) => !event.type.startsWith('tool/'))
+  const useLocaleHeuristics = isScaffoldEnabled(config.scaffolds, 'localeHeuristics');
+  if (userBlocks.size === 0 || (useLocaleHeuristics && fresh.every((event) => !event.type.startsWith('tool/'))
     && transcript.userMessages.every((message) => SOCIAL_MESSAGE.test(message.trim())))) {
     await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
     runtime.extractCursors?.set(sessionId, maxSeq);
@@ -276,6 +279,10 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
     model: config.autoExtractModel,
   });
   if (!model) return { ok: false, reason: 'no-model' };
+  // Never inherit the main conversation's reasoningEffort (a DeepSeek default of 'high' included).
+  delete model.reasoningEffort;
+  const effort = await resolveBackgroundReasoningEffort(hostCtx, model);
+  if (effort !== undefined) model.reasoningEffort = effort;
   const tools = toolsFrom(runtime);
   if (tools.length === 0) return { ok: false, reason: 'no-tools' };
 
@@ -327,6 +334,11 @@ ${userIndexText.slice(0, 2_000)}
   const controller = new AbortController();
   const timeoutMs = Math.max(1_000, Number(config.autoExtractTimeoutMs) || 30_000);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort(signal.reason);
+  if (signal) {
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   let saved = 0;
   const results = [];
   const pendingWrites = new Set();
@@ -429,11 +441,13 @@ ${userIndexText.slice(0, 2_000)}
     }
     if (controller.signal.aborted) {
       if (controller.signal.reason === 'learn-off') return { ok: false, reason: 'learn-off', written: saved, model };
+      if (signal?.aborted) return { ok: false, reason: 'aborted', written: saved, model, extraction: extractionStats('aborted') };
       return { ok: false, reason: 'timeout', written: saved, model, extraction: extractionStats('timeout') };
     }
     warn('auto-extract model', error);
     return { ok: false, reason: describeLlmError(error), written: saved, model, extraction: extractionStats('error') };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onExternalAbort);
   }
 }
