@@ -1,102 +1,42 @@
 # Changelog — dsh-cc-dream-memory
 
-## Unreleased
+## 0.33.0 (2026-12-07)
 
-### State files and sessions
+This release changes how notes reach the model, how Dream proves and publishes changes, and how the plugin recovers from interrupted writes. The baseline for the behavior comparison is the published [0.32.0 source](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/tree/v0.32.0).
 
-- Editing, deleting, merging, importing or restoring notes waits for affected inline prompt snapshots to refresh. Superseded builds no longer republish old text. Session isolation refreshes live child and nested subagent prompts and tool restrictions.
-- A scheduling-state refresh or write preserves independently persisted session privacy flags, including when an older flags read finishes after a local edit.
-- An unreadable `.state.json` (empty, truncated, not an object) no longer stops the project. The old bytes are kept as `.state.json.corrupt-<hash>`, the project continues with a fresh state, and the Memory health line says so for 14 days. A transient read error (`EBUSY`, `EPERM`, `EACCES`) is retried and then reported without writing, so a locked file is never replaced by defaults.
-- State and flag files are fsynced before the rename that publishes them.
-- The per-session switches (`use`, `learn`, `isolate`, `revoke`) live in their own `.session-flags.json` with their own lock, so a state reset cannot drop a "do not learn from this session" switch. Existing switches move over on first read.
-- A damaged session privacy file falls back to a protected copy. Memory operations that depend on unreadable privacy settings pause until they can be read.
-- `/memory session …` reports a clear failure when the switch cannot be saved. A failure to note a correction after a save no longer makes the save report an error.
-- A failed auto-extract retries by itself when its backoff ends instead of waiting for the next event.
-- The previous batch: the state read no longer resets the state on a transient error; auto-extract is no longer blocked by Dream batches that are waiting for review; auto-extract turns thinking off for DeepSeek models and backs off after failures.
+| Area | In 0.32.0 | In 0.33.0 |
+|---|---|---|
+| Opening recall | A 3,000-character default with model-assisted selection and excerpts. | A 12,000-character default. When eligible notes fit, they can reach the first turn without a selector call. Opening recall delivers whole notes or read-more pointers. Scoped and source-dependent notes still undergo applicability checks. |
+| Large-store recall | The first step could wait for the full selection. | The first step waits up to 2,500 ms by default. A late result can attach on a later step of the same turn, after revision, dismissal and privacy checks. Previously unseen user and feedback notes can attach within half the budget while selection runs. Set `recallWaitMs: 0` to wait for the full selection. |
+| Finding matching notes | Mixed-language aliases and lexical ranking could put an overlapping filename or unrelated Wiki reference ahead of the relevant note. | Search and candidate ranking recognize exact technical identifiers and more bilingual terms, suppress cross-word matches and type prefixes, and reward coverage of the query. Wiki links provide a bounded ranking boost. |
+| Evidence available to a new chat | Failure-time recall could deliver a repair already in memory. | Opening recall can reopen indexed historical tool results with their command, exit status, time and environment. Dream can preserve verified output verbatim as `Observed Evidence` and reports evidence coverage. |
+| Dream publication and undo | Reviewed proposals could update files, with backups for undo. | Publication journals track whether a switch settled and recover interrupted writes. Dream can propose edits to shared user notes with explicit approval. Undo restores the prior shared content and verification metadata after checking for intervening edits. Withdrawal is rechecked before publication. |
+| Privacy and recovery | Session flags were stored with scheduling state. | A separate, mirrored flags file preserves privacy across a state reset and concurrent updates. Isolating a parent rebuilds live descendant prompts and hides memory tools. A damaged scheduling file is backed up and surfaced in health. |
+| Project and portable memory | Path-derived directory names could collide. | Canonical roots get distinct directory names. Legacy migration preserves ambiguous data and uses a short lock name for long Unicode paths. Full restores preserve note timestamps, source fingerprints and correction state. Claude re-export preserves externally edited files. |
+| DSH controls | Controls were centered on the conversation panel. | Adds a global Memory settings tab, native per-agent tool restrictions, purpose-built memory tool rows and immediate composer-chip refresh. Current prompt snapshots refresh on edits, deletions and restores. |
 
-### Project identity
+Automatic extraction can retry after backoff without waiting for another turn. The recording instructions also ask the chat model to save a procedure after a verified fix, including the failure signature, applicability and verification.
 
-- Migration uses the directory naming rules of the original release. When multiple project roots match an unmarked legacy directory, it stays at its original path and Memory reports the ambiguous ownership.
-- A project's memory directory is now `--<readable-path>-<8 hex>--`: the hash of the canonical root keeps `my-app\api` and `my\app-api` apart (they used to share one directory) and keeps `Repo` and `repo` together on Windows and macOS. The first open moves an existing directory to the new name and writes a `.project-root` marker; if the move fails (a locked file) the old directory keeps being used and a warning says so.
-- A `type: user` note saved with `sources` stays in the project instead of going to the shared layer, and the reply says so. A note saved to the shared layer records the project it came from (`origin_project`); the memory detail page shows it, and export and import keep it.
+### Measured results
 
-### Recall
+The retrieval comparisons used matched queries and stores against captured pre-optimization working snapshots. These snapshots were based on `c51a7a7` with local changes. The Dream QA and historical maintenance rows compare feature conditions with fixed inputs.
 
-- Selection reopens notes before delivery and checks their revisions, including across the wait for a late result.
-- A new `recallWaitMs` (default 2500) bounds how long the first step of a message waits for the selector. A slower result is attached at a later step of the same turn, with the same session-switch, dismissal and budget checks, and recorded as `late` (or `late-unused` when the turn ended first). `0` waits for the whole selection as before.
-- When the store is not small, feedback and user notes that were not yet shown in the session are always attached, newest first, within half the character budget, and the selector keeps at least one slot. They need no selector, so they go out with the first step even when the selector is late. `lastRecall.pinned` lists them.
-- The selector prompt no longer claims the agent sees every note's description; a long index is cut, so the agent may not know a note exists.
-- The injected index keeps each source-, evidence- or snapshot-linked note's normal line and adds a short marker (`source-linked: check the current source before use`). When the index is cut for size, wiki lines stay and the rest alternates between the most used and the most recently modified notes.
-- Recall and `memory_read` tell the model what to do when a source changed: verify the note against the current file, then call `memory_update` with `recheckSources: true`, which refreshes the source fingerprints (and fails when a source is unavailable or the note has none).
-- The previous batch: a note's trust line reports outcome-verified use (it helped, it failed after recall); renaming a note to a reserved name is refused; reconciling an over-long index drops the oldest lines first.
-- Recall ranking and `memory_search` handle a store with Dream Wiki guides and questions in the other language better. A Chinese question no longer matches through two-character pairs that span a word edge (上出 in 线上出问题). The one-letter words "I" and "a" no longer match. The `project_` or `feedback_` prefix of a file name, and of a `[[link]]` in a Wiki page, no longer counts as a word. An English note whose name or description translates the question (Rollback command for 回滚) is found by search. Inflected aliases count (scripts for script), but an inflection of the question's own word (stage for staging) is not counted twice. Ranking favors notes that cover more of the question's concepts. A Wiki page and a note it links can no longer pass a note that matches the question better than both.
-- About 30 common engineering terms were added to the Chinese–English alias list (流程/process, 脚本/script, 过期/expire, 事故/incident, 卡住/stuck, 提交/commit, and others), with English phrases such as "out of memory" and "roll back" matched whole. 之后 and 以后 are treated as function words.
+| Check | Control | Observed improvement or limit |
+|---|---:|---|
+| Search first result on 14 answerable diagnostic queries | 9/14 | **14/14**. No-answer searches returned results on 4/6 before and 0/6 after. |
+| First live recall attachment across two passes | 18/28 | **28/28**. No-answer queries received 0/12 attachments in each version. |
+| Wiki retrieval on 23 held-out positive queries | Search 16/23, selector 17/23 | **Search 21/23, selector 20/23** before tuning on the held-out queries. |
+| Existing recall control | Offline 40/40, live positives 27/30 | **40/40 and 27/30** after the ranking changes. |
+| Hard synthetic QA, 11 cases × 3 repetitions | Plain memory 12/33 | **Dream 32/33**. Basic questions stayed at 9/9. Mean end-to-end tokens per trial rose from 4,211 to 49,526, including scoring. |
+| Historical maintenance, 6 tasks × 2 per condition | Raw checks 8/12 without memory | Automatic memory **9/12** and automatic memory with reviewed Dream **7/12**. Functional review counted **10/12** in every condition. |
 
-### Dream
+[Retrieval methods and complete results](eval/retrieval/README.md) · [Dream QA and task replay](eval/RESULTS-2026-12.md) · [Live DSH host checks](eval/host-auto/RESULTS.zh.md)
 
-- Shared note publication journals the exact bytes before writing. Recovery restores interrupted writes under the shared library lock and preserves unrelated index entries.
-- Dream also sees the shared user notes, read-only and named `user-layer--<file>`, and may propose an edit or a deletion of one. Such a change always needs explicit confirmation, is never adopted by automatic adoption, is checked against the live note's hash before anything is published, and is written to the user store (the old version is kept beside the run's backup; a deletion goes to the user trash). Undoing that Dream puts the shared notes back too (an edited note from the kept copy, a deleted one as well); it first checks that no shared note was edited, deleted or recreated since the switch, and if one was, it reports a conflict and restores nothing.
-- When Dream keeps a verified paragraph and holds back an unsupported one, the note's description is now derived from the kept text instead of being left empty.
-- Dream keeps `evidence_sessions` when it rewrites a note, and re-baselines the sources a rewritten note lists.
-- Deferring a change keeps it in the pending draft with its sessions still under review; **Discard this draft** drops the draft and releases the sessions.
+Release regression count is 1,138 passing tests with one existing skip. The recall gate covers 40 deterministic scenarios. Project migration regressions include long Unicode directory names and Windows-style aliases omitted from parent directory listings.
 
-### Docs and rules
+### Upgrade
 
-- Updated both READMEs with the current regression totals, retrieval and Wiki controls, paired Dream QA, historical maintenance and live host checks. Moved older benchmark tables off the front page and pointed install instructions at the published 0.32.0 package and archive.
-- Added deterministic regressions for concurrent flag access and live injection after edits, deletions and isolation changes. `npm test` passed 1,137 tests with one existing skip. `npm run verify` passed.
-- The main chat model's memory instructions now tell it to save a procedure note (failure signature, the action that worked, when it applies, how it was verified) after a fix is verified. The README says plainly what remembers the fix that worked by default and what needs Dream.
-- `docs/ARCHITECTURE.md` is corrected for the removed analysis pipeline, review queue and `session_search`, strict locks, the returned Wiki and the session-flag storage, and describes the changes above.
-
-### Import, export and review
-
-- Legacy imports verify project ownership. Full restores keep source fingerprints, note timestamps and correction state for imported notes. Claude re-export preserves external edits and removes only obsolete files still matching the previous export.
-- Dream checks withdrawn sources before publication. Undo restores shared-note verification records, and restoring a draft reconciles the Wiki index. Recall and model search withhold withdrawn evidence and stale derived content.
-
-## 0.33.0 (2026-12-03)
-
-This release introduces whole-store recall for small memory stores, strengthens Dream's physical tool-evidence grounding across domains, and deepens native DeepSeek Harness host integration across plugin metadata, per-agent tool restriction, settings, and chat tool rows.
-
-### Whole-store recall and budget
-
-- Added `autoRecallWholeStore` (enabled by default) and raised default `autoRecallMaxChars` from `3,000` to `12,000`. When every eligible current note fits within the character budget, opening recall attaches them in full without spending a selector model call. Larger stores fall back to model selection.
-- Opening recall delivers complete notes or a read-more pointer rather than mid-note word-overlap slices, preventing important steps or conditions from being dropped. Failure-time recall keeps scoped passage matching with its caveats.
-
-### Historical evidence recall
-
-- The ordinary turn-end feed builds a project-local index of eligible command results. Opening recall can reopen the original events for historical questions before any Dream proposal has been approved. Retrieval preserves environment, event time, exit status, and nearby related outcomes.
-- Questions about whether a proposal was decided or tried can attach an exact excerpt from a prior user message. Historical evidence shares the recall budget and is labelled as context for answering, with source opt-out and project scope rechecked before delivery.
-- The Kestrel host evaluation pins the exact native histories, reports committed Dream changes, and tracks capture, indexing, delivery, and answer accuracy for each tool-dependent field.
-- Refresh stale session watermarks for recency queries. Success ranking respects the operation, scope, event time, and host error state. Report incomplete or timed-out evidence lookups in the Memory panel.
-- Source withdrawal blocks dependent material from future model-facing recall. Before publishing Dream changes, recheck the cited session and original quote. Preserve deferred proposals and recover interrupted backup or trash restores through the publication journal.
-
-### Dream physical evidence and cross-domain coverage
-
-- Dream attaches a host-verified `## Observed Evidence` kernel section carrying verified `tool/result` observations onto drafted notes so exact commands, error codes, exit codes, and version strings survive summarization and recall intact.
-- Added a Dream physical tool-event coverage meter (`dream-agent.js`) that tracks how much of the session's observed non-zero tool failures and key tool outputs were inspected and grounded during synthesis.
-- Expanded `dream-evidence.js` to handle placeholder templates, Chinese exit-code wording, and numbered command lists when verifying claim support.
-- Added an independent 10-question Kestrel release/ops evaluation fixture (`eval/host-auto/fixture-kestrel.mjs`) alongside Heron to test cross-domain generalization without domain-specific rules.
-
-### DeepSeek Harness host integration
-
-- **Plugin Manager and Shop metadata**: added `meta` (`title`, `description`, `detail`) in `locale/en.json` and `locale/zh.json`, user-facing `docs/DETAIL.md` / `docs/DETAIL.zh.md`, and a self-contained light/dark SVG preview `docs/preview.svg` included in the published npm tarball.
-- **Native per-agent tool restriction**: `src/inject.js` calls `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` for disabled plugins, `subagentMemory: 'off'` subagents, Dream child sessions, and `isolate: true` sessions, hiding `memory_*` tools from the model tool list and lifting the restriction when re-enabled. Non-isolated sessions with `session.use: false` keep memory tools available.
-- **Host Config schema and `configEditor` sync**: `index.js` dynamically exports a Schemastery `Config` schema with `.volatile()` runtime switches when running inside DSH (staying zero-dependency outside DSH), `resolveConfig` unwraps `.volatile()` getter wrappers, and `setOverrides` syncs toggles through `ctx.get('configEditor')` while keeping `.plugin-state.json` fallback.
-- **Slimmer first-turn prompt**: removed tool-parameter and YAML frontmatter duplication from `MEMORY_INSTRUCTIONS` while keeping behavioral and correction-first rules intact.
-- **Optional session projection**: added `src/projection.js` (`ccMemoryActivity`) registered on `ctx.sessionProjections` when provided by the host, purely tracking turns, recall attachments, non-zero tool failures, and memory writes with reference-preserving folds.
-- **Dedicated memory tool rows**: registered `tool.call.toolview` renderers for `memory_save`, `memory_update`, `memory_read`, and `memory_search` with compact summaries across `preparing`, `start`, and `result` phases, expandable result details, and trajectory inspect support.
-- **Global Settings tab and instant chip sync**: added a session-independent `GET /api/cc-memory/status?view=global` route and a **Settings → Built-in plugins → Memory** tab (`settings.plugins.tab`) exposing all six runtime switches (`enabled`, `autoMemoryEnabled`, `autoDreamEnabled`, `autoExtract`, `recallAfterToolFailure`, `autoRecallWholeStore`) and Dream model configuration. Added an in-browser chip event bus (`web/chip-bus.js`) so the composer chip refreshes immediately on writes, toggles, Dream reviews, and recall dismissals, pauses background polling while hidden, and opens the Memory tab on click when supported by the host.
-
-### Recovery, applicability, and evidence
-
-- Dream records a switch before publishing live files. Reopening a store restores interrupted writes without a settlement receipt and keeps settled writes available for undo.
-- Optional automatic adoption is limited to low-impact additions quoting complete, verified user messages. The adoption check is repeated under the project lock.
-- Automatic extraction keeps a blocked update eligible for retry. Tool-result coverage distinguishes separate events and keeps repeated successes within the same invocation.
-- Explicit note applicability stays active when recall heuristics are disabled. Optional small-store inlining uses session runtime context and leaves scoped or source-dependent notes to per-turn recall. Wiki evidence-only delivery no longer marks the source as fully delivered.
-- Native DSH settings own their live values and refresh existing agents when edited. Session projection validates replayed state and counts successful memory mutations from committed results. Persisted recall feedback merges partial updates to the same turn.
-
-### Verification
-
-- Run `npm run verify` and the offline recall gate. The architecture regressions include process exits before and after Dream settlement, a native volatile update, and citations of distinct tool results.
+The plug-in opens an owned legacy project directory under its new identity automatically when it can move it safely. If ownership is ambiguous, the old data stays in place. For a confirmed legacy directory reported alongside a populated current store, use `/memory import --format=legacy <directory>`. Explicit project IDs keep their configured identity.
 
 ## 0.32.0 (2026-12-02)
 

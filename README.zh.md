@@ -23,7 +23,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 可以查看 Cedar 示例在 DSH Web 和 DeepSeek Flash 上的实际运行过程。[首次召回录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## 主分支近期更新
+## 0.33.0 更新
 
 - **小库快速召回与 12 KB 预算。** 默认开启 `autoRecallWholeStore`，当前有效笔记能装进 12,000 字符预算时跳过选择器。带明确适用条件的笔记等到当前任务命中条件再附带。超出预算后由模型挑选，开场召回按整篇笔记或指引交付。
 - **Dream 保留原始证据。** Dream 把经过宿主核验的工具输出与用户原话作为 `## Observed Evidence` 随笔记保存，并统计工具事件覆盖情况。Heron 和 Kestrel 是两个独立的合成评测夹具。
@@ -31,7 +31,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 - **全局设置页与即时同步状态角标。** 无需先打开会话，即可在「设置 → 内置插件 → 记忆」统一管理全部 6 个全局开关与 Dream 模型。输入框旁的记忆角标在写入、切换开关、Dream 审阅或忽略召回后立即刷新，点击可直接打开记忆标签页。
 - **更深度的 DSH 宿主集成。** 关闭插件、隔离会话与 `subagentMemory: 'off'` 子代理会通过 `agent.ctx.tools.restrict` 原生隐藏 `memory_*` 工具；开关状态同步写回 `configEditor`；新增可选 `ccMemoryActivity` 会话投影；插件市场与管理器补齐中英文详情页与自适应深浅色预览图。
 
-[待发布改动与版本记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#unreleased)
+[0.33.0 的版本差异与实测结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
 
 ### 执行期召回演示
 
@@ -49,12 +49,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-要从 npm 固定安装已发布的 0.32.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`。
+要从 npm 固定安装0.33.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`。
 
-桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.32.0 GitHub 发布包地址。
+桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.33.0 GitHub 发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
 ```
 
 启用插件，重启 DeepSeek Harness，然后新建会话。
@@ -89,7 +89,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/ds
 
 ## 测试结果
 
-当前源码运行 `npm test`，**1,137 项通过，0 项失败，1 项原有用例跳过**。`npm run verify` 通过客户端产物、仓库结构、语法和串行测试检查。回归覆盖会话隔离、笔记与 Wiki 来源、Dream 审阅和撤销、导入导出、召回及模拟 DSH 宿主集成。
+`npm test` 共 **1,138 项通过，0 项失败，1 项原有用例跳过**。回归覆盖会话隔离、笔记与 Wiki 来源、Dream 审阅和撤销、导入导出、召回及模拟 DSH 宿主集成。`npm run verify` 检查客户端产物、仓库结构、语法及串行测试。
 
 | 评测 | 实际结果 |
 |---|---|

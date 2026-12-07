@@ -1,6 +1,7 @@
 /** Resolve legacy ownership before opening a project's memory files. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { withFileLock } from './lock.js';
 import { canonicalProjectRoot, legacyProjectSlug, projectLayout, projectPathStem, resolveProjectRoot } from './paths.js';
 import { renameWithRetry } from './store.js';
@@ -36,12 +37,22 @@ async function hasLegacyCollision(paths) {
   const original = compare(projectStem);
   const truncated = projectStem.length > 120;
   const fits = (prefix, stem) => !prefix || prefix === stem || stem.startsWith(prefix + '-');
-  const pending = [path.parse(paths.projectRoot).root];
+  // Windows may enumerate a long name where the original path uses its 8.3
+  // alias. Inspect the original ancestors too so their siblings are checked.
+  const pending = [paths.projectRoot];
+  for (let dir = paths.projectRoot; path.dirname(dir) !== dir;) {
+    dir = path.dirname(dir);
+    pending.push(dir);
+  }
+  const seen = new Set();
   let inspected = 0;
   while (pending.length > 0) {
+    const dir = pending.pop();
+    const key = compare(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
     // Incomplete inspection is insufficient evidence to assign old data.
     if (++inspected > 512) return true;
-    const dir = pending.pop();
     try {
       if (compare(legacyProjectSlug(dir)) === name
         && compare(canonicalProjectRoot(resolveProjectRoot(dir))) !== compare(paths.canonicalRoot)) return true;
@@ -141,8 +152,12 @@ export async function prepareProjectDir(paths) {
       return { ...paths, projectDirName: paths.legacyProjectDirName, ...projectLayout(legacyDir) };
     }
   };
+  // The legacy basename may already use nearly all of the filesystem's
+  // component length. Hash it so the shared migration lock always fits.
+  const lockId = createHash('sha256').update(compare(paths.legacyProjectDirName)).digest('hex');
+  const lockFile = path.join(paths.root, 'projects', `.migration-${lockId}.lock`);
   const active = legacyDir !== paths.projectDir && await exists(legacyDir)
-    ? await withFileLock(legacyDir + '.migration.lock', prepare, { strict: true, reclaimDeadOwner: true, waitMs: 2_000 })
+    ? await withFileLock(lockFile, prepare, { strict: true, reclaimDeadOwner: true, waitMs: 2_000 })
     : paths;
   await markOwner(active.projectDir, paths.canonicalRoot);
   return active;

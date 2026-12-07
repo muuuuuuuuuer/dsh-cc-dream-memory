@@ -206,6 +206,26 @@ test('opening either project cannot claim an unmarked legacy directory shared by
   assert.equal(await fs.readFile(path.join(legacy, 'old.txt'), 'utf8'), 'legacy memory with unknown ownership');
 });
 
+test('legacy collision inspection follows original ancestors even when their alias is not listed', async (t) => {
+  const tmp = await tmpDir(t);
+  const long = path.join(tmp, 'long-name');
+  const alias = path.join(tmp, 'short');
+  await fs.mkdir(path.join(long, 'app-api', 'src'), { recursive: true });
+  await fs.mkdir(path.join(long, 'app', 'api-src'), { recursive: true });
+  await fs.symlink(long, alias, 'junction');
+  const paths = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: path.join(alias, 'app-api', 'src') });
+  const legacy = path.join(paths.root, 'projects', paths.legacyProjectDirName);
+  await fs.mkdir(legacy, { recursive: true });
+  const readDir = fs.readdir.bind(fs);
+  t.mock.method(fs, 'readdir', async (dir, options) => {
+    const entries = await readDir(dir, options);
+    return dir === tmp ? entries.filter(({ name }) => name !== 'short') : entries;
+  });
+
+  assert.match((await prepareProjectDir(paths)).migrationWarning, /ambiguous project ownership/u);
+  assert.equal((await fs.stat(legacy)).isDirectory(), true);
+});
+
 test('a legacy directory that cannot be moved stays in use and the failure is reported', async (t) => {
   const tmp = await tmpDir(t);
   const memoryRoot = path.join(tmp, 'mem');

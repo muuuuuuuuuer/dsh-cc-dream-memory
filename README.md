@@ -25,7 +25,7 @@ After setup, import two sample Cedar CI records into a demo workspace and ask wh
 
 See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
 
-## What’s new on main
+## What’s new in 0.33.0
 
 - **Fast recall for small memories.** With `autoRecallWholeStore` enabled and a 12,000-character budget, opening recall skips the selector when the current notes fit. Notes with explicit applicability wait for a matching task. Larger stores use model selection. Opening recall delivers whole notes or pointers.
 - **Stronger physical evidence in Dream notes.** Dream attaches verbatim host-verified quotes (`## Observed Evidence`) from tool results and user messages, tracks physical tool-event coverage, and includes separate Heron and Kestrel synthetic fixtures for evaluation.
@@ -33,7 +33,7 @@ See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recordin
 - **Global Settings tab and instant composer chip.** Configure all six memory switches and the Dream model under **Settings → Built-in plugins → Memory** even before opening a conversation. The composer Memory chip refreshes immediately after saves, toggles, or Dream reviews and jumps straight to the Memory tab when clicked.
 - **Deeper DSH host integration.** Isolated sessions, disabled plugins, and `subagentMemory: 'off'` subagents hide `memory_*` tools natively via `agent.ctx.tools.restrict`. Runtime toggles sync through `configEditor`, an optional `ccMemoryActivity` session projection tracks activity, and Plugin Manager metadata includes `DETAIL.md` and a light/dark preview diagram.
 
-[Unreleased changes and version history](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#unreleased)
+[0.33.0 changes and measured results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
 
 ### Execution-time recall in action
 
@@ -51,12 +51,12 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To pin the latest published version (0.32.0) on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.32.0`.
+To pin the 0.33.0 release on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`.
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the GitHub release archive URL for 0.32.0.
+In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the GitHub release archive URL for 0.33.0.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.32.0/dsh-cc-dream-memory-0.32.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
 ```
 
 Enable the plugin, restart DeepSeek Harness and open a new chat.
@@ -91,7 +91,7 @@ Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, reca
 
 ## Test results
 
-`npm test` on the current checkout passed **1,137 tests**, with **0 failures** and **1 existing skip**. `npm run verify` passed the client bundle, repository structure, syntax and serial test checks. The suite covers memory isolation, note and Wiki provenance, Dream review and undo, import and export, recall, and simulated DSH host integration.
+`npm test` passed **1,138 tests**, with **0 failures** and **1 existing skip**. The suite covers memory isolation, note and Wiki provenance, Dream review and undo, import and export, recall, and simulated DSH host integration. `npm run verify` checks the client bundle, repository structure, syntax and serial tests.
 
 | Evaluation | Observed result |
 |---|---|
