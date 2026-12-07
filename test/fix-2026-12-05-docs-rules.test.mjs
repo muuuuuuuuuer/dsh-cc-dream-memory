@@ -54,11 +54,12 @@ test('ARCHITECTURE.md no longer states what the code contradicts', () => {
   assert.ok(doc.includes(`**${version}**`));
 });
 
-test('the changelog lists this batch under Unreleased', () => {
+test('the 0.33.0 changelog preserves the behavior changes and distinguishes its comparisons', () => {
   const log = read('CHANGELOG.md');
-  const unreleased = log.slice(log.indexOf('## Unreleased'), log.indexOf('## 0.33.0'));
+  const release = log.split(/^## /mu).find((section) => section.startsWith('0.33.0 ('));
+  assert.ok(release, 'a 0.33.0 release section exists');
   for (const topic of ['.session-flags.json', 'recallWaitMs', 'recheckSources', 'user-layer--', 'origin_project', 'evidence_sessions',
-    'reserved name', 'drops the oldest lines', 're-baselines', 'thinking off for DeepSeek', 'outcome-verified']) {
-    assert.ok(unreleased.includes(topic), `Unreleased mentions ${topic}`);
+    'reserved file names', 'drops the oldest lines', 're-baseline', 'disables thinking for DeepSeek', 'verified use', 'c51a7a7', 'held-out']) {
+    assert.ok(release.includes(topic), `0.33.0 mentions ${topic}`);
   }
 });

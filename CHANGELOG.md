@@ -15,7 +15,10 @@ This release changes how notes reach the model, how Dream proves and publishes c
 | Project and portable memory | Path-derived directory names could collide. | Canonical roots get distinct directory names. Legacy migration preserves ambiguous data and uses a short lock name for long Unicode paths. Full restores preserve note timestamps, source fingerprints and correction state. Claude re-export preserves externally edited files. |
 | DSH controls | Controls were centered on the conversation panel. | Adds a global Memory settings tab, native per-agent tool restrictions, purpose-built memory tool rows and immediate composer-chip refresh. Current prompt snapshots refresh on edits, deletions and restores. |
 
-Automatic extraction can retry after backoff without waiting for another turn. The recording instructions also ask the chat model to save a procedure after a verified fix, including the failure signature, applicability and verification.
+- Session switches are stored in `.session-flags.json`. Project-linked user notes stay in the project. Shared user notes retain `origin_project` and are visible to Dream as `user-layer--<file>` references.
+- Note rewrites preserve `evidence_sessions` and re-baseline the sources they check. After verifying that a changed source supports a note, use `memory_update` with `recheckSources: true` to refresh its fingerprints. Recall outcomes distinguish verified use from an untested attachment.
+- Renames reject reserved file names. Reconciling an over-budget index drops the oldest lines first.
+- Automatic extraction can retry after backoff without waiting for another turn and disables thinking for DeepSeek extraction calls. The recording instructions ask the chat model to save the verified fix, its failure signature, applicability and verification.
 
 ### Measured results
 
