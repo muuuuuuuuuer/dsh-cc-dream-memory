@@ -26,14 +26,23 @@ import { randomUUID } from 'node:crypto';
 import { currentBody, currentFactLines, isCurrentPage, MEMORY_CAVEAT_RE as CAVEAT_LINE, memoryBodyLines, memoryStatusOf, observedEvidenceSection, stripObservedEvidence } from './memory-body.js';
 import { recordRecall, recordRecallOutcome, recordRecallTimeout } from './metrics.js';
 import { tokenize } from './policy.js';
+import {
+  hasRetrievalTerm,
+  isIdentifierTerm,
+  isSecondaryTerm,
+  isStopTerm,
+  lookupIdentifier,
+  retrievalMatchStrength,
+  retrievalTermOffset,
+  retrievalTokens,
+} from './retrieval-terms.js';
 import { expandQueryTerms } from './recall-aliases.js';
 import { scanSecrets, secretScanDecision } from './secrets.js';
 import { resolveModel, streamText, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
-import { checkSources } from './sources.js';
 import { wikiNoteSources } from './wiki-citations.js';
 import { contentToText, isMemoryToolName, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
-import { environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED } from './memory-applicability.js';
-import { recalledEvidence, recallOutcomeWeight, recallUserKey } from './recall-outcomes.js';
+import { declaredEnvironments, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED } from './memory-applicability.js';
+import { recalledEvidence, recallOutcomesForContext, recallOutcomeWeight, recallUserKey } from './recall-outcomes.js';
 import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { lookupToolEvidence } from './tool-evidence.js';
@@ -56,12 +65,11 @@ const QUERY_MAX_CHARS = 4_000;
 const FOLLOW_UP_CONTEXT_CHARS = 600;
 const FAILURE_RECALL_MAX_CHARS = 1_200;
 const FAILURE_OUTPUT_WINDOW = 1_600;
-const FOLLOW_UP = /(?:^\s*(?:and|also|what about)\b|\b(?:that|those|same|previous)\b|那条|那个|那一步|那几|刚才|前面|上面|同样|那.+呢[？?]?$)/iu;
+const FOLLOW_UP = /(?:^\s*(?:and|also|what about|how about|why did it|where is it)\b|\b(?:that|those|same|previous)\b|那条|那个|那一步|那几|刚才|前面|上面|同样|这个|这些|它的|具体命令|还有吗|然后呢|那.+呢[？?]?$|^[^，。？！?!]{1,12}呢[？?]?$)/iu;
 const MANIFEST_DESCRIPTION_CHARS = 160;
 const MANIFEST_MIN_DESCRIPTION_CHARS = 96;
 const MANIFEST_MAX_CHARS = 12_000;
 const MATCH_MAX_CHARS = 96;
-const BODY_STOP_WORDS = new Set('a an and are as at be can do does for from how i in is it of on or should that the this to use was we what when where which why will with you'.split(' '));
 /** Inside a clipped body, this points the model at the full page. */
 const CLIPPED_BODY = '…(use memory_read for the rest)';
 const WRAPPER_OPEN = '<system-reminder>';
@@ -245,15 +253,18 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached,
  * numbers/exit codes) from the note's current body must appear in the Wiki text,
  * alongside meaningful content token overlap (so stub/index pages never drop notes).
  */
+const CAVEAT_CONSTRAINT_RE = /\b(?:never|do not|don't|only|except|avoid|must not|cannot|can't)\b|不要|不能|禁止|仅限|只在|只限|除外|绝不|千万别/iu;
+
 function wikiCoversNote(wikiText, noteBody) {
   const noteCurrent = currentBody(noteBody);
   const wikiLower = String(wikiText ?? '').toLowerCase();
+  const wikiCompact = wikiLower.replace(/\s+/gu, ' ');
   const noteTerms = bodyQueryTerms([...tokenize(noteCurrent)]);
   if (noteTerms.length === 0) return false;
 
   for (const match of noteCurrent.matchAll(/`([^`\n]{2,})`/gu)) {
     const code = match[1].trim().toLowerCase().replace(/\s+/gu, ' ');
-    if (code && !wikiLower.includes(code)) return false;
+    if (code && !wikiCompact.includes(code)) return false;
   }
   for (const id of extractTechnicalIdentifiers(noteCurrent)) {
     if (!wikiLower.includes(id)) return false;
@@ -264,6 +275,18 @@ function wikiCoversNote(wikiText, noteBody) {
   }
 
   const wikiTerms = tokenize(wikiText);
+  // Preserve safety caveats: if a direct note carries an explicit caveat or
+  // applicability restriction whose substance is absent from the Wiki text,
+  // keep the direct note instead of dropping it during Wiki deduplication.
+  for (const { line, fenced } of memoryBodyLines(noteCurrent)) {
+    if (fenced || !CAVEAT_LINE.test(line) || !CAVEAT_CONSTRAINT_RE.test(line)) continue;
+    const caveatTerms = bodyQueryTerms([...tokenize(line)]);
+    if (caveatTerms.length >= 2) {
+      const caveatShared = caveatTerms.filter((term) => wikiTerms.has(term)).length;
+      if (caveatShared / caveatTerms.length < 0.5) return false;
+    }
+  }
+
   const shared = noteTerms.filter((term) => wikiTerms.has(term)).length;
   return shared / noteTerms.length >= 0.5;
 }
@@ -373,22 +396,76 @@ function recentToolNames(messages, limit = 8) {
 }
 
 function bodyQueryTerms(terms) {
-  return terms.filter((term) => !term.startsWith('u:') && !BODY_STOP_WORDS.has(term.slice(2)));
+  return terms.filter((term) => !term.startsWith('u:') && !term.startsWith('s:') && !isSecondaryTerm(term) && !isStopTerm(term));
+}
+
+function fastRecallCondition(query) {
+  const queryTerms = new Set(bodyQueryTerms([...tokenize(query)]));
+  const observed = declaredEnvironments(query);
+  const postExclusion = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
+  const prefixExclusion = /(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上))[^,;。.；)]*/giu;
+  return ({ useRules }) => {
+    if (!useRules?.appliesWhen) return true;
+    const clauses = useRules.multiAppliesWhen ?? [useRules.appliesWhen];
+    return clauses.some((clause) => {
+      const scope = declaredEnvironments(clause);
+      const positiveClause = clause.replace(postExclusion, ' ').replace(prefixExclusion, ' ');
+      const hasEnvironment = Boolean(scope || /非(?:生产|生產|线上|線上)/u.test(clause));
+      const required = declaredEnvironments(positiveClause);
+      if (hasEnvironment && !observed) return false;
+      if (required && (observed & ~required)) return false;
+      if (evaluateApplicability({ appliesWhen: clause }, { query, observedEnvironment: observed }).verdict === 'scope-mismatch') return false;
+      // With a known environment, also look for any other named condition.
+      const text = positiveClause.replace(/\b(?:only|staging|stage environment|pre[- ]?prod(?:uction)?|prod(?:uction)?|preview|local(?:host| development| environment)?|component)\b|仅限|只在|只限|预发布|预生产|預發佈|預生產|生产|生產|线上|線上|预览环境|預覽環境|本地|组件/giu, ' ');
+      const terms = bodyQueryTerms([...tokenize(text)]);
+      return terms.length ? terms.some((term) => queryTerms.has(term)) : hasEnvironment;
+    });
+  };
 }
 
 const RARE_CODE_TOKEN_RE = /^w:(?:[a-z][a-z0-9]*[-_][a-z0-9_-]+|\d{3,}|e[a-z]{4,})$/u;
 
-/** Lightweight IDF + technical-code weighting computed over the candidate pool. */
-function buildTermIdf(entries) {
+function metadataTerms(entry) {
+  const file = String(entry.file ?? '');
+  // The type prefix (`project_`) is on every note of that type and says nothing about its subject.
+  const subject = file.replace(/^(?:user|feedback|project|reference|wiki)_/iu, '');
+  const sources = Array.isArray(entry.sources) && entry.sources.length > 0 ? entry.sources.join('\n') : '';
+  const category = typeof entry.category === 'string' ? entry.category : '';
+  const terms = retrievalTokens(`${entry.name ?? ''}\n${entry.description ?? ''}\n${subject}\n${subject.replace(/[_-]+/gu, ' ')}\n${category}\n${sources}`);
+  if (file) {
+    terms.add('x:' + file.toLowerCase());
+    // A lookup by the whole file stem (project_local_dev) still names this note.
+    for (const term of fileIdentityTerms(file)) terms.add(term);
+  }
+  return terms;
+}
+
+// Ranking reads every note's file name on every query; the terms of a name never change.
+const FILE_IDENTITY_CACHE = new Map();
+function fileIdentityTerms(file) {
+  let terms = FILE_IDENTITY_CACHE.get(file);
+  if (!terms) {
+    if (FILE_IDENTITY_CACHE.size >= 10_000) FILE_IDENTITY_CACHE.clear();
+    terms = [...retrievalTokens(file)].filter(isIdentifierTerm);
+    FILE_IDENTITY_CACHE.set(file, terms);
+  }
+  return terms;
+}
+
+/** Only query terms need document frequencies. */
+function buildTermIdf(entries, wanted, metaCache = null) {
   const list = Array.isArray(entries) ? entries : [];
   const total = list.length;
   if (total <= 1) return null;
+  const uniqueWanted = [...new Set(wanted)];
   const df = new Map();
   for (const entry of list) {
-    const seen = new Set(entry?.bodyTerms ?? []);
-    const meta = tokenize(`${entry?.name ?? ''}\n${entry?.description ?? ''}\n${String(entry?.file ?? '').replace(/[_-]+/gu, ' ')}`);
-    for (const token of meta) seen.add(token);
-    for (const token of seen) df.set(token, (df.get(token) ?? 0) + 1);
+    const meta = metaCache?.get(entry) ?? metadataTerms(entry);
+    for (const token of uniqueWanted) {
+      if (retrievalMatchStrength(meta, token) > 0 || retrievalMatchStrength(entry.bodyTerms, token) > 0) {
+        df.set(token, (df.get(token) ?? 0) + 1);
+      }
+    }
   }
   return (term) => {
     const freq = df.get(term) ?? 0;
@@ -401,9 +478,31 @@ function buildTermIdf(entries) {
 function termOverlap(terms, available, weight = 1, idf = null) {
   let score = 0;
   for (const term of terms) {
-    if (!available?.has(term)) continue;
-    const factor = (term.startsWith('u:') ? 0.25 : 1) * weight;
+    const strength = retrievalMatchStrength(available, term);
+    if (strength === 0) continue;
+    const factor = (isIdentifierTerm(term) ? 2 : term.startsWith('u:') ? 0.25 : 1) * weight * strength;
     score += idf ? factor * idf(term) : factor;
+  }
+  return score;
+}
+
+/**
+ * Score alias expansion per concept group (taking the max matching synonym per
+ * concept rather than summing all synonyms) so one broad concept cannot flood
+ * ranking with multiple hits in a noisy note.
+ */
+function conceptGroupOverlap(groups, available, weight = 0.55, idf = null) {
+  let score = 0;
+  for (const group of groups) {
+    let best = 0;
+    for (const term of group) {
+      if (term.startsWith('u:') || term.startsWith('s:') || isSecondaryTerm(term) || isStopTerm(term)) continue;
+      const strength = retrievalMatchStrength(available, term);
+      if (strength === 0) continue;
+      const value = (isIdentifierTerm(term) ? 2 : 1) * weight * strength * (idf ? idf(term) : 1);
+      if (value > best) best = value;
+    }
+    score += best;
   }
   return score;
 }
@@ -438,15 +537,29 @@ function wikiCitationParents(entries) {
 /** Find a uniquely discriminating local match for the selector fallback. */
 function literalCandidates(entries, query, shown, scope) {
   const { exact } = expandQueryTerms(query);
-  const terms = bodyQueryTerms(exact).filter((term) => term.startsWith('c:') || /^w:[a-z][a-z0-9_-]{2,}$/u.test(term));
+  const lookup = lookupIdentifier(query, exact);
+  if (lookup) {
+    const matches = entries.filter((entry) => hasRetrievalTerm(entry.bodyTerms, lookup) || hasRetrievalTerm(metadataTerms(entry), lookup));
+    if (matches.length === 1) {
+      const [entry] = matches;
+      const match = matchExcerpt(entry, [lookup], shown, [], null, scope);
+      if (match || (match === null && entry.file?.toLowerCase() === query.trim().toLowerCase())) {
+        return { entry, match, tokenHit: true };
+      }
+    }
+    if (matches.length < 2) return null;
+    entries = matches;
+  }
+  const terms = bodyQueryTerms(exact).filter((term) => isIdentifierTerm(term) || term.startsWith('c:') || /^w:[a-z][a-z0-9_-]{2,}$/u.test(term));
   const ids = new Set(extractTechnicalIdentifiers(query));
-  const idf = buildTermIdf(entries);
-  const pools = entries.map((entry) => ({ entry, terms: new Set([...(entry.bodyTerms ?? []), ...tokenize(`${entry.name} ${entry.description}`)]) }));
+  const metaCache = new Map(entries.map((entry) => [entry, metadataTerms(entry)]));
+  const idf = buildTermIdf(entries, terms, metaCache);
+  const pools = entries.map((entry) => ({ entry, terms: new Set([...(entry.bodyTerms ?? []), ...metaCache.get(entry)]) }));
   const parents = wikiCitationParents(entries);
   // Count effective document frequency: a Wiki page and its cited source note
   // form one citation family rather than two competing independent procedures.
   const counts = new Map(terms.map((term) => {
-    const hitting = pools.filter((item) => item.terms.has(term));
+    const hitting = pools.filter((item) => hasRetrievalTerm(item.terms, term));
     const hittingEntries = new Set(hitting.map((item) => item.entry));
     const effective = hitting.filter(({ entry }) => {
       const wikiSet = parents.get(`${entry.scope ?? 'project'}/${entry.file}`);
@@ -458,11 +571,17 @@ function literalCandidates(entries, query, shown, scope) {
     const match = matchExcerpt(entry, terms, shown, [], idf, scope);
     if (!match) return [];
     const factText = entry.facts?.find((fact) => fact.line === match.line)?.text ?? match.excerpt;
-    const passage = tokenize(factText);
-    const local = terms.filter((term) => passage.has(term) && available.has(term) && counts.get(term) === 1);
+    const passage = retrievalTokens(factText);
+    const local = terms.filter((term) => hasRetrievalTerm(passage, term) && hasRetrievalTerm(available, term) && counts.get(term) === 1);
     const words = local.filter((term) => term.startsWith('w:'));
     const cjk = local.filter((term) => term.startsWith('c:'));
-    const identifiers = extractTechnicalIdentifiers(`${factText}\n${match.excerpt}`).filter((id) => ids.has(id));
+    const uniqueSymbols = local.filter((term) => isIdentifierTerm(term) && (term.startsWith('i:') || /[./#+\d]/u.test(term.slice(2))));
+    const identifiers = [
+      ...new Set([
+        ...extractTechnicalIdentifiers(`${factText}\n${match.excerpt}`).filter((id) => ids.has(id)),
+        ...uniqueSymbols.map((term) => term.slice(2)),
+      ]),
+    ];
     const tokenHit = identifiers.length > 0;
     // Require several exact terms or a compound identifier to avoid attaching an overview for a generic query.
     const independent = cjk.some((a, i) => cjk.slice(i + 1).some((b) => !a.slice(2).includes(b[2]) && !a.slice(2).includes(b[3])));
@@ -481,45 +600,109 @@ function literalCandidates(entries, query, shown, scope) {
     item.entry === entry || (item.entry.scope === entry.scope && wikiNoteSources(entry.cited).includes(item.entry.file)))) ?? null;
 }
 
-/** Reorder entries in place so body, metadata, and alias hits each reach the selector. */
+/** Share of a ranking score a note keeps when it covers none of the question's other concepts. */
+const COVERAGE_FLOOR = 0.5;
+/** How far below its linked page a lifted note stays. */
+const LINK_GAP = 1e-6;
+
+/** Resolve one `[[target]]` link against entries in the same storage scope. */
+function resolvePoolLink(target, byScopeFile, scope) {
+  const stem = String(target ?? '').trim().replace(/\.md$/iu, '');
+  if (!stem) return null;
+  return byScopeFile.get(`${scope}/${stem}.md`) ?? byScopeFile.get(`${scope}/wiki_${stem}.md`) ?? null;
+}
+
+/** Rank the strongest field first, using the other field, fact co-occurrence, and 1-hop Wiki graph links as corroboration. */
 export function rankForQuery(entries, query, { scaffolds } = {}) {
   const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
   const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
-  const { exact: wanted, expanded } = useAliases ? expandQueryTerms(query) : { exact: [...tokenize(query)], expanded: [] };
+  const { exact: wanted, groups, units: aliasUnits } = useAliases
+    ? expandQueryTerms(query)
+    : { exact: [...retrievalTokens(query)], groups: [], units: [] };
   const bodyWanted = bodyQueryTerms(wanted);
-  const bodyExpanded = bodyQueryTerms(expanded);
-  const idf = useIdf ? buildTermIdf(entries) : null;
-  const metadataScores = new Map(entries.map((entry) => {
-    const metaTokens = tokenize(`${entry.name ?? ''}\n${entry.description ?? ''}\n${String(entry.file ?? '').replace(/[_-]+/gu, ' ')}`);
-    const exactScore = termOverlap(wanted, metaTokens, 1, idf);
-    const aliasScore = termOverlap(expanded, metaTokens, 0.55, idf);
-    return [entry, exactScore + aliasScore];
+  // The concepts of the question: each word with its aliases, or a remaining term alone.
+  const units = aliasUnits.map((unit) => bodyQueryTerms([...unit])).filter((unit) => unit.length > 0);
+  for (const term of bodyWanted) if (!units.some((unit) => unit.includes(term))) units.push([term]);
+  const metaWanted = bodyWanted.length ? bodyWanted : wanted.filter((t) => !isSecondaryTerm(t));
+  const groupTokens = groups.flatMap((g) => bodyQueryTerms(g));
+  const metaCache = new Map(entries.map((entry) => [entry, metadataTerms(entry)]));
+  const idf = useIdf ? buildTermIdf(entries, [...metaWanted, ...groupTokens], metaCache) : null;
+  const avgBodyTerms = entries.length > 0
+    ? entries.reduce((sum, entry) => sum + (entry.bodyTerms?.size ?? 0), 0) / entries.length
+    : 0;
+  const directScores = new Map(entries.map((entry) => {
+    const meta = metaCache.get(entry);
+    const metadata = termOverlap(metaWanted, meta, 1, idf) + conceptGroupOverlap(groups, meta, 0.55, idf);
+    const rawBody = termOverlap(bodyWanted, entry.bodyTerms, 1, idf) + conceptGroupOverlap(groups, entry.bodyTerms, 0.55, idf);
+    const bodySize = entry.bodyTerms?.size ?? 0;
+    const bodyNorm = avgBodyTerms > 0 && bodySize > 0 ? 1 / (0.8 + 0.2 * (bodySize / avgBodyTerms)) : 1;
+    const body = rawBody * bodyNorm;
+    let base = Math.max(metadata, body) + 0.25 * Math.min(metadata, body);
+    // Reward single-fact co-occurrence when a note brings multiple query terms together on one line.
+    if (base > 0 && (bodyWanted.length + groups.length) >= 2 && Array.isArray(entry.facts) && entry.facts.length > 0) {
+      let bestLineHits = 0;
+      for (const fact of entry.facts) {
+        const ft = retrievalTokens(fact.text);
+        let hits = 0;
+        for (const term of bodyWanted) if (retrievalMatchStrength(ft, term) > 0) hits += 1;
+        for (const group of groups) {
+          if (group.some((term) => !isSecondaryTerm(term) && !isStopTerm(term) && retrievalMatchStrength(ft, term) > 0)) hits += 1;
+        }
+        if (hits > bestLineHits) bestLineHits = hits;
+      }
+      if (bestLineHits >= 2) base += Math.min(2.5, bestLineHits * 0.45);
+    }
+    // A note that answers more of the question's concepts outranks one that
+    // repeats a single rare term.
+    if (base > 0 && units.length > 1) {
+      const covered = units.filter((unit) => unit.some((term) =>
+        retrievalMatchStrength(meta, term) > 0 || retrievalMatchStrength(entry.bodyTerms, term) > 0)).length;
+      base *= COVERAGE_FLOOR + (1 - COVERAGE_FLOOR) * (covered / units.length);
+    }
+    return [entry, base];
   }));
-  entries.sort((a, b) => metadataScores.get(b) - metadataScores.get(a)
-    || (metadataScores.get(a) > 0 ? (b.outcomeWeight ?? 0) - (a.outcomeWeight ?? 0) : 0)
+
+  // 1-hop Wiki <-> cited/linked note graph boost: keep Wiki handbooks and their
+  // supporting direct notes visible together in the selector manifest without
+  // letting a graph neighbor outrank a direct lexical match.
+  const scores = new Map(directScores);
+  const byScopeFile = new Map(entries.map((entry) => [`${entry.scope ?? 'project'}/${entry.file}`, entry]));
+  for (const entry of entries) {
+    if (entry.type !== 'wiki') continue;
+    const scope = entry.scope ?? 'project';
+    const wikiDirect = directScores.get(entry) ?? 0;
+    const neighbors = new Set();
+    for (const file of wikiNoteSources(entry.cited)) {
+      const target = byScopeFile.get(`${scope}/${file}`);
+      if (target && target !== entry) neighbors.add(target);
+    }
+    for (const rawLink of entry.wikiLinks ?? []) {
+      const target = resolvePoolLink(rawLink, byScopeFile, scope);
+      if (target && target !== entry) neighbors.add(target);
+    }
+    // A link lifts the weaker side of a page-note pair to just below the
+    // stronger side, never past it: the pair stays together, and neither can
+    // outrank a note that matches the question better than both.
+    for (const neighbor of neighbors) {
+      const neighborDirect = directScores.get(neighbor) ?? 0;
+      if (wikiDirect > neighborDirect) {
+        scores.set(neighbor, Math.max(scores.get(neighbor) ?? 0, Math.min(neighborDirect + 0.25 * wikiDirect, wikiDirect - LINK_GAP)));
+      }
+      if (neighborDirect > wikiDirect) {
+        scores.set(entry, Math.max(scores.get(entry) ?? 0, Math.min(wikiDirect + 0.30 * neighborDirect, neighborDirect - LINK_GAP)));
+      }
+    }
+  }
+
+  const zeroTiePriority = (entry) => (entry.type === 'wiki' ? (entry.hub === true ? 2 : 1) : 0);
+  return entries.sort((a, b) => scores.get(b) - scores.get(a)
+    || (scores.get(a) > 0 ? (b.outcomeWeight ?? 0) - (a.outcomeWeight ?? 0) : zeroTiePriority(b) - zeroTiePriority(a))
     || String(b.modified ?? '').localeCompare(String(a.modified ?? ''))
     || String(a.file ?? '').localeCompare(String(b.file ?? '')));
-  const metadata = entries.filter((entry) => metadataScores.get(entry) > 0);
-  const bodyScores = new Map(entries.map((entry) => {
-    const exactScore = termOverlap(bodyWanted, entry.bodyTerms, 1, idf);
-    const aliasScore = termOverlap(bodyExpanded, entry.bodyTerms, 0.55, idf);
-    return [entry, exactScore + aliasScore];
-  }));
-  const body = entries.filter((entry) => bodyScores.get(entry) > 0)
-    .sort((a, b) => bodyScores.get(b) - bodyScores.get(a) || (b.outcomeWeight ?? 0) - (a.outcomeWeight ?? 0));
-  const ranked = new Set();
-  for (let index = 0; index < Math.max(metadata.length, body.length); index += 1) {
-    if (body[index]) ranked.add(body[index]);
-    if (metadata[index]) ranked.add(metadata[index]);
-  }
-  for (const entry of entries) ranked.add(entry);
-  let offset = 0;
-  for (const entry of ranked) entries[offset++] = entry;
-  return entries;
 }
 
 /** `null` allows metadata-only recall; `undefined` means every match was shown. */
-function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0) {
+function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0, groups = []) {
   const facts = entry.facts ?? [];
   const scoped = scope === STAGING || scope === PRODUCTION;
   const scopes = scoped ? facts.map(factEnvironment) : [];
@@ -533,19 +716,22 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
   const onlyOppositeScope = scoped && !scopes.some((environment) => environment & scope)
     && (incompatible.size > 0 || environmentConflict(scope, environmentsIn(`${entry.name} ${entry.description}`)));
   if (onlyOppositeScope) return false;
+  const aliasFlat = groups.length > 0 ? groups.flat() : expanded;
   const allTerms = termOverlap(wanted, entry.bodyTerms) > 0 ? wanted
-    : termOverlap(expanded, entry.bodyTerms) > 0 ? expanded : [];
+    : termOverlap(aliasFlat, entry.bodyTerms) > 0 ? aliasFlat : [];
   if (allTerms.length === 0) return null;
   let score = 0;
   let best = -1;
   let hasSeenMatch = false;
-  const factTokens = facts.map((fact) => tokenize(fact.text));
+  const factTokens = facts.map((fact) => retrievalTokens(fact.text));
   for (const [index, fact] of facts.entries()) {
     if (incompatible.has(fact.paragraphStart)) continue;
     const exactScore = termOverlap(allTerms, factTokens[index], 1, idf);
     if (exactScore === 0) continue;
-    const overlap = (scopes[index] === scope && scoped ? exactScore * 2 : exactScore)
-      + termOverlap(expanded, factTokens[index], 0.35, idf);
+    const aliasBonus = groups.length > 0
+      ? conceptGroupOverlap(groups, factTokens[index], 0.35, idf)
+      : termOverlap(expanded, factTokens[index], 0.35, idf);
+    const overlap = (scopes[index] === scope && scoped ? exactScore * 2 : exactScore) + aliasBonus;
     if (overlap <= score) continue;
     if (shown.has(clippedRecallKey(entry, fact))) {
       hasSeenMatch = true;
@@ -565,7 +751,7 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
     }
   }
   const extraMatches = [];
-  let remaining = allTerms.filter((term) => !covered.has(term));
+  let remaining = allTerms.filter((term) => retrievalMatchStrength(covered, term) === 0);
   while (extraMatches.length < 2 && remaining.length > 0) {
     let extraScore = 0;
     let extraBest = -1;
@@ -586,7 +772,7 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
         for (const token of factTokens[index]) covered.add(token);
       }
     }
-    remaining = allTerms.filter((term) => !covered.has(term));
+    remaining = allTerms.filter((term) => retrievalMatchStrength(covered, term) === 0);
   }
   const fact = match.text;
   const divider = fact.lastIndexOf(' » ');
@@ -596,9 +782,13 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
   const caveat = next.startsWith(heading) ? next.slice(heading.length) : '';
   const condition = CAVEAT_LINE.test(caveat) ? caveat.slice(0, 54) : '';
   const limit = MATCH_MAX_CHARS - (condition ? condition.length + 1 : 0);
-  const lower = fact.toLowerCase();
-  const offsets = allTerms.map((term) => lower.indexOf(term.slice(2))).filter((offset) => offset >= 0);
-  const start = fact.length > limit && offsets.length > 0 ? Math.max(0, Math.min(...offsets) - Math.floor(limit / 3)) : 0;
+  let start = 0;
+  if (fact.length > limit) {
+    const matched = allTerms.filter((term) => retrievalMatchStrength(factTokens[best], term) > 0);
+    const identifiers = matched.filter(isIdentifierTerm);
+    const offsets = (identifiers.length ? identifiers : matched).map((term) => retrievalTermOffset(fact, term)).filter((offset) => offset >= 0);
+    if (offsets.length) start = Math.max(0, Math.min(...offsets) - Math.floor(limit / 3));
+  }
   const text = `${start ? '…' : ''}${fact.slice(start, start + limit - 2)}${start + limit - 2 < fact.length ? '…' : ''}`;
   return {
     line: match.line,
@@ -619,29 +809,41 @@ function manifestDescription(entry, limit) {
 export function recallManifest(entries, { query = '', shown = new Set(), maxCandidates = DEFAULT_MAX_CANDIDATES, scope = environmentsIn(query), scaffolds } = {}) {
   const lines = [];
   const files = new Map();
+  const list = Array.isArray(entries) ? entries : [];
   const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
   const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
   const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
-  const { exact, expanded, matchedAliases } = useAliases ? expandQueryTerms(query) : { exact: [...tokenize(query)], expanded: [], matchedAliases: [] };
+  const { exact, expanded, groups, matchedAliases } = useAliases
+    ? expandQueryTerms(query)
+    : { exact: [...retrievalTokens(query)], expanded: [], groups: [], matchedAliases: [] };
   const wanted = bodyQueryTerms(exact);
+  const lookup = lookupIdentifier(query, exact);
   const expandedBody = bodyQueryTerms(expanded);
-  const idf = useIdf ? buildTermIdf(entries) : null;
+  const groupTokens = groups.flatMap((g) => bodyQueryTerms(g));
+  const metaCache = new Map(list.map((entry) => [entry, metadataTerms(entry)]));
+  const idf = useIdf ? buildTermIdf(list, [...wanted, ...groupTokens, ...expandedBody], metaCache) : null;
   const effectiveScope = useEnvRegex ? scope : 0;
+  const poolFilesByScope = new Set(list.map((entry) => `${entry.scope ?? 'project'}/${entry.file}`));
   let chars = 0;
   const shownFiles = new Set();
   const outOfScopeFiles = new Set();
+  const unmatchedFiles = new Set();
   const omittedFiles = [];
   const cap = Math.max(1, maxCandidates);
-  for (const entry of Array.isArray(entries) ? entries : []) {
+  for (const entry of list) {
     if (shown.has(recallKey(entry))) {
       shownFiles.add(refOf(entry));
+      continue;
+    }
+    if (lookup && entry.bodyTerms && !hasRetrievalTerm(entry.bodyTerms, lookup) && !hasRetrievalTerm(metaCache.get(entry), lookup)) {
+      unmatchedFiles.add(refOf(entry));
       continue;
     }
     if (lines.length >= cap || chars >= MANIFEST_MAX_CHARS) {
       omittedFiles.push(refOf(entry));
       continue;
     }
-    const match = matchExcerpt(entry, wanted, shown, expandedBody, idf, effectiveScope);
+    const match = matchExcerpt(entry, wanted, shown, expandedBody, idf, effectiveScope, groups);
     if (match === false) {
       outOfScopeFiles.add(refOf(entry));
       continue;
@@ -651,13 +853,17 @@ export function recallManifest(entries, { query = '', shown = new Set(), maxCand
       continue;
     }
     const hint = match ? ` | match: ${JSON.stringify(match.excerpt)}` : '';
+    const covers = entry.type === 'wiki'
+      ? wikiNoteSources(entry.cited).filter((file) => poolFilesByScope.has(`${entry.scope ?? 'project'}/${file}`)).slice(0, 3)
+      : [];
+    const wikiHint = covers.length > 0 ? ` | covers: ${covers.join(', ')}` : '';
     // Keep a usable floor on description so applicability/scope cues survive alongside match hints.
     const descriptionLimit = entry.type === 'wiki' || !hint
       ? MANIFEST_DESCRIPTION_CHARS
       : Math.max(MANIFEST_MIN_DESCRIPTION_CHARS, MANIFEST_DESCRIPTION_CHARS - Math.floor(hint.length / 2));
     const description = manifestDescription(entry, descriptionLimit);
     const date = String(entry?.modified ?? '').slice(0, 10);
-    const line = `- [${entry.type ?? 'project'}] ${refOf(entry)}${date ? ` (updated ${date})` : ''}: ${description}${hint}`;
+    const line = `- [${entry.type ?? 'project'}] ${refOf(entry)}${date ? ` (updated ${date})` : ''}: ${description}${hint}${wikiHint}`;
     if (chars + line.length + 1 > MANIFEST_MAX_CHARS) {
       omittedFiles.push(refOf(entry));
       continue;
@@ -670,11 +876,12 @@ export function recallManifest(entries, { query = '', shown = new Set(), maxCand
     text: lines.join('\n'),
     files,
     offeredCount: files.size,
-    totalPoolCount: Array.isArray(entries) ? entries.length : 0,
+    totalPoolCount: list.length,
     omittedByBudget: omittedFiles.length,
     omittedByShown: shownFiles.size,
     shownFiles,
     outOfScopeFiles,
+    unmatchedFiles,
     truncatedFilesSample: omittedFiles.slice(0, 10),
     matchedAliases,
   };
@@ -710,7 +917,7 @@ export function diagnoseRecallCandidates(entries, query, { shown = new Set(), ma
         offered: offeredSet.has(file),
         reason: rank < 0 ? 'not-in-pool' : offeredSet.has(file) ? 'offered'
           : manifest.outOfScopeFiles.has(file) ? 'out-of-scope'
-          : manifest.shownFiles.has(file) ? 'already-shown' : 'budget-truncated',
+          : manifest.shownFiles.has(file) ? 'already-shown' : manifest.unmatchedFiles.has(file) ? 'identifier-mismatch' : 'budget-truncated',
       };
     },
   };
@@ -724,6 +931,7 @@ Return a list of filenames that are clearly relevant (up to the requested limit)
 Only include files from the list, and only ones you are certain will help. Be especially conservative with user-profile and project-overview memories ([user], [project]): a note that applies to every message is not relevant to this one.
 A [wiki] page is a project handbook entry. Use its description as the cue for when to open it. Prefer the one applicable guide for a workflow, diagnosis, comparison, or verification that needs several facts together. Add a linked note only if the task needs a detail the guide does not supply. For a single exact command, current decision, or explicit correction, prefer the direct note. Match the task and its conditions across languages.
 Match on what the message IS ABOUT, not on surface keyword overlap.
+For a named symbol, file or technology, distinguish it from names that merely contain the same letters. Select each note for a specific fact it contributes; skip an additional note if it only shares the topic. If different notes hold complementary records the user requests, include each relevant one within the limit.
 For questions with several fields, cover each requested fact separately. Shared project names and environment labels are not enough. For example, a dataset value cannot answer a route question. Match the exact identifier, requested field, and applicable scope before adding a note.
 Notes that only document how to use a tool already in use are noise unless they contain warnings, gotchas or verification steps.
 Reply with only a JSON object of the form {"selected_memories": ["<filename>", ...]}.`;
@@ -837,7 +1045,21 @@ export async function selectRecallByModel({
     if (response.finishKind !== 'stop') return { status: 'fallback', files: [], reason: 'incomplete-reply', ...diag };
     const selected = parseModelSelection(response.text);
     if (selected === null) return { status: 'fallback', files: [], reason: 'invalid-reply', ...diag };
-    const files = new Set(selected.map((file) => file.replace(/^\.\//u, '').trim()).filter((file) => manifest.files.has(file)));
+    const resolveSelected = (raw) => {
+      const cleaned = String(raw ?? '').trim().replace(/^`+|`+$/gu, '').replace(/^\.\//u, '').trim();
+      if (!cleaned) return '';
+      if (manifest.files.has(cleaned)) return cleaned;
+      if (cleaned.startsWith('project/')) {
+        const bare = cleaned.slice('project/'.length);
+        if (manifest.files.has(bare)) return bare;
+      }
+      if (!cleaned.endsWith('.md')) {
+        const withMd = `${cleaned}.md`;
+        if (manifest.files.has(withMd)) return withMd;
+      }
+      return '';
+    };
+    const files = new Set(selected.map(resolveSelected).filter(Boolean));
     return { status: 'ok', files: [...files].slice(0, cap), matches: manifest.files, ...diag };
   } catch (error) {
     if (requestSignal.aborted) return aborted();
@@ -1061,8 +1283,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
     let failure;
     let activeObservations = () => null;
     let evidenceLookup;
-    const recordOutcome = (info) => {
-      const observations = activeObservations();
+    const recordOutcome = (info, { skipObservations = false } = {}) => {
+      const observations = skipObservations || info?.status === 'late-unused' ? null : activeObservations();
       const outcome = { at: Date.now(), ...info,
         ...(evidenceLookup ? { evidenceLookup } : {}),
         ...(observations && !['disabled', 'isolated'].includes(info.status)
@@ -1120,6 +1342,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const applicabilityQuery = failureTask ? `${failureTask}\n${query}` : query;
       const useContext = { query: applicabilityQuery,
         ...(failure && (scope === STAGING || scope === PRODUCTION) ? { observedEnvironment: scope } : {}) };
+      const matchesFastConditions = fastRecallCondition(applicabilityQuery);
       startedAt = Date.now();
       const project = await runtime.forAgent(agent);
       if (!project?.store) return decision;
@@ -1182,8 +1405,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const feedbackRows = project.state?.snapshot?.().recallOutcomes ?? {};
       const formatOutcomeMeter = (entry) => {
         if (entry.scope !== 'project') return '';
-        const row = feedbackRows[entry.file];
-        if (!row || row.revision !== entry.revision) return '';
+        const row = recallOutcomesForContext(feedbackRows[entry.file], entry.revision, useContext);
         const parts = [];
         if (row.helped > 0) parts.push(`helped=${row.helped}`);
         if (row.failed > 0) parts.push(`failed=${row.failed}`);
@@ -1210,7 +1432,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const current = await ctx.store.listEntries('project', { currentOnly: true });
         for (const entry of current) {
           const labelled = { ...entry, scope, project: ctx.paths?.projectDir,
-            outcomeWeight: scope === 'project' ? recallOutcomeWeight(feedbackRows[entry.file], entry.revision) : 0 };
+            outcomeWeight: scope === 'project' ? recallOutcomeWeight(feedbackRows[entry.file], entry.revision, useContext) : 0 };
           if (evaluateApplicability(entry.useRules, useContext).verdict === 'scope-mismatch') continue;
           if (failure && ((failureTerms.length > 0 && !failureTerms.some((terms) => terms.every((term) => entry.bodyTerms?.has(term))))
             || !entry.facts?.some(matchesFailure))) continue;
@@ -1233,7 +1455,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       if (observations?.delivered.some(({ sessionId }) => freshEvidenceFlags?.[sessionId]?.revoke
         || freshEvidenceFlags?.[sessionId]?.learn === false || freshEvidenceFlags?.[sessionId]?.isolate)) observations = null;
       if (payload.signal?.aborted || recallDisabled()) return decision;
-      const maxChars = failure ? Math.min(configuredChars, FAILURE_RECALL_MAX_CHARS)
+      let maxChars = failure ? Math.min(configuredChars, FAILURE_RECALL_MAX_CHARS)
         : configuredChars - (observations?.text.length ?? 0);
       const rememberExecution = (execution) => {
         if (!Number.isSafeInteger(failure?.seq) || payload?.signal?.aborted
@@ -1277,7 +1499,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           return { attachedFiles: [], delivery: [], nextDecision: decision };
         }
         const text = notice ? `${WRAPPER_OPEN}\n${notice}${sections ? sections.slice(WRAPPER_OPEN.length + 1) : WRAPPER_CLOSE}` : sections;
-        if (text === '') return { attachedFiles: [], delivery: [], nextDecision: decision };
+        if (text === '' || text.length > maxChars) return { attachedFiles: [], delivery: [], nextDecision: decision };
+        maxChars -= text.length;
         for (const { item, mode, ranges } of attached) {
           if (mode === 'full') shown.add(recallKey(item));
           if (mode === 'prefix') shown.add(clippedRecallKey(item, null));
@@ -1324,19 +1547,20 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       };
 
       // Read selected metadata entries best-first and keep only current versions.
-      const sourceWarnings = [];
-      const projectSourceChecks = [];
       const readRanked = async (ranked, matches, limit = maxFiles) => {
         allowedSource = await memorySourcePolicy(runtime, project, payload.signal);
         const items = [];
+        const sourceWarnings = [];
+        const projectSourceChecks = [];
         for (const entry of ranked) {
           if (items.length >= limit) break;
           const item = await cachedRead(entry);
           if (item === null || item.revision !== entry.revision || !isCurrentPage(item.body) || !await allowedSource(item)) continue;
           const layer = entry.scope === 'user' ? user : project;
-          const wikiChanged = entry.cited?.length && await layer.store.wikiNeedsReview(entry.cited, layer.state?.snapshot?.().wikiCorrections, undefined, entry.citedVersions);
-          const sourceChanged = wikiChanged || (entry.sources?.length > 0 && (await checkSources(project.paths?.workspaceRoot || project.paths?.projectRoot,
-            entry.sources, { expectedVersions: entry.sourceVersions })).broken.length > 0);
+          const { needsReview: sourceChanged } = await layer.store.checkEntrySources(entry, {
+            sourceRoot: project.paths?.workspaceRoot || project.paths?.projectRoot,
+            wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
+          });
           if (entry.scope === 'project' && (entry.cited?.length || entry.sources?.length)) {
             projectSourceChecks.push({ ...entry, needed: Boolean(sourceChanged) });
           }
@@ -1360,7 +1584,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           const outcomeMeter = formatOutcomeMeter(item);
           items.push({ ...item, match, ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
         }
-        return items;
+        return { items, sourceWarnings, projectSourceChecks };
       };
 
       // Fast path: when every candidate was already shown earlier in this chat
@@ -1368,7 +1592,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       // source checks directly — skip full-store reads and selector model calls.
       const onlyShownSourceChecks = !failure && candidates.every((entry) => seen(recallKey(entry)));
       if (onlyShownSourceChecks) {
-        await readRanked(entries, new Map(), Infinity);
+        const { sourceWarnings, projectSourceChecks } = await readRanked(entries, new Map(), Infinity);
         const latestDismissals = await project.state?.readRecallDismissals?.(agent.id) ?? dismissed;
         if (payload?.signal?.aborted || recallDisabled()) return decision;
         const allowed = ({ scope, file }) => !latestDismissals.has(`${scope}/${file}`);
@@ -1420,7 +1644,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           if (item) chars += recallHeader(item).length + 3 + currentBody(item.body).trim().length;
           if (chars > maxChars) return null;
         }
-        return inScope(entries);
+        return inScope(entries).filter(matchesFastConditions);
       };
       // Beyond the budget the selector decides, and it can miss. The user's
       // feedback and profile notes should not depend on it: attach the ones not
@@ -1430,7 +1654,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const slots = Math.min(MODEL_MAX_FILES, maxFiles) - 1;
         if (slots <= 0) return [];
         const inScope = (entry) => !useEnvRegex || matchExcerpt(entry, [], selectionShown, [], null, effectiveScope) !== false;
-        const wanted = candidates.filter((entry) => PINNED_TYPES.includes(entry.type) && inScope(entry))
+        const wanted = candidates.filter((entry) => PINNED_TYPES.includes(entry.type) && inScope(entry) && matchesFastConditions(entry))
           .sort((a, b) => String(b.modified ?? '').localeCompare(String(a.modified ?? '')));
         const chosen = [];
         let chars = 0;
@@ -1483,28 +1707,30 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         if (payload?.signal?.aborted || failureStatus === 'aborted') return decision;
         const files = [...pinnedNow.map(refOf), ...selection.files];
         // A pinned-only pass is not a selector miss: the literal fallback waits for the selector's answer.
-        const literal = useLiteralFallback && selection.files.length === 0 && selection.reason !== 'pinned-only'
-          ? literalCandidates(entries, query, selectionShown, effectiveScope) : null;
+        const literalPool = withPinned ? selectable : entries;
+        const literal = useLiteralFallback && selection.files.length === 0 && !['pinned-only', 'small-store'].includes(selection.reason)
+          ? literalCandidates(literalPool, query, selectionShown, effectiveScope) : null;
         if (!failureStatus && files.length === 0 && !literal?.tokenHit) {
           runtime.track?.(recordRecallOutcome(project.paths, { status: 'no-match', omittedByBudget: diagBase.omittedByBudget }));
-          recordOutcome({ ...diagBase, status: 'no-match', attached: [] });
+          recordOutcome({ ...diagBase, status: 'no-match', attached: [] }, { skipObservations: late });
           return finish();
         }
         if (failureStatus && !literal && pinnedNow.length === 0) {
           runtime.track?.(recordRecallOutcome(project.paths, { status: failureStatus, omittedByBudget: diagBase.omittedByBudget }));
-          recordOutcome({ ...diagBase, status: failureStatus, reason: selection.reason ?? failureStatus, attached: [] });
+          recordOutcome({ ...diagBase, status: failureStatus, reason: selection.reason ?? failureStatus, attached: [] }, { skipObservations: late });
           return finish();
         }
         const picked = selectedEntries(files, entries);
         const matches = new Map(selection.matches);
         if (literal) {
-          picked.push(literal.entry);
-          matches.set(refOf(literal.entry), literal.match);
+          const literalRef = refOf(literal.entry);
+          if (!picked.some((item) => refOf(item) === literalRef)) picked.push(literal.entry);
+          if (!matches.has(literalRef)) matches.set(literalRef, literal.match);
         }
         // The size estimate can predate the selector by several model steps.
         // Read selected files from disk again and compare their offered revisions.
         if (!smallPool && selection.reason !== 'pinned-only') readCache.clear();
-        const items = await readRanked(picked, matches, smallPool ? Infinity : maxFiles);
+        const { items, sourceWarnings, projectSourceChecks } = await readRanked(picked, matches, smallPool ? Infinity : maxFiles);
         // The user can dismiss a note while the selector or file read is running.
         const latestDismissals = await project.state?.readRecallDismissals?.(agent.id) ?? dismissed;
         if (payload?.signal?.aborted || recallDisabled(diagBase)) return decision;
@@ -1517,7 +1743,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const { attachedFiles, delivery, nextDecision } = attachItems(items.filter(allowed), filteredSources);
         const finalStatus = attachedFiles.length > 0 ? 'attached' : (filteredSources.length > 0 ? 'filtered-out' : failureStatus || 'no-match');
         runtime.track?.(recordRecallOutcome(project.paths, { status: finalStatus, omittedByBudget: diagBase.omittedByBudget }));
-        recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles, delivery });
+        recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles, delivery }, { skipObservations: late });
         return finish(nextDecision);
       };
 

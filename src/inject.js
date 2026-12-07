@@ -31,7 +31,10 @@ export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 
 const DEFAULT_ORDER = 850;
 /** Reasons that rebuild a session's snapshot; everything else leaves it frozen. */
 const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual', 'recall-dismissed', 'source-revocation']);
-const INLINE_CHANGES = new Set(['memory-write', 'memory-delete', 'memory-rename', 'memory-correction', 'dream-switch', 'undo']);
+const INLINE_CHANGES = new Set([
+  'memory-write', 'memory-delete', 'memory-rename', 'memory-correction', 'dream-switch', 'undo',
+  'edit', 'delete', 'merge', 'import', 'restore',
+]);
 
 /** Neutralize closing/opening prompt-envelope tags embedded in untrusted note/rule text. */
 function escapePromptTags(text) {
@@ -211,10 +214,10 @@ export function registerInjection(ctx, runtime) {
   const agentsService = () => ctx.get('agents');
 
   /** The injected index head; an over-budget index keeps its most used entries (reads + recalls) first. */
-  const injectedHead = async ({ store, paths, state }, allowEntry) => {
+  const injectedHead = async ({ store, paths, state }, allowEntry, sourceRoot) => {
     const { entries } = await readMetrics(paths);
     const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
-    return store.injectedIndex('project', { usage, allowEntry, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {} });
+    return store.injectedIndex('project', { usage, allowEntry, sourceRoot, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {} });
   };
 
   /**
@@ -267,7 +270,7 @@ export function registerInjection(ctx, runtime) {
     const projectContext = await runtime.forAgent(agent);
     if (!projectContext || disposed) return { text: '', allowTools: true, inlinedKeys: [] };
     await projectContext.state?.read?.();
-    const flags = runtime.sessionFlags?.(projectContext, agent.id);
+    const flags = runtime.sessionFlags?.(projectContext, agent.id, agent);
     const allowTools = flags?.isolate !== true;
     if (effective.autoMemoryEnabled === false) return { text: '', allowTools, inlinedKeys: [] };
     // `/memory session use off`: this session loads no memory automatically,
@@ -278,9 +281,9 @@ export function registerInjection(ctx, runtime) {
       return null;
     });
     if (!allowEntry) return { text: '', allowTools: false, inlinedKeys: [] };
-    const index = await injectedHead(projectContext, allowEntry);
+    const index = await injectedHead(projectContext, allowEntry, projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot);
     const user = await runtime.userContext?.(projectContext);
-    const userIndex = user ? await injectedHead(user, allowEntry) : undefined;
+    const userIndex = user ? await injectedHead(user, allowEntry, projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot) : undefined;
     const inline = await buildInlineSmallStore(projectContext, user, effective, agent.id);
     const rules = runtime.rulesFor(projectContext);
     const text = buildInjectionText({
@@ -352,7 +355,10 @@ export function registerInjection(ctx, runtime) {
           } catch (error) {
             warn('build injection text', error);
           }
-          if (disposed || !records.has(record.agent.id)) return;
+          if (disposed || records.get(record.agent.id) !== record) return;
+          // A privacy or content change may have invalidated the snapshot
+          // while it was being read. Only publish the replacement build.
+          if (record.again) continue;
           record.inlineShown.clear();
           for (const key of inlinedKeys) record.inlineShown.add(key);
           cache.set(record.agent.id, text);
@@ -473,7 +479,7 @@ export function registerInjection(ctx, runtime) {
       const record = records.get(sessionId);
       if (!record || (!REBUILD_REASONS.has(reason) && !((record.inlineShown?.size || record.building)
         && INLINE_CHANGES.has(reason)))) return;
-      if (record.inlineShown?.size || reason === 'config' || reason === 'manual') {
+      if (record.inlineShown?.size || reason === 'config' || reason === 'manual' || reason === 'source-revocation') {
         cache.delete(sessionId);
         record.inlineShown?.clear();
       }
@@ -484,7 +490,27 @@ export function registerInjection(ctx, runtime) {
       const notified = info.notified instanceof Set ? info.notified : new Set();
       return Promise.all([...records.keys()].filter((id) => !notified.has(id)).map((id) => update(id)));
     }
-    if (typeof info?.sessionId === 'string') return update(info.sessionId, info.agent);
+    if (typeof info?.sessionId === 'string') {
+      const updates = [update(info.sessionId, info.agent)];
+      if (reason === 'manual') {
+        const isDescendant = (record, ancestorId) => {
+          let parentId = record?.agent?.session?.header?.parentSession;
+          const seen = new Set([record?.agent?.id]);
+          while (typeof parentId === 'string' && parentId !== '' && !seen.has(parentId)) {
+            if (parentId === ancestorId) return true;
+            seen.add(parentId);
+            parentId = records.get(parentId)?.agent?.session?.header?.parentSession;
+          }
+          return false;
+        };
+        for (const [childId, record] of records) {
+          if (childId !== info.sessionId && isDescendant(record, info.sessionId)) {
+            updates.push(update(childId));
+          }
+        }
+      }
+      return Promise.all(updates);
+    }
   }));
 
   // Status surfaces (`/memory refresh`) read the snapshot through the runtime.

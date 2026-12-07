@@ -133,6 +133,27 @@ test('verified repeat recoveries break a relevant tie; weak success and stale ve
   assert.equal(replay({ revision: 'v1', helped: 2 }, 'quill'), newer.file);
 });
 
+test('Dream receives successes and counterexamples for the same revision and recall keeps the working scope', async (t) => {
+  const env = await toolsEnv(t);
+  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'Use the documented workflow.' });
+  const { revision } = await env.pctx.store.readEntry(file);
+  for (const [kind, environment, sessionId] of [
+    ['helped', 'staging', 'staging-first'], ['helped', 'staging', 'staging-second'], ['failed', 'production', 'production-failed'],
+  ]) {
+    await env.pctx.state.recordRecallOutcomeSignal([file], kind, 100, { revision, environment, evidence: { sessionId, seq: 8 } });
+  }
+  await env.pctx.state.read();
+  const row = env.pctx.state.snapshot().recallOutcomes[file];
+  assert.equal(recallOutcomeWeight(row, revision, { query: 'staging release' }), 1);
+  assert.equal(recallOutcomeWeight(row, revision, { query: 'production release' }), 0);
+  assert.equal(recallOutcomeWeight(row, revision, { query: 'release' }), 0);
+  const focus = await buildFocus(env.pctx);
+  assert.deepEqual(focus.correctionSessions, ['production-failed', 'staging-first', 'staging-second']);
+  assert.match(focus.text, /failed recalled action or verification in production/u);
+  assert.match(focus.text, /verified recovery in staging/u);
+  assert.match(focus.text, /If the cause is unresolved, preserve the counterexample/u);
+});
+
 test('five equal review slots target the five replayed failures without revisiting healthy notes', async (t) => {
   const plain = await toolsEnv(t);
   const ledger = await toolsEnv(t);

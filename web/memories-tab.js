@@ -116,6 +116,7 @@ export function MemoriesTab(props) {
   const [editor, setEditor] = React.useState(null);
   const [doc, setDoc] = React.useState({ phase: 'idle', file: null, error: '' });
   const [reloadKey, setReloadKey] = React.useState(0);
+  const historyReqRef = React.useRef(0);
   const [history, setHistory] = React.useState({ open: false, phase: 'idle', data: null, error: '' });
 
   // Wiki pages have their own tab; this list is for notes.
@@ -164,6 +165,7 @@ export function MemoriesTab(props) {
   }, [query, type, trust, backend, readOnly, hasSharedEntries]);
 
   React.useEffect(() => {
+    historyReqRef.current += 1;
     setHistory({ open: false, phase: 'idle', data: null, error: '' });
     if (selected === '') {
       setDoc({ phase: 'idle', file: null, error: '' });
@@ -282,10 +284,11 @@ export function MemoriesTab(props) {
       return;
     }
     const target = selected;
+    const reqId = ++historyReqRef.current;
     setHistory({ open: true, phase: 'loading', data: null, error: '' });
     backend.fileHistory(target).then(
-      (data) => setHistory((current) => (current.open ? { open: true, phase: 'ready', data, error: '' } : current)),
-      (error) => setHistory((current) => (current.open ? { open: true, phase: 'error', data: null, error: errorText(error, t) } : current)),
+      (data) => setHistory((current) => (historyReqRef.current === reqId && current.open ? { open: true, phase: 'ready', data, error: '' } : current)),
+      (error) => setHistory((current) => (historyReqRef.current === reqId && current.open ? { open: true, phase: 'error', data: null, error: errorText(error, t) } : current)),
     );
   };
   const onKeyDown = (event) => {

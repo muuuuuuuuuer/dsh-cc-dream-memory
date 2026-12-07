@@ -23,6 +23,10 @@ export function declaredEnvironments(text) {
     | (/\blocal(?:host| development| environment)?\b|本地/iu.test(text) ? LOCAL : 0);
 }
 
+export function environmentName(scope) {
+  return ({ [STAGING]: 'staging', [PRODUCTION]: 'production', [PREVIEW]: 'preview', [LOCAL]: 'local' })[scope] ?? '';
+}
+
 const COMPONENT = /\bcomponent\s*[:=]\s*([\p{L}\p{N}._-]+)|组件\s*[:：=]\s*([\p{L}\p{N}._-]+)/iu;
 const componentIn = (text) => text.match(COMPONENT)?.slice(1).find(Boolean)?.toLowerCase();
 
@@ -79,15 +83,27 @@ export function evaluateApplicability(rules = {}, { query = '', observedEnvironm
   const clauses = Array.isArray(rules.multiAppliesWhen) && rules.multiAppliesWhen.length > 1
     ? rules.multiAppliesWhen
     : [appliesWhen];
+  const PREFIX_NEG_RE = /(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上|预发布|预生产|预览|本地|staging|prod|preview|local))[^,;。.；)]*/giu;
+  const POST_NEG_RE = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
+  const analyzeClause = (clause) => {
+    const text = String(clause ?? '');
+    const prefixMatches = text.match(PREFIX_NEG_RE) ?? [];
+    const postMatches = [...text.matchAll(POST_NEG_RE)].map((m) => m[1] ?? '');
+    const neg = prefixMatches.length > 0 || postMatches.length > 0
+      || /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(text);
+    const negatedSpan = [...prefixMatches, ...postMatches].join(' ');
+    const negatedEnv = neg
+      ? (declaredEnvironments(negatedSpan) | (/非(?:生产|生產|线上|線上)/iu.test(negatedSpan) ? PRODUCTION : 0))
+      : 0;
+    const positiveSpan = text.replace(POST_NEG_RE, ' ').replace(PREFIX_NEG_RE, ' ');
+    const decl = declaredEnvironments(positiveSpan);
+    const comp = componentIn(text);
+    return { neg, decl, comp, negatedEnv };
+  };
   const clauseConflicts = (clause) => {
-    const neg = /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(clause);
-    const decl = neg ? 0 : declaredEnvironments(clause);
-    const comp = componentIn(clause);
-    if (neg && observed) {
-      const negatedClause = clause.match(/(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|除外|仅限非|非)[^,;。.；)]*/giu)?.join(' ') ?? '';
-      const negatedEnv = declaredEnvironments(negatedClause)
-        | (/非(?:生产|生產|线上|線上)/iu.test(negatedClause) ? PRODUCTION : 0);
-      if (negatedEnv && (observed & negatedEnv) !== 0 && (observed & ~negatedEnv) === 0) return 'env';
+    const { neg, decl, comp, negatedEnv } = analyzeClause(clause);
+    if (neg && observed && negatedEnv && (observed & negatedEnv) !== 0 && (observed & ~negatedEnv) === 0) {
+      return 'env';
     }
     if (environmentConflict(observed, decl)) return 'env';
     if (comp && requestedComponent && comp !== requestedComponent) return 'component';
@@ -104,13 +120,18 @@ export function evaluateApplicability(rules = {}, { query = '', observedEnvironm
     );
   }
   if (!STRUCTURED_KIND.test(kind)) return result('usable');
-  const negativeCondition = /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(appliesWhen);
-  const declared = negativeCondition ? 0 : declaredEnvironments(appliesWhen);
-  const component = componentIn(appliesWhen);
   if (isMemorySnapshot(rules)) {
     return result('verify-first', 'Historical observation. Check current state before reuse.');
   }
-  if (negativeCondition || (component && !requestedComponent) || (declared && (!observed || (observed & ~declared)))) {
+  const matchingClauses = clauses.filter((_, index) => conflictKinds[index] === '');
+  const isClauseUsable = (clause) => {
+    const { neg, decl, comp } = analyzeClause(clause);
+    if (neg) return false;
+    if (comp && !requestedComponent) return false;
+    if (decl && (!observed || (observed & ~decl))) return false;
+    return true;
+  };
+  if (!matchingClauses.some(isClauseUsable)) {
     return result('verify-first', 'Confirm the stated applicability before reuse.');
   }
   return result('usable');

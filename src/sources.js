@@ -5,6 +5,7 @@
  * its symbol no longer appears in the file text, or it points outside the root.
  */
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -23,6 +24,18 @@ function isInside(parent, child) {
 
 function hashSnippet(text) {
   return 'v1:' + createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16);
+}
+
+async function fileFingerprint(file) {
+  const hash = createHash('sha256');
+  let carriageReturn = '';
+  for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+    const text = carriageReturn + chunk;
+    carriageReturn = text.endsWith('\r') ? '\r' : '';
+    hash.update((carriageReturn ? text.slice(0, -1) : text).replace(/\r\n?/gu, '\n'), 'utf8');
+  }
+  if (carriageReturn) hash.update('\n');
+  return 'v1:' + hash.digest('hex').slice(0, 16);
 }
 
 /**
@@ -146,13 +159,14 @@ async function checkOne(root, source, withRevision, expectedVersions) {
     return { source, status: 'missing' };
   }
   const details = withRevision ? { source, revision: `${info.ino}:${info.mtimeMs}:${info.ctimeMs}:${info.size}` } : { source };
-  if (!info.isFile()) return { ...details, status: 'ok' };
-  if (info.size > MAX_SYMBOL_FILE_BYTES) return { ...details, status: symbol === '' ? 'ok' : 'unknown' };
+  const expected = expectedVersions && Object.hasOwn(expectedVersions, source) ? expectedVersions[source] : '';
+  if (!info.isFile()) return { ...details, status: expected ? 'changed' : symbol ? 'unknown' : 'ok' };
+  if (symbol && info.size > MAX_SYMBOL_FILE_BYTES) return { ...details, status: 'unknown' };
   try {
-    const text = await fs.readFile(real, 'utf8');
+    const large = info.size > MAX_SYMBOL_FILE_BYTES;
+    const text = large ? '' : await fs.readFile(real, 'utf8');
     if (symbol !== '' && !text.includes(symbol)) return { ...details, status: 'symbol-missing' };
-    const fingerprint = sourceFingerprint(text, symbol);
-    const expected = expectedVersions && Object.hasOwn(expectedVersions, source) ? expectedVersions[source] : '';
+    const fingerprint = large ? await fileFingerprint(real) : sourceFingerprint(text, symbol);
     if (expected && expected !== fingerprint) {
       return { ...details, fingerprint, expectedFingerprint: expected, status: 'changed' };
     }
@@ -160,6 +174,11 @@ async function checkOne(root, source, withRevision, expectedVersions) {
   } catch {
     return { source, status: 'missing' };
   }
+}
+
+/** Sources that prevent model-facing reuse until they can be checked. */
+export function sourcesNeedingReview(check) {
+  return check.items.filter(({ status }) => status !== 'ok');
 }
 
 /**
@@ -200,6 +219,8 @@ export const RECHECK_HINT = 'Verify the note against the current file, then call
 
 /** One short line naming the broken sources, or ''. */
 export function brokenNote(check) {
-  if (!check || check.broken.length === 0) return '';
-  return `sources changed; verify before relying: ${check.broken.map((item) => `${item.source} (${item.status})`).join(', ')}. ${RECHECK_HINT}`;
+  const issues = check ? sourcesNeedingReview(check) : [];
+  if (issues.length === 0) return '';
+  const heading = check.broken.length ? 'sources changed' : 'sources could not be checked';
+  return `${heading}; verify before relying: ${issues.map((item) => `${item.source} (${item.status})`).join(', ')}. ${RECHECK_HINT}`;
 }

@@ -81,3 +81,15 @@ test('subagentMemory defaults to off', async (t) => {
   assert.equal(ctx.paths.memoryDir, env.pctx.paths.memoryDir);
   assert.equal(ctx.agentMemory, undefined);
 });
+
+test('concurrent children with one preset share the store and keep their session identities', async (t) => {
+  const env = await toolsEnv(t, { subagentMemory: 'own', agentMemoryPresets: ['reviewer'] });
+  const agents = ['child-a', 'child-b'].map((id) => delegated(id));
+  const contexts = await Promise.all(agents.map((agent) => env.runtime.forAgent(agent)));
+  assert.equal(contexts[0].store, contexts[1].store);
+  for (const [i, ctx] of contexts.entries()) {
+    assert.equal(ctx.agent, agents[i]);
+    assert.equal(ctx.sessionId, agents[i].id);
+    assert.equal((await env.runtime.forAgent(agents[i])).sessionId, agents[i].id);
+  }
+});

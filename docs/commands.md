@@ -20,7 +20,9 @@ Run these in a DeepSeek Harness session. Run bare `/memory` to see the current s
 | Command | What it does |
 |---|---|
 | `/memory import <path>` | Import a Claude Code memory folder (`~/.claude/projects/<project>/memory`, or the project folder). Keeps `name`, `description` and `type`, skips files that already exist, and runs the secret scan. Quote a path that contains spaces |
-| `/memory export <path>` | Write this project's notes into that layout under `<path>/memory` |
+| `/memory export <path>` | Write this project's notes into `<path>/memory`. Subsequent exports remove unchanged notes recorded in this export directory's manifest when those notes leave the project. Files with external edits are preserved and reported |
+| `/memory export --format=full <path>` | Export a plugin backup with note timestamps, citation IDs, and session withdrawals |
+| `/memory import --format=full [--overwrite] <path>` | Restore a plugin backup. The summary lists restored notes withheld from memory because a cited session is missing, withdrawn, or could not be checked. Restore the missing conversations in DSH to use notes that depend on them |
 
 ## Dream
 
@@ -36,6 +38,8 @@ Run these in a DeepSeek Harness session. Run bare `/memory` to see the current s
 | `/memory dream discard [--run <proposalId>]` | Defer a proposal and leave its sources eligible for a later run. Specify the proposal ID when several are pending |
 
 With `autoDreamEnabled: true`, an observed recovery or explicit correction can trigger Dream as soon as the turn ends. It reviews the triggering conversation and related sessions when available, then sends its changes through the usual proposal queue. Existing `autoDreamMode` settings can be removed. A snapshot shows a verification reminder when recalled. Supply the current environment in `memory_read`'s optional `context` to get a scope verdict for that task.
+
+When Dream reviews a recalled procedure, it can compare verified recoveries with failures from the same note revision and cite the original sessions. A proposal can show what the agent would do differently next time before the diff. A new automatic Wiki guide needs a recurring task in its rationale and verified citations from two distinct sessions or notes.
 
 The model has four tools of its own: `memory_save`, `memory_update`, `memory_read`, and `memory_search`.
 

@@ -472,6 +472,9 @@ export function DreamTab(props) {
                     h('button', { type: 'button', 'aria-pressed': isRejected ? 'true' : 'false', disabled: !idle || readOnly, onClick: () => !isRejected && decide(item.file, false) }, icon('close', 12), t('tidy.reject')),
                   ),
             ),
+            pending.rationales?.[item.file] ? h('div', { className: 'ccm-op-note' },
+              h('div', { className: 'ccm-diff-label' }, t('tidy.nextTime')),
+              h('div', null, pending.rationales[item.file])) : null,
             isUnsupported && kind !== 'index'
               ? h('p', { className: 'ccm-note-error ccm-op-note' }, t(matchedSource
                 ? (decision === 'passed' ? 'tidy.sourcePartialConfirmed' : 'tidy.sourcePartial')

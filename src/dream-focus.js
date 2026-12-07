@@ -14,7 +14,7 @@ import { scanSecrets } from './secrets.js';
 import { committedCorrectionEvidence, correctionCovered, usesSupersededValue } from './correction-coverage.js';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
-import { describeRecallConcern, recallOutcomeSuspects } from './recall-outcomes.js';
+import { describeRecallConcern, recallOutcomeEvidence, recallOutcomeSuspects } from './recall-outcomes.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3 };
@@ -93,7 +93,9 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       : [];
     const related = [...new Set([...correctedCited, ...modifiedCited])];
     const missing = wikiNoteSources(entry.cited).filter((file) => !knownFiles.has(file));
-    return related.length || missing.length ? { entry, related, modifiedCited, missing, reason: 'wiki-correction' } : undefined;
+    const unchecked = (await pctx.store.wikiUncheckedSources(entry.cited, knownFiles)).filter((file) => knownFiles.has(file));
+    return related.length || missing.length || unchecked.length
+      ? { entry, related, modifiedCited, missing, unchecked, reason: 'wiki-correction' } : undefined;
   })).sort((a, b) => byRecall(a.entry, b.entry));
   const brokenByFile = new Map(broken.map(({ entry, check }) => [entry.file, check]));
   const correctedFiles = new Set(correctedTargets.map(({ entry }) => entry.file));
@@ -107,7 +109,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   ];
   const counts = Object.fromEntries(Object.keys(LIMITS).map((reason) => [reason, 0]));
   const selected = [];
-  for (const { entry, reason, check, related, modifiedCited, missing, siblings, outcome } of targets) {
+  for (const { entry, reason, check, related, modifiedCited, missing, unchecked, siblings, observations } of targets) {
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
@@ -125,16 +127,21 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       inputs.push(citedHashes);
     }
     if (missing?.length) inputs.push(missing);
+    if (unchecked?.length) inputs.push(await Promise.all(unchecked.map(async (name) => {
+      const cited = entries.find(({ file }) => file === name);
+      return [name, cited.revision, (await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, cited.sources,
+        { withRevision: true, expectedVersions: cited.sourceVersions })).items];
+    })));
     if (siblings?.length) inputs.push(siblings.map((name) => [name, active.find(({ file }) => file === name)?.revision]));
-    if (outcome) inputs.push(outcome.evidence);
+    if (observations) inputs.push(observations);
     const key = memoryHash(JSON.stringify(inputs));
     if (!wikiOnly && (snapshot.dreamMaintenance?.[file] === key || pendingMaintenance.has(key))) continue;
-    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, siblings, outcome });
+    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, unchecked, siblings, observations });
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
-  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, siblings, outcome }) => {
-    if (outcome) return `- ${file}: ${describeRecallConcern(outcome)}. Check scope and the outcome before proposing corrections.`;
+  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, siblings, observations }) => {
+    if (observations) return `- ${file}: ${describeRecallConcern(observations)}`;
     if (related) {
       const modifiedSet = new Set(modifiedCited ?? []);
       const userUpdated = related.filter((name) => !modifiedSet.has(name) || snapshot.wikiCorrections?.[name]);
@@ -142,7 +149,8 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       const updated = userUpdated.length ? `user corrected ${userUpdated.join(', ')}. Read and cite the corrected notes when updating the page.` : '';
       const edited = diskEdited.length ? `cited notes modified on disk: ${diskEdited.join(', ')}. Re-check and update the page.` : '';
       const lost = missing?.length ? `cited notes missing: ${missing.join(', ')}. Recheck affected claims against surviving evidence, then update or retire the page.` : '';
-      return `- ${file}: ${[updated, edited, lost].filter(Boolean).join(' ')}`;
+      const anchors = unchecked?.length ? `repository anchors need review for ${unchecked.join(', ')}. Recheck those notes before treating the guide as current.` : '';
+      return `- ${file}: ${[updated, edited, lost, anchors].filter(Boolean).join(' ')}`;
     }
     const [first] = brokenSources;
     const correction = reason === 'corrected'
@@ -173,7 +181,8 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       request = eventText(event);
       if (scanSecrets(request).matches.length) return undefined;
     }
-    const written = await committedCorrectionEvidence(pctx.store, saved.files.filter((file) => knownFiles.has(file)), request);
+    const projectFiles = saved.files.map((file) => file.replace(/^project\//u, '')).filter((file) => knownFiles.has(file));
+    const written = await committedCorrectionEvidence(pctx.store, projectFiles, request);
     return correctionCovered(request, written) ? item : undefined;
   });
   const settledIds = new Set(settledCorrections.map(({ id }) => id));
@@ -192,15 +201,21 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     bypassMinSessions,
     settledCorrections,
     correctionSessions: [...new Set([...pendingCorrections.map(({ sessionId }) => sessionId),
-      ...selected.flatMap(({ outcome }) => outcome ? [outcome.evidence.sessionId] : [])])],
+      ...selected.flatMap(({ observations }) => observations?.map(({ sessionId }) => sessionId) ?? [])])],
     maintenance: selected.map(({ file, version, key, related }) => ({ file, version, key, ...(related ? { related } : {}) })),
   };
 }
 
 function recapExecutionTargets(entries, snapshot, pctx, awaiting, alreadyTargeted) {
-  return recallOutcomeSuspects(entries, snapshot).filter(({ entry, outcome }) => !alreadyTargeted.has(entry.file)
-    && !awaiting.has(outcome.evidence.sessionId) && pctx.state.flagsOf(outcome.evidence.sessionId).learn !== false)
-    .map((target) => ({ ...target, reason: 'execution-feedback' }));
+  return recallOutcomeSuspects(entries, snapshot).flatMap(({ entry, outcome }) => {
+    if (alreadyTargeted.has(entry.file)) return [];
+    const usable = recallOutcomeEvidence(outcome).filter(({ sessionId }) =>
+      !awaiting.has(sessionId) && pctx.state.flagsOf(sessionId).learn !== false);
+    const counterexamples = usable.filter(({ kind }) => kind !== 'helped').slice(-2);
+    if (!counterexamples.length) return [];
+    const successes = usable.filter(({ kind }) => kind === 'helped').slice(-2);
+    return [{ entry, observations: [...counterexamples, ...successes], reason: 'execution-feedback' }];
+  });
 }
 
 const SUSPECT_LIMITS = { dismissed: 8 };
@@ -219,6 +234,7 @@ export async function buildSuspects(pctx, { onUse = false } = {}) {
   const focus = await focusFrom(pctx, entries, metrics, snapshot, false, onUse);
   const byFile = new Map(entries.map((entry) => [entry.file, entry]));
   const suspects = new Map();
+  const reviewedSources = new Map();
   const add = (file, reason) => {
     if (!byFile.has(file)) return;
     suspects.set(file, [...(suspects.get(file) ?? []), reason]);
@@ -228,11 +244,13 @@ export async function buildSuspects(pctx, { onUse = false } = {}) {
       add(file, reason === 'corrected' ? 'the user corrected it since the last Dream' : 'a source anchor in its frontmatter no longer resolves');
     }
   }
-  for (const { entry, outcome } of recallOutcomeSuspects(entries, snapshot).slice(0, SUSPECT_LIMITS.dismissed)) {
-    if (pctx.state.flagsOf(outcome.evidence.sessionId).learn !== false) add(entry.file, describeRecallConcern(outcome));
+  for (const { entry, observations } of recapExecutionTargets(entries, snapshot, pctx, pendingDreamSessions(snapshot), new Set()).slice(0, SUSPECT_LIMITS.dismissed)) {
+    add(entry.file, describeRecallConcern(observations));
+    reviewedSources.set(entry.file, observations.map(({ sessionId }) => sessionId));
   }
   const dismissed = new Set(Object.values(snapshot.recallDismissals ?? {}).flat()
     .filter((ref) => typeof ref === 'string' && ref.startsWith('project/')).map((ref) => ref.slice('project/'.length)));
   [...dismissed].slice(-SUSPECT_LIMITS.dismissed).forEach((file) => add(file, 'the user dismissed it in recall as not relevant'));
-  return [...suspects].map(([file, reasons]) => ({ file, reasons, sourceSession: byFile.get(file).sourceSession || '' }));
+  return [...suspects].map(([file, reasons]) => ({ file, reasons, sourceSession: byFile.get(file).sourceSession || '',
+    ...(reviewedSources.has(file) ? { reviewSessions: reviewedSources.get(file) } : {}) }));
 }

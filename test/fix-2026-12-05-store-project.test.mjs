@@ -8,8 +8,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { exportFullBackup, importFullBackup } from '../src/import-export.js';
-import { buildPaths, canonicalProjectRoot, projectDirNameOf, projectSlug } from '../src/paths.js';
+import { ProjectState } from '../src/state.js';
+import { BACKUP_MANIFEST, exportFullBackup, importFullBackup, importLegacyProject } from '../src/import-export.js';
+import { buildUserPaths, buildPaths, canonicalProjectRoot, projectDirNameOf, projectSlug } from '../src/paths.js';
 import { prepareProjectDir } from '../src/project-dir.js';
 import { resolveConfig } from '../src/config.js';
 import { MemoryStore } from '../src/store.js';
@@ -299,4 +300,87 @@ test('recheckSources fails clearly and writes nothing when a source is unavailab
   assert.equal((await env.pctx.store.readEntry(saved.file)).raw, rawBefore);
   const none = await env.definitions.get('memory_save').execute({ name: 'plain', type: 'project', description: 'plain', content: 'No anchors.' }, exec);
   assert.equal((await env.definitions.get('memory_update').execute({ file: none.file, recheckSources: true }, exec)).error, 'NO_SOURCES');
+});
+
+test('full backup carries relevant project and profile revocations and preserves target consent', async (t) => {
+  const from = await storeIn(t);
+  const to = await storeIn(t);
+  const state = new ProjectState(from.paths);
+  const profile = (env) => new ProjectState(buildUserPaths({ memoryRoot: env.memoryRoot }));
+  await state.setSessionFlag('local', 'revoke', true);
+  await profile(from).setSessionFlag('global', 'revoke', true);
+  await profile(from).setSessionFlag('unrelated', 'revoke', true);
+  const target = new ProjectState(to.paths);
+  await target.setSessionFlag('local', 'learn', false);
+  const note = await from.store.saveEntry({ type: 'project', name: 'both', description: 'test', content: 'body',
+    source: { sessionId: 'global', evidenceSessions: ['local'] } });
+  const backup = path.join(from.tmp, 'backup');
+  await exportFullBackup({ ...from, state, targetDir: backup });
+  const manifestPath = path.join(backup, BACKUP_MANIFEST);
+  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  assert.deepEqual(manifest.revokedSessions.sort(), ['global', 'local']);
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, revokedSessions: [null] }));
+  assert.equal((await importFullBackup({ ...to, sourceDir: backup })).error, 'invalid-backup-format');
+  assert.equal((await to.store.listEntries()).length, 0);
+  await fs.writeFile(manifestPath, JSON.stringify(manifest));
+  assert.equal((await importFullBackup({ ...to, sourceDir: backup })).ok, true);
+  assert.deepEqual((await target.readSessionFlags()).local, { learn: false, revoke: true });
+  assert.equal((await profile(to).readSessionFlags()).global.revoke, true);
+  assert.equal((await to.store.readEntry(note.file)).frontmatter.source_session, 'global');
+  delete manifest.revokedSessions;
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: 2 }));
+  const older = await storeIn(t);
+  assert.equal((await importFullBackup({ ...older, sourceDir: backup })).ok, true);
+});
+
+test('restoring an index retains manual order and hooks while protecting existing destination entries', async (t) => {
+  const from = await storeIn(t);
+  for (const name of ['alpha', 'beta']) {
+    await from.store.saveEntry({ type: 'project', name, description: 'generated', content: 'body' });
+  }
+  const beta = '- [Do this first](project_beta.md) — bespoke hook B';
+  const alpha = '- [Next](project_alpha.md) — bespoke hook A';
+  const curated = ['# Field guide', beta, '## Later', alpha].join('\n');
+  await from.store.writeIndex(curated);
+  const backup = path.join(from.tmp, 'backup');
+  await exportFullBackup({ ...from, targetDir: backup });
+  const to = await storeIn(t);
+  await importFullBackup({ ...to, sourceDir: backup });
+  assert.equal((await to.store.indexText()).trim(), curated);
+  const mixed = await storeIn(t);
+  await mixed.store.saveEntry({ type: 'project', name: 'alpha', description: 'local', content: 'keep local' });
+  const local = '- [Existing](project_alpha.md) — keep my local hook';
+  await mixed.store.writeIndex(local);
+  const result = await importFullBackup({ ...mixed, sourceDir: backup });
+  assert.ok(result.skipped.some((entry) => entry.file === 'project_alpha.md'));
+  assert.deepEqual((await mixed.store.indexText()).trim().split('\n'), [local, beta]);
+});
+
+test('confirmed legacy ownership adopts an empty placeholder and merges safely into a populated store', async (t) => {
+  for (const populated of [false, true]) {
+    const env = await storeIn(t);
+    const { paths, store } = env;
+    const legacy = path.join(paths.root, 'projects', paths.legacyProjectDirName);
+    await fs.mkdir(path.join(legacy, 'memory'), { recursive: true });
+    for (const file of ['project_conflict.md', 'project_legacy.md']) {
+      await fs.writeFile(path.join(legacy, 'memory', file), '---\nname: Legacy\ntype: project\n---\nOriginal body.\n');
+    }
+    await fs.writeFile(path.join(paths.projectDir, '.project-root'), paths.canonicalRoot);
+    await fs.writeFile(path.join(legacy, '.project-root'), paths.canonicalRoot);
+    if (populated) await store.saveEntry({ type: 'project', name: 'conflict', description: 'local', content: 'Keep local' });
+    const opened = await prepareProjectDir(paths);
+    if (populated) {
+      assert.match(opened.migrationWarning, /--format=legacy/u);
+      const result = await importLegacyProject({ paths, store, sourceDir: legacy });
+      assert.deepEqual(result.imported, ['project_legacy.md']);
+      assert.ok(result.skipped.some((entry) => entry.file === 'project_conflict.md'));
+      assert.match((await store.readEntry('project_conflict.md')).body, /Keep local/u);
+      assert.ok((await fs.stat(legacy)).isDirectory());
+    } else {
+      assert.equal(opened.migrationWarning, undefined);
+      await assert.rejects(fs.stat(legacy), { code: 'ENOENT' });
+      assert.deepEqual((await fs.readdir(paths.root)).filter((f) => f.startsWith('.migration-')), []);
+    }
+    assert.match((await store.readEntry('project_legacy.md')).body, /Original body/u);
+  }
 });

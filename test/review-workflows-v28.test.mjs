@@ -35,28 +35,35 @@ test('deleting a corrected source holds its Wiki contents and warns when recall 
   assert.equal(await store.wikiNeedsReview(['project_ship.md'], state.snapshot().wikiCorrections), true);
 });
 
-test('a capped extract advances its cursor but persists incomplete coverage across reload', async (t) => {
+test('a capped extract retries the last window across reload without rewriting its saved note', async (t) => {
   const env = await toolsEnv(t, { autoExtract: true, autoExtractMaxItems: 1 });
   const events = [{ seq: 1, type: 'user/message', data: { message: { role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'Production ships Fridays. Staging uses dataset Birch.' }] } } }];
   env.host.services.sessionQuery = { readSession: async () => ({ events }) };
   let calls = 0;
-  env.host.services.llm.stream = () => ++calls === 1 ? streamOf([
+  env.host.services.llm.stream = () => ++calls <= 2 ? streamOf([
     ...['Production schedule', 'Staging dataset'].map((name, index) => ({ type: 'block-end', block: {
       type: 'tool-call', id: 'c' + index, name: 'memory_save', arguments: {
-        name, type: 'project', description: name,
+        name: calls === 2 && index === 0 ? 'Renamed production fact' : name, type: 'project', description: name,
         content: index ? 'Staging uses dataset Birch.' : 'Production ships Fridays.',
         citations: [{ seq: 1, quote: index ? 'Staging uses dataset Birch.' : 'Production ships Fridays.' }],
       },
     } })),
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ]) : streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
-  const out = await runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1' });
+  const extract = () => runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1' });
+  const out = await extract();
   assert.equal(out.written, 1);
   assert.equal(calls, 1);
   await env.pctx.state.read();
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1);
+  env.runtime.extractCursors.clear();
+  env.runtime.turnState.clear();
+  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, undefined);
   assert.equal(env.pctx.state.snapshot().extractIncomplete?.s1, 1);
+  assert.equal((await extract()).written, 1);
+  assert.equal((await extract()).reason, 'no-writes');
+  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1);
+  assert.deepEqual((await env.pctx.store.listEntries()).map(({ name }) => name).sort(), ['Production schedule', 'Staging dataset']);
 });
 
 test('panel creates global user notes and edits them by explicit, collision-safe reference', async (t) => {

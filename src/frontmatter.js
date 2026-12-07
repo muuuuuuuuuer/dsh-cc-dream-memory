@@ -40,12 +40,12 @@ export const FRONTMATTER_FIELDS = Object.freeze([
 ]);
 
 const OPENING = /^---[ \t]*\r?\n/;
-const BODY = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const BODY = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/;
 const KEY_VALUE = /^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/;
 /** Scalars that would need quoting to stay one plain YAML scalar. */
 const NEEDS_QUOTE = /^[-?:,\[\]{}#&*!|>'"%@`]/;
-/** A colon followed by whitespace would start a nested mapping in YAML. */
-const COLON_SPACE = /:[ \t]/;
+/** A colon followed by whitespace or end-of-line would start a nested mapping in YAML. */
+const COLON_SPACE = /:(?:[ \t]|$)/;
 const HASH_SPACE = /[ \t]#/;
 
 /**
@@ -172,7 +172,7 @@ export function parseFrontmatter(input) {
       raw,
     };
   }
-  const data = parseFields(match[1]);
+  const data = parseFields(match[1] ?? '');
   const body = text.slice(match[0].length).replace(/^\n/, '').replace(/\n+$/, '');
   return { data, frontmatter: data, body, hasFrontmatter: true, raw };
 }

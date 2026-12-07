@@ -75,6 +75,55 @@ test('the state file is synced before it replaces the old one', async (t) => {
   assert.equal(JSON.parse(await fs.readFile(stateFile, 'utf8')).sessionsSince[0].id, 's1');
 });
 
+test('a state refresh keeps isolation active while reading the separate flags file', async (t) => {
+  const { stateFile } = await tmpState(t);
+  const state = new ProjectState({ stateFile });
+  await state.ensureSession('isolated');
+  await state.setSessionFlag('isolated', 'isolate', true);
+
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const readFlags = state._readFlags.bind(state);
+  t.mock.method(state, '_readFlags', async () => {
+    started.resolve();
+    await release.promise;
+    return readFlags();
+  });
+
+  const refresh = state.read();
+  await started.promise;
+  try {
+    assert.equal(state.flagsOf('isolated').isolate, true);
+  } finally {
+    release.resolve();
+    await refresh;
+  }
+  assert.equal(state.flagsOf('isolated').isolate, true);
+});
+
+test('a bookkeeping write cannot replace privacy flags saved during that write', async (t) => {
+  const { stateFile } = await tmpState(t);
+  const state = new ProjectState({ stateFile });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const writeState = state._writeState.bind(state);
+  t.mock.method(state, '_writeState', async (...args) => {
+    started.resolve();
+    await release.promise;
+    return writeState(...args);
+  });
+
+  const bookkeeping = state.ensureSession('isolated');
+  await started.promise;
+  try {
+    await state.setSessionFlag('isolated', 'isolate', true);
+  } finally {
+    release.resolve();
+    await bookkeeping;
+  }
+  assert.equal(state.flagsOf('isolated').isolate, true);
+});
+
 test('session flags survive a reset of the state file', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
@@ -219,4 +268,15 @@ test('a failed extraction is retried once when its backoff ends, without another
   // Disposing clears timers: nothing further runs.
   dispose();
   Date.now = realNow;
+});
+
+test('a well-formed JSON document with a mistyped consent flag recovers or fails closed', async (t) => {
+  const { stateFile, flagsFile } = await tmpState(t);
+  const state = new ProjectState({ stateFile });
+  await state.setSessionFlag('withdrawn', 'revoke', true);
+  const malformed = JSON.stringify({ sessionFlags: { withdrawn: { revoke: 'true' } } });
+  await fs.writeFile(flagsFile, malformed);
+  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).withdrawn.revoke, true);
+  await fs.writeFile(flagsFile + '.backup', malformed);
+  await assert.rejects(new ProjectState({ stateFile }).readSessionFlags(), { code: 'SESSION_FLAGS_CORRUPT' });
 });

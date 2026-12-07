@@ -338,7 +338,9 @@ export class DreamEngine {
       beforePublish: async () => {
         const refs = boundEvidence.filter(({ file, sessionId }) => passedFiles.has(file) && sessionId);
         const noteRefs = boundEvidence.filter(({ file, source }) => passedFiles.has(file) && source === 'memory');
-        if (!refs.length && !noteRefs.length) return [];
+        const agentRefs = boundEvidence.filter(({ file, source, memoryFile }) =>
+          passedFiles.has(file) && source === 'agent-memory' && typeof memoryFile === 'string');
+        if (!refs.length && !noteRefs.length && !agentRefs.length) return [];
         const freshFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
         const query = this.runtime.ctx?.get?.('sessionQuery');
         const snapshots = new Map();
@@ -349,9 +351,30 @@ export class DreamEngine {
           const source = await readStore.readEntry(memoryFile).catch(() => null);
           if (!source || !await allowNote(source)) invalid.add(file);
         }
-        for (const { file, sessionId, seq, quote, role } of refs) {
+        const agentStores = agentRefs.length ? await this.runtime.agentMemoryStores?.(pctx) : null;
+        for (const { file, memoryFile } of agentRefs) {
+          const rawRef = memoryFile.startsWith('agent:') ? memoryFile.slice('agent:'.length) : '';
+          const slash = rawRef.indexOf('/');
+          const preset = slash > 0 ? rawRef.slice(0, slash) : '';
+          const noteName = slash > 0 ? rawRef.slice(slash + 1) : '';
+          const agentStore = preset && agentStores ? agentStores.get(preset) : null;
+          const source = agentStore && noteName ? await agentStore.readEntry(noteName, 'project').catch(() => null) : null;
+          if (!source || !await allowNote(source)) {
+            invalid.add(file);
+          } else {
+            for (const id of [source.frontmatter?.source_session, ...(source.frontmatter?.evidence_sessions ?? [])]) {
+              if (id) refs.push({ file, sessionId: id, checkFlagOnly: true });
+            }
+          }
+        }
+        for (const { file, sessionId, seq, quote, role, checkFlagOnly } of refs) {
           const flags = freshFlags[sessionId];
-          if (flags?.revoke || flags?.isolate || flags?.learn === false || typeof query?.readSession !== 'function') {
+          if (flags?.revoke || flags?.isolate || flags?.learn === false) {
+            invalid.add(file);
+            continue;
+          }
+          if (checkFlagOnly) continue;
+          if (typeof query?.readSession !== 'function') {
             invalid.add(file);
             continue;
           }
@@ -396,7 +419,14 @@ export class DreamEngine {
           });
           // Settlement is the last step under the write transaction. A failed
           // state write must restore the same pages and index as a failed copy.
-          const sessionIds = [...new Set(boundEvidence.filter(({ file }) => passedFiles.has(file)).map(({ sessionId }) => sessionId).filter(Boolean))];
+          const liveNotes = await Promise.all(projectPassed.map(({ file }) => store.readEntry(file, 'project').catch(() => null)));
+          const sessionIds = [...new Set([
+            ...boundEvidence.filter(({ file }) => passedFiles.has(file)).map(({ sessionId }) => sessionId),
+            ...liveNotes.flatMap((note) => [
+              note?.frontmatter?.source_session,
+              ...(note?.frontmatter?.evidence_sessions ?? []),
+            ]),
+          ].filter(Boolean))];
           const flags = await this.runtime.readEvidenceFlags?.(pctx) ?? {};
           if (sessionIds.some((id) => flags[id]?.revoke || flags[id]?.isolate || flags[id]?.learn === false)) {
             throw new Error('A cited source was withdrawn during publication');
@@ -727,6 +757,7 @@ async function writeSwitchMeta(store, paths, payload) {
     confirmedWithoutSource: Array.isArray(payload.confirmedWithoutSource) ? payload.confirmedWithoutSource : [],
     evidence: payload.evidence,
     ...(payload.priorVerification ? { priorVerification: payload.priorVerification } : {}),
+    ...(payload.userPriorVerification ? { userPriorVerification: payload.userPriorVerification } : {}),
     // Shared user notes this switch wrote; the pre-switch copies sit in `<dir>/user-layer/`.
     ...(Array.isArray(payload.userLayer) && payload.userLayer.length > 0 ? { userLayer: payload.userLayer } : {}),
     backupDir,

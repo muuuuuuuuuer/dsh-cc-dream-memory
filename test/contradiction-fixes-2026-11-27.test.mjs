@@ -120,8 +120,8 @@ test('deleting a note clears both wikiCorrections and its verification ledger en
   assert.equal((await readLedger(env.pctx.store, 'project')).entries[saved.file], undefined);
 });
 
-test('auto-extract advances cursor even when hitting autoExtractMaxItems cap', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1, autoExtractMaxItems: 1, autoDreamEnabled: false });
+test('auto-extract schedules a continuation after the write cap, even with Dream off', async (t) => {
+  const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1, autoExtractIdleMs: 50, autoExtractMaxItems: 1, autoDreamEnabled: false });
   let calls = 0;
   env.host.services.llm.stream = () => {
     calls += 1;
@@ -129,6 +129,12 @@ test('auto-extract advances cursor even when hitting autoExtractMaxItems cap', a
       return streamOf([
         { type: 'block-end', block: { type: 'tool-call', id: 'c1', name: 'memory_save', arguments: { name: 'first', type: 'project', description: 'First', content: 'First durable fact.', citations: [{ seq: 5, quote: 'First durable fact.' }] } } },
         { type: 'block-end', block: { type: 'tool-call', id: 'c2', name: 'memory_save', arguments: { name: 'second', type: 'project', description: 'Second', content: 'Second durable fact.', citations: [{ seq: 5, quote: 'Second durable fact.' }] } } },
+        { type: 'finish', reason: { kind: 'tool-calls' } },
+      ]);
+    }
+    if (calls === 2) {
+      return streamOf([
+        { type: 'block-end', block: { type: 'tool-call', id: 'c3', name: 'memory_save', arguments: { name: 'second', type: 'project', description: 'Second', content: 'Second durable fact.', citations: [{ seq: 5, quote: 'Second durable fact.' }] } } },
         { type: 'finish', reason: { kind: 'tool-calls' } },
       ]);
     }
@@ -145,7 +151,9 @@ test('auto-extract advances cursor even when hitting autoExtractMaxItems cap', a
   t.after(() => dispose?.());
   env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
   await waitFor(() => env.pctx.state.snapshot().extractSeqs.s1 === 5);
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 5);
+  assert.equal(calls, 3);
+  assert.deepEqual((await env.pctx.store.listEntries()).map(({ name }) => name).sort(), ['first', 'second']);
+  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, undefined);
 });
 
 test('buildInjectionText adjusts user-memory scope wording and saveRulesFile honors rulesMaxChars', async (t) => {

@@ -52,7 +52,7 @@ const submitSchema = {
   type: 'object',
   properties: {
     done: { type: 'boolean', description: 'true ends the run. Call it once, after the last changes.' },
-    skipped_sessions: { type: 'array', items: { type: 'string' }, description: 'Offered sessions you screened and found nothing reusable in. They count as reviewed without being read to the end.' },
+    skipped_sessions: { type: 'array', items: { type: 'string' }, description: 'Offered sessions you screened with nothing reusable, or preloaded session digests you finished reviewing (even when cited). They count as reviewed without calling dream_read_session.' },
     changes: {
       type: 'array',
       description: 'Every change needs at least one citation that checks out; citations that do not are dropped and named in the reply. If no citation of some change checks out, no change in the call is applied and the reply says why. A memory_file citation refers to a note as it was before this run.',
@@ -74,7 +74,7 @@ const submitSchema = {
           merges: { type: 'array', items: { type: 'string' }, description: 'Notes whose facts this change takes over.' },
           moved_to: { type: 'string', description: 'For delete, the note or wiki page the facts moved into.' },
           retire: { type: 'boolean', description: 'Set true only to hide this whole page from the index and recall with a STATUS: line other than current. To retire a page, prefer delete.' },
-          rationale: { type: 'string', maxLength: 240, description: 'One short line stating what future mistake this prevents or what repeated investigation it saves.' },
+          rationale: { type: 'string', maxLength: 240, description: 'One short line for the reviewer. Say when the change applies and what the agent will do differently or verify next time.' },
         },
         required: ['file', 'op', 'citations'],
         additionalProperties: false,

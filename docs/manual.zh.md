@@ -219,7 +219,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 
 - **恢复语义**：每次切换生成 `.dreams/<ts>/meta.json`（含被改/新建/删除的文件与切换后的哈希）；`/memory undo`（或 UI Dream 历史里的 Restore）只还原被那次切换改过的笔记、只把新建的文件移入 `.trash/`，其余保持你现在的修改；连续 undo 会逐个批次回退；Dream 标签的历史列出批次。
 - **编辑/合并/审计**：`POST /file`、`POST /merge`、`GET /file-history` + UI（Edit 表单、文件多选 Merge、History 折叠）替代“只能靠工具改”。
-- **检索**：`memory_search` + `/memory search` + UI 搜索框；相关度 = name(5)/description(3)/body(1) + phrase bonus + 30 天 recency，支持 type/scope 过滤与分页；语义检索（embedding）仍留作路线。
+- **检索**　`memory_search`、`/memory search` 和面板搜索框都支持按名称、简介、文件名和正文查找。完整错误码、路径和代码符号可直接粘贴。多个查询词共同命中时排名更高，中英术语可以交叉匹配。返回的摘录优先展示匹配最充分的正文行。搜索支持类型、范围和分页。
 - **Claude Code 互通**：`/memory import <dir>` 读取 CC 的 `memory/MEMORY.md`+topic 文件（有/无 frontmatter 均可，重复跳过）；`/memory export <dir>` 产出同款布局 + `rules` 写到 `.claude/rules/dsh-memory.md`。
 - **团队/子会话**：`subagentMemory` 明确归属；所有写工具/写命令对 `off` 模式下的 subagent 返回 `subagent-readonly`，只读工具照常；`shared` 写项目库，`own` 只写自己的目录。
 - **事务一致性**：`src/lock.js` 跨进程写锁包裹 store 所有 mutating 方法（`.write.lock`，TTL 30s），与 dream 的 `.consolidate-lock` 互补；各 op 写入 + reconcile 仍是“最终一致”，不是跨文件事务。

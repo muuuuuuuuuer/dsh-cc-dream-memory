@@ -133,12 +133,13 @@ function loadOrCreateApiToken(file) {
   return token;
 }
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, headers = {}) {
   const body = JSON.stringify(lossless(payload));
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': Buffer.byteLength(body),
+    ...headers,
   });
   res.end(body);
 }
@@ -148,16 +149,22 @@ function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        settled = true;
+        chunks.length = 0;
+        req.pause?.();
         reject(Object.assign(new Error('request body too large'), { code: 'BODY_TOO_LARGE' }));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (raw === '') return resolve({});
       try {
@@ -170,7 +177,11 @@ function readBody(req) {
         reject(Object.assign(new Error('request body is not valid JSON'), { code: 'BAD_BODY' }));
       }
     });
-    req.on('error', reject);
+    req.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
   });
 }
 
@@ -549,7 +560,8 @@ export function createHttpHandler({ runtime, token }) {
       if (route === '/restore' && method === 'POST') {
         const body = await readBody(req);
         const resolved = await resolveProject(body.sessionId);
-        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
+        const projectContext = body.kind === 'backup' && resolved?.agentMemory === true && resolved.baseProjectContext
+          ? resolved.baseProjectContext : resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         try {
           const result = await service.restore(projectContext, {
@@ -597,7 +609,7 @@ export function createHttpHandler({ runtime, token }) {
         return sendJson(res, 400, { ok: false, error: 'bad-body', message: String(error?.message ?? 'invalid JSON body') });
       }
       if (code === 'BODY_TOO_LARGE') {
-        return sendJson(res, 413, { ok: false, error: 'body-too-large', message: 'request body exceeds 256 KiB' });
+        return sendJson(res, 413, { ok: false, error: 'body-too-large', message: 'request body exceeds 256 KiB' }, { connection: 'close' });
       }
       if (code === 'UNKNOWN_SESSION') {
         return sendJson(res, 400, {

@@ -17,7 +17,25 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { withFileLock } from './lock.js';
 import { stripVerification } from './memory-body.js';
+
+const RETRY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function readFileWithRetry(file) {
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await fs.readFile(file, 'utf8');
+    } catch (error) {
+      lastError = error;
+      if (!RETRY_CODES.has(error?.code) || attempt === 4) throw error;
+      await sleep(20 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
 
 // A dot file, so the memory folder a user opens or copies holds only notes.
 export const LEDGER_FILE = '.verification.json';
@@ -78,16 +96,21 @@ function isFieldRecord(record) {
     && typeof record.descriptionHash === 'string';
 }
 
-/** Read the ledger; a missing or unreadable file means "nothing verified". */
-export async function readLedger(store, scope = 'project') {
+async function parseLedgerFile(store, scope, { strict = false } = {}) {
   let parsed;
   try {
-    parsed = JSON.parse(await fs.readFile(ledgerPath(store, scope), 'utf8'));
+    parsed = JSON.parse(await readFileWithRetry(ledgerPath(store, scope)));
   } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      if (strict) throw error;
+      return { version: LEDGER_VERSION, entries: {} };
+    }
     try {
-      if (error?.code !== 'ENOENT') throw error;
-      parsed = JSON.parse(await fs.readFile(legacyLedgerPath(store, scope), 'utf8'));
-    } catch {
+      parsed = JSON.parse(await readFileWithRetry(legacyLedgerPath(store, scope)));
+    } catch (legacyError) {
+      if (legacyError?.code !== 'ENOENT') {
+        if (strict) throw legacyError;
+      }
       return { version: LEDGER_VERSION, entries: {} };
     }
   }
@@ -96,6 +119,11 @@ export async function readLedger(store, scope = 'project') {
     if (isFieldRecord(record)) entries[file] = record;
   }
   return { version: LEDGER_VERSION, entries };
+}
+
+/** Read the ledger; a missing or unreadable file means "nothing verified". */
+export async function readLedger(store, scope = 'project') {
+  return parseLedgerFile(store, scope, { strict: false });
 }
 
 async function writeLedger(store, scope, ledger) {
@@ -126,12 +154,12 @@ async function writeRecord({ store, scope, file, record }) {
       ? record.date
       : new Date().toISOString().slice(0, 10),
   };
-  return serialized(key, async () => {
-    const ledger = await readLedger(store, scope);
+  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
+    const ledger = await parseLedgerFile(store, scope, { strict: true });
     ledger.entries[file] = dated;
     await writeLedger(store, scope, ledger);
     return dated;
-  });
+  }, { strict: true, reclaimDeadOwner: true }));
 }
 
 /**
@@ -199,13 +227,13 @@ export async function recordVerifiedEntry({
 export async function removeVerification(store, scope = 'project', file) {
   if (typeof file !== 'string' || file === '') return false;
   const key = ledgerPath(store, scope);
-  return serialized(key, async () => {
-    const ledger = await readLedger(store, scope);
+  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
+    const ledger = await parseLedgerFile(store, scope, { strict: true });
     if (!Object.hasOwn(ledger.entries, file)) return false;
     delete ledger.entries[file];
     await writeLedger(store, scope, ledger);
     return true;
-  });
+  }, { strict: true, reclaimDeadOwner: true }));
 }
 
 /** Restore a previously captured verification ledger record (used by Dream undo and full backup import). */

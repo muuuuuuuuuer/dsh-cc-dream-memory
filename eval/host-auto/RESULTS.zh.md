@@ -135,7 +135,7 @@ C 组在抽取快照上手动运行一次 Dream，用时 102 秒，记录 430,07
 - **冻结输入的档位对照。** 会话事件 SHA-256 为 `ec6ff7fc71def4a7c9e22f92b9f6af41cdc5fe51dd82a59465e09ffeec6f3371`，Dream 前笔记 SHA-256 为 `1f12850c0e8c9ba1b04e14751995550128f7e7edc4b232fb376973211a896009`。宿主请求日志确认档位应用在 Dream 子代理上。低档曾因 `subagent-error` 暂停，恢复耗时计入总耗时。两轮各有 1 次 `dream_submit`，分别采纳 3 项和 2 项提案。低档补对 Q03、Q07，漏掉 Q08 的两个缓存版本字段。两档都漏掉 Q10 最近一次成功的 build `8820`。
 - **费用口径。** 按 DeepSeek Flash 公布的高峰价，每百万未命中输入 $0.30、缓存命中输入 $0.006、输出 $1.20。压缩前后估算为 $0.02762 → $0.03448。同输入高低档为 $0.02653 → $0.02328。估算只计 Dream 请求。[DeepSeek 定价](https://api-docs.deepseek.com/quick_start/pricing/)
 
-同组档位实验每档一次，字段总分相同且错误分布不同。另有独立的召回选择器高档与关闭思考对照，记录候选实际送达及延迟，见[中文 README](../../README.zh.md#dream-成本与推理档位实验)及[召回评测复现](../opt-baseline/README.md)。Dream 对照的命令和复用快照方法见[宿主复现](README.md)。
+同组档位实验每档一次，字段总分相同且错误分布不同。另有独立的召回选择器高档与关闭思考对照，记录候选实际送达及延迟，见 [0.32.0 中文 README](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/README.zh.md#dream-成本与推理档位实验)及[召回评测复现](../opt-baseline/README.md)。Dream 对照的命令和复用快照方法见[宿主复现](README.md)。
 
 ## 执行期失败召回对照
 

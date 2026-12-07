@@ -33,6 +33,24 @@ const MAX_RECALL_RECEIPTS = 512;
 const MAX_RECALL_EXPOSURE_SESSIONS = 32;
 const MAX_RECALL_EXPOSURES_PER_SESSION = 2;
 
+function normalizeRecallObservations(items) {
+  const groups = new Map();
+  const kept = [];
+  for (const item of (Array.isArray(items) ? items : []).slice(-40).reverse()) {
+    if (!['helped', 'failed', 'contradicted'].includes(item?.kind) || typeof item.sessionId !== 'string' || !item.sessionId
+      || !Number.isSafeInteger(item.seq) || item.seq < 0) continue;
+    const environment = ['staging', 'production', 'preview', 'local'].includes(item.environment) ? item.environment : '';
+    const key = `${item.kind}/${environment}`;
+    const observations = groups.get(key) ?? [];
+    if (observations.length >= 2 || observations.some(({ sessionId }) => sessionId === item.sessionId)) continue;
+    const observation = { kind: item.kind, environment, sessionId: item.sessionId, seq: item.seq };
+    observations.push(observation);
+    kept.push(observation);
+    groups.set(key, observations);
+  }
+  return kept.reverse();
+}
+
 function normalizeRecallOutcomes(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
@@ -46,6 +64,7 @@ function normalizeRecallOutcomes(value) {
           revision: row.revision,
           failed: extractionCount(row.failed),
           executed: extractionCount(row.executed),
+          ...(row.observations?.length ? { observations: normalizeRecallObservations(row.observations) } : {}),
           ...(typeof row.evidence?.sessionId === 'string' && Number.isSafeInteger(row.evidence.seq)
             ? { evidence: { sessionId: row.evidence.sessionId, seq: row.evidence.seq } } : {}),
         } : {}),
@@ -401,6 +420,23 @@ function recordRunDecision(state, runId, decision) {
     applied: decision === 'applied' || decision === 'partially-applied' });
 }
 
+function mergeExposure(previous, patch) {
+  const merged = { ...(previous ?? {}), ...(patch ?? {}) };
+  if (Array.isArray(previous?.opening) || Array.isArray(patch?.opening)) {
+    const seen = new Set();
+    const combined = [];
+    for (const item of [...(previous?.opening ?? []), ...(patch?.opening ?? [])]) {
+      if (!item || typeof item !== 'object') continue;
+      const id = `${item.scope ?? 'project'}:${item.file ?? ''}:${item.revision ?? ''}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      combined.push(item);
+    }
+    merged.opening = combined;
+  }
+  return merged;
+}
+
 export class ProjectState {
   /** @param {{stateFile:string}} paths */
   constructor(paths) {
@@ -414,6 +450,7 @@ export class ProjectState {
     this.flagsLockFile = `${this.flagsFile}.lock`;
     this.flagsUnavailable = false;
     this.flagsMirrored = false;
+    this.flagsRevision = 0;
     this.state = emptyState();
     this.loaded = false;
     this.saving = Promise.resolve();
@@ -435,16 +472,13 @@ export class ProjectState {
     let stateError;
     try {
       raw = await this._readForMutation();
-      if (raw !== undefined) this.state = normalize(raw);
     } catch (error) {
       stateError = error;
       // Transient read error: keep the in-memory state (first writer wins).
     }
-    try {
-      this.state.sessionFlags = await this._syncFlags(raw?.sessionFlags, stateError);
-    } catch {
-      // Keep the flags already in memory.
-    }
+    await this._refreshFlags(raw?.sessionFlags, stateError).catch(() => {});
+    // Scheduling state does not own the independently persisted flags.
+    if (raw !== undefined) this.state = { ...normalize(raw), sessionFlags: this.state.sessionFlags };
     this.loaded = true;
     return this.state;
   }
@@ -485,12 +519,13 @@ export class ProjectState {
       // The flags are not part of this file; refresh them from their own file.
       // An old state file's flags are moved over before this write drops them.
       let flagsMoved = true;
-      fresh.sessionFlags = await this._syncFlags(raw?.sessionFlags).catch(() => {
+      fresh.sessionFlags = await this._refreshFlags(raw?.sessionFlags).catch(() => {
         flagsMoved = false;
         return normalizeSessionFlags(raw?.sessionFlags ?? this.state.sessionFlags);
       });
       await mutator(fresh);
       await this._writeState(fresh, { keepFlags: !flagsMoved });
+      fresh.sessionFlags = this.state.sessionFlags;
       this.state = fresh;
       this.loaded = true;
       return fresh;
@@ -526,7 +561,8 @@ export class ProjectState {
     try {
       const flags = JSON.parse(raw)?.sessionFlags;
       if (!flags || typeof flags !== 'object' || Array.isArray(flags)
-        || Object.values(flags).some((value) => !value || typeof value !== 'object' || Array.isArray(value))) {
+        || Object.values(flags).some((value) => !value || typeof value !== 'object' || Array.isArray(value)
+          || ['use', 'learn', 'isolate', 'revoke'].some((key) => Object.hasOwn(value, key) && typeof value[key] !== 'boolean'))) {
         throw new Error('invalid session flags');
       }
       return normalizeSessionFlags(flags);
@@ -555,20 +591,31 @@ export class ProjectState {
    * older state file carried (`legacy`) are moved over once.
    */
   async _syncFlags(legacy, stateError) {
+    let stored = await this._readFlags();
+    if (stored === undefined) {
+      if (stateError) throw stateError;
+      const moved = normalizeSessionFlags(legacy);
+      stored = Object.keys(moved).length > 0 ? await this._mutateFlags(() => {}) : moved;
+    } else if (!this.flagsMirrored) {
+      const backup = await this._readFlagCopy(this.flagsBackupFile).catch(() => undefined);
+      if (backup === undefined) stored = await this._mutateFlags(() => {});
+      this.flagsMirrored = true;
+    }
+    return stored;
+  }
+
+  async _refreshFlags(legacy, stateError) {
+    const revision = this.flagsRevision;
     try {
-      let stored = await this._readFlags();
-      if (stored === undefined) {
-        if (stateError) throw stateError;
-        const moved = normalizeSessionFlags(legacy);
-        stored = Object.keys(moved).length > 0 ? await this._mutateFlags(() => {}) : moved;
-      } else if (!this.flagsMirrored) {
-        const backup = await this._readFlagCopy(this.flagsBackupFile).catch(() => undefined);
-        if (backup === undefined) stored = await this._mutateFlags(() => {});
-        this.flagsMirrored = true;
+      const flags = await this._syncFlags(legacy, stateError);
+      // A local edit can finish while a read is still returning older bytes.
+      if (this.flagsRevision === revision) {
+        this.state.sessionFlags = flags;
+        this.flagsUnavailable = false;
       }
-      this.flagsUnavailable = false;
-      return stored;
+      return this.state.sessionFlags;
     } catch (error) {
+      if (this.flagsRevision !== revision) return this.state.sessionFlags;
       this.flagsUnavailable = true;
       throw error;
     }
@@ -592,6 +639,7 @@ export class ProjectState {
       await this._writeJson(this.flagsBackupFile, record(protectedFlags));
       await this._writeJson(this.flagsFile, record(flags));
       await this._writeJson(this.flagsBackupFile, record(flags)).catch((error) => warn('privacy settings backup', error));
+      this.flagsRevision += 1;
       this.state.sessionFlags = flags;
       this.flagsUnavailable = false;
       this.flagsMirrored = true;
@@ -717,7 +765,7 @@ export class ProjectState {
   }
 
   /** Persist a revision-bound outcome once. Keep legacy rows readable. */
-  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence } = {}) {
+  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence, environment } = {}) {
     if (!['helped', 'contradicted', ...(revision ? ['executed', 'failed'] : [])].includes(kind)) return;
     const names = [...new Set((Array.isArray(files) ? files : [])
       .map((file) => String(file ?? '').trim())
@@ -734,6 +782,9 @@ export class ProjectState {
         row[kind] = (row[kind] ?? 0) + 1;
         row.lastAt = Math.max(row.lastAt, Number(now) || Date.now());
         if (evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
+        if (revision && evidence && kind !== 'executed') {
+          row.observations = [...(row.observations ?? []), { kind, environment, sessionId: evidence.sessionId, seq: evidence.seq }];
+        }
         state.recallOutcomes[file] = row;
         if (key) state.recallOutcomeReceipts.push(key);
       }
@@ -746,6 +797,7 @@ export class ProjectState {
   async noteExtractSeq(sessionId, seq, nextOffset, { advance = true, incompleteAt, writtenCount = 0, writtenFiles = [] } = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') return;
     const value = Math.max(0, Math.trunc(Number(seq) || 0));
+    const visibleThrough = Math.max(value, nextOffset?.seq ?? 0);
     await this._mutate((state) => {
       state.extractSeqs = state.extractSeqs && typeof state.extractSeqs === 'object' ? state.extractSeqs : {};
       if (value < Number(state.extractSeqs[sessionId] ?? 0)) return;
@@ -759,7 +811,7 @@ export class ProjectState {
         state.extractSeqs[sessionId] = value;
       }
       if (Number.isSafeInteger(incompleteAt) && incompleteAt >= 0) {
-        state.extractIncomplete[sessionId] = Math.max(state.extractIncomplete[sessionId] ?? 0, Math.min(incompleteAt, value));
+        state.extractIncomplete[sessionId] = Math.max(state.extractIncomplete[sessionId] ?? 0, Math.min(incompleteAt, visibleThrough));
       } else if (advance && !nextOffset && state.extractIncomplete[sessionId] > previousCursor && state.extractIncomplete[sessionId] <= value) {
         // A retry covered an earlier failure that had not advanced the cursor.
         delete state.extractIncomplete[sessionId];
@@ -770,7 +822,7 @@ export class ProjectState {
         const prev = state.extractWrittenSessions[sessionId] ?? { count: 0, lastSeq: 0, files: [] };
         state.extractWrittenSessions[sessionId] = {
           count: prev.count + Math.trunc(Number(writtenCount)),
-          lastSeq: Math.max(prev.lastSeq, value),
+          lastSeq: Math.max(prev.lastSeq, visibleThrough),
           files: [...new Set([...prev.files, ...(Array.isArray(writtenFiles) ? writtenFiles.filter((f) => typeof f === 'string') : [])])].slice(-20),
         };
       }
@@ -1042,9 +1094,7 @@ export class ProjectState {
   async readSessionFlags() {
     let stateError;
     const raw = await this._readForMutation().catch((error) => { stateError = error; });
-    const flags = await this._syncFlags(raw?.sessionFlags, stateError);
-    this.state.sessionFlags = flags;
-    return flags;
+    return this._refreshFlags(raw?.sessionFlags, stateError);
   }
 
   /** Whether this session is fully isolated from memory tools as well as automatic features. */
@@ -1070,6 +1120,15 @@ export class ProjectState {
     });
   }
 
+  async restoreRevocations(ids) {
+    if (!ids.length) return;
+    await this._mutateFlags((all) => {
+      for (const id of ids) {
+        Object.defineProperty(all, id, { value: { ...all[id], revoke: true }, enumerable: true, configurable: true, writable: true });
+      }
+    });
+  }
+
   /** Read persisted recent recall exposures for one session. */
   recallExposuresOf(sessionId) {
     if (typeof sessionId !== 'string' || sessionId === '') return [];
@@ -1085,7 +1144,7 @@ export class ProjectState {
       const existing = Array.isArray(current[sessionId]) ? current[sessionId] : [];
       const previous = existing.find((item) => item?.key === exposure.key);
       const next = [...existing.filter((item) => item && item.key !== exposure.key),
-        { ...previous, ...exposure }].slice(-MAX_RECALL_EXPOSURES_PER_SESSION);
+        mergeExposure(previous, exposure)].slice(-MAX_RECALL_EXPOSURES_PER_SESSION);
       delete current[sessionId];
       current[sessionId] = next;
       const keys = Object.keys(current);
@@ -1097,20 +1156,21 @@ export class ProjectState {
   }
 
   /** Restore backup metadata (wikiCorrections, correctedFiles) after a full backup import. */
-  async restoreBackupState({ wikiCorrections, correctedFiles, correctionVersions } = {}) {
+  async restoreBackupState({ wikiCorrections, correctedFiles, correctionVersions } = {}, imported) {
     await this._mutate((state) => {
       if (wikiCorrections && typeof wikiCorrections === 'object') {
         for (const [file, version] of Object.entries(wikiCorrections)) {
-          if (file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version)) {
+          if ((!imported || imported.has(file)) && file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version)) {
             state.wikiCorrections = { ...state.wikiCorrections, [file]: version };
           }
         }
       }
       if (Array.isArray(correctedFiles)) {
-        const merged = [...new Set([...state.correctedFiles, ...correctedFiles.filter((f) => typeof f === 'string' && f !== '')])].slice(-MAX_CORRECTED);
+        const restored = correctedFiles.filter((file) => typeof file === 'string' && file !== '' && (!imported || imported.has(file)));
+        const merged = [...new Set([...state.correctedFiles, ...restored])].slice(-MAX_CORRECTED);
         state.correctedFiles = merged;
         if (correctionVersions && typeof correctionVersions === 'object') {
-          for (const file of merged) {
+          for (const file of restored.filter((file) => merged.includes(file))) {
             if (typeof correctionVersions[file] === 'string' && correctionVersions[file] !== '') {
               state.correctionVersions = { ...state.correctionVersions, [file]: correctionVersions[file] };
             }

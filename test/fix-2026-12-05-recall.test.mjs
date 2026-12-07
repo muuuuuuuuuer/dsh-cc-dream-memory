@@ -185,6 +185,8 @@ test('a pinned note leaves the selector a slot and is not offered to it twice', 
 
 test('with a late selector the pinned notes still go out with the first step, and the late result adds only its picks', async (t) => {
   const { env, agentCtx } = await bigStore(t, { recallWaitMs: 100, recallTimeoutMs: 5000 });
+  await env.pctx.store.updateEntry('feedback_answer_tersely.md', { content: 'Answer in at most three sentences. ' + 'guidance '.repeat(100) });
+  await env.pctx.store.updateEntry('reference_0.md', { content: 'Reference 0. ' + 'details '.repeat(180) });
   const gate = {};
   env.host.services.llm = {
     stream() {
@@ -205,7 +207,8 @@ test('with a late selector the pinned notes still go out with the first step, an
   await sleep(20);
   const late = recallTexts(await agentCtx.preStep(history, { turn: 1, step: 2 }));
   assert.equal(late.length, 1, JSON.stringify(env.runtime.getLastRecall('session-1')));
-  assert.match(late[0], /Reference 0/u);
+  assert.match(late[0], /reference[_ ]0/iu);
+  assert.ok(first[0].length + late[0].length <= 2000, 'pinned and late messages share one character budget');
   assert.doesNotMatch(late[0], /Answer in at most three sentences/u);
 });
 

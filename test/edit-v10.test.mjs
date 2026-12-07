@@ -3,6 +3,7 @@
  * Contract §2. os.tmpdir() only; no LLM.
  */
 import { test } from 'node:test';
+import { memorySourcePolicy } from '../src/memory-source-policy.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -259,4 +260,22 @@ test('v10 edit: HTTP file/merge/file-history endpoints and commands', async (t) 
     assert.equal(res.kind, 'error');
     assert.match(res.text, /unknown \/memory subcommand/);
   }
+});
+
+test('editing then merging a note keeps all sessions able to withdraw its content', async (t) => {
+  const env = await runtimeEnv(t);
+  const { store, state } = env.pctx;
+  const a = await store.saveEntry({ name: 'first', type: 'project', description: 'first', content: 'First body',
+    source: { sessionId: 'original' } });
+  await store.updateEntry(a.file, { content: 'First body, edited', source: { sessionId: 'editor' } });
+  const b = await store.saveEntry({ name: 'second', type: 'project', description: 'second', content: 'Second body',
+    source: { sessionId: 'writer', evidenceSessions: ['evidence'] } });
+  const svc = await statusService(env);
+  const out = await svc.mergeFiles({ ...env.pctx, sessionId: 'merger' }, { files: [a.file, b.file], name: 'combined' });
+  const page = await store.readEntry(out.file);
+  assert.equal(page.frontmatter.source_session, 'merger');
+  assert.deepEqual(page.frontmatter.evidence_sessions.sort(), ['editor', 'evidence', 'original', 'writer']);
+  assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), true);
+  await state.setSessionFlag('original', 'revoke', true);
+  assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), false);
 });

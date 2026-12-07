@@ -23,8 +23,8 @@ async function seedRaw(env, items) {
   return written;
 }
 
-const OLD = '2026-01-01T00:00:00.000Z';
-const RECENT = '2026-11-07T10:00:00.000Z';
+const OLD = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString();
+const RECENT = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
 test('v10 search: ranks name hits over description and body hits', async (t) => {
   const env = await makeEnv(t);

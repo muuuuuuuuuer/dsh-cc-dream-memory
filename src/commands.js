@@ -32,14 +32,14 @@ const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>
  */
 function parsePathAndFlags(rawInput, verb) {
   const raw = typeof rawInput === 'string' ? rawInput : '';
-  const match = new RegExp(`(?:^|\\s)${verb}\\s+`, 'u').exec(raw);
+  const match = new RegExp(`(?:^|\\s)${verb}\\s+`, 'iu').exec(raw);
   if (match === null) return { path: '', format: '', overwrite: false };
   let rest = raw.slice(match.index + match[0].length).trim();
   let format = '';
   let overwrite = false;
   // Consume leading flags before the path.
   for (;;) {
-    const fmt = /^--format=(auto|claude|full)(?=\s|$)/iu.exec(rest);
+    const fmt = /^--format=([^\s]+)(?=\s|$)/iu.exec(rest);
     if (fmt) {
       format = fmt[1].toLowerCase();
       rest = rest.slice(fmt[0].length).trim();
@@ -70,7 +70,7 @@ function parsePathAndFlags(rawInput, verb) {
     }
   }
   // Consume trailing flags after the path.
-  const trailingFmt = /(?:^|\s)--format=(auto|claude|full)(?=\s|$)/iu.exec(rest);
+  const trailingFmt = /(?:^|\s)--format=([^\s]+)(?=\s|$)/iu.exec(rest);
   if (trailingFmt && !format) format = trailingFmt[1].toLowerCase();
   if (/(?:^|\s)--overwrite(?=\s|$)/iu.test(rest)) overwrite = true;
   return { path: pathArg, format, overwrite };
@@ -234,7 +234,7 @@ export function parseRememberInput(rawInput) {
  * @param {string[]} args
  * @returns {{flags: Record<string, string|true>, positional: string[]}}
  */
-function splitFlags(args) {
+function splitFlags(args, { booleanFlags = new Set() } = {}) {
   const flags = Object.create(null);
   const positional = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -247,6 +247,10 @@ function splitFlags(args) {
     const key = match[1].toLowerCase();
     if (match[2] !== undefined) {
       flags[key] = match[2];
+      continue;
+    }
+    if (booleanFlags.has(key)) {
+      flags[key] = true;
       continue;
     }
     const next = args[index + 1];
@@ -431,12 +435,12 @@ export function registerCommands(ctx, runtime) {
     return ok(lines.join('\n'));
   }
 
-  /** `/memory import [--format=auto|claude|full] [--overwrite] <path>`: import memory or a full plugin backup. */
+  /** `/memory import [--format=auto|claude|full|legacy] [--overwrite] <path>`: import memory or a full plugin backup. */
   async function memoryImport(invocation) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
     const { path: sourceDir, format, overwrite } = parsePathAndFlags(invocation?.rawInput, 'import');
-    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full] [--overwrite] <path>');
+    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full|legacy] [--overwrite] <path>');
     const pctx = await requireProject(invocation);
     let result;
     try {
@@ -454,6 +458,13 @@ export function registerCommands(ctx, runtime) {
     if (result.skipped.length > 0) {
       lines.push(`skipped files: ${result.skipped.slice(0, 5).map((item) => item?.file ?? item).join(', ')}`);
     }
+    if (result.sourceAvailability) {
+      const { available, unavailable } = result.sourceAvailability;
+      lines.push(`notes passing the session source check: ${available}   withheld: ${unavailable.length}`);
+      for (const { file, reason, sessions } of unavailable) {
+        lines.push(`- ${file} (${reason})${sessions?.length ? ' ' + sessions.join(', ') : ''}`);
+      }
+    }
     return ok(lines.join('\n'));
   }
 
@@ -469,7 +480,8 @@ export function registerCommands(ctx, runtime) {
       return fail(`memory export: ${errorText(error)}`);
     }
     const formatNote = result.format === 'full' ? ' [full backup]' : '';
-    return ok(`exported ${result.exported} file(s)${formatNote} to ${result.targetDir}${result.rules ? ' (rules included)' : ''}`);
+    const conflictNote = result.conflicts?.length ? `\nPreserved existing files: ${result.conflicts.join(', ')}` : '';
+    return ok(`exported ${result.exported} file(s)${formatNote} to ${result.targetDir}${result.rules ? ' (rules included)' : ''}${conflictNote}`);
   }
 
   async function memoryUndo(invocation) {
@@ -489,7 +501,7 @@ export function registerCommands(ctx, runtime) {
   }
 
   async function memoryDream(invocation, args) {
-    const { flags, positional } = splitFlags(args);
+    const { flags, positional } = splitFlags(args, { booleanFlags: new Set(['wait', 'memory-only', 'micro']) });
     const sub = (positional[0] ?? 'status').toLowerCase();
     if (['run', 'resume', 'cancel', 'switch', 'discard'].includes(sub)) {
       const blocked = subagentGuard(invocation);
@@ -604,6 +616,7 @@ export function registerCommands(ctx, runtime) {
       }
       const proof = (pending.proofs ?? []).find((item) => item.file === file);
       const lines = [`dream diff: ${file}`];
+      if (detail.rationale) lines.push(`What changes next time: ${detail.rationale}`);
       const sourced = proof && proof.kind !== 'missing' && (proof.kind !== 'citation'
         || (typeof proof.highImpact === 'boolean' && proof.unsupportedClaims?.length === 0));
       lines.push(sourced ? `source: ${proof.kind}` : 'source: needs direct confirmation (apply with --confirm)');
@@ -656,7 +669,11 @@ export function registerCommands(ctx, runtime) {
       }
       if (!response.ok) return fail(`dream discard: ${response.message || response.error}`);
       const result = response.result ?? {};
-      if (result.discarded === true) return ok('deferred the dream result; its sessions remain eligible');
+      if (result.discarded === true || (!result.counts && result.decision === 'deferred')) {
+        return ok(result.discarded === true
+          ? 'deferred the dream result; its sessions remain eligible'
+          : 'deferred the dream proposal; remaining pending proposals are unchanged');
+      }
       return fail(`dream discard: ${result.reason || result.error || 'nothing to discard'}`);
     }
     return fail(`unknown dream subcommand "${sub}".
@@ -758,6 +775,7 @@ usage: /memory dream ${DREAM_HINT}`);
         source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
       });
       invalidate(invocation);
+      runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
       const verification = typeof saved?.file === 'string' && saved.file !== ''
         // The user typed this note themselves, so the saved bytes are the
         // confirmed value: count the write and mark it verified (the trust
@@ -995,7 +1013,7 @@ function formatDreamSwitch(result) {
     }
     return lines.join('\n');
   }
-  if (result.discarded === true) {
+  if (result.discarded === true || (!result.counts && (result.decision === 'rejected' || result.decision === 'deferred'))) {
     return result.decision === 'rejected'
       ? 'dream result rejected; no live notes were changed'
       : 'dream result deferred; no live notes were changed';

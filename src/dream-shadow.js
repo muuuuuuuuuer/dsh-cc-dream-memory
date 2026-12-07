@@ -131,6 +131,7 @@ export async function restoreShadowDraft(shadowStore, draft, { exactIndex = fals
   const index = exactIndex ? draft.index : mergeIndexText(await shadowStore.indexText('project'), draft.index,
     new Set(draft.pages.map(({ file }) => file)));
   await shadowStore.writeIndex(index, 'project');
+  await shadowStore.syncWikiIndexFile?.();
 }
 
 /**

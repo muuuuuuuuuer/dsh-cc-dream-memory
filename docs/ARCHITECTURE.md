@@ -371,7 +371,7 @@ agent/pre-step（异步瀑布）
         → selector 只能选清单里的文件（开场最多选 5 篇，附加受 autoRecallMaxFiles 默认 3 约束；
           recentTools 降噪；完整页按版本去重，截断页在尚未展示的命中段落中挑选）
         → 选择失败时只允许满足适用范围的强词面匹配兜底；取消时跳过附加
-        → 当前生效笔记合计装得进 autoRecallMaxChars 时（autoRecallWholeStore），跳过 selector，按排序整条附上全部未展示笔记；只适用于另一环境的笔记不附
+        → 当前生效笔记合计装得进 autoRecallMaxChars 时（autoRecallWholeStore），跳过 selector，按排序整条附上符合当前任务条件的未展示笔记
         → 选中项核对文件版本。开场召回整条附上笔记，装不下就给指针，不按命中段落切片；报错后召回仍附命中段落及相邻条件，合计受预算限制
         → 追加 {source.kind:'plugin:cc-memory-recall'} 消息（标明是背景、可能过时）
 ```
@@ -572,7 +572,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `recallWaitMs` | `2500` | 一个用户消息的第一步最多等选择器这么久；没等到就先不带召回放行，结果在同一 turn 的后续步骤迟到附加（见第 16 节）。不大于 0 或不小于 `recallTimeoutMs` 时等于等完整个选择；范围 0–120000 |
 | `recallAfterToolFailure` | `true` | 允许同一宿主轮在新工具失败后的模型请求前补一次定向召回；设为 `false` 时仅在用户输入后召回 |
 | `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数（硬预算）；开场召回整条附上或给指针 |
-| `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时，开场整条附上全部笔记、不调用 selector |
+| `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时跳过 selector。带明确适用条件的笔记在当前任务命中条件后附上 |
 | `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆；本 turn 已写记忆则跳过 |
 | `autoExtractEveryTurns` | `3` | 每 N 个主线 turn 最多抽一次 |
 | `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次抽取最多写入条数 / 最近转写字符预算 |
@@ -774,7 +774,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 2. **透明表计（Transparent Meters — 内核观测面，模型越强杠杆越大）**
    - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
    - Dream 子代理（`dream-agent.js`）：`dream_read_session` 响应头透出 `unreviewed_sessions`，`dream_submit` 透出 Wiki 页大小与待审会话进度。
-   - 召回与主动读取（`recall.js` / `tools.js`）：当笔记当前版本存在真实执行结果账本时，在召回页眉附 `[outcomes: helped=…, failed=…]`，并在 `memory_read` 返回结构化 `outcomes` 与 `applicability`。
+   - 召回与主动读取（`recall.js` / `tools.js`）：召回页眉显示与当前环境相符的执行结果。`memory_read` 返回结构化 `outcomes` 与 `applicability`。Dream 复查可以回看同一版本的成功与失败事件。
 3. **可卸载脚手架（Removable Scaffolds — 集中登记于 `src/scaffolds.js`）**
    - 所有针对当前模型短板编写的词典、正则、启发式兜底与压缩折叠（`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`）均统一登记在 `src/scaffolds.js`，并支持通过 `config.scaffolds` 或 `CC_MEMORY_DISABLE_SCAFFOLDS=<id1,id2>` 独立关闭。
    - **减法消融流程**：每当底层模型升级，运行 `node eval/opt-baseline/ablate.mjs`（加 `--live` 跑真实模型），对照关闭每块脚手架后的离线/在线得分与延迟；凡是关闭后新模型得分不降反升且无内核安全退化的脚手架，即按其 `exitCriteria` 退役删除。

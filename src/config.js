@@ -126,6 +126,13 @@ function choice(value, fallback, allowed) {
   return typeof value === 'string' && allowed.includes(value) ? value : fallback;
 }
 
+export function isAutoMemoryDisabledByEnv(env) {
+  const environment = env && typeof env === 'object' ? env : {};
+  return ['1', 'true', 'yes', 'on'].includes(
+    String(environment.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? '').trim().toLowerCase(),
+  );
+}
+
 /**
  * Resolve the row config into the complete runtime shape.
  * @param {unknown} raw row config from cordis.patch.yml (may be undefined).
@@ -137,12 +144,9 @@ export function resolveConfig(raw, { env } = {}) {
   for (const [key, value] of Object.entries(rawObj)) {
     input[key] = value && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value;
   }
-  const environment = env && typeof env === 'object' ? env : {};
   // Claude Code parity: this environment variable turns auto memory off for
   // every session, whatever the row config says.
-  const offByEnv = ['1', 'true', 'yes', 'on'].includes(
-    String(environment.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? '').trim().toLowerCase(),
-  );
+  const offByEnv = isAutoMemoryDisabledByEnv(env);
   // Normalize old profile keys at the configuration boundary. The runtime
   // sees one complete analyzer selection, or uses the host default.
   const analyzerProvider = text(input.dreamAnalyzerProvider, '').trim();

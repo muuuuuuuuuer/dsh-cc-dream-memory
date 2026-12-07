@@ -599,6 +599,25 @@ test('a small memory is attached whole without a selector call, except notes for
   assert.equal(calls.length, 0);
 });
 
+test('small-store recall defers a scoped feedback note until the task matches', async (t) => {
+  const env = await runtimeEnv(t, { recallMode: 'model', recallWaitMs: 0 });
+  await env.pctx.store.writeRawEntry('feedback_writing.md', { type: 'feedback', body: 'Keep explanations short.' });
+  await env.pctx.store.writeRawEntry('feedback_release.md', { type: 'feedback', body: [
+    'Memory kind: procedure', 'Applies when: staging manifest failures', '', 'Use the stage rebuild command.',
+  ].join('\n') });
+  const calls = [];
+  env.host.services.llm = { stream(options) { calls.push(options); return reply('{"selected_memories":[]}'); } };
+  const agentCtx = fakeAgentCtx();
+  env.runtime.forAgent = async () => env.pctx;
+  t.after(attachRecall({ agent: { id: 'small-store-scope', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config }));
+  const text = async (query, id) => (await agentCtx.preStep([{ ...userMessage(query), id }])).messages[1]?.content[0].text ?? '';
+  assert.match(await text('Please edit this introduction.', 'one'), /Keep explanations short/u);
+  assert.doesNotMatch(await text('Check the staging health report.', 'two'), /stage rebuild/u);
+  assert.doesNotMatch(await text('Investigate a manifest failure.', 'three'), /stage rebuild/u);
+  assert.match(await text('Investigate the staging manifest failure.', 'four'), /Use the stage rebuild command/u);
+  assert.equal(calls.length, 0);
+});
+
 test('recall keeps a short multi-section note in source order', async (t) => {
   const { env, agentCtx, file } = await modelRecallEnv(t);
   await env.pctx.store.updateEntry(file, { content: [

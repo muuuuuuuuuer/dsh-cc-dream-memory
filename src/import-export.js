@@ -9,12 +9,17 @@
  * Everything goes through the normal store write path, so provenance, secret
  * scanning, index maintenance and size limits still apply.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ProjectState } from './state.js';
+import { buildUserPaths, projectLayout } from './paths.js';
+import { evidenceSessionReader } from './memory-source-policy.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
-import { isMemoryNoteFile, isWikiFile, renameWithRetry, sourceVersionsOf, WIKI_INDEX_FILE, wikiFieldsOf } from './store.js';
+import { dreamSwitchJournalPath, recoverDreamSwitch } from './dream-shadow.js';
+import { withFileLock } from './lock.js';
+import { MemoryStore, isMemoryNoteFile, isWikiFile, renameWithRetry, sourceVersionsOf, WIKI_INDEX_FILE, wikiFieldsOf } from './store.js';
 import { saveRulesFile } from './rules.js';
 import { scanSecrets, secretScanDecision } from './secrets.js';
 import { matchesRecord, readLedger, restoreVerificationRecord } from './verification-ledger.js';
@@ -25,6 +30,36 @@ const SNAPSHOT_ID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 
 const MEMORY_TYPES = ['user', 'feedback', 'project', 'reference'];
 const INDEX_LINE = /^-\s*\[([^\]]+)\]\(([^)]+)\)\s*[—–-]?\s*(.*)$/;
+const CLAUDE_EXPORT_MANIFEST = '.dsh-memory-export.json';
+
+const exportHash = (raw) => createHash('sha256').update(raw).digest('hex');
+
+async function readOptionalFile(file) {
+  return fs.readFile(file).catch((error) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+}
+
+async function writeExportFile(file, raw) {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, raw, { flag: 'wx' });
+    await renameWithRetry(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
+async function exportTargetHash(file) {
+  const info = await fs.lstat(file).catch((error) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (info && !info.isFile()) return 'external';
+  const raw = info && await readOptionalFile(file);
+  return raw ? exportHash(raw) : '';
+}
 
 /** Slash commands get the raw text, so no shell has expanded `~` by now. */
 function expandHome(value) {
@@ -138,35 +173,17 @@ export async function importClaudeMemory({ paths, sourceDir, store } = {}) {
  * @param {{paths:object, targetDir:string, store:object}} input
  * @returns {Promise<{ok:boolean, exported:Array, targetDir:string, rules:boolean}>}
  */
-export async function exportClaudeMemory({ paths, targetDir, store } = {}) {
+export async function exportClaudeMemory({ paths, targetDir, store, allowEntry } = {}) {
   const dir = typeof targetDir === 'string' ? expandHome(targetDir.trim()) : '';
   if (dir === '') return { ok: false, error: 'invalid-target', exported: [], targetDir: '', rules: false };
   const memoryDir = path.join(dir, 'memory');
   await fs.mkdir(memoryDir, { recursive: true });
-  const entries = await store.listEntries('project');
-  const indexLines = [];
-  const exported = [];
-  for (const entry of entries) {
-    try {
-      const parsed = await store.readEntry(entry.file, 'project');
-      const front = parsed && parsed.frontmatter && typeof parsed.frontmatter === 'object' ? parsed.frontmatter : {};
-      const body = String(parsed?.body ?? '').trim();
-      const name = typeof front.name === 'string' && front.name !== '' ? front.name : entry.name;
-      const description =
-        typeof front.description === 'string' && front.description !== '' ? front.description : entry.description;
-      const type = normalizeType(front.type ?? entry.type);
-      const raw = stringifyFrontmatter(
-        { name, description, type, modified: typeof front.modified === 'string' ? front.modified : '' },
-        body === '' ? description : body,
-      );
-      await fs.writeFile(path.join(memoryDir, entry.file), raw, 'utf8');
-      indexLines.push(`- [${name}](${entry.file}) — ${description}`);
-      exported.push(entry.file);
-    } catch {
-      /* skip unreadable entries, keep exporting the rest */
-    }
-  }
-  await fs.writeFile(path.join(memoryDir, 'MEMORY.md'), `${indexLines.join('\n')}\n`, 'utf8');
+  const manifestFile = path.join(memoryDir, CLAUDE_EXPORT_MANIFEST);
+  const { exported, conflicts } = await withFileLock(
+    `${manifestFile}.lock`,
+    () => exportClaudeNotes(store, memoryDir, manifestFile, { allowEntry }),
+    { strict: true, reclaimDeadOwner: true },
+  );
   let rules = false;
   const candidates = [paths?.projectRulesFile, paths?.globalRulesFile].filter((value) => typeof value === 'string');
   const ruleTexts = [];
@@ -184,7 +201,100 @@ export async function exportClaudeMemory({ paths, targetDir, store } = {}) {
     await fs.writeFile(path.join(rulesDir, 'dsh-memory.md'), `${ruleTexts.join('\n\n')}\n`, 'utf8');
     rules = true;
   }
-  return { ok: true, exported, targetDir: memoryDir, rules };
+  return { ok: true, exported, conflicts, targetDir: memoryDir, rules };
+}
+
+const CASE_INSENSITIVE_FS = process.platform === 'win32' || process.platform === 'darwin';
+const targetKey = (name) => (CASE_INSENSITIVE_FS ? String(name).toLowerCase() : String(name));
+
+async function exportClaudeNotes(store, memoryDir, manifestFile, { allowEntry } = {}) {
+  const rawManifest = await readOptionalFile(manifestFile);
+  const manifest = rawManifest ? JSON.parse(rawManifest) : { version: 1, files: {} };
+  if (manifest?.version !== 1 || !manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
+    throw new Error('Invalid Claude export manifest');
+  }
+  const previous = new Map(Object.entries(manifest.files).filter(([file, record]) => isMemoryNoteFile(file)
+    && /^[a-f0-9]{64}$/u.test(record?.hash) && typeof record.line === 'string'));
+  const previousByKey = new Map();
+  for (const [file, record] of previous) previousByKey.set(targetKey(file), { file, record });
+  const next = new Map(previous);
+  const listed = await store.listEntries('project');
+  const entries = [];
+  for (const entry of listed) {
+    if (allowEntry && !(await allowEntry(entry))) continue;
+    entries.push(entry);
+  }
+  const active = new Set(entries.map(({ file }) => targetKey(file)));
+  const exported = [];
+  const conflicts = [];
+  for (const entry of entries) {
+    const parsed = await store.readEntry(entry.file, 'project').catch((error) => {
+      if (error.code === 'NOT_FOUND') return null;
+      throw error;
+    });
+    if (!parsed) continue;
+    if (allowEntry && !(await allowEntry(parsed))) continue;
+    const { frontmatter: front } = parsed;
+    const name = front.name || entry.name;
+    const description = front.description || entry.description;
+    const raw = stringifyFrontmatter(
+      { name, description, type: normalizeType(front.type ?? entry.type), modified: front.modified ?? '' },
+      parsed.body.trim() || description,
+    );
+    const target = path.join(memoryDir, entry.file);
+    const hash = exportHash(raw);
+    const existingHash = await exportTargetHash(target);
+    const key = targetKey(entry.file);
+    const prev = previousByKey.get(key);
+    if (existingHash && existingHash !== hash && existingHash !== prev?.record?.hash) {
+      conflicts.push(entry.file);
+      continue;
+    }
+    if (prev && prev.file !== entry.file) next.delete(prev.file);
+    if (existingHash !== hash) await writeExportFile(target, raw);
+    const label = name.replace(/\[/gu, '(').replace(/\]/gu, ')');
+    next.set(entry.file, { hash, line: `- [${label}](${entry.file}) — ${description}` });
+    exported.push(entry.file);
+  }
+  for (const [file, record] of previous) {
+    if (active.has(targetKey(file))) continue;
+    const target = path.join(memoryDir, file);
+    const existingHash = await exportTargetHash(target);
+    if (existingHash && existingHash !== record.hash) {
+      conflicts.push(file);
+      continue;
+    }
+    if (existingHash) await fs.unlink(target).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    next.delete(file);
+  }
+  const nextByKey = new Map();
+  for (const [file, record] of next) nextByKey.set(targetKey(file), { file, record });
+  const indexFile = path.join(memoryDir, 'MEMORY.md');
+  const index = (await readOptionalFile(indexFile))?.toString('utf8') ?? '';
+  const lines = index ? index.split(/\r?\n/u) : [];
+  if (lines.at(-1) === '') lines.pop();
+  const indexed = new Set();
+  const updated = lines.flatMap((line) => {
+    const file = INDEX_LINE.exec(line.trim())?.[2];
+    if (!file) return [line];
+    const key = targetKey(file);
+    if (indexed.has(key)) return [];
+    indexed.add(key);
+    const prev = previousByKey.get(key);
+    if (prev?.record?.line !== line) return [line];
+    const nextMatch = nextByKey.get(key);
+    return nextMatch ? [nextMatch.record.line] : [];
+  });
+  for (const file of exported) {
+    const key = targetKey(file);
+    if (!indexed.has(key)) {
+      indexed.add(key);
+      updated.push(next.get(file).line);
+    }
+  }
+  await writeExportFile(indexFile, updated.length ? `${updated.join('\n')}\n` : '');
+  await writeExportFile(manifestFile, `${JSON.stringify({ version: 1, files: Object.fromEntries(next) }, null, 2)}\n`);
+  return { exported, conflicts };
 }
 
 /** Detect whether `sourceDir` holds a full plugin backup or a Claude Code layout. */
@@ -205,9 +315,19 @@ async function copyScopeToBackup(store, memoryOutDir, ledgerOutFile) {
   const entries = await store.listEntries('project');
   const exported = [];
   const wikiExported = [];
+  const sourceIds = new Set();
+  const evidenceOf = evidenceSessionReader(store.paths);
   for (const entry of entries) {
     const parsed = await store.readEntry(entry.file, 'project');
-    await fs.writeFile(path.join(memoryOutDir, entry.file), parsed.raw, 'utf8');
+    const evidence = await evidenceOf(parsed);
+    if (parsed.frontmatter.source_session) sourceIds.add(parsed.frontmatter.source_session);
+    for (const id of evidence) sourceIds.add(id);
+    let raw = parsed.raw;
+    if (evidence.length && !parsed.frontmatter.evidence_sessions?.length) {
+      const page = parseFrontmatter(raw);
+      raw = stringifyFrontmatter({ ...page.data, evidence_sessions: evidence }, page.body);
+    }
+    await fs.writeFile(path.join(memoryOutDir, entry.file), raw, 'utf8');
     exported.push(entry.file);
     if (isWikiFile(entry.file)) wikiExported.push(entry.file);
   }
@@ -215,7 +335,7 @@ async function copyScopeToBackup(store, memoryOutDir, ledgerOutFile) {
   await fs.writeFile(path.join(memoryOutDir, 'MEMORY.md'), String(indexText ?? ''), 'utf8');
   const ledger = await readLedger(store, 'project');
   await fs.writeFile(ledgerOutFile, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
-  return { exported, wikiExported };
+  return { exported, wikiExported, sourceIds };
 }
 
 /**
@@ -229,7 +349,7 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
   const snapshotDir = path.join(dir, 'snapshots', snapshot);
   const projectDir = path.join(snapshotDir, 'project');
   const projectMemoryDir = path.join(projectDir, 'memory');
-  const { exported, wikiExported } = await copyScopeToBackup(
+  const { exported, wikiExported, sourceIds } = await copyScopeToBackup(
     store,
     projectMemoryDir,
     path.join(projectDir, '.verification.json'),
@@ -262,10 +382,14 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
     const userDir = path.join(snapshotDir, 'user');
     const copied = await copyScopeToBackup(userStore, path.join(userDir, 'memory'), path.join(userDir, '.verification.json'));
     userExported = copied.exported;
+    for (const id of copied.sourceIds) sourceIds.add(id);
   }
+  const localFlags = await (state?.readSessionFlags ? state : new ProjectState(paths)).readSessionFlags();
+  const profileFlags = await new ProjectState(buildUserPaths({ memoryRoot: paths.root })).readSessionFlags();
   const manifest = {
     format: BACKUP_FORMAT,
-    version: 2,
+    version: 3,
+    revokedSessions: [...sourceIds].filter((id) => localFlags[id]?.revoke || profileFlags[id]?.revoke),
     snapshot,
     files: { project: exported, user: userExported },
     exportedAt: new Date().toISOString(),
@@ -315,11 +439,16 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
   };
 }
 
-async function importBackupScope({ srcMemoryDir, ledgerFile, targetStore, files, overwrite = false, prefix = '' }) {
+async function importBackupScope(options) {
+  return options.targetStore.withWriteTransaction(() => importBackupScopeLocked(options));
+}
+
+async function importBackupScopeLocked({ srcMemoryDir, ledgerFile, targetStore, files, overwrite = false, prefix = '' }) {
   const imported = [];
   const wikiImported = [];
   const skipped = [];
   const errors = [];
+  const emptyIndex = !(await targetStore.indexText()).trim();
   const names = (files ?? await listMarkdown(srcMemoryDir))
     .filter((file) => file !== WIKI_INDEX_FILE)
     // Import regular notes before Wiki pages so cited_versions and wiki links resolve cleanly.
@@ -340,6 +469,7 @@ async function importBackupScope({ srcMemoryDir, ledgerFile, targetStore, files,
       await targetStore.writeRawEntry(file, {
         scope: 'project',
         createOnly: !overwrite,
+        replaceMetadata: overwrite === true,
         type,
         name,
         description,
@@ -347,6 +477,7 @@ async function importBackupScope({ srcMemoryDir, ledgerFile, targetStore, files,
         sources,
         sourceVersions,
         ...(typeof front.created === 'string' && front.created.trim() !== '' ? { created: front.created.trim() } : {}),
+        ...(typeof front.modified === 'string' && Number.isFinite(Date.parse(front.modified)) ? { modified: front.modified.trim() } : {}),
         ...(typeof front.origin_project === 'string' && front.origin_project !== '' ? { originProject: front.origin_project } : {}),
         ...(wiki ? { wiki } : {}),
         source: {
@@ -362,7 +493,29 @@ async function importBackupScope({ srcMemoryDir, ledgerFile, targetStore, files,
       else errors.push({ file: prefix + file, message: error?.message ?? String(error) });
     }
   }
-  await targetStore.refreshIndex('project').catch(() => {});
+  if (imported.length || emptyIndex) {
+    const savedIndex = await fs.readFile(path.join(srcMemoryDir, 'MEMORY.md'), 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    const accepted = new Set(imported.map((name) => name.slice(prefix.length)));
+    const restoredLines = [];
+    const restored = new Set();
+    for (const line of savedIndex.split(/\r?\n/u)) {
+      const file = INDEX_LINE.exec(line)?.[2];
+      if (!accepted.delete(file)) continue;
+      restored.add(file);
+      restoredLines.push(line);
+    }
+    if (emptyIndex && !skipped.length && !errors.length && savedIndex.trim()) {
+      await targetStore.writeIndex(savedIndex);
+    } else if (restoredLines.length) {
+      const current = await targetStore.indexText();
+      const keep = current.split(/\r?\n/u).filter((line) => !restored.has(INDEX_LINE.exec(line)?.[2]));
+      await targetStore.writeIndex([keep.join('\n').trimEnd(), ...restoredLines].filter(Boolean).join('\n'));
+    }
+  }
+  await targetStore.refreshIndex('project');
   let ledger = null;
   try {
     ledger = JSON.parse(await fs.readFile(ledgerFile, 'utf8'));
@@ -387,6 +540,32 @@ async function importBackupScope({ srcMemoryDir, ledgerFile, targetStore, files,
   return { imported, wikiImported, skipped, errors };
 }
 
+// Reuse the portable backup path so merging old notes preserves provenance, hooks and withdrawals.
+export async function importLegacyProject({ paths, sourceDir, store, state, overwrite }) {
+  const resolvedSource = typeof sourceDir === 'string' ? expandHome(sourceDir.trim()) : '';
+  const expected = paths.legacyProjectDirName && path.join(paths.root, 'projects', paths.legacyProjectDirName);
+  if (!expected || resolvedSource === '' || path.relative(expected, path.resolve(resolvedSource)) !== '' || path.relative(paths.projectDir, expected) === '') {
+    throw new Error('Choose the legacy directory of this project');
+  }
+  const owner = (await fs.readFile(path.join(expected, '.project-root'), 'utf8')).trim();
+  const sameRoot = owner && path.isAbsolute(owner)
+    && targetKey(path.resolve(owner)) === targetKey(path.resolve(paths.canonicalRoot));
+  if (!sameRoot) throw new Error('Legacy project ownership must be confirmed first');
+  const legacy = { ...paths, ...projectLayout(expected), globalRulesFile: undefined };
+  const oldStore = new MemoryStore({ paths: legacy, getConfig: () => store.config,
+    writeRecovery: { file: dreamSwitchJournalPath(legacy), recover: recoverDreamSwitch } });
+  const oldState = new ProjectState(legacy);
+  await oldState.read().catch(() => {});
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-memory-legacy-'));
+  try {
+    await oldStore.withWriteTransaction(() => exportFullBackup({ paths: legacy, targetDir: temp, store: oldStore, state: oldState }));
+    const result = await importFullBackup({ paths, sourceDir: temp, store, state, overwrite });
+    return { ...result, format: 'legacy', sourceDir: expected };
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+}
+
 /**
  * Restore a full plugin backup written by {@link exportFullBackup}.
  */
@@ -399,12 +578,12 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
   } catch {
     return { ok: false, error: 'backup-manifest-missing', imported: [], skipped: [], errors: [] };
   }
-  if (manifest?.format !== BACKUP_FORMAT || ![1, 2].includes(manifest.version)) {
+  if (manifest?.format !== BACKUP_FORMAT || ![1, 2, 3].includes(manifest.version)) {
     return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
   }
-  const files = manifest.version === 2 ? manifest.files : undefined;
+  const files = manifest.version >= 2 ? manifest.files : undefined;
   let snapshotDir = dir;
-  if (manifest.version === 2) {
+  if (manifest.version >= 2) {
     const validFiles = (value) => Array.isArray(value) && value.every(isMemoryNoteFile) && new Set(value).size === value.length;
     if (!SNAPSHOT_ID_RE.test(manifest.snapshot ?? '') || !validFiles(files?.project) || !validFiles(files?.user)) {
       return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
@@ -412,6 +591,16 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
     snapshotDir = path.join(dir, 'snapshots', manifest.snapshot);
     if (!(await fs.stat(path.join(snapshotDir, 'project', 'memory')).then((stat) => stat.isDirectory(), () => false))) {
       return { ok: false, error: 'backup-snapshot-missing', imported: [], skipped: [], errors: [] };
+    }
+  }
+  if (manifest.version === 3) {
+    const ids = manifest.revokedSessions;
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim())) {
+      return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
+    }
+    if (ids.length) {
+      await new ProjectState(buildUserPaths({ memoryRoot: paths.root })).restoreRevocations(ids);
+      await (state?.restoreRevocations ? state : new ProjectState(paths)).restoreRevocations(ids);
     }
   }
   const projectRes = await importBackupScope({
@@ -454,10 +643,10 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
       /* optional rule file */
     }
   }
-  if (overwrite || projectRes.imported.length > 0) {
+  if (projectRes.imported.length > 0) {
     try {
       const meta = JSON.parse(await fs.readFile(path.join(snapshotDir, 'project', 'state-meta.json'), 'utf8'));
-      await state?.restoreBackupState?.(meta);
+      await state?.restoreBackupState?.(meta, new Set(projectRes.imported));
     } catch {
       /* optional state meta */
     }

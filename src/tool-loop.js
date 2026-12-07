@@ -140,6 +140,7 @@ export async function runToolLoop({
       }
 
       const blocks = new Map();
+      const indexToKey = new Map();
       let assistantText = '';
       let finishKind = '';
       for await (const chunk of stream) {
@@ -148,19 +149,41 @@ export async function runToolLoop({
         if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
           assistantText += chunk.text;
         } else if (chunk.type === 'tool-call-delta') {
-          const key = chunk.id ?? chunk.index ?? `call-${blocks.size}`;
+          const hasIndex = chunk.index !== undefined && chunk.index !== null;
+          const mappedKey = hasIndex ? indexToKey.get(chunk.index) : undefined;
+          const key = chunk.id ?? mappedKey ?? (hasIndex ? `idx-${chunk.index}` : `call-${blocks.size}`);
+          if (hasIndex && chunk.id && mappedKey && mappedKey !== chunk.id && blocks.has(mappedKey)) {
+            const prior = blocks.get(mappedKey);
+            blocks.delete(mappedKey);
+            blocks.set(chunk.id, { ...prior, id: String(chunk.id) });
+          }
+          if (hasIndex) indexToKey.set(chunk.index, key);
           const current = blocks.get(key) || { type: 'tool-call', id: String(key), name: '', arguments: '' };
           if (typeof chunk.name === 'string' && chunk.name !== '') current.name = chunk.name;
           if (typeof chunk.argumentsDelta === 'string') current.arguments += chunk.argumentsDelta;
           blocks.set(key, current);
         } else if (chunk.type === 'block-end' && chunk.block?.type === 'tool-call') {
           const block = chunk.block;
-          const key = block.id ?? `call-${blocks.size}`;
+          const hasIndex = chunk.index !== undefined && chunk.index !== null;
+          let mappedKey = hasIndex ? indexToKey.get(chunk.index) : undefined;
+          if (!mappedKey) {
+            const blockName = String(block.name ?? '');
+            for (const [k, existing] of blocks) {
+              if (String(k).startsWith('idx-') && !existing.finalized && (existing.name === '' || existing.name === blockName)) {
+                mappedKey = k;
+                break;
+              }
+            }
+          }
+          const key = block.id ?? mappedKey ?? `call-${blocks.size}`;
+          if (mappedKey && mappedKey !== key) blocks.delete(mappedKey);
+          if (hasIndex) indexToKey.set(chunk.index, key);
           blocks.set(key, {
             type: 'tool-call',
             id: String(key),
             name: String(block.name ?? ''),
             arguments: typeof block.arguments === 'string' ? block.arguments : JSON.stringify(block.arguments ?? {}),
+            finalized: true,
           });
         } else if (chunk.type === 'usage') {
           usage = mergeUsage(usage, chunk.usage);

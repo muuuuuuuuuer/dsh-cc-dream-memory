@@ -4,6 +4,10 @@
 
 如果要测 DSH 的自动链路，见 [宿主自动抽取、自动召回与自动 Dream 的 10 题实测](host-auto/README.md)。这组测试使用真实宿主和模型，会话前台不调用工具，Dream 由调度器启动。
 
+12 月的 Dream 配对问答、历史维护任务及中止的游戏试点见[评测结果](RESULTS-2026-12.md)。早期的成本与推理实验仍可在 [0.32.0 README](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/v0.32.0/README.zh.md#dream-成本与推理档位实验)查阅。
+
+主动搜索、选择器候选排序和实际召回附件的配对方法与结果见[召回与检索测评](retrieval/README.md)。
+
 ## 条件（配对，同一检查点派生）
 
 | 组 | 配置 | 回答 |

@@ -54,7 +54,7 @@ import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 import { isDelegated } from './session-kind.js';
 import { ignoredDirs } from './git-ignored.js';
 import { MEMORY_SELECTION } from './rules.js';
-import { keywordMatcher } from './policy.js';
+import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
 import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { readMetrics } from './metrics.js';
@@ -136,7 +136,7 @@ const WIKI_CITED_MAX = 20;
 
 /** Use the same stored file name for validation, drafts, and evidence. */
 async function canonicalNoteName(store, file) {
-  if (process.platform !== 'win32' || file.startsWith(AGENT_NOTE_PREFIX)) return file;
+  if ((process.platform !== 'win32' && process.platform !== 'darwin') || file.startsWith(AGENT_NOTE_PREFIX)) return file;
   const target = await store._canonicalTarget(file, 'project').catch(() => null);
   return target?.name ?? file;
 }
@@ -230,21 +230,36 @@ async function listDreamNotes(store, files, args = {}) {
   const publicDescription = (entry) => scanSecrets(entry.description ?? '').matches.length ? '' : entry.description;
   let candidates;
   if (query && args.include_body === true) {
-    candidates = await store.search(query, { offset, limit: NOTE_LIST_PAGE_SIZE + 1, currentOnly: true });
+    candidates = await store.search(query, {
+      offset,
+      limit: NOTE_LIST_PAGE_SIZE + 1,
+      currentOnly: true,
+      allowEntry: ({ file }) => files.has(file),
+    });
   } else {
-    const notes = await store.listEntries('project');
-    const match = keywordMatcher(query);
-    const ranked = query ? notes.map((entry) => ({
-      entry,
-      score: 2 * match(entry.file + '\n' + entry.name) + match(publicDescription(entry)),
-    })).filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score)
-      .map(({ entry }) => entry) : notes;
+    const notes = (await store.listEntries('project')).filter((entry) => files.has(entry.file));
+    let ranked = notes;
+    if (query) {
+      const searchQuery = prepareSearchQuery(query, { aliases: isScaffoldEnabled(store.config?.scaffolds, 'zhAliases') });
+      const redacted = notes.map((entry) => ({ ...entry, description: publicDescription(entry) }));
+      const idf = isScaffoldEnabled(store.config?.scaffolds, 'idfRank')
+        ? buildSearchIdf(redacted.map((entry) => [
+          entry.name, entry.description, entry.file, entry.category,
+          ...(Array.isArray(entry.sources) ? entry.sources : []),
+        ].filter(Boolean).join('\n')), searchQuery)
+        : null;
+      ranked = redacted
+        .map((entry) => ({ entry, hit: scoreSearchEntry({ meta: entry, body: '', query: searchQuery, idf, includeSnippets: false }) }))
+        .filter(({ hit }) => hit !== null)
+        .sort((a, b) => b.hit.score - a.hit.score || a.entry.file.localeCompare(b.entry.file))
+        .map(({ entry }) => entry);
+    }
     candidates = ranked.slice(offset, offset + NOTE_LIST_PAGE_SIZE + 1);
   }
   return JSON.stringify({
     items: candidates.slice(0, NOTE_LIST_PAGE_SIZE).map((entry) => ({
       file: entry.file, type: entry.type, description: publicDescription(entry),
+      ...(entry.category ? { category: entry.category } : {}),
     })),
     next_offset: candidates.length > NOTE_LIST_PAGE_SIZE ? offset + NOTE_LIST_PAGE_SIZE : null,
     empty_catalog: false,
@@ -610,6 +625,13 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
           const cited = await liveStore.readEntry(item.memoryFile).catch(() => null);
           evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
           if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
+        } else if (item.source === 'agent-memory' && item.memoryFile) {
+          const own = agentNotes.get(item.memoryFile);
+          if (own) {
+            const cited = await own.store.readEntry(own.file, 'project').catch(() => null);
+            evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
+            if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
+          }
         }
       }
       const result = await shadowStore.writeRawEntry(file, {
@@ -735,7 +757,7 @@ export class DreamAgent {
     }
     const timeoutMs = Number(this.config?.dreamTimeoutMs) > 0 ? Number(this.config.dreamTimeoutMs) : 15 * 60 * 1000;
     const timeoutTimer = setTimeout(() => {
-      if (!controller.signal.aborted) controller.abort(new Error('Dream run timed out'));
+      if (!controller.signal.aborted) controller.abort(Object.assign(new Error('Dream run timed out'), { code: 'DREAM_TIMEOUT' }));
     }, timeoutMs);
     timeoutTimer.unref?.();
     const promise = this.#run({ ...options, runId, signal: controller.signal })
@@ -756,15 +778,18 @@ export class DreamAgent {
   async cancel(pctx, runId = '') {
     const active = this.active.get(pctx?.paths?.projectDir);
     if (!active || (runId !== '' && active.runId !== runId)) return { ok: false, error: 'not-running', runId };
-    active.controller.abort(new Error('cancelled by user'));
+    active.controller.abort(Object.assign(new Error('cancelled by user'), { code: 'USER_CANCEL' }));
     return { ok: true, runId: active.runId, status: 'cancelling' };
   }
 
-  async abortAll(reason = new Error('plugin disposed'), graceMs = 5_000) {
+  async abortAll(reason = Object.assign(new Error('plugin disposed'), { code: 'PLUGIN_DISPOSED' }), graceMs = 5_000) {
+    const abortReason = reason && typeof reason === 'object' && reason.code
+      ? reason
+      : Object.assign(reason instanceof Error ? reason : new Error(String(reason ?? 'plugin disposed')), { code: 'PLUGIN_DISPOSED' });
     const entries = [...this.active.values()];
     for (const active of entries) {
       try {
-        active.controller.abort(reason);
+        active.controller.abort(abortReason);
       } catch {
         /* already aborted */
       }
@@ -1119,7 +1144,8 @@ export class DreamAgent {
             const cap = config.dreamMaxTasks;
             // Suspect source sessions get up to half the slots, or the single
             // slot when no unreviewed session is waiting.
-            const named = [...new Set(suspects.map((item) => item.sourceSession).filter(Boolean))].slice(0, SOURCE_SESSION_LOOKUPS);
+            const named = [...new Set(suspects.flatMap(({ sourceSession, reviewSessions }) => [...(reviewSessions ?? []), sourceSession]).filter(Boolean))]
+              .slice(0, SOURCE_SESSION_LOOKUPS);
             const found = named.length === 0 ? [] : candidatesOf({ ...selection, inventory, sessionIds: named, lookbackReviewed: true });
             const recent = candidatesOf({ ...selection, inventory, maxSessions: cap });
             const lookups = found.slice(0, Math.floor(cap / 2) || (recent.length === 0 ? 1 : 0));
@@ -1451,6 +1477,14 @@ export class DreamAgent {
               const requestedFiles = new Set();
               const citationIds = (valid) => [...new Set(valid.flatMap((item) => item.sessionId
                 ? [item.sessionId] : item.source === 'agent-memory' ? [item.memoryFile] : []))];
+              const normalizeTargetFile = async (rawName) => {
+                const rawTarget = textOf(rawName).trim();
+                if (!rawTarget) return '';
+                const withExt = rawTarget.endsWith('.md') ? rawTarget : `${rawTarget}.md`;
+                return noteFiles.has(withExt) ? withExt : await canonicalNoteName(shadowStore, withExt);
+              };
+              const stagedTargets = new Set();
+              const normalizedRequested = [];
               for (const change of requested) {
                 const requestedName = textOf(change?.file).trim();
                 if (requestedName === '' || !['write', 'add', 'edit', 'delete'].includes(change?.op)) {
@@ -1463,13 +1497,35 @@ export class DreamAgent {
                   continue;
                 }
                 requestedFiles.add(file);
-                if (linksUserLayer({ ...change, file })) {
+                if (change.op !== 'delete') stagedTargets.add(file);
+                const movedTo = change.op === 'delete' && textOf(change.moved_to).trim()
+                  ? await normalizeTargetFile(change.moved_to) : textOf(change.moved_to).trim();
+                const merges = change.op !== 'delete' && Array.isArray(change.merges)
+                  ? await Promise.all(change.merges.map((item) => normalizeTargetFile(item)))
+                  : change.merges;
+                const normalizedChange = {
+                  ...change,
+                  file,
+                  ...(movedTo !== '' ? { moved_to: movedTo } : {}),
+                  ...(Array.isArray(merges) ? { merges: merges.filter(Boolean) } : {}),
+                };
+                if (linksUserLayer(normalizedChange)) {
                   problems.push(`${file}: a user-layer note cannot be merged into, or retired into, another note`);
                   continue;
                 }
                 const { evidence: valid, problems: invalid } = await checkCitations(change.citations);
-                if (valid.length === 0) problems.push(`${file}: no valid citation. ${invalid.length ? invalid.join('; ') : 'add {session_id, seq, quote} or {memory_file, quote}'}`);
-                plans.push({ change: { ...change, file }, valid, invalid });
+                if (valid.length === 0) {
+                  problems.push(`${file}: no valid citation. ${invalid.length ? invalid.join('; ') : 'add {session_id, seq, quote} or {memory_file, quote}'}`);
+                } else if (isWikiFile(file) && change.op !== 'delete') {
+                  const userCited = valid.find((item) => item.source === 'memory' && isUserLayerFile(item.memoryFile));
+                  if (userCited) {
+                    problems.push(`${file}: wiki pages cannot cite shared user-layer notes (${userCited.memoryFile}); cite project notes or session events instead`);
+                  }
+                }
+                normalizedRequested.push({ change: normalizedChange, valid, invalid });
+              }
+              for (const { change, valid, invalid } of normalizedRequested) {
+                plans.push({ change, valid, invalid });
               }
               if (outOfScope.length > 0) {
                 consecutiveSubmitErrors += 1;
@@ -1499,12 +1555,29 @@ export class DreamAgent {
                     const body = await plannedBody(change, textOf(change.body));
                     return body === null ? change : { ...change, op: 'write', body };
                   }));
-                  const problems = await wikiBatchProblems({ store: shadowStore, files: noteFiles, changes: wikiChanges });
+                  const wikiTargetFiles = new Set([...noteFiles].filter((file) => !isUserLayerFile(file)));
+                  const problems = await wikiBatchProblems({ store: shadowStore, files: wikiTargetFiles, changes: wikiChanges });
+                  if (problems.length > 0) return wikiError(problems);
+                  for (const { change } of plans) {
+                    if (change.op === 'delete' && change.moved_to
+                      && (change.moved_to === change.file || (!noteFiles.has(change.moved_to) && !stagedTargets.has(change.moved_to)))) {
+                      problems.push(`${change.file}: moved_to target ${change.moved_to} does not exist`);
+                    }
+                  }
                   if (problems.length > 0) return wikiError(problems);
                   const newGuides = wikiChanges.filter(({ file, op }) => isWikiFile(file) && op === 'write' && !noteFiles.has(file));
                   if (newGuides.length > 0) {
                     const usage = await wikiUsage(shadowStore, noteFiles);
-                    for (const { file, body } of newGuides) {
+                    for (const { file, body, rationale } of newGuides) {
+                      if (automatic) {
+                        const { valid } = plans.find(({ change }) => change.file === file);
+                        const sources = new Set(valid.filter(({ verified }) => verified).flatMap(({ sessionId, source, memoryFile }) =>
+                          sessionId ? [`session:${sessionId}`] : source === 'memory' && memoryFile ? [`note:${memoryFile}`] : []));
+                        if (!textOf(rationale).trim() || scanSecrets(textOf(rationale)).matches.length || sources.size < 2) {
+                          problems.push(`${file}: a new automatic guide needs a recurring task in rationale and verified citations from at least two distinct sessions or notes. Use a direct note for an isolated fact.`);
+                          continue;
+                        }
+                      }
                       const duplicate = duplicateWikiBody(body, usage);
                       if (duplicate) problems.push(`${file}: reuse ${duplicate}. Create a guide when it adds a decision or procedure supported by multiple sources.`);
                       else usage.bodies.set(file, body);
@@ -1541,10 +1614,8 @@ export class DreamAgent {
                   for (const item of valid) onEvidence({ ...item, file: change.file });
                   origins[change.file] = [...new Set([...(origins[change.file] ?? []), ...ids])];
                   const rawRationale = textOf(change.rationale).trim();
-                  if (rawRationale !== '') {
-                    if (scanSecrets(rawRationale).matches.length === 0) rationales[change.file] = oneLine(rawRationale, 240);
-                    else delete rationales[change.file];
-                  }
+                  if (rawRationale && scanSecrets(rawRationale).matches.length === 0) rationales[change.file] = oneLine(rawRationale, 240);
+                  else delete rationales[change.file];
                 }
                 if (result.startsWith('ERROR:')) {
                   writeDiagnostics.add('write-error');
@@ -1733,13 +1804,9 @@ export class DreamAgent {
               ? 'Notes named user-layer--<file> are the shared user notes that every project sees. Treat them as read-only reference: propose an edit or a deletion of one only when the offered sessions show it is wrong or obsolete, citing that session. You cannot create or merge them. Every change to them is held for the human reviewer and is never applied automatically. Otherwise only consolidate project notes.'
               : 'Only consolidate project notes. Leave shared user memory alone. Existing project-local user notes may stay local.')
               : 'User notes in this project are part of the project notes.',
-            ...(() => {
-              const usageNow = wikiStartUsage;
-              return [
-                wikiUsageLine(usageNow, config),
-                wikiCreationGuidance({ usage: usageNow, config, explicitFocus: Boolean(safeFocus && !automatic) }),
-              ];
-            })(),
+            wikiUsageLine(wikiStartUsage, config),
+            wikiCreationGuidance({ automatic }),
+            'For each proposed change, write one short rationale that the reviewer will see first: when this situation comes back, what will the agent do differently, or what will it verify? For a counterexample, compare both outcomes and keep working cases. Leave an unresolved cause as a question to verify, with a citation to the observation.',
             safeFocus ? (automatic ? 'Maintenance:\n' : 'Focus: ') + safeFocus : '',
             pendingTargets.length
               ? 'Pending human review (these changes are not live). Do not repeat them. Propose an alternative on the same file only when new evidence warrants it. Continue with independent work.\n'
@@ -1777,7 +1844,7 @@ export class DreamAgent {
                 ? 'No sessions are offered. Use the current notes to maintain useful guides and look for recurring tasks with complementary evidence.'
                 : 'No sessions are offered. Review the notes against each other for duplicates, contradictions and disposable content.',
             inlineSessionBlocks.length
-              ? 'Preloaded session digests (complete; already delivered — do not call dream_read_session for these unless you need raw mode:"work" lines; cite [seq N] directly in dream_submit and list any unchanged preloaded session in skipped_sessions):\n'
+              ? 'Preloaded session digests (complete; already delivered — do not call dream_read_session for these unless you need raw mode:"work" lines; cite [seq N] directly in dream_submit, and list each preloaded session in skipped_sessions once you have finished reviewing it, even when you cited it):\n'
                 + inlineSessionBlocks.join('\n\n')
               : '',
             toolObservations.nonzero.length > 0 || toolObservations.latestRepeatedSuccess.length > 0
@@ -2018,6 +2085,14 @@ export class DreamAgent {
         });
       } catch (error) {
         if (loopSignal.aborted) {
+          const reasonCode = loopSignal.reason?.code;
+          if (reasonCode === 'DREAM_TIMEOUT' || reasonCode === 'PLUGIN_DISPOSED') {
+            const msg = reasonCode === 'DREAM_TIMEOUT' ? 'timed-out' : 'plugin-disposed';
+            if (checkpoint) return pause(msg);
+            await clearShadow(paths, runId).catch(() => {});
+            await save({ status: 'paused', stage: 'agent', error: msg, usage: usage ?? {}, finishedAt: Date.now() }).catch(() => {});
+            return finish({ ok: false, error: msg, runId });
+          }
           await clearShadow(paths, runId).catch(() => {});
           await save({ status: 'cancelled', stage: 'agent', error: 'cancelled', usage: usage ?? {}, finishedAt: Date.now() });
           await clearCheckpoint();

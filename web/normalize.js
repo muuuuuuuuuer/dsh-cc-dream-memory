@@ -221,6 +221,10 @@ unsupported,
 highImpact,
 impactKinds,
 claimReviews,
+rationales: Object.fromEntries(files.flatMap(({ file }) => {
+  const rationale = raw.rationales?.[file];
+  return typeof rationale === 'string' && rationale.trim() ? [[file, rationale.trim().slice(0, 240)]] : [];
+})),
 usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : null,
 matchedSources: [...new Set((Array.isArray(raw.evidence) ? raw.evidence : [])
   .filter((entry) => entry?.verified === true && typeof entry.file === 'string').map((entry) => entry.file))],

@@ -45,10 +45,12 @@ export async function withFileLock(file, fn, options = {}) {
   const waitMs = Number.isFinite(Number(options.waitMs)) ? Math.max(0, Number(options.waitMs)) : DEFAULT_WAIT_MS;
   const startedAt = Date.now();
   let handle = null;
+  let reclaimed = false;
   // Always attempt once, even with waitMs 0: a zero wait means "do not queue",
   // not "skip the lock". Contention with no handle is either degraded
   // best-effort (default) or a hard failure (strict callers such as Dream).
   do {
+    reclaimed = false;
     try {
       await fs.mkdir(path.dirname(file), { recursive: true });
       handle = await fs.open(file, 'wx');
@@ -76,27 +78,12 @@ export async function withFileLock(file, fn, options = {}) {
       if (CONTENTION_CODES.has(code)) {
         // A fresh lock means wait; a missing/stale lock means retry now.
         try {
-          if (options.reclaimDeadOwner && await reclaimDeadLock(file, ttlMs)) continue;
-          const stat = await fs.stat(file);
-          if (!options.reclaimDeadOwner && Date.now() - stat.mtimeMs > ttlMs) {
-            // Stale by age, but never steal a lock whose owner process is still
-            // alive: a slow-but-running critical section must finish first.
-            let ownerPid = 0;
-            try {
-              const parsed = JSON.parse(await fs.readFile(file, 'utf8'));
-              ownerPid = Number(parsed?.pid);
-            } catch {
-              ownerPid = 0;
-            }
-            if (isProcessAlive(ownerPid)) {
-              await sleep(RETRY_BASE_MS + Math.floor(Math.random() * 20));
-              continue;
-            }
-            try {
-              await fs.unlink(file);
-            } catch {
-              /* another waiter reclaimed it */
-            }
+          if (options.reclaimDeadOwner && await reclaimDeadLock(file, ttlMs)) {
+            reclaimed = true;
+            continue;
+          }
+          if (!options.reclaimDeadOwner && await reclaimStaleLock(file, ttlMs)) {
+            reclaimed = true;
             continue;
           }
           await sleep(RETRY_BASE_MS + Math.floor(Math.random() * 20));
@@ -114,7 +101,7 @@ export async function withFileLock(file, fn, options = {}) {
       }
       break;
     }
-  } while (Date.now() - startedAt < waitMs);
+  } while (reclaimed || Date.now() - startedAt < waitMs);
   if (handle === null && options.strict === true) {
     const error = new Error('another process holds the lock');
     error.code = 'LOCK_BUSY';
@@ -146,6 +133,32 @@ async function reclaimDeadLock(file, ttlMs) {
     return !isProcessAlive(pid) && ((Number.isInteger(pid) && pid > 0) || Date.now() - stat.mtimeMs > ttlMs);
   }
   if (!await stale()) return false;
+  return withFileLock(`${file}.reclaim`, async () => {
+    if (!await stale()) return false;
+    await fs.unlink(file);
+    return true;
+  }, { waitMs: 0, strict: true, allowAgeReclaim: true });
+}
+
+/** Serialize age-based stale recovery for callers that do not set `reclaimDeadOwner`. */
+async function reclaimStaleLock(file, ttlMs) {
+  async function stale() {
+    const stat = await fs.stat(file);
+    if (Date.now() - stat.mtimeMs <= ttlMs) return false;
+    const parsed = await readLock(file);
+    const pid = Number(parsed?.pid);
+    return !isProcessAlive(pid);
+  }
+  if (!await stale()) return false;
+  // Reclaim locks are themselves reclaimed purely by age so a dead reclaimer cannot wedge recovery.
+  if (file.endsWith('.reclaim')) {
+    try {
+      await fs.unlink(file);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   return withFileLock(`${file}.reclaim`, async () => {
     if (!await stale()) return false;
     await fs.unlink(file);

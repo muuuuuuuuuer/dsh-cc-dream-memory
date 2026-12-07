@@ -22,7 +22,9 @@ const pkg = JSON.parse(await read('package.json'));
 
 for (const [name, doc] of [['README.md', readme], ['README.zh.md', readmeZh]]) {
   test(`${name} gives the install command and the not-affiliated note`, () => {
-    const archive = `https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v${pkg.version}/${pkg.name}-${pkg.version}.tgz`;
+    const published = doc.match(new RegExp(`${pkg.name}@(\\d+\\.\\d+\\.\\d+)`))?.[1];
+    assert.ok(published, 'the README names a published version to pin');
+    const archive = `https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v${published}/${pkg.name}-${published}.tgz`;
     assert.ok(doc.includes(`\ndsh plugin --profile web add ${pkg.name}\n`), 'Web installs from npm');
     assert.ok(doc.includes(`npx @deepseek-ai/dsh plugin --profile web add ${pkg.name}\n`), 'Web users can use npx if dsh is not on PATH');
     assert.ok(doc.includes(`\n${archive}\n`), 'Desktop falls back to the matching release archive');
@@ -59,14 +61,15 @@ for (const [name, doc] of [['README.md', readme], ['README.zh.md', readmeZh]]) {
 }
 
 const RESULTS = [
-  ['README.md', readme, '## Test results', /live synthetic test used ten questions/],
-  ['README.zh.md', readmeZh, '## 测试结果', /10 道合成题/],
+  ['README.md', readme, '## Test results', /14 frozen synthetic cases, 3 repetitions/],
+  ['README.zh.md', readmeZh, '## 测试结果', /14 个冻结合成用例，各跑 3 轮/],
 ];
 for (const [name, doc, heading, sampleLimit] of RESULTS) {
   test(`${name} reports test results with their limits`, () => {
     assert.ok(doc.includes(`\n${heading}\n`), `${name} needs ${heading}`);
     assert.match(doc, sampleLimit, 'the README should identify the synthetic sample and its size');
-    assert.ok(doc.includes('eval/wiki-benefit/run.mjs --stress --fake-model'), 'include the offline reproduction command');
+    assert.ok(doc.includes(`${REPO_BASE}eval/retrieval/README.md`), 'link the retrieval reproduction commands');
+    assert.ok(doc.includes(`${REPO_BASE}eval/RESULTS-2026-12.md`), 'link trial methods and limitations');
   });
 }
 

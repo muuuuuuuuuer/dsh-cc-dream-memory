@@ -19,6 +19,7 @@ import { resolveModel, describeLlmError, resolveBackgroundReasoningEffort } from
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
 import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.js';
 import { isCurrentPage } from './memory-body.js';
+import { memorySourcePolicy } from './memory-source-policy.js';
 import { rankForQuery, recallManifest } from './recall.js';
 import { isScaffoldEnabled } from './scaffolds.js';
 import { scanSecrets } from './secrets.js';
@@ -103,7 +104,7 @@ function execFor(agent, sessionId, internal = false) {
  * and the same citation check as the main session; the one limit it keeps is
  * that it never deletes.
  */
-async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence, prefetch = false) {
+async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence, { prefetch = false, savedRefs = [] } = {}) {
   if (!TOOL_NAMES.includes(call.name)) {
     return { ok: false, error: 'unknown-tool', message: call.name };
   }
@@ -136,7 +137,7 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, ex
     exec = execFor(agent, sessionId);
   }
   try {
-    return await definition.execute(args, { ...exec, internal: true, memoryReadHashes, extractionEvidence, prefetch });
+    return await definition.execute(args, { ...exec, internal: true, memoryReadHashes, extractionEvidence, prefetch, savedRefs });
   } catch (error) {
     return { ok: false, error: 'TOOL_FAILED', message: String(error?.message ?? error) };
   }
@@ -165,7 +166,7 @@ async function preloadCorrectionNotes({ pctx, runtime, sessionId, agent, request
       // body is actually handed to the model. Skipped candidates grant no read.
       const hashes = new Map();
       const note = await executeTool(runtime, sessionId, agent,
-        { name: 'memory_read', arguments: { file: `project/${file}` } }, hashes, undefined, true);
+        { name: 'memory_read', arguments: { file: `project/${file}` } }, hashes, undefined, { prefetch: true });
       if (!note?.ok || note.scope !== 'project' || note.frontmatter?.type === 'wiki'
         || !note.body || !isCurrentPage(note.body) || note.sourcesNote || hashes.size === 0
         || scanSecrets(note.body).matches.length > 0) continue;
@@ -191,6 +192,7 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   if (signal?.aborted) return { ok: false, reason: 'aborted' };
   const config = runtime.config;
   if (config.enabled === false || !config.autoExtract || !config.autoMemoryEnabled) return { ok: false, reason: 'disabled' };
+  await pctx?.state?.read?.().catch(() => {});
   if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off' };
   const hostCtx = runtime.ctx ?? ctx;
   const sessionQuery = hostCtx && typeof hostCtx.get === 'function' ? hostCtx.get('sessionQuery') : undefined;
@@ -219,6 +221,7 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   const tail = chunk?.text ?? '';
   if (!tail.trim()) return { ok: false, reason: 'empty-transcript' };
   const maxSeq = Math.max(since, chunk.lastSeq);
+  const visibleThrough = chunk.nextOffset?.seq ?? maxSeq;
   // `autoExtractSkipExternal`: a window that called outside tools is not mined.
   // The cursor still moves, so the same window is not offered again.
   if (config.autoExtractSkipExternal === true && fresh.some((event) => (Number(event?.seq) || 0) <= maxSeq
@@ -241,13 +244,20 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   const evidenceEvents = new Map(fresh.filter(({ seq }) => userBlocks.has(seq)).map((event) => [event.seq, event]));
   const corrections = detectExplicitCorrections([...evidenceEvents.values()]);
   const savedQuotesByEvent = new Map();
-  const previousWrites = pctx.state?.snapshot?.().extractWrittenSessions?.[sessionId];
+  const previousWrites = checkpoint?.extractWrittenSessions?.[sessionId];
+  const previousRefs = previousWrites?.lastSeq > since
+    ? previousWrites.files.map((file) => file.includes('/') ? file : `project/${file}`) : [];
   let userContext;
   for (const { seq } of corrections) {
     const request = eventText(evidenceEvents.get(seq));
     const projectFiles = runtime.memoryWritesFor?.(sessionId, 'project', [seq]) ?? [];
     const userFiles = runtime.memoryWritesFor?.(sessionId, 'user', [seq]) ?? [];
-    if (previousWrites?.lastSeq >= seq) projectFiles.push(...previousWrites.files);
+    if (previousWrites?.lastSeq >= seq) {
+      for (const ref of previousRefs) {
+        const [scope, file] = ref.split('/');
+        (scope === 'user' ? userFiles : projectFiles).push(file);
+      }
+    }
     if (userFiles.length) userContext ??= await runtime.userContext?.(pctx);
     const evidence = await Promise.all([
       committedCorrectionEvidence(pctx.store, projectFiles, request),
@@ -288,9 +298,21 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
 
   let indexText = '';
   let userIndexText = '';
+  const savedRefs = [];
   try {
-    indexText = (await pctx.store.injectedIndex('project')).text || '';
-    userIndexText = (await (await runtime.userContext?.(pctx))?.store.injectedIndex('project'))?.text || '';
+    userContext ??= await runtime.userContext?.(pctx);
+    for (const [scope, layer] of [['project', pctx], ...(userContext ? [['user', userContext]] : [])]) {
+      const allowEntry = await memorySourcePolicy(runtime, { ...pctx, paths: layer.paths }, signal);
+      const { text } = await layer.store.injectedIndex('project', { allowEntry, wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {} });
+      if (scope === 'project') indexText = text;
+      else userIndexText = text;
+      const refs = new Set([...previousRefs.filter((ref) => ref.startsWith(`${scope}/`)).map((ref) => ref.slice(scope.length + 1)),
+        ...(runtime.memoryWritesFor?.(sessionId, scope, [...evidenceEvents.keys()]) ?? [])]);
+      for (const file of refs) {
+        const entry = await layer.store.readEntry(file).catch(() => null);
+        if (entry && await allowEntry(entry)) savedRefs.push(`${scope}/${file}`);
+      }
+    }
   } catch {
     /* an unreadable index only means less context for the extractor */
   }
@@ -305,9 +327,6 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
 
   const maxItems = Math.max(1, Number(config.autoExtractMaxItems) || 5);
   const rules = runtime.rulesFor?.(pctx)?.text || '';
-  const evidenceSeqs = [...evidenceEvents.keys()];
-  const savedRefs = ['project', 'user'].flatMap((scope) =>
-    (runtime.memoryWritesFor?.(sessionId, scope, evidenceSeqs) ?? []).map((file) => scope + '/' + file));
   const prompt = [
     'Extract durable memories from the turn transcript below.',
     rules.trim() === '' ? '' : `Project memory rules (follow these over your defaults):\n${rules}`,
@@ -340,8 +359,10 @@ ${userIndexText.slice(0, 2_000)}
     else signal.addEventListener('abort', onExternalAbort, { once: true });
   }
   let saved = 0;
+  let refusedAtLimit = false;
   const results = [];
   const pendingWrites = new Set();
+  const splitPending = new Set();
   const extractionStats = (stopped) => ({
     stopped,
     explicitRequests: ongoingCorrections.length,
@@ -362,12 +383,15 @@ ${userIndexText.slice(0, 2_000)}
       formatMeter: ({ turnsRemaining }) => `[meter: turns_remaining=${turnsRemaining}, writes_remaining=${Math.max(0, maxItems - saved)}]`,
       executeTool: async (call) => {
         const write = call.name === 'memory_save' || call.name === 'memory_update';
+        await pctx?.state?.read?.().catch(() => {});
         if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) {
           controller.abort('learn-off');
           return { ok: false, error: 'learn-off' };
         }
-        const key = String(call.arguments?.file ?? call.arguments?.name ?? call.name);
+        const normPending = (value) => String(value ?? '').replace(/^(?:project|user)\//u, '').trim();
+        const key = normPending(call.arguments?.file ?? call.arguments?.name ?? call.name);
         if (write && saved >= maxItems) {
+          refusedAtLimit = true;
           return { ok: false, error: 'limit-reached', message: `at most ${maxItems} writes per turn` };
         }
         let extractionEvidence;
@@ -381,21 +405,26 @@ ${userIndexText.slice(0, 2_000)}
             return { ok: false, error: 'EVIDENCE_REQUIRED', message: 'Cite the user’s own words supporting this change from the current excerpt.' };
           }
         }
-        const result = await executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence);
+        const result = await executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence, { savedRefs });
         if (write) {
-          const target = result?.existingFile ?? key;
+          const target = normPending(result?.existingFile ?? key);
           if (result?.ok === true || result?.written === true) {
             pendingWrites.delete(key);
-            pendingWrites.delete(result.file);
+            pendingWrites.delete(normPending(result.file));
             if (result.written === false) return result;
-            if (result.heldEdits?.length) pendingWrites.add(result.file ?? key);
+            if (result.heldEdits?.length) pendingWrites.add(normPending(result.file ?? key));
             saved += 1;
+            for (const splitKey of splitPending) pendingWrites.delete(splitKey);
+            splitPending.clear();
             const content = result.appliedEdits?.map((edit) => edit.content).join('\n') ?? call.arguments?.content ?? '';
             for (const { seq, quote } of extractionEvidence) {
               if (!savedQuotesByEvent.has(seq)) savedQuotesByEvent.set(seq, []);
               savedQuotesByEvent.get(seq).push({ quote, content });
             }
             results.push({ name: call.arguments?.name ?? call.arguments?.file ?? '', ...result });
+          } else if (result?.error === 'CONTENT_TOO_LARGE') {
+            pendingWrites.add(target);
+            splitPending.add(target);
           } else if (result?.error !== 'SECRET_DETECTED') {
             pendingWrites.add(target);
           }
@@ -406,19 +435,19 @@ ${userIndexText.slice(0, 2_000)}
     if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off', written: saved };
     const covered = await queueCorrections();
     const failure = covered ? '' : loop.stopped !== 'stop' ? loop.stopped : pendingWrites.size > 0 ? 'write-incomplete' : '';
-    const capped = saved >= maxItems && !covered;
-    const lastUserSeq = fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= maxSeq)?.seq;
+    const capped = saved >= maxItems && (!covered || refusedAtLimit);
+    const lastUserSeq = fresh.findLast((event) => event.type === 'user/message' && Number(event.seq) <= visibleThrough)?.seq;
     const incompleteAt = capped || failure ? Number(lastUserSeq ?? maxSeq) : undefined;
-    const writtenFiles = results.map((item) => item?.file).filter((file) => typeof file === 'string' && file !== '');
+    const writtenFiles = results.filter(({ file }) => file).map(({ scope, file }) => `${scope ?? 'project'}/${file}`);
     await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, {
-      advance: !failure,
+      advance: !failure && !capped,
       incompleteAt,
       writtenCount: saved,
       writtenFiles,
     });
     const extraction = extractionStats(loop.stopped);
     if (failure) return { ok: false, reason: failure, incomplete: true, written: saved, results, model, usage: loop.usage, extraction };
-    runtime.extractCursors?.set(sessionId, maxSeq);
+    if (!capped) runtime.extractCursors?.set(sessionId, maxSeq);
     if (saved === 0) return { ok: false, reason: 'no-writes', model, usage: loop.usage, maxSeq, extraction };
     return {
       ok: true,
@@ -436,8 +465,9 @@ ${userIndexText.slice(0, 2_000)}
   } catch (error) {
     await queueCorrections().catch((error) => warn('queue unfinished correction', error));
     if (saved > 0 && pctx?.state?.flagsOf?.(sessionId)?.learn !== false) {
-      await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, { advance: false, incompleteAt: maxSeq,
-        writtenCount: saved, writtenFiles: results.map(({ file }) => file).filter(Boolean) }).catch((stateError) => warn('record partial extraction', stateError));
+      await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset, { advance: false, incompleteAt: visibleThrough,
+        writtenCount: saved, writtenFiles: results.filter(({ file }) => file).map(({ scope, file }) => `${scope ?? 'project'}/${file}`),
+      }).catch((stateError) => warn('record partial extraction', stateError));
     }
     if (controller.signal.aborted) {
       if (controller.signal.reason === 'learn-off') return { ok: false, reason: 'learn-off', written: saved, model };

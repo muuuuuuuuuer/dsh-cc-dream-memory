@@ -1119,7 +1119,10 @@ test('client v4: counts, op kinds, project label and attention count', async () 
   assert.equal(internals.countByType(withWiki).wiki, 1);
   assert.equal(internals.filterEntries(withWiki, {})[0].file, 'wiki_release.md', 'wiki pages lead the list');
   assert.deepEqual(Array.from(internals.filterEntries(withWiki, { type: 'wiki' }), (entry) => entry.file), ['wiki_release.md']);
-  const pending = internals.normalizePendingSwitch({ dir: 'd', wiki: { pages: [1, 2], chars: [100, '250'] }, files: [] });
+  const pending = internals.normalizePendingSwitch({ dir: 'd', wiki: { pages: [1, 2], chars: [100, '250'] },
+    files: [{ file: 'guide.md' }], rationales: { 'guide.md': 'Check the queue before retrying.', 'unrelated.md': 'Out of scope.' } });
+  assert.equal(pending.rationales['guide.md'], 'Check the queue before retrying.');
+  assert.equal(pending.rationales['unrelated.md'], undefined);
   assert.deepEqual([...pending.wiki.pages], [1, 2]);
   assert.deepEqual([...pending.wiki.chars], [100, 250]);
   assert.equal(internals.normalizePendingSwitch({ dir: 'd', files: [] }).wiki, null);

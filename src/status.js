@@ -19,12 +19,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
-import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from './import-export.js';
+import { evidenceSessionReader, memorySourceStatus } from './memory-source-policy.js';
+import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup, importLegacyProject } from './import-export.js';
 import { RUN_DIR_RE, dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { memoryInstructions } from './inject.js';
-import { checkSources, encodeSourceVersions } from './sources.js';
+import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
 import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
 import { isUserLayerFile, userLayerNote } from './user-layer.js';
@@ -586,12 +587,8 @@ export function createStatusService(runtime) {
     return { ...rt.overrides() };
   }
 
-  function invalidate(pctx, reason) {
-    rt.invalidateInjection(pctx?.sessionId ?? '', reason);
-  }
-
   function invalidateAll(reason) {
-    rt.invalidateAllInjections(reason);
+    return rt.invalidateAllInjections(reason);
   }
 
   /** Scan rules text and enforce the v11 secret-severity policy. */
@@ -725,8 +722,7 @@ export function createStatusService(runtime) {
         file: result.file,
         entry: result,
       });
-      invalidate(pctx, 'edit');
-      invalidateAll('edit');
+      await invalidateAll('edit');
       return {
         ok: true,
         file: prefix + result.file,
@@ -808,8 +804,7 @@ export function createStatusService(runtime) {
       file: result.file,
       entry: result,
     });
-    invalidate(pctx, 'edit');
-    invalidateAll('edit');
+    await invalidateAll('edit');
     return {
       ok: true,
       file: prefix + result.file,
@@ -860,7 +855,21 @@ export function createStatusService(runtime) {
       const cited = await assertWikiDeletes(store, sources.map(({ file }) => file));
       const sections = [];
       const history = [];
+      const evidenceOf = evidenceSessionReader(pctx.paths);
+      const evidenceSessions = new Set();
+      const anchors = normalizeSources(sources.flatMap(({ frontmatter }) => frontmatter.sources ?? []));
+      const sourceVersions = new Map();
       for (const entry of sources) {
+        if (entry.frontmatter.source_session) evidenceSessions.add(entry.frontmatter.source_session);
+        for (const id of await evidenceOf(entry)) evidenceSessions.add(id);
+        for (const [source, version] of Object.entries(parseSourceVersions(entry.frontmatter.source_versions))) {
+          const [anchor] = normalizeSources([source]);
+          if (!anchors.includes(anchor)) continue;
+          if (sourceVersions.has(anchor) && sourceVersions.get(anchor) !== version) {
+            throw coded('source-version-conflict', `Check ${anchor} in both notes before merging. Their recorded versions differ.`);
+          }
+          sourceVersions.set(anchor, version);
+        }
         const heading = `## Source: ${entry.frontmatter.name}`;
         const text = stripVerification(entry.body);
         if (isCurrentPage(text)) {
@@ -878,7 +887,8 @@ export function createStatusService(runtime) {
       if (history.length > 0) sections.push(`## History\n\n${history.join('\n\n')}`);
       const result = await store.saveEntry({
         scope, name, type, description, createOnly: true, content: sections.join('\n\n'),
-        source: { via: 'api:merge', sessionId: typeof pctx?.sessionId === 'string' ? pctx.sessionId : '' },
+        sources: anchors, sourceVersions: [...sourceVersions].map(([source, version]) => `${source}=${version}`),
+        source: { via: 'api:merge', evidenceSessions: [...evidenceSessions], sessionId: typeof pctx?.sessionId === 'string' ? pctx.sessionId : '' },
       });
       const merged = await store.readEntry(result.file, scope);
       const touched = [];
@@ -925,7 +935,7 @@ export function createStatusService(runtime) {
     } catch {
       /* metrics are best-effort */
     }
-    invalidateAll('merge');
+    await invalidateAll('merge');
     const entry = await store.readEntry(result.file, scope);
     return { ok: true, file: result.file, entry, trashed, reconciled };
   }
@@ -1012,6 +1022,7 @@ export function createStatusService(runtime) {
     return {
       before,
       after,
+      ...(pending.rationales?.[file] ? { rationale: pending.rationales[file] } : {}),
       evidence: evidenceForFile(pending.evidence, file),
       unsupportedClaims: proof?.unsupportedClaims ?? [],
       heldClaims: proof?.heldClaims ?? [],
@@ -1059,12 +1070,14 @@ export function createStatusService(runtime) {
     const sourceDir = String(request?.sourceDir ?? request?.path ?? '').trim();
     if (sourceDir === '') throw coded('invalid-path', 'a source directory path is required');
     const requestedFormat = String(request?.format ?? 'auto').toLowerCase();
-    if (!['auto', 'claude', 'full'].includes(requestedFormat)) {
-      throw coded('invalid-format', 'format must be "auto", "claude", or "full"');
+    if (!['auto', 'claude', 'full', 'legacy'].includes(requestedFormat)) {
+      throw coded('invalid-format', 'format must be "auto", "claude", "full", or "legacy"');
     }
     const format = requestedFormat === 'auto' ? await detectImportFormat(sourceDir) : requestedFormat;
     const user = format === 'full' ? await rt.userContext?.(pctx) : null;
-    const result = format === 'full'
+    const result = format === 'legacy'
+      ? await importLegacyProject({ ...pctx, sourceDir, overwrite: request?.overwrite === true })
+      : format === 'full'
       ? await importFullBackup({
         paths: pctx.paths,
         sourceDir,
@@ -1081,6 +1094,24 @@ export function createStatusService(runtime) {
       );
     }
     const imported = Array.isArray(result?.imported) ? result.imported : [];
+    const userImported = Array.isArray(result?.userImported) ? result.userImported : [];
+    const sourceAvailability = { available: 0, unavailable: [] };
+    if (format !== 'claude') {
+      const inspect = await memorySourceStatus(rt, pctx).catch(() => null);
+      const inspectUser = userImported.length ? await memorySourceStatus(rt, { ...pctx, paths: user.paths }).catch(() => null) : null;
+      const checkImported = (files, layerStore, sourceStatus, prefix = '') => mapNoteFiles(files, async (file) => {
+        if (!sourceStatus) return { file, reason: 'source-check-unavailable' };
+        try {
+          const status = await sourceStatus(await layerStore.readEntry(file.slice(prefix.length)));
+          return status.reason ? { file, ...status } : undefined;
+        } catch {
+          return { file, reason: 'source-check-unavailable' };
+        }
+      });
+      sourceAvailability.unavailable = await checkImported(imported, store, inspect);
+      if (userImported.length) sourceAvailability.unavailable.push(...await checkImported(userImported, user.store, inspectUser, 'user/'));
+      sourceAvailability.available = imported.length + userImported.length - sourceAvailability.unavailable.length;
+    }
     for (const file of imported) {
       try {
         await recordWrite(pctx.paths, file);
@@ -1088,7 +1119,7 @@ export function createStatusService(runtime) {
         /* metrics are best-effort */
       }
     }
-    invalidateAll('import');
+    await invalidateAll('import');
     return {
       ok: true,
       format,
@@ -1096,6 +1127,7 @@ export function createStatusService(runtime) {
       ...(Array.isArray(result?.wikiImported) ? { wikiImported: result.wikiImported } : {}),
       ...(Array.isArray(result?.userImported) ? { userImported: result.userImported } : {}),
       ...(result?.rulesRestored !== undefined ? { rulesRestored: result.rulesRestored } : {}),
+      ...(format !== 'claude' ? { sourceAvailability } : {}),
       skipped: Array.isArray(result?.skipped) ? result.skipped : [],
       errors: Array.isArray(result?.errors) ? result.errors : [],
       sourceDir: typeof result?.sourceDir === 'string' ? result.sourceDir : sourceDir,
@@ -1117,6 +1149,11 @@ export function createStatusService(runtime) {
       throw coded('invalid-format', 'format must be "claude" or "full"');
     }
     const user = format === 'full' ? await rt.userContext?.(pctx) : null;
+    let allowClaudeEntry;
+    if (format === 'claude') {
+      const statusOf = await memorySourceStatus(rt, pctx).catch(() => null);
+      allowClaudeEntry = statusOf ? async (entry) => !(await statusOf(entry)).reason : () => false;
+    }
     const result = format === 'full'
       ? await exportFullBackup({
         paths: pctx.paths,
@@ -1125,7 +1162,7 @@ export function createStatusService(runtime) {
         userStore: user?.store,
         state: pctx.state,
       })
-      : await exportClaudeMemory({ paths: pctx.paths, targetDir, store });
+      : await exportClaudeMemory({ paths: pctx.paths, targetDir, store, allowEntry: allowClaudeEntry });
     if (result && result.ok === false) {
       throw coded(
         typeof result.error === 'string' ? result.error : 'export-failed',
@@ -1141,6 +1178,7 @@ export function createStatusService(runtime) {
       exportedFiles,
       ...(Array.isArray(result?.wikiExported) ? { wikiExported: result.wikiExported } : {}),
       ...(Array.isArray(result?.userExported) ? { userExported: result.userExported } : {}),
+      ...(result?.conflicts?.length ? { conflicts: result.conflicts } : {}),
       targetDir: format === 'full' && typeof result?.targetDir === 'string' && result.targetDir !== '' ? result.targetDir : targetDir,
       rules: result?.rules === true,
     };
@@ -1312,8 +1350,8 @@ export function createStatusService(runtime) {
     if (request.key === 'revoke') await rt.sourceState?.().setSessionFlag(sessionId, 'revoke', request.value);
     await pctx.state.setSessionFlag(sessionId, request.key, request.value);
     // A frozen snapshot only rebuilds on an explicit user action: this is one.
-    if (request.key === 'use' || request.key === 'isolate') rt.invalidateInjection(sessionId, 'manual');
-    if (request.key === 'revoke') rt.invalidateAllInjections?.('source-revocation');
+    if (request.key === 'use' || request.key === 'isolate') await rt.invalidateInjection(sessionId, 'manual');
+    if (request.key === 'revoke') await rt.invalidateAllInjections?.('source-revocation');
     return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
   }
 
@@ -1498,8 +1536,7 @@ export function createStatusService(runtime) {
       return result;
     });
     await removeVerification(store, normalizeScope(scope), result.file).catch(() => {});
-    invalidate(pctx, 'delete');
-    invalidateAll('delete');
+    await invalidateAll('delete');
     return {
       file: prefix + result.file,
       trashed: result.trashed === true,
@@ -1621,7 +1658,7 @@ export function createStatusService(runtime) {
     } catch {
       /* the restore already happened; the audit line is best-effort */
     }
-    invalidateAll('restore');
+    await invalidateAll('restore');
     return { restored: restored.map((file) => prefix + file), reconciled };
   }
 

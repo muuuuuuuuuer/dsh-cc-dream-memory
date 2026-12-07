@@ -23,6 +23,26 @@ test('reports read recovery, end-to-end tokens, and read and gate deltas per cas
   assert.deepEqual([item.change, item.readDelta, item.draftBlockDelta, item.reviewHoldDelta], ['new-pass', 1, 1, 1]);
 });
 
+test('repeated attempts separate consistent flips from flaky cases', () => {
+  const attempts = (id, passes) => passes.map((pass, repeat) => ({ ...row(pass, 1), id, repeat }));
+  const before = report([...attempts('steady', [true, true, true]), ...attempts('mixed', [true, true, true]), ...attempts('fixed', [false, false, false])]);
+  const after = report([...attempts('steady', [false, false, false]), ...attempts('mixed', [true, false, true]), ...attempts('fixed', [true, true, true])]);
+  const diff = Object.fromEntries(compareRuns(before, after).map((item) => [item.id, item]));
+  assert.deepEqual([diff.steady.change, diff.mixed.change, diff.fixed.change], ['regression', 'flaky', 'new-pass']);
+  assert.deepEqual([diff.mixed.from, diff.mixed.to, diff.mixed.passes, diff.mixed.graded], ['3/3', '2/3', [3, 2], [3, 3]]);
+  const summary = summarize(after.cases);
+  assert.deepEqual([summary.repeats, summary.tiers.hard.cases, summary.tiers.hard.passed, summary.tiers.hard.graded], [3, 3, 5, 9]);
+  assert.deepEqual(summary.tiers.hard.perRepeat, [2, 1, 2]);
+  assert.deepEqual(summary.stability, { stablePass: 1, stableFail: 1, flaky: 1, unscored: 0 });
+  assert.throws(() => summarize([...attempts('twice', [true]), ...attempts('twice', [false])]), /Duplicate attempt/u);
+});
+
+test('a single-attempt snapshot pairs with a repeated one', () => {
+  const after = [0, 1, 2].map((repeat) => ({ ...row(repeat !== 1, 1), repeat }));
+  const [item] = compareRuns(report([row(true, 1)]), report(after));
+  assert.deepEqual([item.from, item.to, item.change], ['PASS', '2/3', 'flaky']);
+});
+
 test('an ungraded case does not count as a regression, and different inputs cannot be paired', () => {
   const before = row(true, 0);
   const after = row(null, 2, 'incomplete');

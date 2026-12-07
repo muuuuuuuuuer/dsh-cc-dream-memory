@@ -125,8 +125,9 @@ export function registerScheduler(ctx, runtime) {
 
   async function recordFeedback(projectContext, sessionId, throughSeq, exposures, correction) {
     if (!exposures?.length || !Number.isSafeInteger(throughSeq)) return;
-    const flags = projectContext.state.flagsOf(sessionId);
-    if (flags.learn === false || flags.use === false || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
+    await projectContext.state?.read?.().catch(() => {});
+    const flags = runtime.sessionFlags?.(projectContext, sessionId) ?? projectContext.state.flagsOf(sessionId);
+    if (flags.learn === false || flags.use === false || flags.isolate === true || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
     const sessionQuery = ctx.get?.('sessionQuery');
     if (typeof sessionQuery?.readSession !== 'function') return;
     try {
@@ -142,7 +143,8 @@ export function registerScheduler(ctx, runtime) {
       if (note?.revision !== signal.revision) return;
       const at = Number(events.find(({ seq }) => seq === signal.seq)?.time) || Date.now();
       await projectContext.state.recordRecallOutcomeSignal?.([signal.file], signal.kind, at, {
-        revision: signal.revision, receipt: JSON.stringify([sessionId, signal.receipt]), evidence: { sessionId, seq: signal.seq },
+        revision: signal.revision, receipt: JSON.stringify([sessionId, signal.receipt]), environment: signal.environment,
+        evidence: { sessionId, seq: signal.seq },
       });
     } catch (error) {
       warn('recall outcome ledger', error);
@@ -217,7 +219,8 @@ export function registerScheduler(ctx, runtime) {
       }
     }
     const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions, snapshot.recallSourceChecks,
-      snapshot.correctionQueue, Object.entries(snapshot.recallOutcomes ?? {}).filter(([, row]) => row.evidence).map(([file, row]) => [file, row.revision, row.evidence]),
+      snapshot.correctionQueue, Object.entries(snapshot.recallOutcomes ?? {}).filter(([, row]) => row.evidence)
+        .map(([file, row]) => [file, row.revision, row.evidence, row.observations]),
       pendingDreams(snapshot).map((batch) => [batch.runId, batch.files?.map(({ file }) => file)])]);
     let focus = null;
     if (scanReady || focusInputs.get(key) !== inputs) {
@@ -317,7 +320,7 @@ export function registerScheduler(ctx, runtime) {
     extractBackoff.delete(sessionId);
     const entry = {
       failures,
-      until: Date.now() + Math.min(EXTRACT_BACKOFF_BASE_MS * 2 ** (failures - 1), EXTRACT_BACKOFF_MAX_MS),
+      until: Date.now() + Math.min((retry?.delayMs ?? EXTRACT_BACKOFF_BASE_MS) * 2 ** (failures - 1), EXTRACT_BACKOFF_MAX_MS),
     };
     extractBackoff.set(sessionId, entry);
     if (extractBackoff.size > 1024) extractBackoff.delete(extractBackoff.keys().next().value);
@@ -332,6 +335,7 @@ export function registerScheduler(ctx, runtime) {
       if (!current()) return;
       runtime.track(queueProject(retry.projectContext, async () => {
         if (!current()) return;
+        await retry.projectContext.state?.read?.().catch(() => {});
         await maybeAutoExtract(retry.projectContext, sessionId, retry.at, retry.session, { throughSeq: retry.throughSeq, idlePass: true });
       }).catch((error) => warn('extract retry', error)));
     }, Math.max(0, entry.until - Date.now()) + 50);
@@ -356,6 +360,7 @@ export function registerScheduler(ctx, runtime) {
             runtime.track(queueProject(projectContext, async () => {
               if (activity.get(sessionId) !== turnEvent) return;
               activity.delete(sessionId);
+              await projectContext.state?.read?.().catch(() => {});
               await maybeAutoExtract(projectContext, sessionId, at, session, { throughSeq, idlePass: true });
               await maybeAutoDream(projectContext, sessionId, throughSeq);
             }));
@@ -383,7 +388,9 @@ export function registerScheduler(ctx, runtime) {
       signal: runtime.disposeSignal,
     })
       .then(async (result) => {
-        noteExtractOutcome(sessionId, result?.ok === true || BENIGN_EXTRACT_REASONS.has(result?.reason), retry);
+          const capped = result?.ok === true && result.incomplete;
+          noteExtractOutcome(sessionId, (result?.ok === true && !capped) || BENIGN_EXTRACT_REASONS.has(result?.reason),
+            capped ? { ...retry, delayMs: config.autoExtractIdleMs || EXTRACT_BACKOFF_BASE_MS } : retry);
         await state.markExtractResult({
           ok: result?.ok === true,
           reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),

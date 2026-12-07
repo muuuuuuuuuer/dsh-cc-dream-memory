@@ -1,6 +1,6 @@
 /**
  * Verification tests for Batch 3 structural contradiction fixes:
- *   - Contradiction 3: Wiki scale-threshold guidance, Wiki + Observed Evidence
+ *   - Contradiction 3: task-based Wiki guidance, Wiki + Observed Evidence
  *     prose deduplication (compact evidence cooperation), and Wiki tab one-click
  *     "Revise with Dream" trigger.
  *   - Contradiction 6: Modular extractions (`dream-coverage.js`, `store-search.js`),
@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { wikiCreationGuidance, WIKI_SCALE_MIN_NOTES } from '../src/wiki.js';
+import { wikiCreationGuidance } from '../src/wiki.js';
 import { attachRecall, buildRecallText } from '../src/recall.js';
 import { observedEvidenceSection } from '../src/memory-body.js';
 import { resolveConfig } from '../src/config.js';
@@ -26,31 +26,15 @@ import { PLUGIN_ROOT, makeTempDir } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
 // ---------------------------------------------------------------------------
-// Contradiction 3: Wiki scale threshold, evidence cooperation, UI revise button
+// Contradiction 3: Wiki creation, evidence cooperation, UI revise button
 // ---------------------------------------------------------------------------
 
-test('C3: wikiCreationGuidance advises against redundant Wiki pages in small stores unless explicitly focused', () => {
-  const smallUsage = { pages: 0, chars: 0, notesChars: 2400, noteBodies: new Map([['a.md', 'x'], ['b.md', 'y']]) };
-  const advice = wikiCreationGuidance({ usage: smallUsage, config: { autoRecallMaxChars: 12_000 }, explicitFocus: false });
-  assert.match(advice, /Small memory store/i);
-  assert.match(advice, /skip creating new Wiki pages/i);
-
-  // Explicit user focus overrides the small-store advisory.
-  assert.equal(
-    wikiCreationGuidance({ usage: smallUsage, config: { autoRecallMaxChars: 12_000 }, explicitFocus: true }),
-    '',
-  );
-
-  // Large store (>= WIKI_SCALE_MIN_NOTES or > recall budget) gets no suppression.
-  const largeNotes = new Map(Array.from({ length: WIKI_SCALE_MIN_NOTES }, (_, i) => [`n${i}.md`, 'body']));
-  assert.equal(
-    wikiCreationGuidance({ usage: { pages: 0, chars: 0, notesChars: 5000, noteBodies: largeNotes }, config: { autoRecallMaxChars: 12_000 } }),
-    '',
-  );
-  assert.equal(
-    wikiCreationGuidance({ usage: { pages: 0, chars: 0, notesChars: 15_000, noteBodies: smallUsage.noteBodies }, config: { autoRecallMaxChars: 12_000 } }),
-    '',
-  );
+test('C3: new Wiki guidance depends on a recurring task with several sources', () => {
+  const advice = wikiCreationGuidance();
+  assert.match(advice, /a recurring task repeatedly needs information from several sources/u);
+  assert.match(advice, /A few related notes can justify a guide/u);
+  assert.match(advice, /Keep isolated facts, preferences, and one-off fixes in direct notes/u);
+  assert.match(wikiCreationGuidance({ automatic: true }), /at least two distinct sessions or notes/u);
 });
 
 test('C3: when a Wiki covers a cited note prose, recall compacts the source note to Observed Evidence only', async (t) => {

@@ -4,6 +4,8 @@
 
 ### State files and sessions
 
+- Editing, deleting, merging, importing or restoring notes waits for affected inline prompt snapshots to refresh. Superseded builds no longer republish old text. Session isolation refreshes live child and nested subagent prompts and tool restrictions.
+- A scheduling-state refresh or write preserves independently persisted session privacy flags, including when an older flags read finishes after a local edit.
 - An unreadable `.state.json` (empty, truncated, not an object) no longer stops the project. The old bytes are kept as `.state.json.corrupt-<hash>`, the project continues with a fresh state, and the Memory health line says so for 14 days. A transient read error (`EBUSY`, `EPERM`, `EACCES`) is retried and then reported without writing, so a locked file is never replaced by defaults.
 - State and flag files are fsynced before the rename that publishes them.
 - The per-session switches (`use`, `learn`, `isolate`, `revoke`) live in their own `.session-flags.json` with their own lock, so a state reset cannot drop a "do not learn from this session" switch. Existing switches move over on first read.
@@ -27,6 +29,8 @@
 - The injected index keeps each source-, evidence- or snapshot-linked note's normal line and adds a short marker (`source-linked: check the current source before use`). When the index is cut for size, wiki lines stay and the rest alternates between the most used and the most recently modified notes.
 - Recall and `memory_read` tell the model what to do when a source changed: verify the note against the current file, then call `memory_update` with `recheckSources: true`, which refreshes the source fingerprints (and fails when a source is unavailable or the note has none).
 - The previous batch: a note's trust line reports outcome-verified use (it helped, it failed after recall); renaming a note to a reserved name is refused; reconciling an over-long index drops the oldest lines first.
+- Recall ranking and `memory_search` handle a store with Dream Wiki guides and questions in the other language better. A Chinese question no longer matches through two-character pairs that span a word edge (上出 in 线上出问题). The one-letter words "I" and "a" no longer match. The `project_` or `feedback_` prefix of a file name, and of a `[[link]]` in a Wiki page, no longer counts as a word. An English note whose name or description translates the question (Rollback command for 回滚) is found by search. Inflected aliases count (scripts for script), but an inflection of the question's own word (stage for staging) is not counted twice. Ranking favors notes that cover more of the question's concepts. A Wiki page and a note it links can no longer pass a note that matches the question better than both.
+- About 30 common engineering terms were added to the Chinese–English alias list (流程/process, 脚本/script, 过期/expire, 事故/incident, 卡住/stuck, 提交/commit, and others), with English phrases such as "out of memory" and "roll back" matched whole. 之后 and 以后 are treated as function words.
 
 ### Dream
 
@@ -38,8 +42,15 @@
 
 ### Docs and rules
 
+- Updated both READMEs with the current regression totals, retrieval and Wiki controls, paired Dream QA, historical maintenance and live host checks. Moved older benchmark tables off the front page and pointed install instructions at the published 0.32.0 package and archive.
+- Added deterministic regressions for concurrent flag access and live injection after edits, deletions and isolation changes. `npm test` passed 1,137 tests with one existing skip. `npm run verify` passed.
 - The main chat model's memory instructions now tell it to save a procedure note (failure signature, the action that worked, when it applies, how it was verified) after a fix is verified. The README says plainly what remembers the fix that worked by default and what needs Dream.
 - `docs/ARCHITECTURE.md` is corrected for the removed analysis pipeline, review queue and `session_search`, strict locks, the returned Wiki and the session-flag storage, and describes the changes above.
+
+### Import, export and review
+
+- Legacy imports verify project ownership. Full restores keep source fingerprints, note timestamps and correction state for imported notes. Claude re-export preserves external edits and removes only obsolete files still matching the previous export.
+- Dream checks withdrawn sources before publication. Undo restores shared-note verification records, and restoring a draft reconciles the Wiki index. Recall and model search withhold withdrawn evidence and stale derived content.
 
 ## 0.33.0 (2026-12-03)
 

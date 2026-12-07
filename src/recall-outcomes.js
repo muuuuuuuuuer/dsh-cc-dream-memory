@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { contentToText, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
-import { environmentConflict, environmentsIn } from './memory-applicability.js';
+import { declaredEnvironments, environmentConflict, environmentName, environmentsIn } from './memory-applicability.js';
 import { stripObservedEvidence } from './memory-body.js';
 
 const NEGATED = /\b(?:do not|don't|never|avoid|deprecated|superseded|instead of)\b|不要|不能|禁止|已废弃|已弃用/iu;
@@ -110,6 +110,7 @@ export function executionFeedback(events, exposure) {
     && toolCallIdOf(event) === failure.callId && !isInjectedEvent(event));
   if (!original || !baseline || resultOutcome(baseline) !== 'failed'
     || events.some((e) => e.seq > failure.seq && e.type === 'user/message' && !isInjectedEvent(e))) return null;
+  const environment = environmentName(declaredEnvironments(original.command) || failure.scope);
   const pending = new Map();
   let tried = null;
   let executionResult = null;
@@ -136,9 +137,9 @@ export function executionFeedback(events, exposure) {
       const outcome = resultOutcome(event);
       if (!outcome) continue;
       const receipt = 'execution:' + failure.seq;
-      if (outcome === 'failed') return { ...note, kind: 'failed', seq: event.seq, receipt };
-      if (stage === 'verification') return { ...note, kind: 'helped', seq: event.seq, receipt };
-      executionResult = { ...note, kind: 'executed', seq: event.seq, receipt };
+      if (outcome === 'failed') return { ...note, kind: 'failed', seq: event.seq, receipt, environment };
+      if (stage === 'verification') return { ...note, kind: 'helped', seq: event.seq, receipt, environment };
+      executionResult = { ...note, kind: 'executed', seq: event.seq, receipt, environment };
     }
   }
   return executionResult;
@@ -161,32 +162,50 @@ export function correctionFeedback(events, exposure, event) {
   }
   const [note] = mentioned.values();
   return mentioned.size === 1 && note.scope === 'project'
-    ? { ...note, kind: 'contradicted', seq: event.seq, receipt: 'correction:' + event.seq } : null;
+    ? { ...note, kind: 'contradicted', seq: event.seq, receipt: 'correction:' + event.seq,
+      environment: environmentName(declaredEnvironments(text)) } : null;
 }
 
 export function isRecallCorrection(event) {
   return eventRole(event) === 'user' && CORRECTION.test(eventText(event));
 }
 
-export function recallOutcomeWeight(row, revision) {
+export function recallOutcomesForContext(row, revision, { query = '', observedEnvironment } = {}) {
+  if (!revision || row?.revision !== revision) return {};
+  if (!row.observations?.length) return row;
+  const environment = environmentName(observedEnvironment ?? declaredEnvironments(query));
+  if (!environment) return {};
+  const matching = row.observations.filter((item) => item.environment === environment);
+  return Object.fromEntries(['helped', 'failed', 'contradicted'].map((kind) => [kind,
+    new Set(matching.filter((item) => item.kind === kind).map(({ sessionId }) => sessionId)).size]));
+}
+
+export function recallOutcomeWeight(row, revision, context) {
   if (!revision || row?.revision !== revision) return 0;
-  if (row.failed || row.contradicted) return -1;
-  return row.helped >= 2 ? 1 : 0;
+  if (!row.observations?.length) return row.helped >= 2 && !row.failed && !row.contradicted ? 1 : 0;
+  const { helped = 0, failed = 0, contradicted = 0 } = recallOutcomesForContext(row, revision, context);
+  if (contradicted || (failed >= 2 && !helped)) return -1;
+  return helped >= 2 && !failed ? 1 : 0;
+}
+
+export function recallOutcomeEvidence(row) {
+  const observations = row.observations ?? [];
+  if (!row.evidence || observations.some(({ sessionId, seq }) => row.evidence.sessionId === sessionId && row.evidence.seq === seq)) return observations;
+  return [...observations, { ...row.evidence, kind: row.contradicted ? 'contradicted' : 'failed', environment: '' }];
 }
 
 export function recallOutcomeSuspects(entries, snapshot) {
   return entries.flatMap((entry) => {
     const outcome = snapshot.recallOutcomes?.[entry.file];
-    if (entry.historical || entry.snapshot || recallOutcomeWeight(outcome, entry.revision) !== -1 || !outcome.evidence) return [];
+    if (entry.historical || entry.snapshot || outcome?.revision !== entry.revision || !recallOutcomeEvidence(outcome ?? {}).some(({ kind }) => kind !== 'helped')) return [];
     return [{ entry, outcome }];
   }).sort((a, b) => (b.outcome.contradicted + b.outcome.failed) - (a.outcome.contradicted + a.outcome.failed)
     || b.outcome.lastAt - a.outcome.lastAt || a.entry.file.localeCompare(b.entry.file));
 }
 
-export function describeRecallConcern(outcome) {
-  return [
-    outcome.failed > 0 ? `a tool ran an exact recalled action or its original check and failed (${outcome.failed}x)` : '',
-    outcome.contradicted > 0 ? `the next user message corrected an anchor unique to this recalled note (${outcome.contradicted}x)` : '',
-    `review the original evidence in session ${outcome.evidence.sessionId}, seq ${outcome.evidence.seq}, before changing the note`,
-  ].filter(Boolean).join('; ');
+export function describeRecallConcern(evidence) {
+  const labels = { helped: 'verified recovery', failed: 'failed recalled action or verification', contradicted: 'user corrected an anchor unique to this recalled note' };
+  const references = evidence.map(({ kind, environment, sessionId, seq }) =>
+    `${labels[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq})`);
+  return `${references.join('. ')}. Compare outcomes with the original evidence. Preserve the cases that still work. Narrow the rule only when the evidence supports the difference. If the cause is unresolved, preserve the counterexample and state what to verify next time.`;
 }

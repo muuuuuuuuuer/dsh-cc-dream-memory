@@ -69,13 +69,21 @@ export function WikiTab(props) {
     if (done) setSelected('');
   };
   const reviseSelected = async () => {
-    await run(
+    const done = await run(
       'dream-revise',
       () => backend.dream('start', {
         focus: `Review and update ${selected} against current notes and recent sessions.`,
       }),
-      { success: t('wiki.reviseStarted') },
+      {
+        check: (result) => (result && result.ok === false ? result.error || 'failed' : ''),
+      },
     );
+    if (!done) return;
+    if (done.value?.started === false) {
+      notify('ok', t('tidy.runAlready'));
+      return;
+    }
+    notify('ok', t('wiki.reviseStarted'));
   };
   const onKeyDown = (event) => {
     if (event.key === 'Escape' && selected !== '') setSelected('');

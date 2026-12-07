@@ -120,7 +120,8 @@ const STOPWORDS = new Set([
 // Han, kana and Hangul are written without spaces, so they are split into bigrams.
 const CJK_CHARS = '\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff';
 const CJK_RUN = new RegExp(`[${CJK_CHARS}]+`, 'gu');
-const LATIN_WORD = new RegExp(`(?:(?![${CJK_CHARS}])[\\p{L}\\p{N}_])+`, 'gu');
+export const LATIN_WORD_CHAR = `(?:(?![${CJK_CHARS}])[\\p{L}\\p{N}_])`;
+const LATIN_WORD = new RegExp(`${LATIN_WORD_CHAR}+`, 'gu');
 // Keep command/file identifiers intact: legacy-deploy.sh and release-staging
 // must not become the same subject merely because both contain "deploy".
 const LATIN_ENTITY = /[a-z0-9_]+(?:[.-][a-z0-9_]+)*/g;

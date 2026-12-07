@@ -12,7 +12,7 @@ import { checkSources, encodeSourceVersions } from '../../src/sources.js';
 import { runToolLoop } from '../../src/tool-loop.js';
 import { registerTools } from '../../src/tools.js';
 import { makeHost, messages } from '../longmemeval/lme-lib.mjs';
-import { caseTokens, compareRuns, GATE_KINDS, POLICY_VERSION, renderDiff, renderReport, summarize } from './metrics.mjs';
+import { attemptOf, caseTokens, compareRuns, GATE_KINDS, POLICY_VERSION, renderDiff, renderReport, summarize } from './metrics.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -298,12 +298,12 @@ async function consolidate(runtime, pctx, host, data, toolTrace, requestModel) {
     writtenToLive, proposals, attempts, blocks, auditReplies };
 }
 
-async function runCase(base, mode, data) {
+async function runCase(base, mode, data, repeat) {
   const root = await fs.mkdtemp(path.join(base, mode + '-'));
   const workspaceDir = path.join(root, 'workspace');
   const trace = [];
   const toolTrace = [];
-  const row = { id: data.id, tier: data.tier, state: 'incomplete', initialHash: null, toolTrace, requestTrace: trace };
+  const row = { id: data.id, tier: data.tier, repeat, state: 'incomplete', initialHash: null, toolTrace, requestTrace: trace };
   let runtime;
   let disposeTools;
   let detach;
@@ -345,7 +345,7 @@ async function runCase(base, mode, data) {
     }
   }
   updateUsage(row);
-  console.log(mode, data.id, row.state === 'complete' ? row.qa.pass ? 'PASS' : 'FAIL' : row.error ?? 'UNSCORED');
+  console.log(mode, data.id, 'r' + (repeat + 1), row.state === 'complete' ? row.qa.pass ? 'PASS' : 'FAIL' : row.error ?? 'UNSCORED');
   return row;
 }
 
@@ -389,15 +389,15 @@ async function regrade(output, modes, data) {
         row.error = errorText(error);
       }
       updateUsage(row);
-      console.log(mode, row.id, row.state);
+      console.log(mode, row.id, 'r' + (attemptOf(row) + 1), row.state);
     }
     report.summary = summarize(report.cases);
     await saveReport(folder, report);
     reports.push(report);
   }
   if (reports.length === 2) await saveDiff(output, reports);
-  if (reports.some((report) => report.summary.completed !== data.length || !report.cleanup.rootRemoved
-    || report.cleanup.verified !== data.length)) process.exitCode = 1;
+  if (reports.some((report) => report.summary.completed !== report.cases.length || !report.cleanup.rootRemoved
+    || report.cleanup.verified !== report.cleanup.expected)) process.exitCode = 1;
 }
 
 async function main() {
@@ -405,7 +405,7 @@ async function main() {
   for (let i = 2; i < process.argv.length; i += 1) {
     const key = process.argv[i];
     if (key === '--validate' || key === '--regrade') args.set(key, true);
-    else if (['--mode', '--tag', '--jobs'].includes(key) && process.argv[i + 1] && !process.argv[i + 1].startsWith('--')) args.set(key, process.argv[++i]);
+    else if (['--mode', '--tag', '--jobs', '--repeats'].includes(key) && process.argv[i + 1] && !process.argv[i + 1].startsWith('--')) args.set(key, process.argv[++i]);
     else throw new Error('Unknown or incomplete option: ' + key);
   }
   const data = await loadFixtures();
@@ -413,8 +413,12 @@ async function main() {
   const mode = args.get('--mode') ?? 'both';
   const tag = args.get('--tag') ?? 'baseline';
   const jobs = Number(args.get('--jobs') ?? 4);
+  // One sample per case cannot separate a code change from run-to-run variance at temperature 0.
+  const repeats = Number(args.get('--repeats') ?? 3);
   if (!/^[a-z0-9][a-z0-9_-]{0,79}$/iu.test(tag) || !['plain', 'dream', 'both'].includes(mode)
-    || !Number.isInteger(jobs) || jobs < 1 || jobs > 8) throw new Error('Use --mode plain|dream|both --tag <label> [--jobs 1..8]');
+    || !Number.isInteger(jobs) || jobs < 1 || jobs > 8 || !Number.isInteger(repeats) || repeats < 1 || repeats > 10) {
+    throw new Error('Use --mode plain|dream|both --tag <label> [--jobs 1..8] [--repeats 1..10]');
+  }
   if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY for the live benchmark.');
   const versionSource = await checkPublishedModel();
   const modes = mode === 'both' ? ['plain', 'dream'] : [mode];
@@ -425,14 +429,16 @@ async function main() {
   const files = (await fs.readdir(path.join(repo, 'src'))).filter((name) => name.endsWith('.js')).sort();
   const coreHash = sha(json(await Promise.all(files.map(async (file) => [file, sha(await fs.readFile(path.join(repo, 'src', file)))]))));
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'dsh-paired-baseline-'));
-  const jobsList = data.flatMap((item) => modes.map((arm) => ({ arm, item })));
+  const attempts = Array.from({ length: repeats }, (_, repeat) => repeat);
+  const jobsList = attempts.flatMap((repeat) => data.flatMap((item) => modes.map((arm) => ({ arm, item, repeat }))));
+  const key = (id, repeat) => id + '#' + repeat;
   const rows = new Map(modes.map((arm) => [arm, new Map()]));
   const failures = [];
   try {
     await Promise.all(Array.from({ length: jobs }, async () => {
       for (let entry; (entry = jobsList.shift());) {
-        try { rows.get(entry.arm).set(entry.item.id, await runCase(base, entry.arm, entry.item)); }
-        catch (error) { failures.push({ mode: entry.arm, id: entry.item.id, error: errorText(error) }); }
+        try { rows.get(entry.arm).set(key(entry.item.id, entry.repeat), await runCase(base, entry.arm, entry.item, entry.repeat)); }
+        catch (error) { failures.push({ mode: entry.arm, id: entry.item.id, repeat: entry.repeat, error: errorText(error) }); }
       }
     }));
   } finally {
@@ -441,10 +447,11 @@ async function main() {
   const rootRemoved = await fs.stat(base).then(() => false, (error) => error.code === 'ENOENT');
   const reports = [];
   for (const arm of modes) {
-    const cases = data.map(({ id, tier }) => rows.get(arm).get(id) ?? { id, tier, state: 'incomplete',
-      error: failures.find((failure) => failure.mode === arm && failure.id === id)?.error });
-    const report = { mode: arm, tag, policyVersion: POLICY_VERSION, fixtureHash, coreHash, model, versionSource,
-      completedAt: new Date().toISOString(), cleanup: { rootRemoved, verified: cases.filter(({ cleaned }) => cleaned).length, expected: data.length },
+    const cases = data.flatMap(({ id, tier }) => attempts.map((repeat) => rows.get(arm).get(key(id, repeat)) ?? {
+      id, tier, repeat, state: 'incomplete',
+      error: failures.find((failure) => failure.mode === arm && failure.id === id && failure.repeat === repeat)?.error }));
+    const report = { mode: arm, tag, policyVersion: POLICY_VERSION, fixtureHash, coreHash, model, versionSource, repeats,
+      completedAt: new Date().toISOString(), cleanup: { rootRemoved, verified: cases.filter(({ cleaned }) => cleaned).length, expected: cases.length },
       summary: summarize(cases), cases };
     const folder = path.join(output, arm);
     await fs.mkdir(folder);
@@ -453,7 +460,7 @@ async function main() {
   }
   if (reports.length === 2) await saveDiff(output, reports);
   console.log('Snapshots:', output);
-  if (!rootRemoved || reports.some((r) => r.summary.completed !== data.length || r.cleanup.verified !== data.length)) process.exitCode = 1;
+  if (!rootRemoved || reports.some((r) => r.summary.completed !== r.cases.length || r.cleanup.verified !== r.cleanup.expected)) process.exitCode = 1;
 }
 
 await main().catch((error) => {

@@ -78,6 +78,27 @@ async function dreamSetup(t, config = {}) {
 
 // --- A: size ------------------------------------------------------------------
 
+test('automatic Dream proposes a recurring workflow from a small store once two sources support it', async (t) => {
+  const env = await dreamSetup(t);
+  const rationale = 'During each release, check the production command and database test requirement together.';
+  env.child(async (invoke) => {
+    await invoke('dream_read_note', { file: 'project_release.md' });
+    await invoke('dream_read_note', { file: 'feedback_testing.md' });
+    const guide = page({ body: [USER, TESTING, 'See [[project_release]] and [[feedback_testing]].'].join('\n\n'),
+      rationale, citations: [noteCite('project_release.md', USER)] });
+    const rejected = await submit(invoke, [guide]);
+    assert.match(rejected, /at least two distinct sessions or notes/u);
+    const accepted = await submit(invoke, [{ ...guide, citations: [...guide.citations, noteCite('feedback_testing.md', TESTING)] }]);
+    assert.match(accepted, /WROTE wiki_release\.md/u);
+  });
+  await env.run({ trigger: 'auto', noSessions: true, focus: 'Review the recurring release workflow' });
+  assert.equal(env.pending()?.rationales?.['wiki_release.md'], rationale);
+  const service = env.mods.status.createStatusService(env.runtime);
+  const { state: { dreamProposals } } = await service.status(env.pctx);
+  assert.equal(dreamProposals[0].rationales['wiki_release.md'], rationale);
+  assert.equal((await service.dreamDiff(env.pctx, dreamProposals[0].runId, 'wiki_release.md')).rationale, rationale);
+});
+
 test('there is no total wiki limit by default, and a configured one is still enforced', async (t) => {
   assert.equal(resolveConfig({}).wikiTotalMaxChars, 0);
   assert.equal(resolveConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500, 'a limit below a useful page is raised');

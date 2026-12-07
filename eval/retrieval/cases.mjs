@@ -1,0 +1,55 @@
+// The selector sees the same on-disk notes as the search tool. Expected
+// files and snippet text in the queries below are used only for scoring.
+export const notes = [
+  ['z_relay', 'Runbook', 'Operator handoff', 'When RELAY-417 appears, rebuild the lease table.'],
+  ['z_windows', 'Native loader', 'Desktop integration', 'The Windows loader reads native/bridge.ts before startup.'],
+  ['z_receipt', 'Wire compatibility', 'Mobile contract', 'The parser calls billing.parseReceiptWindow() to read the receipt deadline.'],
+  ['z_cursor', 'Pagination contract', 'Importer handoff', 'Use state.CURSOR_RESUME_OFFSET to continue a partial import.'],
+  ['z_compiler', 'Compiler matrix', 'Compiler selection', 'C++ uses the spruce toolchain.'],
+  ['z_quartz', 'Quartz runtime', 'Deployment records', 'Clear the Quartz cache after rollback.'],
+  ['z_finch', 'Finch operations', '值班记录', 'Finch 的数据库迁移超时要先结束阻塞事务。'],
+  ['z_signoff', '签字清单', '编辑交接', '终稿送印前，由责任编辑核对扉页署名。'],
+  ['z_badge', 'Glossary', 'Contract notes', 'Use the client badge for internal meetings.\nA client can bring a guest.\n' +
+    'Background remarks from the meeting. '.repeat(12) + 'The client badge renewal contact is Mina.'],
+  ['z_tides', 'Ferry receipts', 'Travel reimbursement', 'For the island ferry, keep the blue boarding stub.'],
+  ['z_tides_return', 'Ferry receipts', 'Travel reimbursement', 'For the island ferry, keep the return invoice.'],
+  ['z_concert', 'Weekend plan', 'Family calendar', 'The string quartet meets on Sunday at noon.'],
+  ['z_cedar_index', '手册第三页', '历史命名沿用至今', '轮值交接时把蓝皮簿留在门房。'],
+  ['z_hidden', 'Retired connector', 'Old format', 'STATUS: retired\nThe iris handoff uses ORBIT-115.'],
+  ['z_corrected', 'Desk supplies', 'Current inventory', 'Keep the violet notebook.\n## History\nUse hazelprint for the archived inventory.'],
+  ['a_partial', 'Airport transfers', 'Passport transport arrangements', 'The airport shuttle uses a transport pass.'],
+  ['a_browser', 'JavaScript checklist', 'Desktop integration', 'JavaScript uses the pine toolchain.'],
+  ['a_cs', 'Compiler matrix', 'Compiler selection', 'C# uses the birch toolchain.'],
+  ['a_q', 'Quartz history', 'Workshop guest list', 'Quartz was the venue for the dinner.'],
+  ['a_budget', 'Operating budget', 'Operator handoff', 'A routine logging note for the quarterly review.'],
+  ['a_import', 'Packet imports', 'Importer handoff', 'A resume is accepted in a different part of the importer.'],
+  ...Array.from({ length: 36 }, (_, i) => [
+    'a_record_' + i.toString().padStart(2, '0'), 'Service handoff', 'Operator checklist',
+    ['RELAY-503 and SIGNAL-417 share a dashboard.', 'Use native/bridge.js and archive/bridge.ts.',
+      'The parser reads the receipt from a different window.', 'A cursor captures the offset, then the window can resume.'][i % 4],
+  ]),
+];
+
+// expected is the complete set of relevant notes for each question.
+export const queries = [
+  { query: 'RELAY-417', expected: ['z_relay'] },
+  { query: 'native/bridge.ts', expected: ['z_windows'] },
+  { query: 'parse_receipt_window', expected: ['z_receipt'] },
+  { query: 'cursorResumeOffset', expected: ['z_cursor'] },
+  { query: 'C++', expected: ['z_compiler'] },
+  { query: 'project_z_cedar_index.md', expected: ['z_cedar_index'] },
+  { query: 'Quartz 缓存回滚', expected: ['z_quartz'] },
+  { query: 'Finch database migration timeout', expected: ['z_finch'] },
+  { query: '缓存回滚', expected: ['z_quartz'] },
+  { query: 'client badge renewal contact', expected: ['z_badge'], snippet: 'contact is Mina' },
+  { query: 'island ferry receipts', expected: ['z_tides', 'z_tides_return'] },
+  { query: '扉页署名怎么核对', expected: ['z_signoff'] },
+  { query: 'When does the string quartet meet?', expected: ['z_concert'] },
+  { query: 'violet notebook', expected: ['z_corrected'] },
+  { query: 'port', expected: [] },
+  { query: 'Java', expected: [] },
+  { query: 'RELAY-115', expected: [] },
+  { query: 'ORBIT-115', expected: [] },
+  { query: 'hazelprint', expected: [] },
+  { query: 'Where is the narwhal?', expected: [] },
+];

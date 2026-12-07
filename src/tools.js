@@ -27,10 +27,10 @@ import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, statusHidingMessage, statusHidingPage, stripVerification } from './memory-body.js';
 import { recordRead, recordSearch, recordWrite } from './metrics.js';
 import { similarEntries, textSimilarity } from './policy.js';
-import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeType } from './store.js';
+import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
-import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
+import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions, normalizeSources, sourcesNeedingReview } from './sources.js';
 import { evaluateApplicability, memoryUseRules } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
@@ -166,6 +166,7 @@ function toolError(error) {
   };
   if (Array.isArray(error?.warnings)) result.warnings = error.warnings;
   if (Array.isArray(error?.matches)) result.matchers = error.matches.map((match) => match.rule);
+  if (typeof error?.existingFile === 'string' && error.existingFile !== '') result.existingFile = error.existingFile;
   return result;
 }
 
@@ -433,9 +434,18 @@ async function userLayer(runtime, projectContext) {
   return user ? { ...projectContext, ...user } : undefined;
 }
 
-function sessionIsolated(runtime, projectContext, exec) {
+async function sessionIsolated(runtime, projectContext, exec) {
+  await projectContext.state?.read?.().catch(() => {});
   const sessionId = sessionIdOf(exec);
-  if (sessionId && runtime.sessionFlags?.(projectContext, sessionId)?.isolate === true) {
+  const flags = sessionId ? runtime.sessionFlags?.(projectContext, sessionId) : null;
+  if (flags?.flagsUnavailable === true) {
+    return {
+      ok: false,
+      error: 'session-flags-unavailable',
+      message: 'Session privacy settings cannot be read right now; memory tools are paused until the flags file can be read.',
+    };
+  }
+  if (flags?.isolate === true) {
     return {
       ok: false,
       error: 'session-isolated',
@@ -603,7 +613,7 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
-      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       let projectContext = resolved.projectContext;
       const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
@@ -675,7 +685,8 @@ export function registerTools(ctx, runtime) {
         });
         const result = exec?.extractionEvidence ? await projectContext.store.withWriteTransaction(async () => {
           const citedFiles = runtime.memoryWritesFor?.(sessionIdOf(exec), label, cited.userQuotes.map(({ seq }) => seq)) ?? [];
-          const candidates = new Set([...citedFiles, ...(advisory.candidates ?? []).map(({ file }) => file)]);
+          const savedFiles = (exec.savedRefs ?? []).filter((ref) => ref.startsWith(`${label}/`)).map((ref) => ref.slice(label.length + 1));
+          const candidates = new Set([...citedFiles, ...savedFiles, ...(advisory.candidates ?? []).map(({ file }) => file)]);
           for (const file of candidates) {
             const note = await projectContext.store.readEntry(file, scope).catch(() => undefined);
             if (note?.frontmatter.type === type && isCurrentPage(note.body) === !historical
@@ -757,7 +768,7 @@ export function registerTools(ctx, runtime) {
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
-      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       let projectContext = resolved.projectContext;
       const projectRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
@@ -902,8 +913,8 @@ export function registerTools(ctx, runtime) {
         let renameResult = null;
         const wantsRename =
           typeof input.name === 'string' &&
-          input.name.trim() !== '' &&
-          input.name !== existing?.frontmatter?.name;
+          normalizeName(input.name) !== '' &&
+          normalizeName(input.name) !== normalizeName(existing?.frontmatter?.name);
         let sourceVersions = await captureSourceVersions(projectRoot, sources, existing.frontmatter);
         if (input.recheckSources === true) {
           // The model says it verified the note against the files: record what they are now.
@@ -913,12 +924,13 @@ export function registerTools(ctx, runtime) {
             return { ok: false, error: 'NO_SOURCES', message: 'This note has no sources to recheck.', file: existing.file };
           }
           const check = await checkSources(projectRoot, current);
-          if (check.broken.length > 0) {
+          const issues = sourcesNeedingReview(check);
+          if (issues.length > 0) {
             return {
               ok: false,
               error: 'SOURCE_UNAVAILABLE',
               message: 'Every source must be available to confirm its current version: '
-                + check.broken.map((item) => `${item.source} (${item.status})`).join(', '),
+                + issues.map((item) => `${item.source} (${item.status})`).join(', '),
               file: existing.file,
             };
           }
@@ -1094,12 +1106,13 @@ export function registerTools(ctx, runtime) {
     output: { schema: OUTPUT_SCHEMA, render: renderValue },
     async execute(args, exec) {
       const input = argsOf(args);
+      if (config.enabled === false) return autoMemoryDisabled(config);
       if (typeof input.file !== 'string' || input.file.trim() === '') {
         return { ok: false, error: 'INVALID_NAME', message: 'file must be a memory file name' };
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
-      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       try {
         // Project store first, then the user store.
@@ -1128,15 +1141,14 @@ export function registerTools(ctx, runtime) {
         const modifiedCited = entry.frontmatter.cited_versions
           ? await layer.store.wikiModifiedSources(entry.frontmatter.cited, entry.frontmatter.cited_versions)
           : [];
-        const held = entry.frontmatter.cited?.length
-          && await layer.store.wikiNeedsReview(entry.frontmatter.cited, corrections, undefined, entry.frontmatter.cited_versions);
-        const expectedVersions = entry.frontmatter?.source_versions
-          ? parseSourceVersions(entry.frontmatter.source_versions)
-          : undefined;
-        const check = await checkSources(resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot, entry.frontmatter?.sources, { expectedVersions });
+        const { files: check, wiki: held, needsReview } = await layer.store.checkEntrySources(entry, {
+          sourceRoot: resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot,
+          wikiCorrections: corrections ?? {},
+        });
+        const sourcesNote = brokenNote(check);
         const applicability = evaluateApplicability(memoryUseRules(entry.body), {
           query: typeof input.context === 'string' ? input.context.slice(0, 4000) : '',
-          current: isCurrentPage(entry.body), sourceChanged: Boolean(held || check.broken.length),
+          current: isCurrentPage(entry.body), sourceChanged: needsReview,
         });
         const outcomeRow = label === 'project' ? layer.state?.snapshot?.().recallOutcomes?.[entry.file] : null;
         const outcomes = outcomeRow && outcomeRow.revision === entry.revision
@@ -1154,14 +1166,14 @@ export function registerTools(ctx, runtime) {
           scope: label,
           applicability,
           ...(outcomes ? { outcomes } : {}),
-          ...(check.items.length > 0 ? { sourcesCheck: check.items, ...(check.broken.length > 0 ? { sourcesNote: brokenNote(check) } : {}) } : {}),
+          ...(check.items.length > 0 ? { sourcesCheck: check.items, ...(sourcesNote ? { sourcesNote } : {}) } : {}),
           hash: memoryHash(raw),
           // A read answers "what holds now". Old values stay in the file, the
           // changelog and `/memory history` rather than coming back as current.
           body: currentBody(entry.body),
           ...(corrected.length ? { wikiCorrectedSources: corrected } : {}),
           ...(modifiedCited.length ? { wikiModifiedSources: modifiedCited } : {}),
-          ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note is missing, modified on disk, or was corrected; verify the page against current sources before using it.' } : {}),
+          ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note or its sources need review. Verify the page against current sources before using it.' } : {}),
           status: memoryStatusOf(entry.body),
           ...ageOf(entry),
         };
@@ -1193,27 +1205,27 @@ export function registerTools(ctx, runtime) {
     output: { schema: OUTPUT_SCHEMA, render: renderValue },
     async execute(args, exec) {
       const input = argsOf(args);
+      if (config.enabled === false) return autoMemoryDisabled(config);
       if (typeof input.query !== 'string' || input.query.trim() === '') {
         return { ok: false, error: 'INVALID_ARGUMENT', message: 'query must be a non-empty string' };
       }
       const resolved = await projectFor(runtime, exec);
       if (resolved.error) return resolved.error;
-      const isolated = sessionIsolated(runtime, resolved.projectContext, exec);
+      const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       try {
         // Project hits and user-layer hits, merged by score and labelled with their scope.
         const user = await userLayer(runtime, resolved.projectContext);
         const hits = [];
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
+        const sourceRoot = resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot;
         for (const [scope, layer] of [['project', resolved.projectContext], ...(user ? [['user', user]] : [])]) {
           const found = await layer.store.search(input.query, {
             limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
+            allowEntry, sourceRoot,
           });
           await recordSearch(layer.paths, found.length);
-          for (const hit of found) {
-            const entry = await layer.store.readEntry(hit.file).catch(() => null);
-            if (entry && await allowEntry(entry)) hits.push({ ...hit, scope });
-          }
+          for (const hit of found) hits.push({ ...hit, scope });
         }
         hits.sort((a, b) => b.score - a.score);
         hits.length = Math.min(hits.length, Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 20);
@@ -1226,6 +1238,7 @@ export function registerTools(ctx, runtime) {
           score: hit.score,
           via: hit.via ?? '',
           snippets: hit.snippets,
+          ...(hit.sourceCheck ? { sourcesNote: brokenNote(hit.sourceCheck) } : {}),
         }));
         return {
           ok: true,

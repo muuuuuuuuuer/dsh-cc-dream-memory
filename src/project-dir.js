@@ -72,6 +72,20 @@ async function markOwner(dir, root) {
   }, { strict: true, reclaimDeadOwner: true, waitMs: 2_000 });
 }
 
+// Only the marker and the store's empty initial index can be replaced automatically.
+async function isPlaceholder(dir, owner) {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name === MARKER && entry.isFile() && compare(await readMarker(dir)) === compare(owner)) continue;
+    if (entry.name !== 'memory' || !entry.isDirectory()) return false;
+    for (const file of await fs.readdir(path.join(dir, 'memory'), { withFileTypes: true })) {
+      if (file.name !== 'MEMORY.md' || !file.isFile()
+        || (await fs.stat(path.join(dir, 'memory', file.name))).size !== 0) return false;
+    }
+  }
+  return true;
+}
+
 /** Keep collision-prone legacy data at its original path unless ownership is known. */
 export async function prepareProjectDir(paths) {
   // Explicit project IDs opt into intentional sharing.
@@ -86,7 +100,38 @@ export async function prepareProjectDir(paths) {
       console.warn('[cc-memory] project directory migration: ' + migrationWarning);
       return { ...paths, migrationWarning };
     }
-    if (await exists(paths.projectDir)) return paths;
+    if (await exists(paths.projectDir)) {
+      const migrationWarning = 'Both memory directories exist: ' + paths.projectDir + ' and ' + legacyDir
+        + '. Merge the legacy notes with /memory import --format=legacy "' + legacyDir + '".';
+      if (!owner || !await isPlaceholder(paths.projectDir, owner)) return { ...paths, migrationWarning };
+      // Park the placeholder intact. A failed move can be retried without deleting either store.
+      const parking = await fs.mkdtemp(path.join(paths.root, '.migration-'));
+      const placeholder = path.join(parking, 'placeholder');
+      try {
+        await renameWithRetry(paths.projectDir, placeholder);
+        if (!await isPlaceholder(placeholder, owner)) {
+          await renameWithRetry(placeholder, paths.projectDir);
+          return { ...paths, migrationWarning };
+        }
+        await renameWithRetry(legacyDir, paths.projectDir);
+      } catch (error) {
+        if (!await exists(paths.projectDir)) await renameWithRetry(placeholder, paths.projectDir).catch(() => {});
+        console.warn('[cc-memory] legacy migration: ' + error.message);
+        return { ...paths, migrationWarning };
+      }
+      // Best-effort cleanup of the parked placeholder after legacyDir is already in place.
+      try {
+        await fs.rm(path.join(placeholder, 'memory', 'MEMORY.md'), { force: true });
+        await fs.rm(path.join(placeholder, MARKER), { force: true });
+        await fs.rmdir(path.join(placeholder, 'memory')).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+        await fs.rmdir(placeholder);
+      } catch (error) {
+        console.warn('[cc-memory] legacy migration placeholder cleanup: ' + error.message);
+      } finally {
+        await fs.rmdir(parking).catch(() => {});
+      }
+      return paths;
+    }
     await markOwner(legacyDir, paths.canonicalRoot);
     try {
       await renameWithRetry(legacyDir, paths.projectDir);

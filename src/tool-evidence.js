@@ -9,6 +9,7 @@ import { projectSessions } from './dream-agent.js';
 import { mapNoteFiles } from './store.js';
 import { scanSecrets } from './secrets.js';
 import { expandQueryTerms } from './recall-aliases.js';
+import { isStopTerm } from './retrieval-terms.js';
 import { tokenize } from './policy.js';
 import { declaredEnvironments } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
@@ -265,10 +266,16 @@ async function sourceShortlist(query, eligible, text, signal, projectDir) {
   scanOffsets.set(projectDir, offset + REFRESH_LIMIT >= eligible.length ? 8 : offset + REFRESH_LIMIT);
   if (scanOffsets.size > 64) scanOffsets.delete(scanOffsets.keys().next().value);
   const allowed = new Map(eligible.map((row) => [row.id, row]));
-  const words = exactTokens(text).filter((term) => term.startsWith('id:') || /^w:[a-z][a-z0-9_]{3,}$/u.test(term))
+  const asciiWords = exactTokens(text).filter((term) => term.startsWith('id:') || /^w:[a-z][a-z0-9_]{3,}$/u.test(term))
     .map((term) => term.replace(/^[^:]+:/u, ''))
     .filter((term) => !/^(?:successful|success|decided|tested|sync|staging|production|before|check|after)$/iu.test(term));
-  const seeds = [...new Set(words)].slice(0, 3);
+  // Also extract high-signal CJK phrases (2-6 chars, excluding generic fillers)
+  // so Chinese historical queries in projects with >24 sessions still leverage searchSessions.
+  const cjkSeeds = [...String(text ?? '').replace(/请问|请帮我|为什么|怎么样|怎么|如何|什么|最近|上次|曾经|历史|有没有|是不是|能不能|是否|的|了|吗|呢/gu, ' ')
+    .matchAll(/[\u4e00-\u9fff]{2,6}/gu)]
+    .map(([phrase]) => phrase)
+    .filter((phrase) => !isStopTerm(`c:${phrase.slice(0, 2)}`));
+  const seeds = [...new Set([...asciiWords, ...cjkSeeds])].slice(0, 4);
   const pages = typeof query.searchSessions !== 'function' ? [] : await Promise.all(seeds.map((seed) => untilAborted(query.searchSessions({
     query: seed, limit: 8, sessionFilters: [{ kind: 'id', values: [...allowed.keys()] }],
   }, { signal }), signal).catch(() => null)));

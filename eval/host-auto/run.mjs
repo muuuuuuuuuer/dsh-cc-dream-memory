@@ -7,6 +7,8 @@ import { resolveDshPaths } from '../dsh-paths.mjs';
 
 if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before running the live evaluation.');
 const single = process.argv.includes('--one');
+const gameJob = process.argv.find((arg) => arg.startsWith('--game-job='));
+const realJob = process.argv.find((arg) => arg.startsWith('--real-job=')) ?? gameJob;
 const lifecycle = process.argv.includes('--lifecycle');
 // --hard is --fixture=hard. Any named fixture runs the full manual-Dream flow.
 const fixtureArg = process.argv.find((arg) => arg.startsWith('--fixture='));
@@ -27,7 +29,7 @@ const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
 const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg)
-  && arg !== treatmentArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg);
+  && arg !== treatmentArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
 if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -79,6 +81,7 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST
   CC_HOST_AUTO_TREATMENT: treatment,
   CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: freezeHistory ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
+if (realJob) env.CC_REAL_JOB = path.resolve(realJob.slice(realJob.indexOf('=') + 1));
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });
 if (version.status !== 0) throw new Error('Cannot run the DSH desktop CLI. Check DSH_EXE and DSH_CLI.');
@@ -91,7 +94,8 @@ await fs.writeFile(path.join(profileDir, 'cordis.yml'), '[]\n');
 await fs.writeFile(path.join(bundleDir, 'package.json'), JSON.stringify({ name, type: 'module', version: '0.0.1',
   exports: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } },
 }));
-await fs.writeFile(path.join(bundleDir, 'index.js'), `export { apply, inject } from ${JSON.stringify(new URL('./probe.mjs', import.meta.url).href)};\n`);
+const probeModule = gameJob ? '../game-memory/probe.mjs' : realJob ? '../real-tasks/probe.mjs' : './probe.mjs';
+await fs.writeFile(path.join(bundleDir, 'index.js'), `export { apply, inject } from ${JSON.stringify(new URL(probeModule, import.meta.url).href)};\n`);
 await fs.writeFile(path.join(bundleDir, 'cordis.patch.yml'), `- insert:\n    - id: ${name}\n      name: ${name}\n      config: {}\n`);
 const probeArgs = [...args, '--profile', profile];
 await fs.writeFile(path.join(profileDir, 'cordis.patch.yml'), '[]\n');
@@ -121,7 +125,7 @@ child.on('exit', (code) => { hostExit = String(code); });
 console.log(`Results: ${out}`);
 try {
   // The hard set replays ten histories, several with tool calls, and runs a full manual Dream.
-  const deadline = Date.now() + (hard ? 50 : 12) * 60 * 1000;
+  const deadline = Date.now() + (hard || realJob ? 50 : 12) * 60 * 1000;
   while (Date.now() < deadline && hostExit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {
