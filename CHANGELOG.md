@@ -1,10 +1,10 @@
 # Changelog — dsh-cc-dream-memory
 
-## Unreleased
+## 0.34.0 (2026-12-07)
 
 Recall outcomes now keep a record that can be checked without the original conversation, and verified use reaches recall, Dream and the Memory panel under one rule. "Recalled", "executed" and "verified" stay separate outcomes.
 
-| Area | In 0.33.0 | Now |
+| Area | In 0.33.0 | In 0.34.0 |
 |---|---|---|
 | Outcome record | Kind, environment and a session/seq pointer. Editing the note dropped a pending failure before Dream saw it. | Each observation also keeps the note revision, the original failing check, the recalled action and the recheck, each with its exit code and the last 160 characters of output. Text that looks like a secret is withheld. Failures and corrections Dream has not reviewed survive an edit to the note and are marked reviewed when a Dream review of them finishes. |
 | Verified use | Recoveries without a named environment never affected ranking. Verified procedures were not sent to Dream. | A task that names no environment matches recoveries observed without one. A procedure verified in two sessions with no failure there is offered to Dream once as `verified-procedure`, with a hint to record its action and verification in a covering Wiki guide. It does not bypass Dream's session and time gates. |

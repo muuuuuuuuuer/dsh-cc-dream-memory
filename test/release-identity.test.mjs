@@ -14,7 +14,7 @@ const zh = JSON.parse(await read('locale/zh.json'));
 
 test('package.json carries the public identity', () => {
   assert.equal(pkg.name, 'dsh-cc-dream-memory');
-  assert.equal(pkg.version, '0.33.0');
+  assert.equal(pkg.version, '0.34.0');
   assert.equal(
     pkg.description,
     'Claude Code-style auto memory for DeepSeek Harness: remembers decisions and fixes across chats, with reviewable Dream consolidation, a sourced project Wiki and Claude Code memory import. Community plugin, not affiliated with Anthropic.',

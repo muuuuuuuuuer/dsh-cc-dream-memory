@@ -1,6 +1,6 @@
 # dsh-cc-dream-memory 架构与 DSH 集成手册
 
-- 版本 **0.33.0**（2026-12-04）
+- 版本 **0.34.0**（2026-12-07）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
 
@@ -710,7 +710,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 
 ## 13. 版本、测试与验证
 
-- 版本：`package.json` **0.33.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
+- 版本：`package.json` **0.34.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
 - 测试：`test/*.test.mjs` 当前 **1065 个测试 / 118 个文件**（`npm test` 的 `tests` 计数，不是断言数），`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
 - **0.11.0 待真机确认（历史，当时的版本）**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
 - 覆盖率（v7 前基线）：all files ≈ 79% line / 62% branch / 82% funcs；v7 起 `client.js` 已有入库测试（vm + React shim），scheduler/commands/tools 分支覆盖仍偏低。
