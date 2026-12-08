@@ -79,11 +79,12 @@ export function trustOf(entry) {
   const record = entry && typeof entry === 'object' ? entry : {};
   if (record.current === false) return 'stale';
   const outcomes = record.outcomes && typeof record.outcomes === 'object' ? record.outcomes : null;
-  if ((Number(outcomes?.contradicted) || 0) > 0 || (Number(outcomes?.failed) || 0) > 0) return 'changed';
+  if ((Number(outcomes?.contradicted) || 0) > 0 || (Number(outcomes?.failed) || 0) > 0 || outcomes?.pendingReview === true) return 'changed';
   if (record.sourcesStatus === 'changed' || record.sourcesStatus === 'broken') return 'changed';
   if (record.verified && typeof record.verified === 'object') return 'verified';
   if (record.verifiedOutdated === true) return 'changed';
-  if ((Number(outcomes?.helped) || 0) > 0) return 'verified';
+  // Same bar as the recall ranking bonus: verified recovery in two sessions, no failure there.
+  if (outcomes?.verified === true) return 'verified';
   return 'unverified';
 }
 

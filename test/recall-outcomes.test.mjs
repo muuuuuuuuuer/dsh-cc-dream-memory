@@ -85,6 +85,11 @@ test('scheduler persists one receipt and targets only the failed revision for re
   await env.pctx.store.writeRawEntry(file, { body: 'The documented remediation changed.', type: 'project' });
   const after = await env.pctx.store.readEntry(file);
   assert.notEqual(after.revision, current.revision);
+  // An edit outside Dream does not answer the failure: it waits for a finished Dream review.
+  const carried = await buildFocus(env.pctx, { onUse: true });
+  assert.deepEqual(carried.files, [{ file, reason: 'execution-feedback' }]);
+  assert.match(carried.text, /on an earlier version of this note\): after "heron check --env staging" \(exit 17\) failed, ran "heron rebuild --env staging" \(exit 9\)/u);
+  await env.pctx.state.markRecallOutcomesReviewed(carried.maintenance);
   assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
 });
 
@@ -175,9 +180,11 @@ test('five equal review slots target the five replayed failures without revisiti
   const review = async (env) => {
     const examined = [];
     for (let slot = 0; slot < 5; slot += 1) {
-      const { files: focused } = await buildFocus(env.pctx, { onUse: true });
+      const { files: focused, maintenance } = await buildFocus(env.pctx, { onUse: true });
       const selected = focused.find(({ file }) => !examined.includes(file))?.file ?? files.find((name) => !examined.includes(name));
       examined.push(selected);
+      // A finished Dream review marks the outcome evidence it was given.
+      await env.pctx.state.markRecallOutcomesReviewed(maintenance.filter(({ file }) => file === selected));
       // The same deterministic reviewer sees the fixture's current answer for whichever note got the slot.
       if (affected.has(selected)) await env.pctx.store.writeRawEntry(selected, {
         type: 'project', body: 'Use the current manifest builder.',

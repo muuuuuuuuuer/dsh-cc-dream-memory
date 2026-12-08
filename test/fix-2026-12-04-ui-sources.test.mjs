@@ -22,8 +22,10 @@ test('trust line renders a note verified by outcomes alone without a ledger reco
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
     Fragment: 'Fragment',
   });
-  const entry = { name: 'n', type: 'project', verified: null, outcomes: { helped: 1 } };
+  const entry = { name: 'n', type: 'project', verified: null, outcomes: { helped: 2, verified: true } };
   assert.equal(trustOf(entry), 'verified');
+  assert.equal(trustOf({ ...entry, outcomes: { helped: 1, verified: false } }), 'unverified');
+  assert.equal(trustOf({ ...entry, outcomes: { helped: 0, pendingReview: true } }), 'changed');
   const t = (key, vars) => key + (vars ? JSON.stringify(vars) : '');
   const tree = TrustLine({ entry, t });
   const text = textOf(tree);

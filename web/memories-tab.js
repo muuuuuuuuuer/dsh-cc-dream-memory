@@ -33,7 +33,8 @@ export function TrustLine(props) {
     text = t(entry.verified.source === 'user-explicit' ? 'detail.userConfirmed' : 'detail.verified',
       { date: entry.verified.date || '—' });
   } else if (trust === 'changed') {
-    text = t('detail.changed');
+    const outcomes = entry.outcomes;
+    text = t(outcomes && (outcomes.failed > 0 || outcomes.contradicted > 0 || outcomes.pendingReview) ? 'detail.changedByOutcome' : 'detail.changed');
   } else {
     iconName = 'info';
     text = t('detail.unverifiedIndex');
@@ -46,6 +47,7 @@ export function TrustLine(props) {
     if (entry.outcomes.failed > 0) parts.push(t('detail.outcomeFailed', { n: entry.outcomes.failed }));
     if (entry.outcomes.contradicted > 0) parts.push(t('detail.outcomeContradicted', { n: entry.outcomes.contradicted }));
     if (parts.length > 0) lines.push(t('detail.outcomesLine', { summary: parts.join(' · ') }));
+    else if (entry.outcomes.pendingReview) lines.push(t('detail.outcomePending'));
   }
   return h(
     'div',

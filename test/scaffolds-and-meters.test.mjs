@@ -209,9 +209,11 @@ test('memory_read and automatic recall expose objective outcome meters for the c
   const annotated = await annotateTrust(env.pctx.store, entries, {
     recallOutcomes: env.pctx.state.snapshot().recallOutcomes,
   });
-  assert.deepEqual(annotated[0].outcomes, { helped: 2, executed: 0, failed: 0, contradicted: 0 });
+  // Two sessions recovered with no named environment and no failure: the ranking bar, so the badge too.
+  const panel = { helped: 2, executed: 0, failed: 0, contradicted: 0, verified: true, pendingReview: false };
+  assert.deepEqual(annotated[0].outcomes, panel);
   const normalized = normalizeStatus({ entries: annotated });
-  assert.deepEqual(normalized.entries[0].outcomes, { helped: 2, executed: 0, failed: 0, contradicted: 0 });
+  assert.deepEqual(normalized.entries[0].outcomes, panel);
 });
 
 test('web RecallRow parser handles outcome meters and detects tool-failure recalls', () => {

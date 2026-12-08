@@ -303,9 +303,11 @@ test('C4: resolveEffectiveTrust enforces highest-risk-wins priority over verifie
     'changed',
   );
   assert.equal(
-    resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 1 } }),
+    resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 2, verified: true } }),
     'verified',
   );
+  // One recovery is below the recall ranking bar, so it does not earn the badge.
+  assert.equal(resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 1 } }), 'unverified');
   assert.equal(resolveEffectiveTrust({ current: true }), 'unverified');
 });
 

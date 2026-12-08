@@ -144,7 +144,7 @@ export function registerScheduler(ctx, runtime) {
       const at = Number(events.find(({ seq }) => seq === signal.seq)?.time) || Date.now();
       await projectContext.state.recordRecallOutcomeSignal?.([signal.file], signal.kind, at, {
         revision: signal.revision, receipt: JSON.stringify([sessionId, signal.receipt]), environment: signal.environment,
-        evidence: { sessionId, seq: signal.seq },
+        evidence: { sessionId, seq: signal.seq }, record: signal.record,
       });
     } catch (error) {
       warn('recall outcome ledger', error);
@@ -219,8 +219,8 @@ export function registerScheduler(ctx, runtime) {
       }
     }
     const inputs = JSON.stringify([snapshot.wikiCorrections, snapshot.correctionVersions, snapshot.recallSourceChecks,
-      snapshot.correctionQueue, Object.entries(snapshot.recallOutcomes ?? {}).filter(([, row]) => row.evidence)
-        .map(([file, row]) => [file, row.revision, row.evidence, row.observations]),
+      snapshot.correctionQueue, Object.entries(snapshot.recallOutcomes ?? {}).filter(([, row]) => row.evidence || row.observations?.length)
+        .map(([file, row]) => [file, row.revision, row.evidence, row.observations, row.verifiedReviewed]),
       pendingDreams(snapshot).map((batch) => [batch.runId, batch.files?.map(({ file }) => file)])]);
     let focus = null;
     if (scanReady || focusInputs.get(key) !== inputs) {

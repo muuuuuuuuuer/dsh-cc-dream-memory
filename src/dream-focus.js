@@ -14,10 +14,11 @@ import { scanSecrets } from './secrets.js';
 import { committedCorrectionEvidence, correctionCovered, usesSupersededValue } from './correction-coverage.js';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
-import { describeRecallConcern, recallOutcomeEvidence, recallOutcomeSuspects } from './recall-outcomes.js';
+import { describeRecallConcern, describeVerifiedProcedure, pendingCounterexamples, recallOutcomeEvidence, recallOutcomeSuspects,
+  verifiedEnvironments } from './recall-outcomes.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3 };
+const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3, 'verified-procedure': 3 };
 /** Notes whose sources are checked per focus build. */
 const MAX_SOURCE_CHECKS = 50;
 
@@ -101,15 +102,18 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   const correctedFiles = new Set(correctedTargets.map(({ entry }) => entry.file));
   const alreadyTargeted = new Set([...wiki, ...correctedTargets, ...broken].map(({ entry }) => entry.file));
   const executionTargets = recapExecutionTargets(entries, snapshot, pctx, awaiting, alreadyTargeted);
+  const verifiedTargets = wikiOnly ? [] : verifiedProcedureTargets(entries, snapshot, pctx, awaiting,
+    new Set([...alreadyTargeted, ...executionTargets.map(({ entry }) => entry.file)]));
   const targets = wikiOnly ? wiki : [
     ...wiki,
     ...correctedTargets.map((target) => ({ ...target, check: brokenByFile.get(target.entry.file) })),
     ...broken.filter(({ entry }) => !correctedFiles.has(entry.file)),
     ...executionTargets,
+    ...verifiedTargets,
   ];
   const counts = Object.fromEntries(Object.keys(LIMITS).map((reason) => [reason, 0]));
   const selected = [];
-  for (const { entry, reason, check, related, modifiedCited, missing, unchecked, siblings, observations } of targets) {
+  for (const { entry, reason, check, related, modifiedCited, missing, unchecked, siblings, observations, verified } of targets) {
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
@@ -136,11 +140,14 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     if (observations) inputs.push(observations);
     const key = memoryHash(JSON.stringify(inputs));
     if (!wikiOnly && (snapshot.dreamMaintenance?.[file] === key || pendingMaintenance.has(key))) continue;
-    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, unchecked, siblings, observations });
+    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, unchecked, siblings, observations,
+      ...(observations ? { recall: { revision: entry.revision, observations: observations.map(({ kind, sessionId, seq }) => ({ kind, sessionId, seq })),
+        ...(verified ? { verified } : {}) } } : {}) });
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
   const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, siblings, observations }) => {
+    if (reason === 'verified-procedure') return `- ${file}: ${describeVerifiedProcedure(observations)}`;
     if (observations) return `- ${file}: ${describeRecallConcern(observations)}`;
     if (related) {
       const modifiedSet = new Set(modifiedCited ?? []);
@@ -202,20 +209,35 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     settledCorrections,
     correctionSessions: [...new Set([...pendingCorrections.map(({ sessionId }) => sessionId),
       ...selected.flatMap(({ observations }) => observations?.map(({ sessionId }) => sessionId) ?? [])])],
-    maintenance: selected.map(({ file, version, key, related }) => ({ file, version, key, ...(related ? { related } : {}) })),
+    maintenance: selected.map(({ file, version, key, related, recall }) => ({ file, version, key, ...(related ? { related } : {}), ...(recall ? { recall } : {}) })),
   };
 }
 
 function recapExecutionTargets(entries, snapshot, pctx, awaiting, alreadyTargeted) {
+  const usable = ({ sessionId }) => !awaiting.has(sessionId) && pctx.state.flagsOf(sessionId).learn !== false;
+  const plain = ({ reviewed: _reviewed, ...item }) => item;
   return recallOutcomeSuspects(entries, snapshot).flatMap(({ entry, outcome }) => {
     if (alreadyTargeted.has(entry.file)) return [];
-    const usable = recallOutcomeEvidence(outcome).filter(({ sessionId }) =>
-      !awaiting.has(sessionId) && pctx.state.flagsOf(sessionId).learn !== false);
-    const counterexamples = usable.filter(({ kind }) => kind !== 'helped').slice(-2);
+    const counterexamples = pendingCounterexamples(outcome, entry.revision).filter(usable).slice(-2);
     if (!counterexamples.length) return [];
-    const successes = usable.filter(({ kind }) => kind === 'helped').slice(-2);
-    return [{ entry, observations: [...counterexamples, ...successes], reason: 'execution-feedback' }];
+    const successes = outcome.revision === entry.revision
+      ? recallOutcomeEvidence(outcome).filter((item) => item.kind === 'helped' && usable(item)).slice(-2) : [];
+    return [{ entry, observations: [...counterexamples, ...successes].map(plain), reason: 'execution-feedback' }];
   });
+}
+
+/** Procedures verified in two sessions that Dream has not yet considered for the Wiki. */
+function verifiedProcedureTargets(entries, snapshot, pctx, awaiting, alreadyTargeted) {
+  return entries.flatMap((entry) => {
+    if (alreadyTargeted.has(entry.file) || isWikiFile(entry.file) || entry.historical || entry.snapshot) return [];
+    const outcome = snapshot.recallOutcomes?.[entry.file];
+    const verified = verifiedEnvironments(outcome, entry.revision).filter((name) => !outcome.verifiedReviewed?.includes(name));
+    const observations = (outcome?.observations ?? []).filter((item) => item.kind === 'helped' && item.revision === entry.revision
+      && verified.includes(item.environment) && !awaiting.has(item.sessionId) && pctx.state.flagsOf(item.sessionId).learn !== false)
+      .map(({ reviewed: _reviewed, ...item }) => item);
+    return observations.length >= 2 ? [{ entry, observations, verified, reason: 'verified-procedure' }] : [];
+  }).sort((a, b) => snapshot.recallOutcomes[b.entry.file].lastAt - snapshot.recallOutcomes[a.entry.file].lastAt
+    || a.entry.file.localeCompare(b.entry.file));
 }
 
 const SUSPECT_LIMITS = { dismissed: 8 };

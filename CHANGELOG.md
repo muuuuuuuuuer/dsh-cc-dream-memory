@@ -1,5 +1,18 @@
 # Changelog — dsh-cc-dream-memory
 
+## Unreleased
+
+Recall outcomes now keep a record that can be checked without the original conversation, and verified use reaches recall, Dream and the Memory panel under one rule. "Recalled", "executed" and "verified" stay separate outcomes.
+
+| Area | In 0.33.0 | Now |
+|---|---|---|
+| Outcome record | Kind, environment and a session/seq pointer. Editing the note dropped a pending failure before Dream saw it. | Each observation also keeps the note revision, the original failing check, the recalled action and the recheck, each with its exit code and the last 160 characters of output. Text that looks like a secret is withheld. Failures and corrections Dream has not reviewed survive an edit to the note and are marked reviewed when a Dream review of them finishes. |
+| Verified use | Recoveries without a named environment never affected ranking. Verified procedures were not sent to Dream. | A task that names no environment matches recoveries observed without one. A procedure verified in two sessions with no failure there is offered to Dream once as `verified-procedure`, with a hint to record its action and verification in a covering Wiki guide. It does not bypass Dream's session and time gates. |
+| Matching the recalled step | Only the exact command text counted. | The recalled command also counts when run as `cd dir && …`, with options appended, or with `--key=value`. A different target, a compound command or another environment does not. The recheck must be the same command words. |
+| Memory panel | One recovery showed "verified"; a failure used the citation-edit wording. | "Verified" by outcomes needs the recall ranking bar: two sessions, one environment, no failure or correction there. A failure, correction or unreviewed earlier failure shows "changed" with its own explanation. |
+
+- Outcome records written before this change keep their session/seq pointer without command details.
+
 ## 0.33.0 (2026-12-07)
 
 This release changes how notes reach the model, how Dream proves and publishes changes, and how the plugin recovers from interrupted writes. The baseline for the behavior comparison is the published [0.32.0 source](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/tree/v0.32.0).

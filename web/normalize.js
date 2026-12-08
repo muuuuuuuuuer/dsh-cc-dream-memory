@@ -50,6 +50,8 @@ function normalizeEntry(entry) {
           executed: asNumber(meta.outcomes.executed, 0),
           failed: asNumber(meta.outcomes.failed, 0),
           contradicted: asNumber(meta.outcomes.contradicted, 0),
+          verified: meta.outcomes.verified === true,
+          pendingReview: meta.outcomes.pendingReview === true,
         }
       : null,
     // Wiki pages (0.28): the backend sends `verified` as a date string there.

@@ -19,7 +19,7 @@ export function resolveEffectiveTrust(entry) {
   const record = entry && typeof entry === 'object' ? entry : {};
   if (record.current === false) return 'stale';
   const outcomes = record.outcomes && typeof record.outcomes === 'object' ? record.outcomes : null;
-  if ((Number(outcomes?.contradicted) || 0) > 0 || (Number(outcomes?.failed) || 0) > 0) {
+  if ((Number(outcomes?.contradicted) || 0) > 0 || (Number(outcomes?.failed) || 0) > 0 || outcomes?.pendingReview === true) {
     return 'disputed';
   }
   if (record.sourcesStatus === 'changed' || record.sourcesStatus === 'broken') {
@@ -31,7 +31,8 @@ export function resolveEffectiveTrust(entry) {
   if (record.verifiedOutdated === true) {
     return 'changed';
   }
-  if ((Number(outcomes?.helped) || 0) > 0) {
+  // Outcomes alone count only at the recall ranking bar (see verifiedEnvironments).
+  if (outcomes?.verified === true) {
     return 'verified';
   }
   return 'unverified';

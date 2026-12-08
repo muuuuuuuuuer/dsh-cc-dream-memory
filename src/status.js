@@ -44,6 +44,7 @@ import { memoryHash } from './write-review.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { matchesRecord, readLedger, recordVerifiedEntry, removeVerification } from './verification-ledger.js';
 import { resolveEffectiveTrust } from './trust.js';
+import { pendingCounterexamples, verifiedEnvironments } from './recall-outcomes.js';
 
 /**
  * Version of the data contract between this backend and client.js. The page
@@ -327,13 +328,19 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       }
     }
     const outcomeRow = recallOutcomes?.[entry.file];
-    const outcomes = outcomeRow && outcomeRow.revision && outcomeRow.revision === entry.revision
-      && (outcomeRow.helped > 0 || outcomeRow.executed > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0)
+    const sameRevision = Boolean(outcomeRow?.revision) && outcomeRow.revision === entry.revision;
+    // Failures Dream has not reviewed still count after an edit to the note.
+    const pendingReview = pendingCounterexamples(outcomeRow, entry.revision).length > 0;
+    const outcomes = (sameRevision
+      && (outcomeRow.helped > 0 || outcomeRow.executed > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0)) || pendingReview
       ? {
-        helped: Number(outcomeRow.helped) || 0,
-        executed: Number(outcomeRow.executed) || 0,
-        failed: Number(outcomeRow.failed) || 0,
-        contradicted: Number(outcomeRow.contradicted) || 0,
+        helped: sameRevision ? Number(outcomeRow.helped) || 0 : 0,
+        executed: sameRevision ? Number(outcomeRow.executed) || 0 : 0,
+        failed: sameRevision ? Number(outcomeRow.failed) || 0 : 0,
+        contradicted: sameRevision ? Number(outcomeRow.contradicted) || 0 : 0,
+        // The same bar as the recall ranking bonus: two sessions, one environment, no failure there.
+        verified: verifiedEnvironments(outcomeRow, entry.revision).length > 0,
+        pendingReview,
       }
       : null;
     const annotated = {

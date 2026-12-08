@@ -1084,6 +1084,7 @@ export class DreamAgent {
         const summary = incomplete ? 'stopped before finishing session review' : 'nothing to change';
         const outcome = { runId, status: 'done', skipReason, finishedAt: Date.now(), sessionsReviewed: coverage.sessionsReviewed };
         await state.completeDreamRun({ ...outcome, error: '' }, records, incomplete ? [] : checked);
+        if (!incomplete) await state.markRecallOutcomesReviewed?.(checked).catch((error) => warn('mark recall outcomes reviewed', error));
         if (automatic && !incomplete && checked.length > 0) {
           await state.clearReviewedCorrections?.(checked.map(({ file }) => file)).catch(() => {});
         }
@@ -2051,6 +2052,7 @@ export class DreamAgent {
           proofs,
           evidence: evidence.filter((item) => revisions.has(item.file)).map((item) => ({ ...item, revision: revisions.get(item.file) })),
         }, outcome, checked.filter(({ file }) => !changedFiles.has(file)));
+        await state.markRecallOutcomesReviewed?.(checked).catch((error) => warn('mark recall outcomes reviewed', error));
         await clearShadow(paths, runId).catch((error) => warn('remove working shadow', error));
         await state.markDreamDone?.({
           sessions: coverage.sessionsReviewed,

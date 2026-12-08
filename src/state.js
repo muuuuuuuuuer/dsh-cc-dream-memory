@@ -33,17 +33,34 @@ const MAX_RECALL_RECEIPTS = 512;
 const MAX_RECALL_EXPOSURE_SESSIONS = 32;
 const MAX_RECALL_EXPOSURES_PER_SESSION = 2;
 
-function normalizeRecallObservations(items) {
+const RECALL_ENVIRONMENTS = ['staging', 'production', 'preview', 'local'];
+const recordString = (value, limit = 300) => typeof value === 'string' ? value.slice(0, limit) : '';
+
+function normalizeRecordStep(step) {
+  const command = recordString(step?.command);
+  const output = recordString(step?.output, 160);
+  return command ? { command, exitCode: Number.isSafeInteger(step.exitCode) ? step.exitCode : null, ...(output ? { output } : {}) } : undefined;
+}
+
+function normalizeRecallObservations(items, rowRevision) {
   const groups = new Map();
   const kept = [];
   for (const item of (Array.isArray(items) ? items : []).slice(-40).reverse()) {
     if (!['helped', 'failed', 'contradicted'].includes(item?.kind) || typeof item.sessionId !== 'string' || !item.sessionId
       || !Number.isSafeInteger(item.seq) || item.seq < 0) continue;
-    const environment = ['staging', 'production', 'preview', 'local'].includes(item.environment) ? item.environment : '';
+    const revision = typeof item.revision === 'string' && item.revision ? item.revision : rowRevision;
+    // An earlier version's observation stays only until Dream has reviewed it.
+    if (revision !== rowRevision && (item.reviewed === true || item.kind === 'helped')) continue;
+    const environment = RECALL_ENVIRONMENTS.includes(item.environment) ? item.environment : '';
     const key = `${item.kind}/${environment}`;
     const observations = groups.get(key) ?? [];
     if (observations.length >= 2 || observations.some(({ sessionId }) => sessionId === item.sessionId)) continue;
-    const observation = { kind: item.kind, environment, sessionId: item.sessionId, seq: item.seq };
+    const steps = Object.fromEntries(['baseline', 'action', 'verification']
+      .map((name) => [name, normalizeRecordStep(item[name])]).filter(([, step]) => step));
+    const correction = recordString(item.correction);
+    const observation = { kind: item.kind, environment, sessionId: item.sessionId, seq: item.seq,
+      ...(revision ? { revision } : {}), ...steps, ...(correction ? { correction } : {}),
+      ...(item.reviewed === true ? { reviewed: true } : {}) };
     observations.push(observation);
     kept.push(observation);
     groups.set(key, observations);
@@ -64,9 +81,11 @@ function normalizeRecallOutcomes(value) {
           revision: row.revision,
           failed: extractionCount(row.failed),
           executed: extractionCount(row.executed),
-          ...(row.observations?.length ? { observations: normalizeRecallObservations(row.observations) } : {}),
+          ...(row.observations?.length ? { observations: normalizeRecallObservations(row.observations, row.revision) } : {}),
           ...(typeof row.evidence?.sessionId === 'string' && Number.isSafeInteger(row.evidence.seq)
             ? { evidence: { sessionId: row.evidence.sessionId, seq: row.evidence.seq } } : {}),
+          ...(Array.isArray(row.verifiedReviewed) && row.verifiedReviewed.length ? { verifiedReviewed: [...new Set(row.verifiedReviewed
+            .filter((name) => name === '' || RECALL_ENVIRONMENTS.includes(name)))] } : {}),
         } : {}),
       }])
       .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0)
@@ -765,7 +784,7 @@ export class ProjectState {
   }
 
   /** Persist a revision-bound outcome once. Keep legacy rows readable. */
-  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence, environment } = {}) {
+  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence, environment, record } = {}) {
     if (!['helped', 'contradicted', ...(revision ? ['executed', 'failed'] : [])].includes(kind)) return;
     const names = [...new Set((Array.isArray(files) ? files : [])
       .map((file) => String(file ?? '').trim())
@@ -778,18 +797,50 @@ export class ProjectState {
         if (!revision && prior?.revision) continue;
         const key = receipt && JSON.stringify([file, revision, receipt]);
         if (key && state.recallOutcomeReceipts.includes(key)) continue;
-        const row = prior?.revision === revision && prior ? prior : { helped: 0, contradicted: 0, lastAt: 0, ...(revision ? { revision } : {}) };
+        // Counts start over on a new revision; failures Dream has not reviewed carry over.
+        const carried = revision && prior?.revision && prior.revision !== revision
+          ? (prior.observations ?? []).filter((item) => item.kind !== 'helped' && !item.reviewed)
+            .map((item) => ({ ...item, revision: item.revision ?? prior.revision }))
+          : [];
+        const row = prior?.revision === revision && prior ? prior : { helped: 0, contradicted: 0, lastAt: 0,
+          ...(revision ? { revision } : {}), ...(carried.length ? { observations: carried } : {}) };
         row[kind] = (row[kind] ?? 0) + 1;
         row.lastAt = Math.max(row.lastAt, Number(now) || Date.now());
         if (evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
         if (revision && evidence && kind !== 'executed') {
-          row.observations = [...(row.observations ?? []), { kind, environment, sessionId: evidence.sessionId, seq: evidence.seq }];
+          row.observations = [...(row.observations ?? []),
+            { ...record, kind, environment, sessionId: evidence.sessionId, seq: evidence.seq, revision }];
         }
         state.recallOutcomes[file] = row;
         if (key) state.recallOutcomeReceipts.push(key);
       }
       state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
       state.recallOutcomeReceipts = state.recallOutcomeReceipts.slice(-MAX_RECALL_RECEIPTS);
+    });
+  }
+
+  /**
+   * Mark the outcome observations a finished Dream review was given, so they are
+   * not offered again after the note changes. Takes Dream maintenance targets.
+   */
+  async markRecallOutcomesReviewed(targets = []) {
+    const reviewed = (Array.isArray(targets) ? targets : []).filter(({ file, recall } = {}) =>
+      typeof file === 'string' && Array.isArray(recall?.observations));
+    if (reviewed.length === 0) return;
+    await this._mutate((state) => {
+      state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
+      for (const { file, recall } of reviewed) {
+        const row = state.recallOutcomes[file];
+        if (!row) continue;
+        const refs = new Set(recall.observations.map(({ kind, sessionId, seq }) => JSON.stringify([kind, sessionId, seq])));
+        const matches = ({ kind, sessionId, seq }) => refs.has(JSON.stringify([kind, sessionId, seq]));
+        row.observations = (row.observations ?? []).map((item) => matches(item) ? { ...item, reviewed: true } : item);
+        if (row.evidence && ['failed', 'contradicted'].some((kind) => matches({ kind, ...row.evidence }))) delete row.evidence;
+        if (Array.isArray(recall.verified) && recall.verified.length && row.revision === recall.revision) {
+          row.verifiedReviewed = [...new Set([...(row.verifiedReviewed ?? []), ...recall.verified])];
+        }
+      }
+      state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
     });
   }
 
