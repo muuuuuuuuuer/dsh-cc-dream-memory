@@ -326,7 +326,6 @@ export function normalizeStatus(raw) {
       recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
       recallAfterToolFailure: config.recallAfterToolFailure !== false,
       autoRecallWholeStore: config.autoRecallWholeStore !== false,
-      inlineSmallStore: config.inlineSmallStore === true,
       dreamAutoApplySafe: config.dreamAutoApplySafe === true,
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),

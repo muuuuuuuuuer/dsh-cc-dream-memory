@@ -56,17 +56,6 @@ export function memoryUseRules(body) {
   return rules;
 }
 
-/**
- * The session runtime context is built before seeing a question. Leave notes
- * with a time, scope or source condition to per-turn recall.
- */
-export function isTaskIndependentMemory(entry, body) {
-  const { appliesWhen, verifyWith, kind } = memoryUseRules(body);
-  return !entry.cited?.length && !entry.evidenceSessions?.length && !entry.sourceSession && !entry.sources?.length && !appliesWhen && !verifyWith
-    && !STRUCTURED_KIND.test(kind ?? '')
-    && declaredEnvironments([entry.description, currentBody(body)].filter(Boolean).join(' ')) === 0;
-}
-
 /** Shared use policy. Source drift and retired pages remain readable for inspection. */
 export function evaluateApplicability(rules = {}, { query = '', observedEnvironment, sourceChanged = false, current = true } = {}) {
   const { appliesWhen = '', verifyWith = '', kind = '' } = rules;

@@ -63,11 +63,11 @@
 | 文件 | 职责 | 关键导出 |
 |---|---|---|
 | `index.js` | 插件入口：可选导出 Schemastery `Config`（含 `.volatile()` 动态开关）、`resolveConfig` → `MemoryRuntime` → `mount()` 各能力（含可选 `sessionProjections`）；整体 try/catch；统一清理 | `apply`, `Config`, `inject=['tools','systemPrompt']` |
-| `src/config.js` | 行配置校验/默认值/clamp/冻结（解包 Schemastery `.volatile()` 包装器，包含 `autoRecallWholeStore`、`inlineSmallStore`、`dreamAutoApplySafe`、`recallAfterToolFailure`） | `DEFAULTS`, `resolveConfig(raw)` |
+| `src/config.js` | 行配置校验/默认值/clamp/冻结（解包 Schemastery `.volatile()` 包装器，包含 `autoRecallWholeStore`、`dreamAutoApplySafe`、`recallAfterToolFailure`） | `DEFAULTS`, `resolveConfig(raw)` |
 | `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存）、live `.volatile()` 同步 + `configEditor` 单源写回（自动清理已同步的 `.plugin-state.json` 键）、rules 读写、持久化召回暴露反馈、dream 入口、含全局 `all:true` 的注入失效广播 | `MemoryRuntime` |
 | `src/store.js` + `src/store-search.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性；`store-search.js` 独立负责分词、相关性打分与片段提取 | `MemoryStore`, `searchTokens`, `scoreSearchEntry`, `buildSearchSnippets` |
 | `src/state.js` | 项目状态 JSON：dream 节奏、独立 `dreamPending` 提案队列、水位线、`recallOutcomes` 执行结果账本、`recallExposures` 跨重启暴露记录、`extractSeqs` 游标与会话标志 | `ProjectState` |
-| `src/inject.js` | 每 agent 注册 `systemPrompt.context`（支持 `inlineSmallStore` 将无需按任务判断适用性的笔记放入会话运行时上下文）、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
+| `src/inject.js` | 每 agent 注册 `systemPrompt.context`、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
 | `src/trust.js` | 统一可信度优先级状态机（`stale > disputed > source-drifted > changed > verified > unverified`），防止执行失败或代码源漂移被绿色已核实徽章遮蔽 | `resolveEffectiveTrust` |
 | `src/projection.js` | 可选 DSH `ctx.sessionProjections` 纯同步投影（`ccMemoryActivity`）：追踪轮次、召回、工具失败、记忆写入与最近写入目标，忽略事件原引用返回 | `registerMemoryProjection`, `applyMemoryProjectionEvent` |
 | `src/scaffolds.js` | 可移除脚手架注册表（8 项：`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`、`localeHeuristics`），支持按 `config.scaffolds` 或环境变量独立消融 | `SCAFFOLD_REGISTRY`, `resolveScaffolds`, `isScaffoldEnabled` |

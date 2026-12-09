@@ -69,7 +69,6 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoRecallMaxFiles',
   'autoRecallMaxChars',
   'autoRecallWholeStore',
-  'inlineSmallStore',
   'dreamAutoApplySafe',
   'recallAfterToolFailure',
   'recallMode',
@@ -126,7 +125,6 @@ export const TOGGLE_FIELDS = Object.freeze([
   'autoExtract',
   'recallAfterToolFailure',
   'autoRecallWholeStore',
-  'inlineSmallStore',
   'dreamAutoApplySafe',
 ]);
 

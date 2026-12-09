@@ -34,8 +34,6 @@ export const DEFAULTS = Object.freeze({
   // budget is attached in full and the selector is skipped.
   autoRecallMaxChars: 12_000,
   autoRecallWholeStore: true,
-  // Opt in to putting a small, task-independent store in session runtime context.
-  inlineSmallStore: false,
   // Opt-in low-risk Dream adoption: auto-switch strictly additive, physically
   // cited, non-high-impact, non-wiki Dream proposal groups (still backed up and
   // reversible via /memory undo).
@@ -200,7 +198,6 @@ export function resolveConfig(raw, { env } = {}) {
     autoRecallMaxFiles: integer(input.autoRecallMaxFiles, DEFAULTS.autoRecallMaxFiles, { min: 1, max: 5 }),
     autoRecallMaxChars: integer(input.autoRecallMaxChars, DEFAULTS.autoRecallMaxChars, { min: 200, max: 20_000 }),
     autoRecallWholeStore: bool(input.autoRecallWholeStore, DEFAULTS.autoRecallWholeStore),
-    inlineSmallStore: bool(input.inlineSmallStore, DEFAULTS.inlineSmallStore),
     dreamAutoApplySafe: bool(input.dreamAutoApplySafe, DEFAULTS.dreamAutoApplySafe),
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     autoExtractEveryTurns: integer(input.autoExtractEveryTurns, DEFAULTS.autoExtractEveryTurns, { min: 1, max: 1000 }),

@@ -1231,7 +1231,7 @@ function failureRecallSignal(event, toolInfo, turn) {
  * @param {{agent:object, agentCtx:object, runtime:object, config:()=>object, shown?:Set<string>}} params
  * @returns {() => void} disposer.
  */
-export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set(), inlined = new Set() }) {
+export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set() }) {
   let lastTurn = '';
   let activeTurn;
   let warnedTimeout = false;
@@ -1418,8 +1418,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         if (row.contradicted > 0) parts.push(`contradicted=${row.contradicted}`);
         return parts.length > 0 ? `[outcomes: ${parts.join(', ')}]` : '';
       };
-      const seen = (key) => shown.has(key) || inlined.has(key);
-      const selectionShown = new Set([...shown, ...inlined]);
+      const seen = (key) => shown.has(key);
+      const selectionShown = new Set(shown);
       const failureIds = new Set(failure?.identifiers);
       const failureTerms = [...failureIds].map((id) => [...tokenize(id)]);
       const failureExit = failure?.exitCode === undefined ? null

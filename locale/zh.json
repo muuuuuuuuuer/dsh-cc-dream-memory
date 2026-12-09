@@ -200,8 +200,6 @@
   "settings.recallNone": "关闭，需要时由智能体自己搜索",
   "settings.recallWholeStore": "小库整库召回",
   "settings.recallWholeStoreHint": "当当前有效记忆总量在预算内时直接附带完整记忆，超出预算后自动回退到模型挑选。",
-  "settings.inlineSmallStore": "在会话上下文中内联小库",
-  "settings.inlineSmallStoreHint": "在预算允许时，将无需按任务判断适用性的笔记放入会话上下文。",
   "settings.dreamAutoApplySafe": "自动采纳低风险新增 Dream 笔记",
   "settings.dreamAutoApplySafeHint": "仅自动采纳逐字引自已核验用户消息的低影响新笔记。保留备份，可撤销。",
   "settings.sessionHint": "仅对当前会话生效。",

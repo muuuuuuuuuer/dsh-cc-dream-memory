@@ -15,6 +15,7 @@
 - Dream citations: an adverb after "is" ("the command is exactly `…`") is not taken for the value. A real-model Dream note was held for "exactly"
 - Dream citations: generic acronyms (CLI, API, URL, JSON, HTTP and similar) are kinds of thing, not values that need a quote. A real-model Dream note was held for "production CLI"
 - Dream citations: a number inside a name such as `HERON-503` is checked as part of that name, not again on its own. A real-model Dream note was held for "staging/HERON-503"
+- Removed `inlineSmallStore`, the opt-in that put a whole small store into the session context. It was off by default and bypassed the recall and outcome record; notes reach a session through recall. An old value of the key is ignored.
 
 ## 0.34.0 (2026-12-07)
 

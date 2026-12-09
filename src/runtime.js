@@ -72,7 +72,6 @@ const OVERRIDE_KEYS = [
   'autoExtract',
   'recallAfterToolFailure',
   'autoRecallWholeStore',
-  'inlineSmallStore',
   'dreamAutoApplySafe',
 ];
 

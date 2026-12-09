@@ -17,7 +17,6 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 import { resolveConfig } from '../src/config.js';
-import { registerInjection } from '../src/inject.js';
 import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { selectSafeAutoApplyGroups } from '../src/dream-agent.js';
@@ -30,81 +29,6 @@ import { toolsEnv } from './v10-helpers.mjs';
 // ---------------------------------------------------------------------------
 // Contradiction 1: Small-store prefix inlining + already-shown source fast path
 // ---------------------------------------------------------------------------
-
-test('C1: inlineSmallStore loads task-independent notes once in runtime context and prevents Turn 1 recall duplication', async (t) => {
-  const dir = await makeTempDir(t, 'c1-inline-small-');
-  let createdHandler;
-  let preStepHandler;
-  const hostCtx = {
-    on(event, fn) {
-      if (event === 'agent/created') createdHandler = fn;
-      return () => {};
-    },
-    get(name) {
-      if (name === 'workingDirectory') return { ensure: async () => dir };
-      return undefined;
-    },
-  };
-  const runtime = new MemoryRuntime(
-    hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), inlineSmallStore: true, autoRecallWholeStore: true }),
-  );
-  const pctx = await runtime.storeFor(dir);
-  const note = await pctx.store.saveEntry({
-    name: 'notes-format',
-    type: 'project',
-    description: 'Release notes use Markdown',
-    content: 'STATUS: current\nRelease notes are always saved as Markdown.',
-  });
-
-  const systemPrompt = { context() { return () => {}; } };
-  const agent = {
-    id: 'sess-inline-1',
-    session: { id: 'sess-inline-1', header: { cwd: dir }, on() { return () => {}; } },
-    ctx: {
-      on(event, fn) {
-        if (event === 'agent/pre-step') preStepHandler = fn;
-        return () => {};
-      },
-      get(name) {
-        if (name === 'systemPrompt') return systemPrompt;
-        return undefined;
-      },
-      effect(fn) {
-        const d = fn();
-        return () => { if (typeof d === 'function') d(); };
-      },
-    },
-  };
-
-  const dispose = registerInjection(hostCtx, runtime);
-  await createdHandler({ agent });
-  await runtime.drain();
-
-  const promptText = runtime.getInjectedText('sess-inline-1');
-  assert.match(promptText, /<memory-store>/);
-  assert.match(promptText, /Release notes are always saved as Markdown/);
-  assert.doesNotMatch(promptText, /<index>/, 'inline mode must not duplicate index');
-
-  // Turn 1 pre-step should NOT re-attach the already-inlined note.
-  const decision = { kind: 'enter', messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'What format should I use for release notes?' }] }] };
-  const next = await preStepHandler({ messages: decision.messages }, () => decision);
-  assert.equal(next.messages.length, 1, 'Turn 1 must not duplicate inlined notes as a second user message');
-
-  await pctx.state.dismissRecall(agent.id, 'project/' + note.file);
-  await runtime.invalidateInjection(agent.id, 'recall-dismissed');
-  assert.doesNotMatch(runtime.getInjectedText(agent.id), /<memory-store>|always saved as Markdown/);
-
-  await pctx.store.saveEntry({
-    name: 'staging-port',
-    type: 'project',
-    description: 'Deployment note',
-    content: 'Memory kind: procedure\nApplies when: staging\nStaging uses port 4173.',
-  });
-  await runtime.invalidateInjection(agent.id, 'manual');
-  assert.doesNotMatch(runtime.getInjectedText(agent.id), /<memory-store>|Staging uses port 4173/);
-  dispose();
-});
 
 test('C1: already-shown sourced notes use fast source-recheck path without invoking recall selector', async (t) => {
   const dir = await makeTempDir(t, 'c1-source-fastpath-');

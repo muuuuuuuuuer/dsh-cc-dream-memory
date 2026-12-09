@@ -35,7 +35,6 @@ export const Config = Schema.object({
   recallMode: Schema.union(['model', 'off']).default(DEFAULTS.recallMode).description('Automatic recall mode.'),
   recallAfterToolFailure: Schema.boolean().default(DEFAULTS.recallAfterToolFailure).description('Attach one scoped remedy after a mid-turn tool failure.').volatile(),
   autoRecallWholeStore: Schema.boolean().default(DEFAULTS.autoRecallWholeStore).description('Attach all eligible notes whole without a selector call when they fit autoRecallMaxChars.').volatile(),
-  inlineSmallStore: Schema.boolean().default(DEFAULTS.inlineSmallStore).description('Include a small store of task-independent notes in the session runtime context.').volatile(),
   dreamAutoApplySafe: Schema.boolean().default(DEFAULTS.dreamAutoApplySafe).description('Automatically adopt low-impact new notes quoting entire verified user messages.').volatile(),
   autoRecallMaxFiles: Schema.number().min(1).max(5).default(DEFAULTS.autoRecallMaxFiles).description('Maximum notes attached by the recall selector.'),
   autoRecallMaxChars: Schema.number().min(200).max(20_000).default(DEFAULTS.autoRecallMaxChars).description('Character budget for automatic recall.'),

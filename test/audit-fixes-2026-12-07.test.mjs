@@ -223,8 +223,8 @@ test('tools & runtime: cross-process isolate refresh, enabled:false blocks read/
   assert.equal(healed.enabled, false);
 });
 
-test('inject: status edit/delete invalidates inlineSmallStore, and parent isolate invalidates live child subagent', async (t) => {
-  const env = await runtimeEnv(t, { inlineSmallStore: true, subagentMemory: 'shared', dreamAllowDelete: true });
+test('inject: parent isolate invalidates live child subagents', async (t) => {
+  const env = await runtimeEnv(t, { subagentMemory: 'shared' });
   await env.pctx.store.saveEntry({ name: 'fact', type: 'project', description: 'Fact', content: 'STATUS: current\nPort is 3000.' });
 
   const makeAgent = (id, parentSession) => {
@@ -259,13 +259,9 @@ test('inject: status edit/delete invalidates inlineSmallStore, and parent isolat
   t.after(() => disposeInject?.());
   await env.runtime.drain();
 
-  const beforeText = env.runtime.getInjectedText('parent-1');
-  assert.match(beforeText, /Port is 3000/u);
+  assert.match(env.runtime.getInjectedText('parent-1'), /project_fact\.md/u);
 
   const service = createStatusService(env.runtime);
-  const existingFile = await service.file(env.pctx, 'project_fact.md');
-  await service.writeFile(env.pctx, { file: 'project_fact.md', content: 'STATUS: current\nPort is 4000.', expectedHash: existingFile.expectedHash });
-  assert.match(env.runtime.getInjectedText('parent-1'), /Port is 4000/u);
 
   await service.setSessionFlag(env.pctx, { sessionId: 'parent-1', key: 'isolate', value: true });
   for (const agent of agents.values()) {
@@ -274,11 +270,8 @@ test('inject: status edit/delete invalidates inlineSmallStore, and parent isolat
   }
 
   await service.setSessionFlag(env.pctx, { sessionId: 'parent-1', key: 'isolate', value: false });
-  assert.match(env.runtime.getInjectedText(grandchild.id), /Port is 4000/u);
+  assert.match(env.runtime.getInjectedText(grandchild.id), /project_fact\.md/u);
   assert.equal(grandchild.restricted.at(-1), 'lifted');
-
-  await service.deleteFile(env.pctx, 'project_fact.md');
-  assert.doesNotMatch(env.runtime.getInjectedText(grandchild.id), /Port is 4000|project_fact\.md/u);
 });
 
 test('auto-extract: ALREADY_EXISTS recovered via memory_update clears pendingWrites and advances cursor', async (t) => {
