@@ -190,8 +190,6 @@
   "settings.modeIndex": "完整索引 MEMORY.md",
   "settings.perAgent": "子代理独立记忆",
   "settings.perAgentOff": "关闭",
-  "settings.perAgentOn": "所有带预设名的子代理",
-  "settings.perAgentOnList": "仅：{names}",
   "settings.perAgentShared": "共享项目记忆（可读可写）",
   "settings.recall": "会话进行中",
   "settings.recallAfterFailure": "工具失败后即时召回",

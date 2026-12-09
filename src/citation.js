@@ -23,8 +23,6 @@ const MAX_CITATIONS = 20;
 /** When no seq is given, the event with the strongest provenance wins. */
 const ROLE_ORDER = ['user', 'user-pasted', 'tool-result', 'assistant', 'tool-call', 'tool'];
 
-/** A note in a subagent's private store is named `agent:<preset>/<file>`. */
-export const AGENT_NOTE_PREFIX = 'agent:';
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
@@ -175,8 +173,6 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     const sourceNote = await note(memoryFile);
     const sourceText = typeof sourceNote === 'string' ? sourceNote : sourceNote?.text;
     if (!normalizeForMatch(sourceText).includes(wanted)) return { problem: `${memoryFile} does not contain the quote` };
-    // A subagent's note is that subagent's claim: the quote exists, but nobody confirmed it.
-    if (memoryFile.startsWith(AGENT_NOTE_PREFIX)) return { evidence: { memoryFile, quote, source: 'agent-memory', role: 'subagent', verified: true } };
     const bodyHash = sourceNote?.bodyHash;
     return { evidence: { memoryFile, quote, source: 'memory', verified: true, ...citationContext(sourceText, wanted),
       ...(bodyHash ? { sourceBodyHash: bodyHash } : {}) } };

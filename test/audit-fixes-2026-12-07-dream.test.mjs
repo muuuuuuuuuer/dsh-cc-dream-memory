@@ -115,38 +115,6 @@ test('dream_list_notes hides revoked-session notes from both list and include_bo
   assert.equal(searchPayload.items.length, 0);
 });
 
-test('agent-memory citations record evidence_sessions and block publish if subagent session is revoked', async (t) => {
-  const env = await setupDream(t, { subagentMemory: 'own' });
-  const subCtx = await env.runtime._agentContextFor(env.pctx, undefined, 'explore');
-  const subNote = await subCtx.store.saveEntry({
-    name: 'sub finding', type: 'project', description: 'Sub finding', content: 'Staging port is 9090.',
-    source: { sessionId: 'sub-agent-1', via: 'tool:memory_save' },
-  });
-
-  let submitReply = '';
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    await invoke('dream_read_note', { file: `agent:explore/${subNote.file}` });
-    submitReply = await invoke('dream_submit', {
-      changes: [{
-        file: 'project_port.md', op: 'write', name: 'port', type: 'project',
-        description: 'Port', body: 'Staging port is 9090.',
-        citations: [{ memory_file: `agent:explore/${subNote.file}`, quote: 'Staging port is 9090.' }],
-      }],
-      done: true,
-    });
-  });
-  const res = await env.run();
-  assert.equal(res.ready, true, res.error);
-  assert.match(submitReply, /^WROTE project_port\.md/u);
-
-  await env.pctx.state.setSessionFlag('sub-agent-1', 'revoke', true);
-  const sw = await env.runtime.switchDream({ pctx: env.pctx, runId: res.runId, confirm: ['project_port.md'] });
-  assert.equal(sw.ok, false, JSON.stringify(sw));
-  assert.equal(sw.error, 'evidence-required', JSON.stringify(sw));
-  assert.match(sw.message, /withdrawn|changed/iu);
-});
-
 test('a Wiki guide cannot cite a note whose recalled step failed until Dream reviews that failure', async (t) => {
   const env = await setupDream(t);
   const file = 'project_heron.md';

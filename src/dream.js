@@ -225,7 +225,7 @@ export class DreamEngine {
       if (['preserved', 'description'].includes(proof?.kind)) return [];
       if (proof?.kind !== 'citation' || proof.unsupportedClaims?.length !== 0) return originOf(file);
       const sources = boundEvidence.filter((item) => item.file === file);
-      return sources.length > 0 ? sources.flatMap((item) => item.sessionId ? [item.sessionId] : item.source === 'agent-memory' ? [item.memoryFile] : []) : originOf(file);
+      return sources.length > 0 ? sources.flatMap((item) => item.sessionId ? [item.sessionId] : []) : originOf(file);
     };
     const heldFiles = passed.filter(({ file }) => proofs.get(file)?.heldClaims?.length > 0).map(({ file }) => file);
     const newlyDeferred = [...deferredFiles, ...heldFiles].map(sourcesOf);
@@ -330,9 +330,7 @@ export class DreamEngine {
       beforePublish: async () => {
         const refs = boundEvidence.filter(({ file, sessionId }) => passedFiles.has(file) && sessionId);
         const noteRefs = boundEvidence.filter(({ file, source }) => passedFiles.has(file) && source === 'memory');
-        const agentRefs = boundEvidence.filter(({ file, source, memoryFile }) =>
-          passedFiles.has(file) && source === 'agent-memory' && typeof memoryFile === 'string');
-        if (!refs.length && !noteRefs.length && !agentRefs.length) return [];
+        if (!refs.length && !noteRefs.length) return [];
         const freshFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
         const query = this.runtime.ctx?.get?.('sessionQuery');
         const snapshots = new Map();
@@ -343,29 +341,12 @@ export class DreamEngine {
           const source = await readStore.readEntry(memoryFile).catch(() => null);
           if (!source || !await allowNote(source)) invalid.add(file);
         }
-        const agentStores = agentRefs.length ? await this.runtime.agentMemoryStores?.(pctx) : null;
-        for (const { file, memoryFile } of agentRefs) {
-          const rawRef = memoryFile.startsWith('agent:') ? memoryFile.slice('agent:'.length) : '';
-          const slash = rawRef.indexOf('/');
-          const preset = slash > 0 ? rawRef.slice(0, slash) : '';
-          const noteName = slash > 0 ? rawRef.slice(slash + 1) : '';
-          const agentStore = preset && agentStores ? agentStores.get(preset) : null;
-          const source = agentStore && noteName ? await agentStore.readEntry(noteName, 'project').catch(() => null) : null;
-          if (!source || !await allowNote(source)) {
-            invalid.add(file);
-          } else {
-            for (const id of [source.frontmatter?.source_session, ...(source.frontmatter?.evidence_sessions ?? [])]) {
-              if (id) refs.push({ file, sessionId: id, checkFlagOnly: true });
-            }
-          }
-        }
-        for (const { file, sessionId, seq, quote, role, checkFlagOnly } of refs) {
+        for (const { file, sessionId, seq, quote, role } of refs) {
           const flags = freshFlags[sessionId];
           if (flags?.revoke || flags?.isolate || flags?.learn === false) {
             invalid.add(file);
             continue;
           }
-          if (checkFlagOnly) continue;
           if (typeof query?.readSession !== 'function') {
             invalid.add(file);
             continue;

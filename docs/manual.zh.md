@@ -61,7 +61,7 @@ $DSH_HOME/cc-memory/
 | 写入时机 | 每轮 query loop 后 forked agent 自动抽取，主 agent 已写则跳过，5-turn 预算 | `autoExtract` 默认开：主线 `turn/end`、本 turn 主 agent 写过则跳过、默认每 3 个 turn 一次、进程内 5-turn 工具循环，只读游标之后的转写；写入直接过 `memory_save` 门 |
 | 召回 | 每轮一次 Sonnet selector，最多自动附 5 个主题文件 | `recallMode:'model'`：按标题、简介和当前正文搜候选，再由模型从清单最多选 5 篇，实际附加受 `autoRecallMaxFiles`（默认 3）限制。选择失败时，仅在有唯一的强字面匹配时附上一条记忆。 |
 | 系统提示 | 完整 auto-memory 段：类型+scope、保存/不保存清单、Why/How、漂移核验 | 19 行紧凑手册：四类型、保存/不保存、Why/How、绝对日期、推荐前核验；无 team |
-| 子代理记忆 | 子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并 | 单一 `subagentMemory`：`off` 不注入/不可写，`shared` 项目库读写，`own` 用 `agents/<preset>/memory`（`agentMemoryPresets` 可限制）；无快照合并 |
+| 子代理记忆 | 子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并 | 单一 `subagentMemory`：`off` 不注入/不可写，`shared` 项目库读写；无快照合并 |
 | 团队记忆 | `team/` + 服务器同步 + secret scanner | 无 |
 | Dream | 4 阶段 agent：grep transcript、对照代码库、CLAUDE.md 对账、直接落盘 | 分析器 + 主机合并 + 引用核验 + shadow + 人工切换；不读代码库，输入受预算约束 |
 | 配置 | `autoMemoryDirectory`、`CLAUDE_CODE_PROJECT_DIR_NAME`、每项目开关 | 全局 `memoryRoot`/`projectId`；子代理目录按 preset；无 per-project 开关/目录 |
@@ -72,7 +72,6 @@ $DSH_HOME/cc-memory/
 | 配置 | 默认 | 作用 |
 |---|---|---|
 | `autoExtract` | `true` | turn/end 后自动抽取；进程内 5-turn 工具循环，写入直接过 `memory_save` |
-| `subagentMemory:'own'` | `off` | 子代理使用自己的 `agents/<preset>/memory`，与主库隔离；Dream 会只读这些私有笔记，把站得住的内容合并进项目笔记（私有库不会被改写） |
 | `autoDreamEnabled` | `false` | Dream 自动整理 |
 
 **安全取舍**：索引原文注入意味着手工改 `MEMORY.md` 会直接进上下文（官方同样如此）。插件只保证「正常写入时按笔记元数据生成索引行」，不再过滤手改行；需要审查就关闭 `autoMemoryEnabled` 或删掉行。
@@ -119,7 +118,7 @@ $DSH_HOME/cc-memory/
    - 其他会话的更新在**下一个会话**生效；
    - **compaction 时刷新一次**（`compaction/*` 会话事件），因为那时请求前缀本来就要重算。
 3. 配置或规则变更会刷新快照。
-4. 子会话由 `subagentMemory` 控制，`off` 关闭，`shared` 共享项目库，`own` 使用 preset 的独立目录。
+4. 子会话由 `subagentMemory` 控制，`off` 关闭，`shared` 共享项目库。
 
 > 实现说明（已核对 DSH 源码）：`systemPrompt.context` 渲染出的 runtime context **不会进入 system prompt 前缀**，而是作为一条**尾部 user 消息**追加（`agent-loop` 里 `messages: [...claimed, context]`），且文本不变时不会重复追加。所以冻结的主要收益不是"保住前缀缓存"，而是避免每次记忆变化就往历史里多塞一条快照消息（token 增长），并让会话上下文稳定、可预期。
 
@@ -283,8 +282,7 @@ node eval/run.mjs --runs 1
 | `autoExtractIdleMs` | `60000` | 普通短会话的空闲补扫间隔，设为 `0` 关闭补扫 |
 | `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次最多写入条数 / 转写预算 |
 | `autoExtractTimeoutMs` | `60000` | 单次抽取总超时 |
-| `subagentMemory` | `off` | 子代理记忆唯一策略：`off` / `shared` / `own` |
-| `agentMemoryPresets` | `[]` | `own` 的 preset 白名单 |
+| `subagentMemory` | `off` | 子代理记忆唯一策略：`off` / `shared` |
 | `indexMaxLines` / `indexMaxBytes` | `200` / `25600` | 每次注入的索引预算（官方 200 行/25KB；token 成本更高） |
 | `autoDreamEnabled` | `false` | 自动 dreaming（建议先手动跑几次再开） |
 | `minHours` / `minSessions` | `24` / `5` | 常规对话整理的间隔和活动阈值。重复主题可提前满足会话数量要求，定向维护可以绕过常规对话冷却。`minSessions: 1` 可开启单会话常规复查 |
@@ -381,7 +379,7 @@ node scripts/verify.mjs
 
 - 自动抽取默认开启：主线每 N 个 `turn/end` 后，在进程内跑一次最多 5 turn 的工具循环（`memory_read/search/save/update`），只读上次游标之后的转写，写入直接过 `memory_save` 门。官方是每轮 query loop 后的 forked agent；插件不创建 live Agent/session，工具结果和轮数都有硬上限。
 - 召回默认由模型选择器执行，每轮附加条数受 `autoRecallMaxFiles` 限制。选择器失败或超时时，可回退到唯一的强字面匹配，例如现行笔记中明确出现的故障编号。并列和弱匹配不附加。
-- 子代理默认不注入（与官方一致）；`subagentMemory:'own'` 时带 `agentPreset` 的子代理有独立的 `agents/<preset>/memory`，只注入/只写自己的目录，但没有官方的 `memory` frontmatter、user/project/local 三种 scope 与快照合并。
+- 子代理默认不注入（与官方一致）；`subagentMemory:'shared'` 时与主会话共用项目库，没有官方的 `memory` frontmatter、user/project/local 三种 scope 与快照合并。
 - 没有团队记忆（`team/` 服务器同步、secret scanner、团队 scope 规则）与 `autoMemoryDirectory`/每项目开关；只有全局 `memoryRoot`/`projectId`。
 - Dream 由宿主子智能体执行（0.25）。每轮复用一个子智能体，按页读取脱敏来源并逐段提交草稿。Dream 页列出本工作区各对话的整理状态。审阅时能看到改动对应的 `session #seq — quote` 证据，最终由人切换、放弃或撤销。
 - 系统提示是 19 行紧凑手册，覆盖四类型、保存/不保存、`**Why:**`/`**How to apply:**`、绝对日期与“推荐前先核验”，但不是官方完整 auto-memory 段的等价实现。

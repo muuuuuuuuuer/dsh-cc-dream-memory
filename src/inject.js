@@ -61,20 +61,17 @@ export const MEMORY_INSTRUCTIONS = [
 /**
  * The built-in instruction block for one scope setup; shown read-only in the
  * Memory panel so an empty rules box does not look like "no rules".
- * @param {{userMemory?:string, agentMemory?:boolean}} [options]
+ * @param {{userMemory?:string}} [options]
  * @returns {string}
  */
 export function memoryInstructions(options = {}) {
-  const globalUser = options.userMemory !== 'project' && options.agentMemory !== true;
-  return globalUser
+  return options.userMemory !== 'project'
     ? MEMORY_INSTRUCTIONS
     : MEMORY_INSTRUCTIONS
-      .replace('Shared by every project on this machine.', options.agentMemory === true ? 'Private to this subagent.' : 'Stored with this project.')
+      .replace('Shared by every project on this machine.', 'Stored with this project.')
       .replace(
         'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
-        options.agentMemory === true
-          ? 'All notes here are private to this subagent.'
-          : 'All notes here (including user notes) are scoped to this project and its git worktrees.',
+        'All notes here (including user notes) are scoped to this project and its git worktrees.',
       );
 }
 
@@ -230,7 +227,6 @@ export function registerInjection(ctx, runtime) {
       rules: rules?.text,
       rulesSource: rules?.source,
       userMemory: effective.userMemory,
-      agentMemory: projectContext.agentMemory === true,
     });
     // A metrics failure never blocks or changes the injected text.
     runtime.track(recordInjection(projectContext.paths));

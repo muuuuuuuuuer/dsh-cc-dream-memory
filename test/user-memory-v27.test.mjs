@@ -34,14 +34,12 @@ test('a type user save goes to the shared user store, other types stay in the pr
   assert.equal(await env.runtime.userContext(env.pctx), user);
 });
 
-test('userMemory project keeps type user notes in the project; a subagent own store has no user layer', async (t) => {
+test('userMemory project keeps type user notes in the project', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
   const saved = await env.definitions.get('memory_save').execute({ name: 'role', type: 'user', description: 'd', content: 'Backend engineer.' }, exec);
   assert.equal(saved.scope, 'project');
   assert.equal((await env.pctx.store.listEntries()).length, 1);
   assert.equal(await env.runtime.userContext(env.pctx), undefined);
-  const own = await toolsEnv(t);
-  assert.equal(await own.runtime.userContext({ ...own.pctx, agentMemory: true }), undefined);
 });
 
 test('memory_read, memory_update and memory_search look in the project store, then the user store', async (t) => {

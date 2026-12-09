@@ -10,7 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
-import { buildPaths, buildUserPaths, isInside, projectLayout, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
+import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
 import { prepareProjectDir } from './project-dir.js';
 import { resolveIdentity } from './identity.js';
 import { MemoryStore, renameWithRetry } from './store.js';
@@ -40,28 +40,6 @@ function canonicalMapKey(dir) {
 function sameWorkspacePath(a, b) {
   if (!a || !b) return false;
   return canonicalMapKey(a) === canonicalMapKey(b);
-}
-
-/**
- * The preset name doubles as the per-agent memory namespace. The host session
- * header has no stable agent-name field, so `agentPreset` is the durable name;
- * fall back to an explicit `name` for embedders that provide one.
- */
-function agentNamespace(agent) {
-  const header = agent?.session?.header ?? agent?.header ?? {};
-  const preset = typeof header.agentPreset === 'string' ? header.agentPreset.trim() : '';
-  if (preset) return preset;
-  return typeof agent?.name === 'string' ? agent.name.trim() : '';
-}
-
-/** Keep the directory name portable and inside `agents/`. */
-function safeAgentDirName(name) {
-  const safe = String(name || '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
-    .replace(/\.+$/u, '')
-    .trim()
-    .slice(0, 80);
-  return safe || '';
 }
 
 /** Boolean runtime overrides users may toggle without editing the profile. */
@@ -151,10 +129,6 @@ export class MemoryRuntime {
     this.maxSessionCache = 500;
     /** @type {Map<string, object>} projectRoot -> one context per project (shared across subdirectories) */
     this.byProject = new Map();
-    /** @type {Map<string, object>} projectDir/agents/<preset> -> one store per named agent */
-    this.agentProjects = new Map();
-    /** @type {Map<string, Promise<object>>} in-flight per-agent store resolutions */
-    this.agentProjectPromises = new Map();
     /** @type {Map<string, Promise<object>>} in-flight agent resolutions */
     this.agentPromises = new Map();
     /** @type {Map<string, Promise<object>>} in-flight workspace resolutions */
@@ -533,83 +507,11 @@ export class MemoryRuntime {
     return promise;
   }
 
-  /**
-   * The preset namespace for an agent that opted into private memory, or ''.
-   *
-   * Only delegated sessions qualify: the main session already owns the shared
-   * project store, and `subagentMemory:'own'` is the only mode that opens one.
-   * @param {object} agent
-   * @returns {string}
-   */
-  agentMemoryName(agent) {
-    const config = this.config;
-    if (config.subagentMemory !== 'own') return '';
-    if (!isDelegated(agent)) return '';
-    const name = agentNamespace(agent);
-    const dirName = safeAgentDirName(name);
-    if (!dirName) return '';
-    const allow = Array.isArray(config.agentMemoryPresets) ? config.agentMemoryPresets : [];
-    if (allow.length > 0 && !allow.includes(name)) return '';
-    return name;
-  }
-
-  /** True when this agent reads and writes `agents/<preset>/memory`. */
-  agentMemoryEnabled(agent) {
-    return this.agentMemoryName(agent) !== '';
-  }
-
   /** Whether an agent may use the memory snapshot and write its own notes. */
   canWriteMemory(agent) {
     // A Dream child works only on the shadow copy, whatever subagentMemory says.
     if (this.subagents.isOwn(agent?.id)) return false;
-    return !isDelegated(agent) || this.config.subagentMemory === 'shared' || this.agentMemoryEnabled(agent);
-  }
-
-  /**
-   * The private agent stores Dream may read, by preset directory name. Empty
-   * unless `subagentMemory` is `own`. Only directories that exist are returned
-   * and nothing is created: Dream reads these stores and never writes them.
-   * @returns {Promise<Map<string, MemoryStore>>}
-   */
-  async agentMemoryStores(pctx) {
-    const config = this.config;
-    if (config.subagentMemory !== 'own' || !pctx?.paths) return new Map();
-    const agentsDir = path.join(pctx.paths.projectDir, 'agents');
-    const allow = (Array.isArray(config.agentMemoryPresets) ? config.agentMemoryPresets : []).map(safeAgentDirName);
-    const dirs = await fs.readdir(agentsDir, { withFileTypes: true }).catch(() => []);
-    return new Map(dirs.filter((dir) => dir.isDirectory() && (allow.length === 0 || allow.includes(dir.name))).map(({ name }) => [name,
-      new MemoryStore({ paths: { ...pctx.paths, ...projectLayout(path.join(agentsDir, name)) }, getConfig: () => config })]));
-  }
-
-  /**
-   * Open (and cache) the private store for one named agent.
-   *
-   * The store is deliberately project-local and separate from the main store:
-   * its index, history and trash never leak into the shared memory. Dream reads
-   * it (see agentMemoryStores) but never writes it. Rules and global state stay
-   * on the base context.
-   */
-  async _agentContextFor(base, agent, name) {
-    const dirName = safeAgentDirName(name);
-    const agentsDir = path.join(base.paths.projectDir, 'agents');
-    const key = canonicalMapKey(path.join(agentsDir, dirName));
-    const paths = { ...base.paths, ...projectLayout(path.join(agentsDir, dirName)) };
-    let store = this.agentProjects.get(key);
-    if (!store) {
-      let pending = this.agentProjectPromises.get(key);
-      if (!pending) {
-        const opened = new MemoryStore({ paths, getConfig: () => this.config,
-          writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch } });
-        pending = opened.ensure().then(() => {
-          this.agentProjects.set(key, opened);
-          return opened;
-        }).finally(() => this.agentProjectPromises.delete(key));
-        this.agentProjectPromises.set(key, pending);
-      }
-      store = await pending;
-    }
-    return { ...base, paths, store, agent, agentMemory: true,
-      agentMemoryName: name, baseProjectContext: base };
+    return !isDelegated(agent) || this.config.subagentMemory === 'shared';
   }
 
   /**
@@ -619,7 +521,7 @@ export class MemoryRuntime {
    * @returns {Promise<{paths:object, store:MemoryStore}|undefined>}
    */
   async userContext(pctx) {
-    if (this.config.userMemory !== 'global' || !pctx || pctx.agentMemory === true) return undefined;
+    if (this.config.userMemory !== 'global' || !pctx) return undefined;
     this._userContext ??= (async () => {
       const paths = buildUserPaths({ memoryRoot: this.config.memoryRoot, homeDir: this.homeDir });
       const store = new MemoryStore({ paths, getConfig: () => this.config,
@@ -691,18 +593,7 @@ export class MemoryRuntime {
         ? { ...ctxObj, workspaceDir: dir }
         : { ...ctxObj, workspaceDir: dir, paths: { ...ctxObj.paths, workspaceRoot: wsRoot } };
     };
-    let projectContext = { ...bindWorkspace(await this.storeFor(workspaceDir), workspaceDir), agent, sessionId: agent.id };
-    const agentMemoryName = this.agentMemoryName(agent);
-    if (agentMemoryName) {
-      try {
-        projectContext = await this._agentContextFor(projectContext, agent, agentMemoryName);
-      } catch (error) {
-        // Fail closed: never hand a private-memory subagent the main project or
-        // global user store if its isolated store failed to initialize.
-        warn('agent memory', error);
-        return undefined;
-      }
-    }
+    const projectContext = { ...bindWorkspace(await this.storeFor(workspaceDir), workspaceDir), agent, sessionId: agent.id };
     this.bySession.delete(agent.id);
     this.bySession.set(agent.id, projectContext);
     while (this.bySession.size > this.maxSessionCache) {
@@ -764,17 +655,6 @@ export class MemoryRuntime {
     if (syntheticAgent && isDelegated(syntheticAgent)) {
       if (this.config.subagentMemory === 'off') return undefined;
       const base = { ...bindWorkspace(await this.storeFor(cwd), cwd), sessionId };
-      const name = this.agentMemoryName(syntheticAgent);
-      if (this.config.subagentMemory === 'own') {
-        if (!name) return undefined;
-        try {
-          const isolated = await this._agentContextFor(base, syntheticAgent, name);
-          return setCachedSession(sessionId, isolated);
-        } catch (error) {
-          warn('agent memory', error);
-          return undefined;
-        }
-      }
       return setCachedSession(sessionId, base);
     }
     const projectContext = { ...bindWorkspace(await this.storeFor(cwd), cwd), sessionId };

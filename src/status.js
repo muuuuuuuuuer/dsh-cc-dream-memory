@@ -77,7 +77,6 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoExtractIdleMs',
   'autoExtractMaxItems',
   'subagentMemory',
-  'agentMemoryPresets',
   'userMemory',
   'archiveHintDays',
   'autoExtractSkipExternal',
@@ -1265,7 +1264,7 @@ export function createStatusService(runtime) {
       injection: {
         recallMode: typeof config.recallMode === 'string' ? config.recallMode : 'model',
         autoExtract: config.autoExtract === true,
-        subagentMemory: config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
+        subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
       },
       entries: trustedEntries.map(withWikiFields),
       wiki,
@@ -1287,8 +1286,7 @@ export function createStatusService(runtime) {
       rules: rulesValue,
       metrics: metricsView,
       subagentPolicy: {
-        mode: config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
-        agentMemoryPresets: Array.isArray(config.agentMemoryPresets) ? config.agentMemoryPresets : [],
+        mode: config.subagentMemory === 'shared' ? 'shared' : 'off',
       },
       health,
     };
@@ -1381,7 +1379,7 @@ export function createStatusService(runtime) {
 
   /** The rules actually injected for this project, plus the built-in block sent with them. */
   function rules(pctx) {
-    const builtin = memoryInstructions({ userMemory: configOf()?.userMemory, agentMemory: pctx?.agentMemory === true });
+    const builtin = memoryInstructions({ userMemory: configOf()?.userMemory });
     return { ...normalizeRules(rt.rulesFor(pctx), pctx), builtin };
   }
 

@@ -355,8 +355,8 @@ test('tool-loop: tool-call-delta by index merged with block-end by id executes o
   assert.deepEqual(executed[0].arguments, { name: 'x', content: 'y' });
 });
 
-test('http: >256 KiB POST over real socket returns HTTP 413 JSON; /restore trash works for subagentMemory: own', async (t) => {
-  const env = await runtimeEnv(t, { subagentMemory: 'own', dreamAllowDelete: true });
+test('http: >256 KiB POST over real socket returns HTTP 413 JSON', async (t) => {
+  const env = await runtimeEnv(t);
   const handler = createHttpHandler({ runtime: env.runtime, token: 'test-token-1234567890123456' });
   const server = http.createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -376,26 +376,6 @@ test('http: >256 KiB POST over real socket returns HTTP 413 JSON; /restore trash
   const body = await response.json();
   assert.equal(body.ok, false);
   assert.equal(body.error, 'body-too-large');
-
-  // Subagent trash restore
-  const subSession = { id: 'sub-own-1', session: { header: { id: 'sub-own-1', cwd: env.workspaceDir, parentSession: 'lead', agentPreset: 'explore' } } };
-  env.host.services.agents = { get: (id) => (id === 'sub-own-1' ? subSession : undefined), list: () => [subSession] };
-  const subCtx = await env.runtime.forAgent(subSession);
-  const saved = await subCtx.store.saveEntry({ name: 'sub note', type: 'project', description: 'Sub', content: 'Sub body' });
-  const del = await callHttp({ handle: handler, token: 'test-token-1234567890123456' }, {
-    method: 'POST', path: `/delete?sessionId=sub-own-1`, body: { sessionId: 'sub-own-1', file: saved.file },
-  });
-  assert.equal(del.statusCode, 200);
-  const trashList = await callHttp({ handle: handler, token: 'test-token-1234567890123456' }, {
-    method: 'GET', path: `/trash?sessionId=sub-own-1`,
-  });
-  const batchId = trashList.json().items[0].id;
-  const restored = await callHttp({ handle: handler, token: 'test-token-1234567890123456' }, {
-    method: 'POST', path: '/restore', body: { sessionId: 'sub-own-1', kind: 'trash', id: batchId },
-  });
-  assert.equal(restored.statusCode, 200);
-  assert.equal(restored.json().ok, true);
-  assert.equal((await subCtx.store.readEntry(saved.file)).body, 'Sub body');
 });
 
 test('commands & locale: uppercase IMPORT, invalid --format rejected, boolean --wait run works, and locale keys exist', async (t) => {

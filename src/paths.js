@@ -231,8 +231,7 @@ export function resolveMemoryRoot(memoryRoot = '', homeDir = '') {
 }
 
 /**
- * The files of one memory directory owner (a project, or a delegated agent's
- * private memory under `agents/<preset>/`). Plugin metadata lives beside the
+ * The files of one project's memory directory. Plugin metadata lives beside the
  * memory directory so `memory/` keeps only human-readable notes, exactly like
  * Claude Code's layout.
  * @param {string} projectDir

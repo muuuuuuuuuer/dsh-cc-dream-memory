@@ -216,7 +216,7 @@ test('subagentMemory accepts only documented values', async () => {
   const { resolveConfig } = await configModule();
   assert.equal(resolveConfig().subagentMemory, 'off', 'subagents are isolated by default');
   assert.equal(resolveConfig({ subagentMemory: 'shared' }).subagentMemory, 'shared');
-  assert.equal(resolveConfig({ subagentMemory: 'own' }).subagentMemory, 'own');
+  assert.equal(resolveConfig({ subagentMemory: 'own' }).subagentMemory, 'off', 'the removed own mode falls back to off');
   assert.equal(resolveConfig({ subagentMemory: 'sometimes' }).subagentMemory, 'off', 'invalid mode falls back to off');
 });
 
@@ -244,17 +244,14 @@ test('autoExtract defaults on, subagent memory defaults off', async () => {
   assert.equal(config.autoExtractEveryTurns, 3);
   assert.equal(config.autoExtractMaxItems, 5);
   assert.equal(config.subagentMemory, 'off');
-  assert.deepEqual(config.agentMemoryPresets, []);
   const custom = resolveConfig({
     autoExtract: false,
     autoExtractEveryTurns: 5,
-    subagentMemory: 'own',
-    agentMemoryPresets: [' reviewer ', '', 7],
+    subagentMemory: 'shared',
   });
   assert.equal(custom.autoExtract, false);
   assert.equal(custom.autoExtractEveryTurns, 5);
-  assert.equal(custom.subagentMemory, 'own');
-  assert.deepEqual(custom.agentMemoryPresets, ['reviewer']);
+  assert.equal(custom.subagentMemory, 'shared');
 });
 
 test('Dream model settings are one analyzer pair; old keys are ignored', async () => {

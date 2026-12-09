@@ -488,9 +488,6 @@ export function registerCommands(ctx, runtime) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
     const pctx = await requireProject(invocation);
-    if (pctx.agentMemory === true) {
-      return fail('subagent-dream-disallowed: Dream and undo manage the main project store, not a private subagent store');
-    }
     const response = await service.dream(pctx, { agent: invocation.agent, action: 'undo' });
     const result = response.result ?? {};
     if (!response.ok || result.ok === false || result.error) {
@@ -508,9 +505,6 @@ export function registerCommands(ctx, runtime) {
       if (blocked) return blocked;
     }
     const pctx = await requireProject(invocation);
-    if (pctx.agentMemory === true) {
-      return fail('subagent-dream-disallowed: Dream and undo manage the main project store, not a private subagent store');
-    }
     if (sub === 'estimate') {
       try {
         const response = await service.dream(pctx, { action: 'estimate', noSessions: flags['memory-only'] === true });

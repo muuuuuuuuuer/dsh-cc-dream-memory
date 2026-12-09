@@ -192,13 +192,7 @@ export function SettingsTab(props) {
       h(
         'dd',
         null,
-        config.subagentMemory === 'shared'
-          ? t('settings.perAgentShared')
-          : config.subagentMemory === 'own'
-            ? config.agentMemoryPresets.length > 0
-              ? t('settings.perAgentOnList', { names: config.agentMemoryPresets.join('、') })
-              : t('settings.perAgentOn')
-            : t('settings.perAgentOff'),
+        config.subagentMemory === 'shared' ? t('settings.perAgentShared') : t('settings.perAgentOff'),
       ),
       h('dt', null, t('settings.indexBudget')),
       h(

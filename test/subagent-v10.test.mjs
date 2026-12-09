@@ -1,5 +1,5 @@
 /**
- * v10 P1-12: subagent memory semantics (`subagentMemory: 'off' | 'shared' | 'own'`).
+ * v10 P1-12: subagent memory semantics (`subagentMemory: 'off' | 'shared'`).
  * Contract §6. Uses os.tmpdir(); no LLM.
  */
 import { test } from 'node:test';
@@ -34,8 +34,6 @@ test('v10 subagent: config defaults to off and validates the mode', async (t) =>
   assert.equal(invalid.subagentMemory, 'off', 'invalid mode falls back to off');
   const shared = env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'shared' });
   assert.equal(shared.subagentMemory, 'shared');
-  const own = env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'own' });
-  assert.equal(own.subagentMemory, 'own');
 });
 
 test('v10 subagent: shared mode lets a subagent write with its own session provenance', async (t) => {

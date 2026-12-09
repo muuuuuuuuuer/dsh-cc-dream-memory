@@ -46,9 +46,8 @@ export const DEFAULTS = Object.freeze({
   autoExtractSkipExternal: false,
   autoExtractProvider: '',
   autoExtractModel: '',
-  // One policy for subagent memory: off (no injection, no writes), shared
-  // (project store, read/write), own (agents/<preset>/memory, isolated).
-  agentMemoryPresets: Object.freeze([]),
+  // One policy for subagent memory: off (no injection, no writes) or shared
+  // (project store, read/write).
   // 'global' keeps type user notes in one directory shared by every project on this machine.
   // Notes unread and unrecalled this long are listed as archive candidates (never deleted).
   archiveHintDays: 60,
@@ -156,11 +155,6 @@ export function resolveConfig(raw, { env } = {}) {
   const extractProvider = text(input.autoExtractProvider, DEFAULTS.autoExtractProvider).trim();
   const extractModel = text(input.autoExtractModel, DEFAULTS.autoExtractModel).trim();
   const extractPair = extractProvider !== '' && extractModel !== '';
-  const agentPresets = Array.isArray(input.agentMemoryPresets)
-    ? input.agentMemoryPresets
-      .filter((value) => typeof value === 'string' && value.trim() !== '')
-      .map((value) => value.trim().slice(0, 120))
-    : DEFAULTS.agentMemoryPresets;
 
   const config = {
     enabled: bool(input.enabled, DEFAULTS.enabled),
@@ -203,8 +197,7 @@ export function resolveConfig(raw, { env } = {}) {
     autoExtractSkipExternal: bool(input.autoExtractSkipExternal, DEFAULTS.autoExtractSkipExternal),
     autoExtractProvider: extractPair ? extractProvider : '',
     autoExtractModel: extractPair ? extractModel : '',
-    subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared', 'own']),
-    agentMemoryPresets: agentPresets,
+    subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
     archiveHintDays: integer(input.archiveHintDays, DEFAULTS.archiveHintDays, { min: 1, max: 3650 }),
     tools: bool(input.tools, DEFAULTS.tools),

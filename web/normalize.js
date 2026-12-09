@@ -329,12 +329,8 @@ export function normalizeStatus(raw) {
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
-      subagentMemory:
-        config.subagentMemory === 'shared' || config.subagentMemory === 'own' ? config.subagentMemory : 'off',
+      subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
       userMemory: config.userMemory === 'project' ? 'project' : 'global',
-      agentMemoryPresets: Array.isArray(config.agentMemoryPresets)
-        ? config.agentMemoryPresets.filter((name) => typeof name === 'string')
-        : [],
     },
     version: typeof record.version === 'string' ? record.version : '',
     uiApi: asNumber(record.uiApi, 0),
@@ -379,10 +375,7 @@ export function normalizeStatus(raw) {
       return {
         recallMode: injection.recallMode === 'off' || injection.recallMode === 'model' ? injection.recallMode : 'model',
         autoExtract: injection.autoExtract === undefined ? config.autoExtract === true : injection.autoExtract === true,
-        subagentMemory:
-          injection.subagentMemory === 'shared' || injection.subagentMemory === 'own'
-            ? injection.subagentMemory
-            : config.subagentMemory,
+        subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
       };
     })(),
     overrides: record.overrides && typeof record.overrides === 'object' ? record.overrides : {},
@@ -445,14 +438,7 @@ export function normalizeStatus(raw) {
     rules: normalizeRules(record.rules),
     metrics: normalizeMetrics(record.metrics),
     subagentPolicy: {
-      mode:
-        record.subagentPolicy && (record.subagentPolicy.mode === 'shared' || record.subagentPolicy.mode === 'own')
-          ? record.subagentPolicy.mode
-          : 'off',
-      agentMemoryPresets:
-        record.subagentPolicy && Array.isArray(record.subagentPolicy.agentMemoryPresets)
-          ? record.subagentPolicy.agentMemoryPresets.filter((name) => typeof name === 'string')
-          : [],
+      mode: record.subagentPolicy?.mode === 'shared' ? 'shared' : 'off',
     },
   };
 }

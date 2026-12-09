@@ -252,7 +252,6 @@ test('a citation cannot name a wiki page or the wiki index, but a note stays cit
     assert.match(problem, /wiki pages cannot be cited as evidence; cite the session, tool result or note the page drew on/u);
   }
   assert.equal((await checkCitation({ memory_file: 'project_release.md', quote: USER }, source)).evidence.source, 'memory');
-  assert.equal((await checkCitation({ memory_file: 'agent:helper/project_x.md', quote: USER }, { ...source, note: () => USER })).evidence.source, 'agent-memory');
 });
 
 test('a Dream change that cites only a wiki page is rejected, and the prompt says so', async (t) => {

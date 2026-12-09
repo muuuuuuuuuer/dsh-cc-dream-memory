@@ -284,26 +284,3 @@ test('the first turn states that memory exists', async (t) => {
   assert.match(text, /Do not save secrets, one-off tasks/, 'the save/skip rule travels with it');
 });
 
-test('v20: a subagent with private memory is injected with its own index', async (t) => {
-  const h = await harness(t, {
-    configOverrides: { subagentMemory: 'own', agentMemoryPresets: ['reviewer'] },
-  });
-  const child = makeAgent('child-agent', {
-    header: { id: 'child-agent', parentSession: 'main-session', origin: 'subagent', agentPreset: 'reviewer' },
-  });
-  const childContext = await h.runtime.forAgent(child);
-  await childContext.store.saveEntry({
-    name: 'reviewer checklist',
-    type: 'feedback',
-    description: 'private child note',
-    content: 'Check the patch carefully before approving it.',
-  });
-
-  h.host.addAgent(child);
-  await waitFor(() => /reviewer checklist/.test(agentText(child)));
-  assert.match(agentText(child), /reviewer checklist/, 'the subagent sees its own note');
-  assert.match(agentText(child), /private child note/, 'its description is in the private index');
-
-  const main = await addReadyAgent(h.host, makeAgent('main-session'));
-  assert.doesNotMatch(agentText(main), /reviewer checklist/, 'the main session never sees a private agent note');
-});

@@ -233,7 +233,7 @@ export function createHttpHandler({ runtime, token }) {
   /** Resolve the project for one dream action; shared by every dream route. */
   async function dreamContext(res, body, action = '') {
     const resolved = await resolveProject(body?.sessionId);
-    const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
+    const projectContext = resolved;
     if (!projectContext) {
       sendJson(res, 400, { ok: false, error: 'no-project' });
       return undefined;
@@ -442,7 +442,7 @@ export function createHttpHandler({ runtime, token }) {
       if (route === '/dream-diff' && method === 'GET') {
         const query = url.searchParams;
         const resolved = await resolveProject(query.get('sessionId') ?? undefined);
-        const project = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
+        const project = resolved;
         if (!project) return sendJson(res, 400, { ok: false, error: 'no-project' });
         try {
           const diff = await service.dreamDiff(project, query.get('runId'), query.get('file'));
@@ -453,7 +453,7 @@ export function createHttpHandler({ runtime, token }) {
       }
       if (route === '/dream-history' && method === 'GET') {
         const resolved = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
-        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
+        const projectContext = resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         const result = await service.dreamHistory(projectContext);
         return sendJson(res, 200, { ok: true, items: result.items });
@@ -536,7 +536,7 @@ export function createHttpHandler({ runtime, token }) {
       }
       if (route === '/backups' && method === 'GET') {
         const resolved = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
-        const projectContext = resolved?.agentMemory === true && resolved.baseProjectContext ? resolved.baseProjectContext : resolved;
+        const projectContext = resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         const result = await service.backups(projectContext);
         return sendJson(res, 200, { ok: true, items: result.items });
@@ -560,8 +560,7 @@ export function createHttpHandler({ runtime, token }) {
       if (route === '/restore' && method === 'POST') {
         const body = await readBody(req);
         const resolved = await resolveProject(body.sessionId);
-        const projectContext = body.kind === 'backup' && resolved?.agentMemory === true && resolved.baseProjectContext
-          ? resolved.baseProjectContext : resolved;
+        const projectContext = resolved;
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         try {
           const result = await service.restore(projectContext, {

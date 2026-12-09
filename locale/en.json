@@ -190,8 +190,6 @@
   "settings.modeIndex": "The whole index, MEMORY.md",
   "settings.perAgent": "Per-agent memory",
   "settings.perAgentOff": "Off",
-  "settings.perAgentOn": "Every delegated agent with a preset name",
-  "settings.perAgentOnList": "Only: {names}",
   "settings.perAgentShared": "Shared project memory (read/write)",
   "settings.recall": "During the conversation",
   "settings.recallAfterFailure": "Failure-time recall",

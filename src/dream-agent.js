@@ -15,7 +15,7 @@ import path from 'node:path';
 import { withFileLock } from './lock.js';
 import { mergeUsage } from './tool-loop.js';
 import { analyzeClaimSupport, bodyLineChanges, citationProofs, supportedParagraphEdits } from './dream-evidence.js';
-import { AGENT_NOTE_PREFIX, checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine, summarizeToolOutput } from './citation.js';
+import { checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine, summarizeToolOutput } from './citation.js';
 import { memoryHash, replacePassage } from './write-review.js';
 import { currentBody, currentFactLines, mergeObservedEvidence, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
@@ -80,7 +80,6 @@ const PROMPT_SUSPECTS = 24;
 const PROMPT_INLINE_SESSIONS_CHARS = 18_000;
 const PROMPT_INLINE_SINGLE_SESSION_CHARS = 4_000;
 /** Subagent notes offered per run; the rest wait for the next one. */
-const PROMPT_AGENT_NOTES = 12;
 const PREVIEW_CHARS = 120;
 const SOURCE_SESSION_LOOKUPS = 8;
 /** Cap automatic Dream batches by cumulative event volume so one run never ingests thousands of events at once. */
@@ -137,7 +136,7 @@ const WIKI_CITED_MAX = 20;
 
 /** Use the same stored file name for validation, drafts, and evidence. */
 async function canonicalNoteName(store, file) {
-  if ((process.platform !== 'win32' && process.platform !== 'darwin') || file.startsWith(AGENT_NOTE_PREFIX)) return file;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return file;
   const target = await store._canonicalTarget(file, 'project').catch(() => null);
   return target?.name ?? file;
 }
@@ -265,30 +264,6 @@ async function listDreamNotes(store, files, args = {}) {
     next_offset: candidates.length > NOTE_LIST_PAGE_SIZE ? offset + NOTE_LIST_PAGE_SIZE : null,
     empty_catalog: false,
   });
-}
-
-/**
- * Notes in the subagents' private stores that Dream has not reviewed in their
- * current form: `agent:<preset>/<file>` -> where to read them. Read only.
- * @returns {Promise<{offered:Map<string,{store:object,file:string,type:string,description:string,hash:string}>, more:number}>}
- */
-async function offerAgentNotes(stores, reviewed, settled) {
-  const found = [];
-  for (const [preset, store] of [...stores].sort(([a], [b]) => a.localeCompare(b))) {
-    for (const entry of await store.listEntries('project').catch(() => [])) {
-      const name = `${AGENT_NOTE_PREFIX}${preset}/${entry.file}`;
-      try {
-        const { raw, body } = await store.readEntry(entry.file, 'project');
-        const hash = memoryHash(raw);
-        // A note Dream cannot show (a sensitive passage) is never offered.
-        if (reviewed[name] === hash || settled.get(name)?.hash === hash || scanSecrets(body).matches.length > 0) continue;
-        found.push([name, { store, file: entry.file, type: entry.type, description: entry.description ?? '', hash }]);
-      } catch {
-        /* an unreadable note is not offered */
-      }
-    }
-  }
-  return { offered: new Map(found.slice(0, PROMPT_AGENT_NOTES)), more: Math.max(0, found.length - PROMPT_AGENT_NOTES) };
 }
 
 function oneLine(value, max = 160) {
@@ -497,7 +472,7 @@ function sourceHash(candidate, through) {
  * another allowed project session that the child read with dream_read_event, or
  * in a note.
  */
-function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, agentNotes, wikiCorrections, allowNote, onMutate, onPageRead }) {
+function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, wikiCorrections, allowNote, onMutate, onPageRead }) {
   const pageReads = new Map();
   // Every version read in full: reading an edited draft afterwards does not undo an earlier full read.
   const fullReads = new Set();
@@ -509,7 +484,7 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     pendingNotePages.delete(key);
     if (!page || typeof text !== 'string' || memoryHash(text) !== page.hash) return;
     const { file, offset, end, version, length } = page;
-    if (!file.startsWith(AGENT_NOTE_PREFIX)) onPageRead(file);
+    onPageRead(file);
     const read = pageReads.get(file);
     if (offset !== 0 && (read?.version !== version || offset > read.end)) return;
     const covered = Math.max(end, read?.version === version ? read.end : 0);
@@ -521,10 +496,7 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     const file = textOf(args.file);
     if (file === '') return 'ERROR: file is required';
     try {
-      // An offered subagent note is read from its private store, which is never written.
-      const note = file.startsWith(AGENT_NOTE_PREFIX) ? agentNotes.get(file) : undefined;
-      if (file.startsWith(AGENT_NOTE_PREFIX) && !note) return 'ERROR: file is not one of the offered subagent notes';
-      const entry = note ? { ...await note.store.readEntry(note.file, 'project'), file } : await shadowStore.readEntry(file, 'project');
+      const entry = await shadowStore.readEntry(file, 'project');
       if (!await allowNote(entry)) return 'ERROR: the note has a withdrawn or unavailable source';
       const version = memoryHash(entry.raw);
       if (scanSecrets(entry.body).matches.length > 0) return 'ERROR: note contains a sensitive passage';
@@ -631,13 +603,6 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
           const cited = await liveStore.readEntry(item.memoryFile).catch(() => null);
           evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
           if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
-        } else if (item.source === 'agent-memory' && item.memoryFile) {
-          const own = agentNotes.get(item.memoryFile);
-          if (own) {
-            const cited = await own.store.readEntry(own.file, 'project').catch(() => null);
-            evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
-            if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
-          }
         }
       }
       const result = await shadowStore.writeRawEntry(file, {
@@ -709,12 +674,6 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     session: (id) => candidates.find((item) => item.id === id)?.bounds?.all ?? readEvents.get(id),
     note: async (memoryFile) => {
       try {
-        const own = agentNotes.get(memoryFile);
-        if (own) {
-          const entry = await own.store.readEntry(own.file, 'project');
-          return await allowNote(entry) ? currentBody(entry.body) : '';
-        }
-        if (memoryFile.startsWith(AGENT_NOTE_PREFIX)) return '';
         const entry = await liveStore.readEntry(memoryFile);
         return await allowNote(entry) ? { text: currentBody(entry.body), bodyHash: bodyHashOf(entry.body) } : '';
       } catch {
@@ -1125,11 +1084,6 @@ export class DreamAgent {
           warn('suspect list', error);
           return [];
         });
-        // Subagent notes (subagentMemory 'own' only) are read-only material for this run.
-        const settledNotes = new Map((checkpoint?.agentNotes ?? []).filter((item) => typeof item?.id === 'string' && typeof item.hash === 'string')
-          .map((item) => [item.id, { id: item.id, hash: item.hash, agentNote: true }]));
-        const { offered: agentNotes, more: moreAgentNotes } = await offerAgentNotes(
-          await this.runtime.agentMemoryStores?.(pctx) ?? new Map(), stateAtStart.dreamAgentNotes ?? {}, settledNotes);
         const lookbackIds = new Set(checkpoint?.lookback ?? []);
         const selection = {
           ctx: this.ctx, pctx, config, signal: loopSignal, transcript, focus: automatic ? '' : requestedFocus, skipDeferred: automatic,
@@ -1227,7 +1181,7 @@ export class DreamAgent {
         const coverageVersion = transcript ? 2 : 1;
         const emptySessions = settled.map(({ id, bounds, hasNewEvents }) => ({ id, seq: bounds.lastSeq, complete: true, capturedAt, coverageVersion, hasNewEvents }));
         const alreadyReviewed = !correctedAtStart.length && !candidates.some(({ lookback, bounds }) => lookback && bounds) && candidateState(state).size > 0;
-        if (!checkpoint && !noSessions && !focus && !offered.length && agentNotes.size === 0 && (trigger === 'auto' || settled.length || alreadyReviewed)) {
+        if (!checkpoint && !noSessions && !focus && !offered.length && (trigger === 'auto' || settled.length || alreadyReviewed)) {
           // A purely social or empty batch needs neither a shadow snapshot nor a child.
           loopSignal.throwIfAborted();
           await save({ turns: 0, input: { sessions: settled.map(({ id }) => ({ id })), memoryFiles: 0 } });
@@ -1310,7 +1264,6 @@ export class DreamAgent {
           liveStore: store,
           candidates,
           readEvents,
-          agentNotes,
           wikiCorrections: stateAtStart.wikiCorrections ?? {},
           onMutate: () => { uncheckedWrites = true; },
           onPageRead: (file) => readFiles.add(file),
@@ -1325,7 +1278,7 @@ export class DreamAgent {
           const protectedFiles = new Set([...readFiles, ...draft.pages.map(({ file }) => file), ...Object.keys(links), ...Object.values(links), ...sources]);
           await persistCheckpoint({
             ...checkpoint, lookback: [...lookbackIds],
-            work: [...work.values()], agentNotes: [...settledNotes.values()], draft, links, origins,
+            work: [...work.values()], draft, links, origins,
             ...(Object.keys(rationales).length > 0 ? { rationales } : {}),
             readFiles: [...readFiles],
             bases: [...new Set([...Object.keys(shadowBase), ...protectedFiles])].map((file) => [file, shadowBase[file] ?? null]),
@@ -1356,7 +1309,7 @@ export class DreamAgent {
         const runChild = async () => {
           // The host may stop after the last checkpoint but before structured_output.
           // The saved draft is ready for publication without another model call.
-          if (publishCheckpoint || (!noSessions && !focus && sessions.length === 0 && agentNotes.size === 0 && (trigger === 'auto' || settled.length))) {
+          if (publishCheckpoint || (!noSessions && !focus && sessions.length === 0 && (trigger === 'auto' || settled.length))) {
             return { turns: 0, stopped: 'stop' };
           }
           if (resume && config.dreamYieldToSubagents) await this.runtime.subagents.idle(loopSignal);
@@ -1442,20 +1395,6 @@ export class DreamAgent {
             return settledNow;
           };
 
-          const skippedNotes = new Set();
-          const settleNotes = () => {
-            const blocked = new Set([...failures.values()].flat());
-            const settledNow = [];
-            for (const [name, { hash }] of agentNotes) {
-              if (settledNotes.has(name) || blocked.has(name)) continue;
-              const read = pageReads.get(name);
-              if (!(read?.complete && read.version === hash) && !skippedNotes.has(name)) continue;
-              settledNotes.set(name, { id: name, hash, agentNote: true });
-              settledNow.push(name);
-            }
-            return settledNow;
-          };
-
           const toolObservations = collectToolObservations(sessions);
           const MAX_DREAM_SUBMITS = 24;
           const MAX_CONSECUTIVE_SUBMIT_ERRORS = 6;
@@ -1482,8 +1421,7 @@ export class DreamAgent {
               const problems = [];
               const outOfScope = [];
               const requestedFiles = new Set();
-              const citationIds = (valid) => [...new Set(valid.flatMap((item) => item.sessionId
-                ? [item.sessionId] : item.source === 'agent-memory' ? [item.memoryFile] : []))];
+              const citationIds = (valid) => [...new Set(valid.flatMap((item) => item.sessionId ? [item.sessionId] : []))];
               const normalizeTargetFile = async (rawName) => {
                 const rawTarget = textOf(rawName).trim();
                 if (!rawTarget) return '';
@@ -1692,18 +1630,17 @@ export class DreamAgent {
               const unknown = [];
               for (const id of Array.isArray(args.skipped_sessions) ? args.skipped_sessions : []) {
                 if (sessions.some((item) => item.id === id)) skipped.add(id);
-                else if (agentNotes.has(id)) skippedNotes.add(id);
                 else unknown.push(String(id));
               }
               if (unknown.length) replies.push('Not in the offered sessions, ignored: ' + unknown.join(', '));
               await refreshUsage();
               exec?.signal?.throwIfAborted();
-              const settledNow = [...settleReady(), ...settleNotes()];
+              const settledNow = settleReady();
               await checkpointNow();
               submissions += 1;
               consecutiveSubmitErrors = problems.length > 0 || failures.size > 0 ? consecutiveSubmitErrors + 1 : 0;
               if (settledNow.length) replies.push('Reviewed: ' + settledNow.join(', '));
-              const waiting = [...sessions.filter(({ id }) => !work.has(id)).map(({ id }) => id), ...[...agentNotes.keys()].filter((name) => !settledNotes.has(name))];
+              const waiting = sessions.filter(({ id }) => !work.has(id)).map(({ id }) => id);
               if (args.done === true && failures.size > 0) {
                 // A failed write in the finishing call must stay fixable, not end the run.
                 replies.push('Not finished: fix the failed change(s) to ' + [...failures.keys()].join(', ') + ' and call dream_submit again with done: true.');
@@ -1845,12 +1782,6 @@ export class DreamAgent {
               ? 'Suspect wiki pages. Prioritize confirmed corrections and broken links. High age, no inbound links or low use are hints. Keep a page if it still helps a task.\n'
                 + wikiSuspects.map(({ file, reasons }) => `- ${file}: ${reasons.join('; ')}`).join('\n')
               : '',
-            agentNotes.size
-              ? 'Notes from subagent stores (read-only material; propose project changes if they hold up). Each is a subagent\'s own claim, not something the user said. Read one with dream_read_note by the name shown, cite it with {memory_file: "<name>", quote}, and list a note in skipped_sessions when it needs no project change. A note counts as reviewed when you have read it completely or skipped it; the others come again.\n'
-                + [...agentNotes].map(([name, note]) => `- ${name} (${note.type})`
-                  + (note.description && !scanSecrets(note.description).matches.length ? ': ' + oneLine(note.description, 140) : '')).join('\n')
-                + (moreAgentNotes ? '\n[' + moreAgentNotes + ' more wait for the next run]' : '')
-              : '',
             search ? '' : 'Searching other sessions is not available in this host: judge only from the offered sessions.',
             readable.length
               ? 'Offered sessions (data you may read with dream_read_session; at most ' + config.dreamMaxTasks + ' per run):\n'
@@ -1895,7 +1826,6 @@ export class DreamAgent {
           if (rollbackFailure) throw rollbackFailure;
           await refreshUsage();
           settleReady();
-          settleNotes();
           const stopped = result?.stopReason !== 'completed'
             ? 'subagent-' + (result?.stopReason || 'error')
             : result.structured?.finished !== true ? 'subagent-no-result' : 'stop';
@@ -1945,10 +1875,7 @@ export class DreamAgent {
           return { id, seq: complete ? bounds.lastSeq : seq, complete, capturedAt, coverageVersion, hasNewEvents };
         });
         const records = [...reviewedSessions, ...emptySessions].filter(({ id }) => !blockedSessions.has(id));
-        const settledReads = [
-          ...records.map(({ hasNewEvents, ...record }) => hasNewEvents ? { ...record, complete: false } : record),
-          ...[...settledNotes.values()].filter(({ id }) => !blockedSessions.has(id)),
-        ];
+        const settledReads = records.map(({ hasNewEvents, ...record }) => hasNewEvents ? { ...record, complete: false } : record);
         const coverage = {
           sessionsOffered: activeReviewable.length,
           sessionsRead: activeReviewable.filter(({ id }) => seenSessions.has(id)).length,

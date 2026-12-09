@@ -78,20 +78,6 @@ test('/remember routes type user notes to the global user store when userMemory 
   assert.match(globalRead.body, /concise Chinese answers/u);
 });
 
-test('own-memory subagents cannot invoke /memory dream or /memory undo against shared project state', async (t) => {
-  const env = await commandEnv(t, { subagentMemory: 'own' });
-  const child = {
-    id: 'sub-1',
-    session: { header: { id: 'sub-1', cwd: env.workspaceDir, parentSession: 'parent-1', agentPreset: 'reviewer' } },
-  };
-  const dreamRes = await env.invokeMemory('dream status', child);
-  assert.equal(dreamRes.kind, 'error');
-  assert.match(dreamRes.text, /subagent-dream-disallowed/u);
-  const undoRes = await env.invokeMemory('undo', child);
-  assert.equal(undoRes.kind, 'error');
-  assert.match(undoRes.text, /subagent-dream-disallowed/u);
-});
-
 test('deleting a note clears both wikiCorrections and its verification ledger entry', async (t) => {
   const env = await toolsEnv(t);
   const saved = await env.definitions.get('memory_save').execute({
@@ -160,9 +146,6 @@ test('buildInjectionText adjusts user-memory scope wording and saveRulesFile hon
   const projectOnly = buildInjectionText({ index: { text: '' }, userMemory: 'project' });
   assert.match(projectOnly, /Stored with this project\./u);
   assert.doesNotMatch(projectOnly, /user notes are shared across all projects on this machine/u);
-
-  const subagentOnly = buildInjectionText({ index: { text: '' }, agentMemory: true });
-  assert.match(subagentOnly, /Private to this subagent\./u);
 
   const env = await toolsEnv(t, { rulesMaxChars: 12_000 });
   const bigRule = 'x'.repeat(9_000);

@@ -21,7 +21,6 @@ const MAX_SESSIONS = 200;
 /** Notes corrected since the last Dream. */
 const MAX_CORRECTED = 200;
 const MAX_MAINTENANCE = 200;
-const MAX_AGENT_NOTES = 1000;
 /** Rejected Dream proposals kept so the same fact is not proposed again. */
 const MAX_REJECTED = 2000;
 const LOCK_TTL_MS = 10_000;
@@ -120,8 +119,6 @@ function emptyState() {
     // v0.10.8: sessions already consumed by a successful dream; the corpus
     // fallback must not re-read them unless they became active again.
     dreamProcessedSessions: [],
-    // `agent:<preset>/<file>` -> content hash of the subagent note Dream last reviewed.
-    dreamAgentNotes: {},
     // Scheduling only. A deferred review has not consumed any source events.
     dreamDeferredSessions: [],
     counters: { dreams: 0, skipped: 0, failures: 0 },
@@ -267,9 +264,6 @@ function normalize(raw) {
           ...(entry.partial === true ? { partial: true } : {}),
         }))
     : [];
-  state.dreamAgentNotes = Object.fromEntries(Object.entries(raw.dreamAgentNotes && typeof raw.dreamAgentNotes === 'object' ? raw.dreamAgentNotes : {})
-    .filter(([name, hash]) => name.startsWith('agent:') && typeof hash === 'string' && hash !== '')
-    .slice(-MAX_AGENT_NOTES));
   state.counters = { ...base.counters, ...(raw.counters && typeof raw.counters === 'object' ? raw.counters : {}) };
   state.dreamDeferredSessions = Array.isArray(raw.dreamDeferredSessions)
     ? raw.dreamDeferredSessions.filter((item) => typeof item?.id === 'string' && Number.isFinite(item.at)).slice(-MAX_SESSIONS)
@@ -390,11 +384,6 @@ function applyDreamCoverage(state, drop, reads) {
   const captured = new Map();
   for (const read of reads) {
     if (typeof read?.id !== 'string' || read.id === '') continue;
-    if (read.agentNote === true) {
-      // A reviewed subagent note, not a session: remember the content Dream saw.
-      state.dreamAgentNotes = Object.fromEntries(Object.entries({ ...state.dreamAgentNotes, [read.id]: read.hash }).slice(-MAX_AGENT_NOTES));
-      continue;
-    }
     const seq = Math.max(0, Math.trunc(Number(read.seq) || 0));
     const partial = read.complete !== true;
     const coverageVersion = read.capturedAt ? (read.coverageVersion === 2 ? 2 : 1) : undefined;
@@ -702,8 +691,6 @@ export class ProjectState {
     await this._mutate((state) => {
       state.dreamProcessedSessions = (Array.isArray(state.dreamProcessedSessions) ? state.dreamProcessedSessions : [])
         .filter((entry) => !restore.has(entry.id) || (reviewed.has(entry.id) && entry.seq > reviewed.get(entry.id).seq));
-      state.dreamAgentNotes = Object.fromEntries(Object.entries(state.dreamAgentNotes ?? {}).filter(([name, hash]) =>
-        !restore.has(name) || (reviewed.has(name) && hash !== reviewed.get(name).hash)));
       if (pendingRunId) setDreamQueue(state, state.dreamPending.map((item) =>
         item.runId === pendingRunId ? { ...item, appliedSome: false } : item));
       recordRunDecision(state, runId, 'undone');

@@ -38,7 +38,7 @@ export const Config = Schema.object({
   autoRecallMaxFiles: Schema.number().min(1).max(5).default(DEFAULTS.autoRecallMaxFiles).description('Maximum notes attached by the recall selector.'),
   autoRecallMaxChars: Schema.number().min(200).max(20_000).default(DEFAULTS.autoRecallMaxChars).description('Character budget for automatic recall.'),
   userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
-  subagentMemory: Schema.union(['off', 'shared', 'own']).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
+  subagentMemory: Schema.union(['off', 'shared']).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
   dreamAllowDelete: Schema.boolean().default(DEFAULTS.dreamAllowDelete).description('Allow soft-deleting notes to .trash/.'),
   dreamAnalyzerProvider: Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.').volatile(),
   dreamAnalyzerModel: Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.').volatile(),
