@@ -125,7 +125,8 @@ child.on('exit', (code) => { hostExit = String(code); });
 console.log(`Results: ${out}`);
 try {
   // The hard set replays ten histories, several with tool calls, and runs a full manual Dream.
-  const deadline = Date.now() + (hard || realJob ? 50 : 12) * 60 * 1000;
+  // The memory cycle adds a correcting Dream and two more replays.
+  const deadline = Date.now() + (hard || realJob ? 50 : executionRecall?.startsWith('cycle') ? 30 : 12) * 60 * 1000;
   while (Date.now() < deadline && hostExit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {

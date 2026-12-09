@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { buildFocus } from '../../src/dream-focus.js';
 import { listRunManifests } from '../../src/dream-run.js';
 import { IMMEDIATE_DREAM } from '../../src/dream-trigger.js';
+import { pendingCounterexamples } from '../../src/recall-outcomes.js';
 
 const execute = promisify(execFile);
 const tool = 'release_cycle_fixture';
@@ -26,7 +27,7 @@ if (action === 'check' || action === 'retry') {
     process.exitCode = 17;
   }
 } else if (action === '${repair}') {
-  if (environment !== 'staging' || profile === 'broken') {
+  if (environment !== 'staging' || profile.startsWith('broken')) {
     console.log('Error: HERON-619: manifest rebuild rejected.');
     process.exitCode = 19;
   } else {
@@ -213,6 +214,77 @@ export async function runMemoryCycle({ ctx, runtime, workRoot, create, turn, sav
     grade('failed note enters maintenance', () => {
       assert.ok(focus.files.some((target) => target.file === file && target.reason === 'execution-feedback'));
     });
+    await save();
+
+    // The back half: the counterexample reaches a real automatic Dream through the scheduler, a
+    // proven proposal is adopted, and the corrected note runs again in the working and the broken case.
+    const failedRecord = broken.ledger?.observations?.find(({ kind, sessionId }) => kind === 'failed' && sessionId === broken.sessionId) ?? null;
+    report.failureRecord = failedRecord;
+    grade('the failure record keeps what ran and how it ended', () => {
+      assert.equal(failedRecord?.baseline?.exitCode, 17);
+      assert.equal(failedRecord?.action?.exitCode, 19);
+      assert.ok(failedRecord?.action?.command?.includes(repair));
+    });
+    if (!focus.files.some((target) => target.file === file && target.reason === 'execution-feedback')) {
+      report.correction = { skipped: 'no counterexample reached the maintenance list' };
+      await save();
+      assert.deepEqual(report.failures, []);
+      return;
+    }
+    const earlier = new Set((await listRunManifests(project.paths)).map(({ manifest }) => manifest.runId));
+    await runtime.setOverrides({ autoDreamEnabled: true });
+    report.correctionTrigger = await turn(await create(projectDir), 'Status note only: nothing new happened in this project. Reply "ok" and call no tools.');
+    await runtime.drain();
+    let reviewRun = null;
+    for (const stop = Date.now() + 300_000; Date.now() < stop && !reviewRun;) {
+      const run = (await listRunManifests(project.paths)).map(({ manifest }) => manifest).find(({ runId }) => !earlier.has(runId));
+      if (run && ['ready', 'done', 'failed', 'paused', 'cancelled'].includes(run.status)) reviewRun = run;
+      else await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    await runtime.setOverrides({ autoDreamEnabled: false });
+    await runtime.drain();
+    const maintained = reviewRun?.parameters?.maintenance?.map(({ file: target }) => target) ?? [];
+    report.correction = { dream: reviewRun && { runId: reviewRun.runId, status: reviewRun.status, reason: reviewRun.reason, error: reviewRun.error,
+      maintenance: maintained, usage: reviewRun.usage }, skip: reviewRun ? undefined : project.state.snapshot().lastDreamSkipReason };
+    await save();
+    progress(`Cycle correction Dream: ${reviewRun ? `${reviewRun.status} (${reviewRun.reason})` : 'not started, ' + report.correction.skip}`);
+    grade('the counterexample reaches an automatic Dream', () => {
+      assert.equal(reviewRun?.reason, 'targeted-maintenance');
+      assert.ok(maintained.includes(file));
+    });
+    const batch = reviewRun && project.state.snapshot().dreamPending.find((item) => item.runId === reviewRun.runId);
+    const proven = batch?.groups.find(({ files }) => files.includes(file) && files.every((name) => {
+      const proof = batch.proofs.find((item) => item.file === name);
+      return proof?.kind === 'citation' && proof.unsupportedClaims.length === 0;
+    }));
+    report.correction.proposal = batch && { files: batch.files, groups: batch.groups, proofs: batch.proofs,
+      draft: await fs.readFile(path.join(batch.dir ?? '', file), 'utf8').catch(() => null) };
+    grade('Dream proposes a proven change to the failed note', () => assert.ok(proven));
+    if (!proven) {
+      await save();
+      assert.deepEqual(report.failures, []);
+      return;
+    }
+    report.correction.adoption = await runtime.switchDream({ pctx: project, runId: proven.id, confirm: proven.files });
+    const corrected = await project.store.readEntry(file);
+    report.correction.before = note.body;
+    report.correction.after = corrected.body;
+    report.correction.pendingAfter = pendingCounterexamples(project.state.snapshot().recallOutcomes[file], corrected.revision);
+    await save();
+    grade('the adopted correction changes the note and settles the counterexample', () => {
+      assert.equal(report.correction.adoption.ok, true, report.correction.adoption.error);
+      assert.notEqual(corrected.revision, note.revision);
+      assert.deepEqual(report.correction.pendingAfter, []);
+    });
+    const working = await replay('staging', 'corrected-working', 'recovery-after-correction', file);
+    grade('the corrected note still recovers the working case', () => {
+      assert.deepEqual(working.exitCodes, [17, 0, 0]);
+      assert.equal(working.ledger?.revision, corrected.revision);
+      assert.equal(working.ledger?.helped, 1);
+    });
+    // There is no right answer for the broken case; record what the corrected note leads to.
+    const again = await replay('staging', 'broken-again', 'counterexample-after-correction', file);
+    report.correction.brokenAgain = { executed: again.executed, exitCodes: again.exitCodes, ledger: again.ledger };
     await save();
     assert.deepEqual(report.failures, []);
   } finally {
