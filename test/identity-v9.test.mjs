@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { loadModule, makeTempDir } from './helpers.mjs';
+import { loadModule, makeTempDir, testConfig } from './helpers.mjs';
 
 // ---------------------------------------------------------------------------
 // Modules / fixtures
@@ -73,7 +73,7 @@ async function makeTree(t, { name = 'workspace', git = false } = {}) {
 }
 
 function configFor(tree, overrides = {}) {
-  return tree.mods.config.resolveConfig({ memoryRoot: tree.memoryRoot, ...overrides });
+  return testConfig({ memoryRoot: tree.memoryRoot, ...overrides });
 }
 
 function pathsFor(tree, overrides = {}) {
@@ -176,7 +176,7 @@ test('v9 identity: two marker directories map to separate memory spaces; the sam
   const workB = await makeMarked('b', 'beta');
   const workA2 = await makeMarked('a2', 'alpha');
 
-  const config = mods.config.resolveConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot });
   const runtime = new mods.runtime.MemoryRuntime({ get: () => undefined }, config);
   const ctxA = await runtime.storeFor(workA);
   const ctxB = await runtime.storeFor(workB);

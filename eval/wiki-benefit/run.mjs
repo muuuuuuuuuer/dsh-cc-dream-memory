@@ -505,12 +505,13 @@ async function armContext(arm, baseDir, baseline) {
     autoExtract: true,
     autoMemoryEnabled: true,
     autoDreamEnabled: false,
-    dreamMaxTasks: Math.min(20, SESSIONS.length),
     recallMode: 'model',
+  }, { tuning: {
+    dreamMaxTasks: Math.min(20, SESSIONS.length),
     recallTimeoutMs: 25_000,
     autoExtractTimeoutMs: 30_000,
     wikiPageMaxChars: 8_000,
-  });
+  } });
 
   const runtime = new MemoryRuntime(host, cfg);
   if (arm === 'ordinary' || arm === 'wiki') runtime.subagents.attach(host);

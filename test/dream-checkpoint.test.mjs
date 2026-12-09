@@ -45,8 +45,8 @@ async function pause(env, runId, firstTurn = [
 test('a new host resumes the same run and retains its saved analysis and draft', async (t) => {
   const env = await setup(t);
   const runId = 'run-durable-checkpoint';
-  const originalModel = { provider: 'original', model: 'organizer', reasoningEffort: 'high' };
-  await env.runtime.setOverrides({ dreamAnalyzerProvider: 'original', dreamAnalyzerModel: 'organizer', dreamReasoningEffort: 'high' });
+  const originalModel = { provider: 'original', model: 'organizer' };
+  await env.runtime.setOverrides({ dreamAnalyzerProvider: 'original', dreamAnalyzerModel: 'organizer' });
   const paused = await pause(env, runId);
   assert.equal(paused.status, 'paused');
   assert.deepEqual(env.host.dreamStarts.at(-1).agentOptions, originalModel);
@@ -55,7 +55,7 @@ test('a new host resumes the same run and retains its saved analysis and draft',
 
   const runtime = new MemoryRuntime(env.host, env.config);
   t.after(runtime.subagents.attach(env.host));
-  await runtime.setOverrides({ dreamAnalyzerProvider: 'new', dreamAnalyzerModel: 'fast', dreamReasoningEffort: 'off' });
+  await runtime.setOverrides({ dreamAnalyzerProvider: 'new', dreamAnalyzerModel: 'fast' });
   const pctx = await runtime.storeFor(env.workspaceDir);
   pctx.agent = env.host.dreamParent;
   const prompts = [];

@@ -283,8 +283,8 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   }
 
   const model = resolveModel(hostCtx, {
-    provider: config.autoExtractProvider,
-    model: config.autoExtractModel,
+    provider: config.recallProvider,
+    model: config.recallModel,
   });
   if (!model) return { ok: false, reason: 'no-model' };
   // Never inherit the main conversation's reasoningEffort (a DeepSeek default of 'high' included).

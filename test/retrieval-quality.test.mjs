@@ -11,7 +11,7 @@ import { currentFactLines } from '../src/memory-body.js';
 import { retrievalTokens } from '../src/retrieval-terms.js';
 import { MemoryStore } from '../src/store.js';
 import { buildPaths } from '../src/paths.js';
-import { resolveConfig } from '../src/config.js';
+import { testConfig } from './helpers.mjs';
 
 async function makeTempStore(t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-retrieval-test-'));
@@ -20,7 +20,7 @@ async function makeTempStore(t) {
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = resolveConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   return { store, paths, config };
@@ -191,7 +191,7 @@ test('recall preserves direct note caveats omitted by Wiki, normalizes selector 
   });
 
   const runRecall = async (query, streamImpl) => {
-    const cfg = resolveConfig({
+    const cfg = testConfig({
       memoryRoot: path.dirname(path.dirname(paths.projectDir)),
       recallMode: 'model',
       autoRecallWholeStore: false,

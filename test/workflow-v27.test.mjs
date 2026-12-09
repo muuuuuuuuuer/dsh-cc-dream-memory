@@ -9,7 +9,6 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
-import { resolveConfig } from '../src/config.js';
 import { MEMORY_INSTRUCTIONS } from '../src/inject.js';
 import { readMetrics, recordRead, recordRecall } from '../src/metrics.js';
 import { registerScheduler } from '../src/scheduler.js';
@@ -17,7 +16,7 @@ import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall } from '../src/recall.js';
 import { registerInjection } from '../src/inject.js';
 import { callHttp, commandEnv, httpEnv, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
-import { PLUGIN_ROOT } from './helpers.mjs';
+import { PLUGIN_ROOT, testConfig } from './helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
 const DAY = 24 * 60 * 60 * 1000;
@@ -284,7 +283,7 @@ async function commandEnvOn(t, env) {
 }
 
 test('autoExtractSkipExternal skips a window with mcp or web tool calls and moves the cursor on', async (t) => {
-  assert.equal(resolveConfig({}).autoExtractSkipExternal, false);
+  assert.equal(testConfig({}).autoExtractSkipExternal, false);
   const env = await extractEnv(t, { autoExtractSkipExternal: true }, 'web_fetch');
   turnEnd(env);
   const state = await waitFor(() => (env.pctx.state.snapshot().lastExtractReason === 'external-tools' ? env.pctx.state.snapshot() : null));

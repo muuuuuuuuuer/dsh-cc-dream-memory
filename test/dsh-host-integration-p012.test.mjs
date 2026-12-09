@@ -21,7 +21,7 @@ import {
 } from '../src/projection.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { createHttpHandler } from '../src/http.js';
-import { PLUGIN_ROOT, makeTempDir } from './helpers.mjs';
+import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
 import { callHttp } from './v10-helpers.mjs';
 
 // ---------------------------------------------------------------------------
@@ -59,20 +59,16 @@ test('P0: package.json, locale meta, DETAIL docs, and preview.svg conform to DSH
 
 test('P0: resolveConfig unwraps Schemastery .volatile() getter wrappers cleanly', () => {
   const volatile = (value) => ({ get: () => value });
-  const cfg = resolveConfig({
+  const cfg = testConfig({
     enabled: volatile(false),
     autoMemoryEnabled: volatile(false),
     autoDreamEnabled: volatile(true),
     autoExtract: volatile(false),
-    recallAfterToolFailure: volatile(false),
-    autoRecallWholeStore: volatile(false),
   });
   assert.equal(cfg.enabled, false);
   assert.equal(cfg.autoMemoryEnabled, false);
   assert.equal(cfg.autoDreamEnabled, true);
   assert.equal(cfg.autoExtract, false);
-  assert.equal(cfg.recallAfterToolFailure, false);
-  assert.equal(cfg.autoRecallWholeStore, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -94,7 +90,7 @@ test('P0: inject uses agent.ctx.tools.restrict to hide memory_* tools from block
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), subagentMemory: 'off' }),
+    testConfig({ memoryRoot: path.join(dir, 'store'), subagentMemory: 'off' }),
   );
 
   const restrictedCalls = [];
@@ -195,17 +191,17 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
     },
   } : undefined };
   const rawConfig = { memoryRoot: dir, autoDreamEnabled: { get: () => dream } };
-  const runtime = new MemoryRuntime(ctx, resolveConfig(rawConfig), { rawConfig });
+  const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
 
-  await runtime.setOverrides({ autoDreamEnabled: true, recallAfterToolFailure: false });
+  await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false });
   assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true }]);
   assert.equal(runtime.config.autoDreamEnabled, true);
-  assert.equal(runtime.config.recallAfterToolFailure, false);
+  assert.equal(runtime.config.autoExtract, false);
 
   // A legacy-only setting must not remount the host row through ConfigEditor.
-  await runtime.setOverrides({ autoRecallWholeStore: false });
+  await runtime.setOverrides({ autoExtract: true });
   assert.equal(edits.length, 1);
-  assert.equal(runtime.config.autoRecallWholeStore, false);
+  assert.equal(runtime.config.autoExtract, true);
 
   fail = true;
   await assert.rejects(runtime.setOverrides({ autoDreamEnabled: false }), /read-only config/);
@@ -265,7 +261,7 @@ test('P1: session projection publishes completed writes and disposes the asynchr
 
 test('P2: GET /api/cc-memory/status?view=global works with 0 loaded projects and when disabled', async (t) => {
   const dir = await makeTempDir(t, 'p2-global-status-');
-  const runtime = new MemoryRuntime(null, resolveConfig({ memoryRoot: dir, enabled: false }));
+  const runtime = new MemoryRuntime(null, testConfig({ memoryRoot: dir, enabled: false }));
   const token = 'a'.repeat(32);
   const handler = createHttpHandler({ runtime, token });
 
@@ -275,8 +271,7 @@ test('P2: GET /api/cc-memory/status?view=global works with 0 loaded projects and
   assert.equal(json.ok, true);
   assert.equal(json.projectCount, 0);
   assert.equal(json.config.enabled, false);
-  assert.equal(typeof json.config.recallAfterToolFailure, 'boolean');
-  assert.equal(typeof json.config.autoRecallWholeStore, 'boolean');
+  assert.equal(typeof json.config.autoExtract, 'boolean');
 });
 
 test('P2: client.js registers tool.call.toolview for all 4 memory tools, settings.plugins.tab, chip openView, and chip-bus', async () => {
@@ -412,7 +407,7 @@ test('Bug A regression: session opened while enabled=false rebuilds and lifts to
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), enabled: false }),
+    testConfig({ memoryRoot: path.join(dir, 'store'), enabled: false }),
   );
 
   const restrictedCalls = [];
@@ -470,7 +465,7 @@ test('Bug B regression: live Schemastery .volatile() updates take effect without
     enabled: { get: () => enabledFlag },
     autoDreamEnabled: { get: () => dreamFlag },
   };
-  const runtime = new MemoryRuntime(null, resolveConfig(rawConfig), { rawConfig });
+  const runtime = new MemoryRuntime(null, testConfig(rawConfig), { rawConfig });
   assert.equal(runtime.config.autoDreamEnabled, false);
   assert.equal(runtime.config.enabled, true);
 

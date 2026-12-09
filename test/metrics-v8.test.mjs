@@ -4,7 +4,7 @@
  * Contract: docs/superpowers/specs/2026-11-07-v8-metrics-cost-contract.md 搂1-搂3.
  * Every test uses os.tmpdir(); no LLM is invoked.
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -77,7 +77,7 @@ async function makeEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const paths = mods.paths.buildPaths({ memoryRoot: config.memoryRoot, homeDir: path.join(tmp, 'home'), workspaceDir });
   const store = new mods.store.MemoryStore({ paths, getConfig: () => config });
   await store.ensure();

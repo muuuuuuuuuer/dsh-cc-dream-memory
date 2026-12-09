@@ -7,7 +7,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { resolveConfig } from '../src/config.js';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { memorySourcePolicy } from '../src/memory-source-policy.js';
@@ -15,6 +14,7 @@ import { buildPaths } from '../src/paths.js';
 import { saveRulesFile } from '../src/rules.js';
 import { ProjectState } from '../src/state.js';
 import { MemoryStore } from '../src/store.js';
+import { testConfig } from './helpers.mjs';
 
 async function makeStore(t, overrides = {}) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-memory-fix1204-'));
@@ -23,7 +23,7 @@ async function makeStore(t, overrides = {}) {
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = resolveConfig({ memoryRoot, ...overrides });
+  const config = testConfig({ memoryRoot, ...overrides });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   await store.ensure();

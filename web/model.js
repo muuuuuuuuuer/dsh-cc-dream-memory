@@ -264,7 +264,6 @@ export function viaLabel(via, t) {
 export function errorText(error, t) {
   const code = error && typeof error === 'object' && typeof error.code === 'string' ? error.code : '';
   if (code === 'invalid-dream-model') return t('err.invalidDreamModel');
-  if (code === 'invalid-dream-effort') return t('err.invalidDreamEffort');
   const message = formatError(error);
   const key = errorKey(code, message);
   if (key === 'locked') return t('err.locked');

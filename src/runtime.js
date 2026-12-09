@@ -48,8 +48,6 @@ const OVERRIDE_KEYS = [
   'autoMemoryEnabled',
   'autoDreamEnabled',
   'autoExtract',
-  'recallAfterToolFailure',
-  'autoRecallWholeStore',
 ];
 
 function runtimeOverrides(data) {
@@ -65,7 +63,6 @@ function runtimeOverrides(data) {
       clean.dreamAnalyzerModel = model;
     }
   }
-  if (typeof data?.dreamReasoningEffort === 'string') clean.dreamReasoningEffort = data.dreamReasoningEffort.trim();
   return clean;
 }
 
@@ -87,7 +84,7 @@ export class MemoryRuntime {
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx
    * @param {Readonly<Record<string, unknown>>} config
-   * @param {{rawConfig?:unknown, env?:Record<string, string|undefined>}} [options]
+   * @param {{rawConfig?:unknown, env?:Record<string, string|undefined>, tuning?:Record<string, unknown>}} [options]
    */
   constructor(ctx, config, options = {}) {
     this.ctx = ctx;
@@ -96,6 +93,7 @@ export class MemoryRuntime {
       ? options.rawConfig
       : null;
     this._configEnv = options?.env && typeof options.env === 'object' ? options.env : {};
+    this._tuning = options?.tuning;
     this._volatileKeys = this._rawConfig
       ? Object.entries(this._rawConfig)
         .filter(([, value]) => value && typeof value === 'object' && typeof value.get === 'function')
@@ -175,7 +173,7 @@ export class MemoryRuntime {
       }
     }
     if (changedKeys.length === 0) return;
-    this.baseConfig = resolveConfig(this._rawConfig, { env: this._configEnv });
+    this.baseConfig = resolveConfig(this._rawConfig, { env: this._configEnv, tuning: this._tuning });
     const localKeys = changedKeys.filter((key) => !this._nativeConfigKeys.has(key));
     for (const key of localKeys) this._volatileSupersedes.add(key);
     if (localKeys.length > 0) {

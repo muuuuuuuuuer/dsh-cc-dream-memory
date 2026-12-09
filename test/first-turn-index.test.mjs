@@ -2,7 +2,7 @@
  * First-turn navigation: the injected index lists project notes only.
  * Real inject/runtime/store over os.tmpdir(); no LLM.
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -40,7 +40,7 @@ async function indexEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const host = fakeHost({ workspaceDir });
   const agent = makeAgent('index-agent');
   host.services.agents = { list: () => [agent], get: (id) => (id === agent.id ? agent : undefined) };

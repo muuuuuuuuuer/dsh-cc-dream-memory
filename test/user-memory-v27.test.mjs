@@ -5,17 +5,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { resolveConfig } from '../src/config.js';
 import { buildInjectionText, MEMORY_INSTRUCTIONS } from '../src/inject.js';
 import { attachRecall } from '../src/recall.js';
 import { runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
 
 test('config: userMemory defaults to global and accepts project only', () => {
-  assert.equal(resolveConfig({}).userMemory, 'global');
-  assert.equal(resolveConfig({ userMemory: 'project' }).userMemory, 'project');
-  assert.equal(resolveConfig({ userMemory: 'elsewhere' }).userMemory, 'global');
+  assert.equal(testConfig({}).userMemory, 'global');
+  assert.equal(testConfig({ userMemory: 'project' }).userMemory, 'project');
+  assert.equal(testConfig({ userMemory: 'elsewhere' }).userMemory, 'global');
 });
 
 test('a type user save goes to the shared user store, other types stay in the project', async (t) => {

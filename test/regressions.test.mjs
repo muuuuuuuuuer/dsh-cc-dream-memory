@@ -18,7 +18,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { loadModule, makeTempDir } from './helpers.mjs';
+import { loadModule, makeTempDir, testConfig } from './helpers.mjs';
 
 
 // ---------------------------------------------------------------------------
@@ -78,7 +78,7 @@ async function setupProject(t, { configOverrides = {}, git = false, workspaceNam
     projectRoot = tmp;
     await mkdir(path.join(tmp, '.git'), { recursive: true });
   }
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const paths = mods.paths.buildPaths({ memoryRoot: config.memoryRoot, homeDir: home, workspaceDir });
   const store = new mods.store.MemoryStore({ paths, getConfig: () => config });
   await store.ensure();
@@ -208,26 +208,6 @@ function failingWriteStore(store, { failOnFile } = {}) {
   });
   return { store: wrapped, calls };
 }
-
-// ---------------------------------------------------------------------------
-// 9. Config v2 defaults (also covered in config.test.mjs)
-// ---------------------------------------------------------------------------
-
-test('v2 config exposes the new autoMemoryEnabled / dream budget defaults', async () => {
-  const { config } = await core();
-  const resolved = config.resolveConfig();
-  assert.equal(resolved.autoMemoryEnabled, true, 'autoMemoryEnabled defaults to true');
-  assert.equal(resolved.dreamMaxFileChars, 100_000, 'dreamMaxFileChars defaults to 100000 (Claude cookbook 100KB)');
-  assert.equal(resolved.enabled, true, 'plugin master switch default stays true');
-  assert.equal(config.DEFAULTS.dreamMaxFileChars, 100_000);
-
-  const overridden = config.resolveConfig({
-    autoMemoryEnabled: false,
-    dreamMaxFileChars: 12_000,
-  });
-  assert.equal(overridden.autoMemoryEnabled, false);
-  assert.equal(overridden.dreamMaxFileChars, 12_000);
-});
 
 // ---------------------------------------------------------------------------
 // P0-1: truncated input must never be written back

@@ -7,7 +7,7 @@
  * runtime/store instance points at an os.tmpdir() memory root (the real
  * `~/.dsh` is never touched).
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -62,7 +62,7 @@ async function runtimeSetup(t, { configOverrides = {}, withProject = true } = {}
   const homeDir = path.join(tmp, 'home');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const baseConfig = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const baseConfig = testConfig({ memoryRoot, ...configOverrides });
   const ctx = { get: (name) => (name === 'workingDirectory' ? { ensure: async () => workspaceDir } : undefined) };
   const runtime = new mods.runtime.MemoryRuntime(ctx, baseConfig);
   const paths = mods.paths.buildPaths({ memoryRoot: baseConfig.memoryRoot, homeDir, workspaceDir });
@@ -245,7 +245,7 @@ test('enabled:false: no memory text is injected, enabled:true injects the index 
 
   const enabledRuntime = new mods.runtime.MemoryRuntime(
     { get: (name) => (name === 'workingDirectory' ? { ensure: async () => workspaceDir } : undefined) },
-    mods.config.resolveConfig({ memoryRoot: baseConfig.memoryRoot, enabled: true }),
+    testConfig({ memoryRoot: baseConfig.memoryRoot, enabled: true }),
   );
   const enabledCalls = [];
   const enabledCtx = withCordis({ agents: { list: () => [fakeAgent(enabledCalls)] } });
@@ -303,7 +303,7 @@ async function httpSetup(t, { configOverrides = {} } = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const runtime = new mods.runtime.MemoryRuntime({ get: (name) => (name === 'workingDirectory' ? { ensure: async () => workspaceDir } : undefined) }, config);
   const pctx = await runtime.storeFor(workspaceDir);
   await pctx.store.saveEntry({ name: 'alpha', type: 'user', description: 'alpha note', content: 'alpha body' });
@@ -502,33 +502,28 @@ test('http: Dream model choices come from the host and settings persist or reset
       return [{ id: 'team/model', name: 'Team model' }];
     },
     async resolveModelInfo(provider, model) {
-      assert.equal(provider, 'gateway');
-      assert.equal(model, 'team/model');
-      return { reasoning: { efforts: [{ id: 'off', name: 'Off' }, { id: 'custom', name: 'Custom' }] } };
+      if (provider !== 'gateway' || model !== 'team/model') throw new Error('no such model');
+      return {};
     },
   };
   const hostGet = runtime.ctx.get;
   runtime.ctx.get = (name) => name === 'llm' ? llm : hostGet(name);
   const catalog = await callHttp(handle, { token, path: '/dream-models' });
   assert.deepEqual(catalog.json().models, [{ provider: 'gateway', providerName: 'Gateway', model: 'team/model', name: 'Team model' }]);
-  const options = await callHttp(handle, { token, path: '/dream-models?provider=gateway&model=team%2Fmodel' });
-  assert.deepEqual(options.json().efforts.map(({ id }) => id), ['off', 'custom']);
-  const save = (provider, model, reasoningEffort) => callHttp(handle, { token, path: '/dream-models', method: 'POST', body: { provider, model, reasoningEffort } });
-  const invalid = await save('gateway', 'team/model', 'high');
+  const save = (provider, model) => callHttp(handle, { token, path: '/dream-models', method: 'POST', body: { provider, model } });
+  const invalid = await save('gateway', 'other/model');
   assert.equal(invalid.statusCode, 400);
-  assert.equal(invalid.json().error, 'invalid-dream-effort');
+  assert.equal(invalid.json().error, 'invalid-dream-model');
   assert.equal(runtime.config.dreamAnalyzerModel, 'profile-model');
-  assert.equal((await save('gateway', 'team/model', 'custom')).statusCode, 200);
+  assert.equal((await save('gateway', 'team/model')).statusCode, 200);
   const status = (await callHttp(handle, { token, path: '/status' })).json();
   assert.equal(status.config.dreamAnalyzerProvider, 'gateway');
   assert.equal(status.config.dreamAnalyzerModel, 'team/model');
-  assert.equal(status.config.dreamReasoningEffort, 'custom');
   const reloaded = new mods.runtime.MemoryRuntime(runtime.ctx, config);
-  assert.equal(reloaded.config.dreamReasoningEffort, 'custom');
-  assert.equal((await save('', '', '')).statusCode, 200);
+  assert.equal(reloaded.config.dreamAnalyzerModel, 'team/model');
+  assert.equal((await save('', '')).statusCode, 200);
   const defaults = new mods.runtime.MemoryRuntime(runtime.ctx, config).config;
   assert.equal(defaults.dreamAnalyzerModel, '');
-  assert.equal(defaults.dreamReasoningEffort, '');
 });
 
 test('http: POST /toggle updates overrides and /status reflects the new config', async (t) => {

@@ -21,9 +21,8 @@ import { createHttpHandler, API_PREFIX } from '../src/http.js';
 import { createStatusService } from '../src/status.js';
 import { registerCommands } from '../src/commands.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { resolveConfig } from '../src/config.js';
 import { createMemoryPlugin } from '../index.js';
-import { makeTempDir, withCordis } from './helpers.mjs';
+import { makeTempDir, withCordis, testConfig } from './helpers.mjs';
 import { callHttp, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 
 test('frontmatter: empty frontmatter roundtrips with horizontal rules and trailing colons are quoted', () => {
@@ -213,7 +212,7 @@ test('tools & runtime: cross-process isolate refresh, enabled:false blocks read/
   // CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 wins over .plugin-state.json & corrupt .plugin-state.json heals
   const dir = await makeTempDir(t, 'rt-env-');
   const envVars = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
-  const rt = new MemoryRuntime(withCordis({}), resolveConfig({ memoryRoot: dir }, { env: envVars }), { env: envVars });
+  const rt = new MemoryRuntime(withCordis({}), testConfig({ memoryRoot: dir }, { env: envVars }), { env: envVars });
   await fs.writeFile(rt.overrideFile, JSON.stringify({ autoMemoryEnabled: true, recallMode: 'model' }), 'utf8');
   assert.equal(rt.config.autoMemoryEnabled, false);
   assert.equal(rt.config.recallMode, 'off');

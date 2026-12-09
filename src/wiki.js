@@ -11,7 +11,7 @@
  *
  * @module dsh-cc-dream-memory/wiki
  */
-import { DEFAULTS } from './config.js';
+import { TUNING } from './config.js';
 import { currentBody, currentFactsInContext, isCurrentPage, memoryBodyLines } from './memory-body.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { bodyHashOf } from './verification-ledger.js';
@@ -50,7 +50,7 @@ export function resolveWikiLink(target, files) {
 /** Limits from the config, with the defaults for a config that predates them. `total` 0 means no total limit. */
 export function wikiLimits(config) {
   return {
-    page: Number(config?.wikiPageMaxChars) > 0 ? Number(config.wikiPageMaxChars) : DEFAULTS.wikiPageMaxChars,
+    page: Number(config?.wikiPageMaxChars) > 0 ? Number(config.wikiPageMaxChars) : TUNING.wikiPageMaxChars,
     total: Number(config?.wikiTotalMaxChars) > 0 ? Number(config.wikiTotalMaxChars) : 0,
   };
 }

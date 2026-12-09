@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { loadModule, makeTempDir } from './helpers.mjs';
+import { loadModule, makeTempDir, testConfig } from './helpers.mjs';
 
 // ---------------------------------------------------------------------------
 // Modules / fixtures
@@ -79,7 +79,7 @@ async function makeEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const host = fakeHost({ workspaceDir });
   const runtime = new mods.runtime.MemoryRuntime(host, config);
   const pctx = await runtime.storeFor(workspaceDir);

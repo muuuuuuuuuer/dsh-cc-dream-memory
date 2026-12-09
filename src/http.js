@@ -488,12 +488,7 @@ export function createHttpHandler({ runtime, token }) {
         }
       }
       if (route === '/dream-models' && method === 'GET') {
-        const provider = url.searchParams.get('provider');
-        const model = url.searchParams.get('model');
         try {
-          if (provider !== null || model !== null) {
-            return sendJson(res, 200, { ok: true, efforts: await service.dreamEfforts(provider, model) });
-          }
           return sendJson(res, 200, { ok: true, models: await service.dreamModels() });
         } catch (error) {
           return sendCoded(res, error, 'dream-models-unavailable');

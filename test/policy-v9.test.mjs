@@ -4,7 +4,7 @@
  * Contract: docs/superpowers/specs/2026-11-07-v9-p0-contract.md §1.
  * Real store/state/runtime in os.tmpdir(); no LLM is invoked.
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -74,7 +74,7 @@ async function makeEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const paths = mods.paths.buildPaths({ memoryRoot: config.memoryRoot, homeDir: path.join(tmp, 'home'), workspaceDir });
   const store = new mods.store.MemoryStore({ paths, getConfig: () => config });
   await store.ensure();
@@ -312,7 +312,7 @@ test('v9 policy: evaluateWrite returns allow/duplicate/possible-duplicate/confli
   };
   const estimated = entrySimilarity(similarCandidate, entries[0]);
   assert.ok(estimated > 0.2 && estimated < 0.99, `band fixture similarity ${estimated}`);
-  const bandConfig = env.mods.config.resolveConfig({
+  const bandConfig = testConfig({
     memoryRoot: env.memoryRoot,
     policyDuplicateThreshold: Math.min(0.99, estimated + 0.05),
     policySuggestThreshold: Math.max(0.01, estimated - 0.05),
@@ -434,7 +434,7 @@ test('v9 config: policy thresholds default and override', async (t) => {
   const env = await makeEnv(t);
   assert.equal(env.config.policyDuplicateThreshold, 0.82);
   assert.equal(env.config.policySuggestThreshold, 0.55);
-  const custom = env.mods.config.resolveConfig({
+  const custom = testConfig({
     memoryRoot: env.memoryRoot,
     policyDuplicateThreshold: 0.9,
     policySuggestThreshold: 0.4,

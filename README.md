@@ -74,10 +74,31 @@ Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, reca
 
 ### Check memory maintenance
 
-- In **Memory → Settings → Dream model**, use the conversation model or choose a model configured in DSH and one of its available reasoning levels. The saved setting applies to new manual and automatic Dream runs across projects.
+- In **Memory → Settings → Dream model**, use the conversation model or choose a model configured in DSH. The saved setting applies to new manual and automatic Dream runs across projects.
 - Open **Dream** or run `/memory status` to see recent settled corrections and outstanding work. When an edit is committed and the old value is archived, the plugin checks for active notes that still use that value in the same environment before starting follow-up.
 - When a later turn selects a note or Wiki guide, automatic recall checks its recorded sources. If a source changed or cannot be confirmed, the chat shows a warning before the note can affect the answer. Notes can remain usable even after a long gap.
 - With automatic Dream enabled, an observed recovery or explicit correction can trigger Dream at the end of the turn, ahead of the regular review schedule. The same Dream can compare related sessions and propose a note with when the procedure applies, what went wrong, what to do and how to verify it. After adoption, the note is eligible for recall in similar tasks.
+
+## Settings
+
+Set these in the plugin's profile entry. Other values are internal and a profile cannot change them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `enabled` | `true` | Master switch for all memory features. The plugin stays loaded, so you can turn it back on from the UI. |
+| `autoMemoryEnabled` | `true` | Load memory into new chats and save what is worth remembering. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off. |
+| `memoryRoot` | `''` | Where notes are stored. Empty means `$DSH_HOME/cc-memory`. |
+| `projectId` | `''` | A fixed project identity. Empty uses the workspace marker, then the git root, then the workspace. |
+| `recallMode` | `model` | `model` picks notes for each message with one short model call. `off` leaves recall to the agent's own searches. |
+| `recallWaitMs` | `2500` | How long a new message waits for recall. A later result is attached at the next step. `0` waits for the whole selection. |
+| `recallProvider` | `''` | Provider for recall and background extraction. Set it together with `recallModel`; empty uses the conversation model. |
+| `recallModel` | `''` | Model for recall and background extraction. |
+| `autoExtract` | `true` | Save notes in the background at the end of turns. |
+| `userMemory` | `global` | `global` shares user notes across projects on this machine. `project` keeps them per project. |
+| `subagentMemory` | `off` | `off` gives subagents no memory. `shared` lets them read and write the project's notes. |
+| `autoDreamEnabled` | `false` | Run Dream in the background. Its proposals still wait for your review. |
+| `dreamAnalyzerProvider` | `''` | Provider for Dream. Set it together with `dreamAnalyzerModel`, or choose it in **Memory → Settings → Dream model**. |
+| `dreamAnalyzerModel` | `''` | Model for Dream. Empty uses the conversation model. |
 
 ## FAQ
 

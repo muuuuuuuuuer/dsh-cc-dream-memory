@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDate, sessionsOf } from '../longmemeval/lme-lib.mjs';
 import { buildSessionTranscript, chunkTranscript } from '../../src/dream-session-text.js';
-import { DEFAULTS } from '../../src/config.js';
+import { TUNING } from '../../src/config.js';
 
 const file = path.resolve(process.argv[2] || path.join(path.dirname(fileURLToPath(import.meta.url)), 'traps.json'));
 const raw = fs.readFileSync(file);
@@ -24,9 +24,9 @@ const data = JSON.parse(raw.toString('utf8'));
 const TYPES = new Set(['knowledge-update', 'multi-session', 'single-session-user', 'single-session-preference', 'temporal-reasoning']);
 const MECHANISMS = ['window-anaphora', 'index-mismatch', 'fragmentation', 'dense-window', 'lossy-detail', 'selection-standard', 'over-merge', 'one-off-kept', 'abstention'];
 const COUNTS = { 'window-anaphora': [3, 4], 'index-mismatch': [3, 4], fragmentation: [3, 4], 'dense-window': [3, 4], 'lossy-detail': [3, 4], 'selection-standard': [2, 2], abstention: [2, 2] };
-const CHUNK_CHARS = DEFAULTS.autoExtractMaxChars; // 12000
+const CHUNK_CHARS = TUNING.autoExtractMaxChars; // 12000
 const TOOL_CHARS = 4_000; // the constant auto-extract passes as toolCharsPerChunk
-const EVERY = DEFAULTS.autoExtractEveryTurns; // 3
+const EVERY = TUNING.autoExtractEveryTurns; // 3
 const HINTS = /后来|改了吗|变了吗|更新|作废|最新|取消|撤回|修改|有没有变/u;
 const norm = (s) => String(s).replace(/[\s:=：`'"“”]/gu, '').toLowerCase();
 const alts = (key) => String(key).split('|');

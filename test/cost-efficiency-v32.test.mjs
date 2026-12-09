@@ -6,12 +6,12 @@ import path from 'node:path';
 
 import { resolveDreamPreset } from '../src/dream-subagent.js';
 import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage } from '../src/dream-session-text.js';
-import { resolveConfig } from '../src/config.js';
 import { buildPaths } from '../src/paths.js';
 import { MemoryStore } from '../src/store.js';
 import { ProjectState } from '../src/state.js';
 import { buildSuspects } from '../src/dream-focus.js';
 import { runAutoExtract } from '../src/auto-extract.js';
+import { testConfig } from './helpers.mjs';
 
 function ev(seq, type, data, time = Date.UTC(2026, 11, 2, 10, 0, seq)) {
   return { seq, type, time, data };
@@ -71,7 +71,7 @@ test('Outcome Ledger records helped/contradicted signals and surfaces contradict
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = resolveConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   const state = new ProjectState(paths);
@@ -107,7 +107,7 @@ test('auto-extract skips trivial continuation/ack windows with zero model calls'
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = resolveConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   const state = new ProjectState(paths);

@@ -81,7 +81,7 @@ test('a success in another working directory does not establish an intervening r
 
 test('a recovery launches full Dream at turn end before the regular interval and settles normal coverage', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: true, minSessions: 10, minHours: 24, autoExtract: false });
-  await env.runtime.setOverrides({ dreamAnalyzerProvider: 'configured', dreamAnalyzerModel: 'fast', dreamReasoningEffort: 'off' });
+  await env.runtime.setOverrides({ dreamAnalyzerProvider: 'configured', dreamAnalyzerModel: 'fast' });
   await env.pctx.state.markDreamDone();
   const dialogueAt = env.pctx.state.snapshot().lastDialogueDreamAt;
   const session = { id: 'auto-recovery', header: { id: 'auto-recovery', cwd: env.workspaceDir } };
@@ -114,7 +114,7 @@ test('a recovery launches full Dream at turn end before the regular interval and
   env.host.services.subagents = {
     async startActivation(spec) {
       launches += 1;
-      assert.deepEqual(spec.agentOptions, { provider: 'configured', model: 'fast', reasoningEffort: 'off' });
+      assert.deepEqual(spec.agentOptions, { provider: 'configured', model: 'fast' });
       assert.match(spec.prompt[0].text, /background consolidation pass/u);
       assert.match(spec.prompt[0].text, /format documented in the release guide/u);
       assert.doesNotMatch(spec.prompt[0].text, /Future turn must stay outside this run/u);
@@ -145,7 +145,7 @@ test('a recovery launches full Dream at turn end before the regular interval and
   assert.equal(state.lastDialogueDreamAt, dialogueAt);
   const [run] = await listRunManifests(env.pctx.paths);
   assert.equal(run.manifest.reason, IMMEDIATE_DREAM);
-  assert.deepEqual(run.manifest.models, { agent: 'configured/fast', reasoningEffort: 'off' });
+  assert.deepEqual(run.manifest.models, { agent: 'configured/fast' });
 });
 
 test('an explicit correction triggers ordinary Dream with related prior sessions and keeps proposals under review', async (t) => {

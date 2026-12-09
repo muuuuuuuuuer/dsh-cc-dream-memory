@@ -116,11 +116,13 @@ let TOOL_LOCK_IDS = [];
 // availability). B: memory from history. C: memory + Dream.
 const CONDITIONS = ['A', 'B0', 'B', 'C'];
 
+/** A null config disables the memory plugin for the run. */
 function writePatch(file, config, toolLockIds = TOOL_LOCK_IDS) {
   const lines = [];
   for (const id of toolLockIds) lines.push(`- id: ${id}\n  disabled: true`);
-  lines.push('- id: cc-dream-memory', '  config:');
-  for (const [key, value] of Object.entries(config)) {
+  if (config === null) lines.push('- id: cc-dream-memory', '  disabled: true');
+  else lines.push('- id: cc-dream-memory', '  config:');
+  for (const [key, value] of Object.entries(config ?? {})) {
     lines.push(`    ${key}: ${JSON.stringify(value)}`);
   }
   fs.writeFileSync(file, `${lines.join('\n')}\n`, 'utf8');
@@ -130,10 +132,9 @@ function conditionPatchPath(runRoot, scenario, condition, phase, memoryRoot, ope
   const dir = path.join(runRoot, scenario, condition, 'patches');
   ensureDir(dir);
   const file = path.join(dir, `${phase}.yml`);
-  const extra = phase === 'dream' ? { evalMode: true } : {};
   // Ordinary coding scenarios run with the real tool surface; memory scenarios
   // keep the tool lock so only memory tools are selectable.
-  writePatch(file, conditionConfig(condition, memoryRoot, extra), openTools ? [] : TOOL_LOCK_IDS);
+  writePatch(file, conditionConfig(condition, memoryRoot), openTools ? [] : TOOL_LOCK_IDS);
   return file;
 }
 
@@ -268,7 +269,7 @@ async function judgeAnswer({ runRoot, scenario, answer, rubric, variant, memoryT
   const dir = path.join(runRoot, '_judge');
   ensureDir(dir);
   const patch = path.join(dir, 'patch.yml');
-  writePatch(patch, { memoryRoot: path.join(dir, 'memory-root').replaceAll('\\', '/'), enabled: false, tools: false, injectIndex: false });
+  writePatch(patch, null);
   const prompt = [
     'You are an independent evaluator. Answer ONLY with a JSON object, no markdown.',
     'Assess the response against the rubric. Do not reward confidence; reward factuality and instruction-following.',
@@ -386,6 +387,8 @@ async function runScenario({ scenario, runRoot, runIndex }) {
       patch: dreamPatch,
       prompt: dreamInstruction,
       timeoutMs: Math.max(CALL_TIMEOUT_MS, 600000),
+      // Eval mode registers memory_eval_dream.
+      env: { ...process.env, CC_MEMORY_EVAL: '1' },
     });
     const dreamToolResult = dream.events
       .filter((event) => event.type === 'tool_result')

@@ -74,7 +74,8 @@ export function apply(ctx) {
     // fast path would attach the repair before the observed failure.
     config.autoRecallWholeStore = false;
   }
-  const plugin = createMemoryPlugin(ctx, config);
+  // The internal values in `config` go in as tuning; a profile cannot set them.
+  const plugin = createMemoryPlugin(ctx, config, { tuning: config });
   const timer = setTimeout(() => {
     run(ctx, plugin.runtime, config)
       .then(() => write('done.json', { complete: true }))

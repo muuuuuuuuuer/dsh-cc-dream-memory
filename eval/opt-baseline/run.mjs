@@ -22,7 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { resolveConfig, DEFAULTS } from '../../src/config.js';
+import { resolveConfig, TUNING } from '../../src/config.js';
 import { buildPaths } from '../../src/paths.js';
 import { MemoryStore } from '../../src/store.js';
 import { expandQueryTerms } from '../../src/recall-aliases.js';
@@ -82,7 +82,7 @@ function parseArgs(argv) {
     reference: '',
     save: '',
     compare: '',
-    timeout: DEFAULTS.recallTimeoutMs,
+    timeout: TUNING.recallTimeoutMs,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -95,8 +95,8 @@ function parseArgs(argv) {
     else if (token === '--save' && argv[i + 1]) { args.save = argv[i + 1]; i += 1; }
     else if (token.startsWith('--compare=')) args.compare = token.slice('--compare='.length);
     else if (token === '--compare' && argv[i + 1]) { args.compare = argv[i + 1]; i += 1; }
-    else if (token.startsWith('--timeout=')) args.timeout = Math.max(200, Number(token.slice('--timeout='.length)) || DEFAULTS.recallTimeoutMs);
-    else if (token === '--timeout' && argv[i + 1]) { args.timeout = Math.max(200, Number(argv[i + 1]) || DEFAULTS.recallTimeoutMs); i += 1; }
+    else if (token.startsWith('--timeout=')) args.timeout = Math.max(200, Number(token.slice('--timeout='.length)) || TUNING.recallTimeoutMs);
+    else if (token === '--timeout' && argv[i + 1]) { args.timeout = Math.max(200, Number(argv[i + 1]) || TUNING.recallTimeoutMs); i += 1; }
     else throw new Error(`Unknown or incomplete argument: ${token}`);
   }
   if (args.repeats > 30 || (!args.live && args.repeats !== 1)) throw new Error('--repeats requires --live and accepts 1–30');
@@ -219,11 +219,9 @@ async function invokeAttachRecall({ query, ...options }) {
 
 function createRecallSession({ store, paths, user, streamImpl, configOverrides = {}, implementation = CURRENT_IMPLEMENTATION }) {
   const { attachRecall, resolveConfig } = implementation;
-  const cfg = resolveConfig({
-    memoryRoot: path.dirname(path.dirname(paths.projectDir)),
-    recallMode: 'model',
-    ...configOverrides,
-  });
+  // Internal values go in `tuning`; a reference build from before 0.35 reads them from the profile.
+  const values = { memoryRoot: path.dirname(path.dirname(paths.projectDir)), recallMode: 'model', ...configOverrides };
+  const cfg = resolveConfig(values, { tuning: values });
   let lastRecall = null;
   let preStepHandler = null;
   const agent = { id: 'opt-baseline' };
@@ -270,7 +268,10 @@ function createRecallSession({ store, paths, user, streamImpl, configOverrides =
   attachRecall({ agent, agentCtx, runtime, config: () => options });
   return {
     dismissed, flags, calls,
-    configure: (overrides) => { options = resolveConfig({ ...cfg, ...overrides }); },
+    configure: (overrides) => {
+      const values = { ...cfg, ...overrides };
+      options = resolveConfig(values, { tuning: values });
+    },
     turn: async (query, { signal, stream } = {}) => {
       if (stream) transport = stream;
       lastRecall = null;

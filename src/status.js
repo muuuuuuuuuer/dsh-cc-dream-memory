@@ -61,13 +61,10 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoDreamEnabled',
   'dreamAnalyzerProvider',
   'dreamAnalyzerModel',
-  'dreamReasoningEffort',
   'indexMaxLines',
   'indexMaxBytes',
   'autoRecallMaxFiles',
   'autoRecallMaxChars',
-  'autoRecallWholeStore',
-  'recallAfterToolFailure',
   'recallMode',
   'recallModel',
   'autoExtract',
@@ -118,14 +115,11 @@ export const TOGGLE_FIELDS = Object.freeze([
   'autoMemoryEnabled',
   'autoDreamEnabled',
   'autoExtract',
-  'recallAfterToolFailure',
-  'autoRecallWholeStore',
 ]);
 
 /** Error codes that are caller mistakes (HTTP maps them to 400). */
 export const BAD_REQUEST_CODES = Object.freeze([
   'invalid-dream-model',
-  'invalid-dream-effort',
   'invalid-kind',
   'wiki-readonly',
   'WIKI_LINKS',
@@ -1412,33 +1406,27 @@ export function createStatusService(runtime) {
     return listings.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
   }
 
-  async function dreamEfforts(provider, model) {
-    if (!provider || !model) throw coded('invalid-dream-model', 'Choose a Dream model and its provider.');
+  /** Throws unless the host offers this model. */
+  async function checkDreamModel(provider, model) {
     const llm = rt.ctx?.get?.('llm');
     if (!llm?.resolveModelInfo) {
-      if ((await dreamModels()).some((item) => item.provider === provider && item.model === model)) return [];
+      if ((await dreamModels()).some((item) => item.provider === provider && item.model === model)) return;
       throw coded('invalid-dream-model', 'This model is unavailable in the host.');
     }
-    let info;
     try {
-      info = await llm.resolveModelInfo(provider, model);
+      await llm.resolveModelInfo(provider, model);
     } catch (error) {
       throw coded('invalid-dream-model', error?.message || 'This model is unavailable in the host.');
     }
-    return (info?.reasoning?.efforts ?? []).map(({ id, name }) => ({ id, name }));
   }
 
   async function saveDreamModel(patch) {
-    const { provider, model, reasoningEffort } = patch ?? {};
+    const { provider, model } = patch ?? {};
     if (typeof provider !== 'string' || typeof model !== 'string' || Boolean(provider.trim()) !== Boolean(model.trim())) {
       throw coded('invalid-dream-model', 'Choose a Dream model and its provider, or use the conversation model.');
     }
-    if (typeof reasoningEffort !== 'string') throw coded('invalid-dream-effort', 'Choose a listed reasoning effort or use the default.');
-    const route = { dreamAnalyzerProvider: provider.trim(), dreamAnalyzerModel: model.trim(), dreamReasoningEffort: reasoningEffort.trim() };
-    const efforts = route.dreamAnalyzerProvider ? await dreamEfforts(route.dreamAnalyzerProvider, route.dreamAnalyzerModel) : [];
-    if (route.dreamReasoningEffort && !efforts.some(({ id }) => id === route.dreamReasoningEffort)) {
-      throw coded('invalid-dream-effort', 'The selected model does not offer this reasoning effort.');
-    }
+    const route = { dreamAnalyzerProvider: provider.trim(), dreamAnalyzerModel: model.trim() };
+    if (route.dreamAnalyzerProvider) await checkDreamModel(route.dreamAnalyzerProvider, route.dreamAnalyzerModel);
     await rt.setOverrides(route);
     return route;
   }
@@ -1658,7 +1646,6 @@ export function createStatusService(runtime) {
     saveRules,
     toggle,
     dreamModels,
-    dreamEfforts,
     saveDreamModel,
     dream,
     deleteFile,

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { loadModule, makeTempDir } from './helpers.mjs';
+import { loadModule, makeTempDir, testConfig } from './helpers.mjs';
 
 const exists = (target) => access(target).then(() => true, () => false);
 
@@ -18,7 +18,7 @@ async function setup(t) {
   const tmp = await makeTempDir(t);
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = resolveConfig({ memoryRoot: path.join(tmp, 'memory-root') });
+  const config = testConfig({ memoryRoot: path.join(tmp, 'memory-root') });
   const paths = buildPaths({ memoryRoot: config.memoryRoot, homeDir: path.join(tmp, 'home'), workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   await store.ensure();

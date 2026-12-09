@@ -8,7 +8,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseCited, wikiHealthCounts } from '../web/wiki-model.js';
-import { resolveConfig } from '../src/config.js';
 import { checkCitation } from '../src/citation.js';
 import { attachRecall } from '../src/recall.js';
 import { buildFocus } from '../src/dream-focus.js';
@@ -18,6 +17,7 @@ import {
   WIKI_VERIFY_DAYS, wikiHealth, wikiLinkGraph, wikiOverview, wikiSizeProblem, wikiSuspects, wikiUsage, wikiUsageLine,
 } from '../src/wiki.js';
 import { importExportModule, makeEnv, mountDreamFixture, streamOf, toolsEnv } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 const USER = 'The release command is pnpm release for production.';
 const TESTING = 'Integration tests always hit the real database.';
@@ -100,8 +100,8 @@ test('automatic Dream proposes a recurring workflow from a small store once two 
 });
 
 test('there is no total wiki limit by default, and a configured one is still enforced', async (t) => {
-  assert.equal(resolveConfig({}).wikiTotalMaxChars, 0);
-  assert.equal(resolveConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500, 'a limit below a useful page is raised');
+  assert.equal(testConfig({}).wikiTotalMaxChars, 0);
+  assert.equal(testConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500, 'a limit below a useful page is raised');
   const env = await makeEnv(t);
   await writePage(env.store, 'one', { body: 'x'.repeat(7000) });
   await writePage(env.store, 'two', { body: 'x'.repeat(7000) });

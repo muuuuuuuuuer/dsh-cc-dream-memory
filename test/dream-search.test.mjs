@@ -10,11 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { MEMORY_SELECTION } from '../src/rules.js';
-import { resolveConfig } from '../src/config.js';
 import { createDreamSearch, probeSearchAvailable, searchAvailable } from '../src/dream-search.js';
 import { buildSessionTranscript, chunkTranscript, countFailedToolResults, renderTranscriptPage } from '../src/dream-session-text.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { mountDreamFixture, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 const text = (seq, role, body, source) => ({
   seq, type: `${role}/message`, time: Date.UTC(2026, 10, 20, 9, seq),
@@ -68,8 +68,8 @@ test('failed tool results are counted from errors and non-zero exit codes only',
 });
 
 test('dreamMaxTasks offers ten sessions by default', () => {
-  assert.equal(resolveConfig({}).dreamMaxTasks, 10);
-  assert.equal(resolveConfig({ dreamMaxTasks: 3 }).dreamMaxTasks, 3);
+  assert.equal(testConfig({}).dreamMaxTasks, 10);
+  assert.equal(testConfig({ dreamMaxTasks: 3 }).dreamMaxTasks, 3);
 });
 
 test('Dream search falls back to session events when a hit has no best match', async () => {

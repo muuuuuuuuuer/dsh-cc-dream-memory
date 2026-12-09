@@ -13,7 +13,7 @@ import { dreamSwitchJournalPath, prepareShadow } from '../src/dream-shadow.js';
 import { listSwitches } from '../src/dream.js';
 import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { makeTempDir } from './helpers.mjs';
+import { makeTempDir, testConfig } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
 for (const interruptedAt of ['first-write', 'after-settlement']) {
@@ -125,7 +125,7 @@ test('a native volatile edit refreshes open agents and keeps the host value at r
   await plugin.runtime.drain();
   assert.match(text(), /<index>/);
   assert.equal(restricted, false);
-  assert.equal(new MemoryRuntime(host, resolveConfig(rawConfig), { rawConfig }).config.enabled, true);
+  assert.equal(new MemoryRuntime(host, testConfig(rawConfig), { rawConfig }).config.enabled, true);
 });
 
 test('explicit Markdown applicability filters automatic recall', async (t) => {

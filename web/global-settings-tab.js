@@ -89,8 +89,6 @@ function GlobalSettingsTab(props) {
         ['autoMemoryEnabled', 'settings.autoMemory', 'settings.autoMemoryHint', config.autoMemoryEnabled, !config.enabled],
         ['autoDreamEnabled', 'settings.autoDream', 'settings.autoDreamHint', config.autoDreamEnabled, !config.enabled],
         ['autoExtract', 'settings.autoExtract', 'settings.autoExtractHint', config.autoExtract, !config.enabled || !config.autoMemoryEnabled],
-        ['recallAfterToolFailure', 'settings.recallAfterFailure', 'settings.recallAfterFailureHint', config.recallAfterToolFailure, !config.enabled || !config.autoMemoryEnabled],
-        ['autoRecallWholeStore', 'settings.recallWholeStore', 'settings.recallWholeStoreHint', config.autoRecallWholeStore, !config.enabled || !config.autoMemoryEnabled],
       ]
     : [];
 

@@ -148,7 +148,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 2. **转写**：宿主注入的内容（指令、runtime context、技能目录、自动召回）一律不进转写。每段带标签：`[user]` 是用户打的字，`[user-pasted]` 是用户转发的长材料，`[assistant]` / `[tool-call]` / `[tool-result]` / `[tool-error]` 是过程记录，并带 `--- YYYY-MM-DD ---` 日期标记。
 3. **分批复查**：按已选对话范围提取带原文引用的事实。Dream 完成一批就提交，处理完成的连续范围才推进会话游标。
 4. **整理**：模型输出要写入哪些笔记（name/description/type/body）与哪些笔记该退休，可用 `--focus` 指定这一轮优先关注的主题。
-5. **校验**：路径必须在 memory 目录内、只允许 `.md`、笔记数与正文长度有上限；单条正文超过 `dreamMaxFileChars` 的不写入。
+5. **校验**：路径必须在 memory 目录内、只允许 `.md`、笔记数与正文长度有上限；单条正文超过内部上限 `maxContentBytes`（128 KB）的不写入。
 6. **证据检查**：读过会话时，新事实须有操作级引用，宿主核对引用是否存在并记录真实来源；新 `user`/`feedback` 事实仍须有 `[user]` 来源。完整既有用户类记忆的原句可跨文件搬运，不必重读旧会话；项目/参考记忆不能借此升级成用户偏好。引用存在不证明语义正确。宿主列出正文删行并告警；任何写入被过滤，相关批次的删除改动一并停用。
 7. **副本而不是直接写**：分析结果先写进 `.dreams/shadow/`（当前记忆的完整副本），与当前记忆逐文件比对得出新增/修改/删除。没有差异时这一轮记为 `nothing-new`；有差异时把副本路径与差异清单记进 state，等你切换或丢弃。
 8. **切换**（`/memory dream switch` 或 UI）：先把当前记忆目录整目录备份到 `.dreams/<ts>/`，再把副本文件写回、把副本里删掉的文件移入回收站、把副本的 `MEMORY.md` 写回并重建索引（`MOVED TO` 退休桩保留），写 `meta.json`（含每个文件切换后的哈希）与 changelog；之后可用 `/memory undo` 退回去。
@@ -269,34 +269,20 @@ node eval/run.mjs --runs 1
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `enabled` | `true` | 插件功能总开关（可被 `/memory plugin off` 的运行时 override 覆盖；**不再阻止插件加载**，因此可从 UI 重新开启） |
-| `autoMemoryEnabled` | `true` | auto memory 开关：注入 + 自动写入；`/memory on/off` 写这个 |
+| `enabled` | `true` | 插件功能总开关；可被运行时 override 覆盖，不阻止插件加载，因此可以从 UI 重新打开 |
+| `autoMemoryEnabled` | `true` | auto memory：注入 + 自动写入；`/memory on/off` 写这个；`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 直接关闭 |
 | `memoryRoot` | `''` | 记忆根目录，空 = `$DSH_HOME/cc-memory`；支持 `~/` |
-| `recallMode` | `model` | 自动召回：`model`（唯一 selector）/ `off`；`lexical` 与 `autoRecall` 已删除 |
-| `recallProvider` / `recallModel` | `''` | selector 模型对；空 = 默认模型 |
-| `recallTimeoutMs` / `recallMaxCandidates` | `4000` / `200` | selector 超时 / manifest 候选上限 |
-| `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数；笔记整条附上，装不下给指针 |
-| `autoRecallWholeStore` | `true` | 记忆合计装得进 `autoRecallMaxChars` 时，开场整条附上全部笔记，不调用 selector |
-| `autoExtract` | `true` | turn/end 后自动抽取；进程内工具循环，直接过 `memory_save` |
-| `autoExtractEveryTurns` | `3` | 普通对话的批量检查间隔，明确记忆请求和纠正可提前触发 |
-| `autoExtractIdleMs` | `60000` | 普通短会话的空闲补扫间隔，设为 `0` 关闭补扫 |
-| `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次最多写入条数 / 转写预算 |
-| `autoExtractTimeoutMs` | `60000` | 单次抽取总超时 |
-| `subagentMemory` | `off` | 子代理记忆唯一策略：`off` / `shared` |
-| `indexMaxLines` / `indexMaxBytes` | `200` / `25600` | 每次注入的索引预算（官方 200 行/25KB；token 成本更高） |
-| `autoDreamEnabled` | `false` | 自动 dreaming（建议先手动跑几次再开） |
-| `minHours` / `minSessions` | `24` / `5` | 常规对话整理的间隔和活动阈值。重复主题可提前满足会话数量要求，定向维护可以绕过常规对话冷却。`minSessions: 1` 可开启单会话常规复查 |
-| `scanThrottleMs` | `600000` | 扫描节流 |
-| `lockTtlMs` | `3600000` | 锁过期回收 |
-| `dreamAllowDelete` | `true` | 允许 Dream 在副本里删掉笔记（切换时进 `.trash/`，可恢复） |
-| `dreamMaxFileChars` | `100000` | 单次写入的正文上限；模型想写的正文超了就拒绝这条写入 |
-| `rulesMaxChars` | `8000` | 注入规则（memory-rules.md）允许的最大字符数，超出拒绝保存 |
-| `secretScan` | `warn` | 写记忆/dream 写文件/改 rules 前的机密扫描：`warn`（写入但带 warnings）/ `deny`（拒绝）/ `off` |
-| `policyDuplicateThreshold` / `policySuggestThreshold` | `0.82` / `0.55` | 重复阈值 / 相似候选阈值 |
-| `projectId` | `''` | **v9** 显式项目身份（优先级最高）；空则读 workspace 标记 > git root > workspace |
-| `tools` / `commands` / `ui` | `true` | 各面开关 |
-| `evalMode` | `false` | **仅评估用**：为 true 时额外注册 `memory_eval_dream`（正常使用不要开启） |
-| `contextOrder` | `850` | 注入 context 的排序 |
+| `projectId` | `''` | 显式项目身份（优先级最高）；空则依次用工作区标记、git 根、工作区 |
+| `recallMode` | `model` | 自动召回：`model`（每条消息一次 selector 调用）/ `off` |
+| `recallWaitMs` | `2500` | 新消息最多等召回这么久；没等到先放行，结果在同一宿主轮的下一步附上；`0` 等完整个选择 |
+| `recallProvider` / `recallModel` | `''` | 召回和自动抽取共用的模型对；两项都填才生效，空 = 当前会话模型 |
+| `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆 |
+| `userMemory` | `global` | `global`：type `user` 笔记跨项目共享；`project`：留在各项目里 |
+| `subagentMemory` | `off` | `off`：子代理不注入、不可写；`shared`：读写项目库。旧 profile 里的 `own` 按 `off` 读入 |
+| `autoDreamEnabled` | `false` | 自动 Dream；提案仍要人审 |
+| `dreamAnalyzerProvider` / `dreamAnalyzerModel` | `''` | Dream 用的模型对；两项都填才生效，空 = 当前会话模型 |
+
+profile 只能设这 14 项，其余键一律忽略。召回超时、自动抽取节奏、Dream 节奏、各种上限等是内部值，见 `docs/ARCHITECTURE.md` 第 9 节。
 
 ## 数据安全与可恢复性
 

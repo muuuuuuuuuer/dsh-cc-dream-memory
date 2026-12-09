@@ -119,12 +119,8 @@ test('eval harness: every condition shares one project identity, so a copied mem
 });
 
 test('eval harness: only condition A runs without memory', () => {
-  assert.equal(conditionConfig('A', 'x').tools, false);
-  assert.equal(conditionConfig('A', 'x').autoMemoryEnabled, false);
-  for (const condition of ['B0', 'B', 'C']) {
-    assert.equal(conditionConfig(condition, 'x').tools, true, condition);
-    assert.equal(conditionConfig(condition, 'x').injectIndex, true, condition);
-  }
+  assert.equal(conditionConfig('A', 'x'), null, 'the plugin is disabled for A');
+  for (const condition of ['B0', 'B', 'C']) assert.equal(conditionConfig(condition, 'x').autoMemoryEnabled, true, condition);
 });
 
 test('eval harness: a format complaint only counts when the task states a format', () => {

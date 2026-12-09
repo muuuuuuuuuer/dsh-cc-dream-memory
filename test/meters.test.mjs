@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { resolveConfig } from '../src/config.js';
 import { buildPaths } from '../src/paths.js';
 import { MemoryStore } from '../src/store.js';
 import { citationProofs } from '../src/dream-evidence.js';
@@ -13,6 +12,7 @@ import { annotateTrust } from '../src/status.js';
 import { isFailureRecall, parseRecall } from '../web/recall-row.js';
 import { normalizeStatus } from '../web/normalize.js';
 import { toolsEnv } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 test('runToolLoop appends transparent meter to tool replies without breaking repeat detection', async () => {
   const seenToolReplies = [];
@@ -107,7 +107,7 @@ test('web RecallRow parser handles outcome meters and detects tool-failure recal
 test('cited tool-result evidence preserves toolName so claim support accepts naming the cited tool', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-toolname-cite-'));
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {}));
-  const cfg = resolveConfig({ memoryRoot: path.join(root, 'm') });
+  const cfg = testConfig({ memoryRoot: path.join(root, 'm') });
   const paths = buildPaths({ memoryRoot: cfg.memoryRoot, projectRoot: path.join(root, 'w') });
   const shadowStore = new MemoryStore({ paths, getConfig: () => cfg });
   await shadowStore.writeRawEntry('project_fixture.md', {

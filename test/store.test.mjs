@@ -10,13 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import {
-  assertRejectsWithCode,
-  countOccurrences,
-  loadModule,
-  makeTempDir,
-  splitLines,
-} from './helpers.mjs';
+import { assertRejectsWithCode, countOccurrences, loadModule, makeTempDir, splitLines, testConfig } from './helpers.mjs';
 
 let depsPromise;
 
@@ -40,7 +34,7 @@ async function newStore(t, configOverrides = {}) {
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
   const memoryRoot = path.join(tmp, 'memory-root');
-  const config = resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const paths = buildPaths({ memoryRoot: config.memoryRoot, homeDir: home, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   await store.ensure();

@@ -648,32 +648,25 @@ test('client: discovers the API bridge via a credentialed same-origin request', 
   assert.equal(view.inject({ sessionId: 'session-bridge' }).memBackend.mode, 'api');
 });
 
-test('client: loads model-specific Dream effort options and saves the exact route', async () => {
+test('client: loads Dream model choices and saves the exact route', async () => {
   const model = { provider: 'gateway', providerName: 'Gateway', model: 'team/model', name: 'Team model' };
-  const effort = { id: 'off', name: 'Off' };
   const client = await loadClient({
     apiBridge: { base: '/api/cc-memory', token: 'model-token' },
     fetchImpl: async (url, options) => {
       assert.match(url, /\/dream-models/u);
       assert.equal(options.headers['x-cc-memory-token'], 'model-token');
       if (options.method === 'POST') {
-        assert.deepEqual(JSON.parse(options.body), { sessionId: 'dream-settings', provider: 'gateway', model: 'team/model', reasoningEffort: 'off' });
+        assert.deepEqual(JSON.parse(options.body), { sessionId: 'dream-settings', provider: 'gateway', model: 'team/model' });
         return { ok: true, json: async () => ({ ok: true }) };
       }
-      const query = new URL(url, 'http://localhost').searchParams;
-      const response = query.has('provider') ? { efforts: [effort] } : { models: [model] };
-      if (query.has('provider')) {
-        assert.equal(query.get('provider'), 'gateway');
-        assert.equal(query.get('model'), 'team/model');
-      }
-      return { ok: true, json: async () => ({ ok: true, ...response }) };
+      return { ok: true, json: async () => ({ ok: true, models: [model] }) };
     },
   });
   const { slotDefinitions } = await mountClient(client);
   const backend = findDefinition(slotDefinitions, 'conversation.view').inject('dream-settings').memBackend;
   assert.deepEqual(await backend.dreamModels(), [model]);
-  assert.deepEqual(await backend.dreamEfforts(model.provider, model.model), [effort]);
-  assert.equal((await backend.saveDreamModel({ provider: model.provider, model: model.model, reasoningEffort: effort.id })).ok, true);
+  assert.equal(backend.dreamEfforts, undefined);
+  assert.equal((await backend.saveDreamModel({ provider: model.provider, model: model.model })).ok, true);
 });
 
 test('client: renders memories before requesting coverage and loads it on the Dream tab', async () => {

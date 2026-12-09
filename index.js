@@ -30,21 +30,19 @@ export const inject = ['tools', 'systemPrompt'];
 export const Config = Schema.object({
   enabled: Schema.boolean().default(DEFAULTS.enabled).description('Enable or disable all memory features without unloading the plugin.').volatile(),
   autoMemoryEnabled: Schema.boolean().default(DEFAULTS.autoMemoryEnabled).description('Enable automatic index injection, recall, and learning.').volatile(),
-  autoDreamEnabled: Schema.boolean().default(DEFAULTS.autoDreamEnabled).description('Enable automatic background Dream consolidation and recovery triggers.').volatile(),
-  autoExtract: Schema.boolean().default(DEFAULTS.autoExtract).description('Enable background turn-end memory extraction.').volatile(),
+  memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
+  projectId: Schema.string().default(DEFAULTS.projectId).description('Optional explicit project identity; empty uses the workspace marker or git root.'),
   recallMode: Schema.union(['model', 'off']).default(DEFAULTS.recallMode).description('Automatic recall mode.'),
-  recallAfterToolFailure: Schema.boolean().default(DEFAULTS.recallAfterToolFailure).description('Attach one scoped remedy after a mid-turn tool failure.').volatile(),
-  autoRecallWholeStore: Schema.boolean().default(DEFAULTS.autoRecallWholeStore).description('Attach all eligible notes whole without a selector call when they fit autoRecallMaxChars.').volatile(),
-  autoRecallMaxFiles: Schema.number().min(1).max(5).default(DEFAULTS.autoRecallMaxFiles).description('Maximum notes attached by the recall selector.'),
-  autoRecallMaxChars: Schema.number().min(200).max(20_000).default(DEFAULTS.autoRecallMaxChars).description('Character budget for automatic recall.'),
+  recallWaitMs: Schema.number().min(0).max(120_000).default(DEFAULTS.recallWaitMs).description('How long a new message waits for recall before the turn goes on (0 waits for the whole selection).'),
+  recallProvider: Schema.string().default(DEFAULTS.recallProvider).description('Optional provider for recall and extraction; set together with recallModel.'),
+  recallModel: Schema.string().default(DEFAULTS.recallModel).description('Optional model for recall and extraction; set together with recallProvider.'),
+  autoExtract: Schema.boolean().default(DEFAULTS.autoExtract).description('Enable background turn-end memory extraction.').volatile(),
   userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
-  subagentMemory: Schema.union(['off', 'shared']).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
-  dreamAllowDelete: Schema.boolean().default(DEFAULTS.dreamAllowDelete).description('Allow soft-deleting notes to .trash/.'),
+  // `own` was removed in 0.35; an old profile that still says it loads as off.
+  subagentMemory: Schema.union(['off', 'shared', Schema.const('own').hidden()]).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
+  autoDreamEnabled: Schema.boolean().default(DEFAULTS.autoDreamEnabled).description('Enable automatic background Dream consolidation and recovery triggers.').volatile(),
   dreamAnalyzerProvider: Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.').volatile(),
   dreamAnalyzerModel: Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.').volatile(),
-  dreamReasoningEffort: Schema.string().default(DEFAULTS.dreamReasoningEffort).description('Optional reasoning effort override for Dream.').volatile(),
-  secretScan: Schema.union(['warn', 'deny', 'off']).default(DEFAULTS.secretScan).description('Credential scan mode before saving notes or rules.'),
-  memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
 });
 
 function warn(scope, error) {
@@ -57,17 +55,18 @@ function warn(scope, error) {
  * await pending background work deterministically.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {unknown} rawConfig
+ * @param {{tuning?:Record<string, unknown>}} [options] internal tuning, for tests and evaluations
  * @returns {{runtime: MemoryRuntime|null, dispose: () => Promise<void>}}
  */
-export function createMemoryPlugin(ctx, rawConfig) {
+export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
   const cleanups = [];
   let toolsCleanup = null;
   let subagentCleanup = null;
   let runtime = null;
   try {
     const env = typeof process !== 'undefined' ? process.env : {};
-    const config = resolveConfig(rawConfig, { env });
-    runtime = new MemoryRuntime(ctx, config, { rawConfig, env });
+    const config = resolveConfig(rawConfig, { env, tuning });
+    runtime = new MemoryRuntime(ctx, config, { rawConfig, env, tuning });
 
     const mount = (name, register) => {
       try {

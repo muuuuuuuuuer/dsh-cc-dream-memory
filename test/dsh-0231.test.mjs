@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { callHttp, httpEnv } from './v10-helpers.mjs';
-import { resolveConfig } from '../src/config.js';
 import { MemoryRuntime } from '../src/runtime.js';
+import { testConfig } from './helpers.mjs';
 
 async function makeTempDir(t) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'dsh-memory-0231-'));
@@ -43,7 +43,7 @@ test('Dream admits history from the project root, subdirectories and linked work
   for (const first of [repo, worktree]) {
     // A profile-level storage override must not import transcripts from an unrelated repository.
     for (const projectId of ['', 'same-bucket']) {
-      const runtime = new MemoryRuntime({ get: () => sessionQuery }, resolveConfig({
+      const runtime = new MemoryRuntime({ get: () => sessionQuery }, testConfig({
         memoryRoot: path.join(tmp, 'memory'), sessionLookback: 4, projectId,
       }));
       const fromFirst = await runtime.storeFor(first);
@@ -56,7 +56,7 @@ test('Dream admits history from the project root, subdirectories and linked work
 });
 
 test('independent runtime toggles retain both updates on disk and on the next edit', async (t) => {
-  const config = resolveConfig({ memoryRoot: await makeTempDir(t) });
+  const config = testConfig({ memoryRoot: await makeTempDir(t) });
   const first = new MemoryRuntime({}, config);
   const second = new MemoryRuntime({}, config);
   first.overrides();

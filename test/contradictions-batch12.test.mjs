@@ -14,13 +14,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { resolveConfig } from '../src/config.js';
 import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { currentBody, mergeObservedEvidence } from '../src/memory-body.js';
 import { resolveEffectiveTrust } from '../src/trust.js';
-import { PLUGIN_ROOT, makeTempDir } from './helpers.mjs';
+import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
 // ---------------------------------------------------------------------------
@@ -48,7 +47,7 @@ test('C1: already-shown sourced notes use fast source-recheck path without invok
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
+    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
   );
   const pctx = await runtime.storeFor(dir);
   await pctx.store.saveEntry({
@@ -231,7 +230,7 @@ test('C5: setOverrides prunes keys persisted via live configEditor + volatile ou
       return undefined;
     },
   };
-  const runtime = new MemoryRuntime(ctx, resolveConfig(rawConfig), { rawConfig });
+  const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
   await fs.writeFile(runtime.overrideFile, JSON.stringify({ autoDreamEnabled: true, autoExtract: false }));
   assert.equal(runtime.config.autoDreamEnabled, false, 'a stale local override cannot shadow the host at startup');
   await runtime.setOverrides({ autoDreamEnabled: true });
@@ -244,13 +243,13 @@ test('C5: setOverrides prunes keys persisted via live configEditor + volatile ou
 test('C5: recall exposure feedback persists in state.json across runtime restarts', async (t) => {
   const dir = await makeTempDir(t, 'c5-persist-feedback-');
   const storeRoot = path.join(dir, 'store');
-  const r1 = new MemoryRuntime(null, resolveConfig({ memoryRoot: storeRoot }));
+  const r1 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
   const p1 = await r1.storeFor(dir);
   r1.rememberRecallFeedback('sess-restart', 'turn-1', { opening: [{ file: 'fix.md', revision: 'rev-1' }] }, p1);
   await r1.drain();
 
   // Brand-new runtime (simulating host restart / plugin reload)
-  const r2 = new MemoryRuntime(null, resolveConfig({ memoryRoot: storeRoot }));
+  const r2 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
   const p2 = await r2.storeFor(dir);
   const recovered = r2.recallFeedback('sess-restart', p2);
   assert.equal(recovered.length, 1);
@@ -258,7 +257,7 @@ test('C5: recall exposure feedback persists in state.json across runtime restart
   assert.equal(recovered[0].opening[0].file, 'fix.md');
 
   // Write a second half without reading into the new runtime's memory first.
-  const r3 = new MemoryRuntime(null, resolveConfig({ memoryRoot: storeRoot }));
+  const r3 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
   const p3 = await r3.storeFor(dir);
   r3.rememberRecallFeedback('sess-restart', 'turn-1', { execution: [{ file: 'remedy.md', revision: 'rev-2' }] }, p3);
   await r3.drain();

@@ -21,36 +21,17 @@
 
 ## Config（`src/config.js`，Lead 提供）
 
-`resolveConfig(raw)` 返回冻结对象：
+`resolveConfig(raw, { env, tuning })` 返回冻结对象：`DEFAULTS` 里的 14 个键来自 profile（`raw`），其余键是 `TUNING` 里的内部调节值，只能由 `tuning` 或环境变量 `CC_MEMORY_EVAL` 设置；另有 `evalMode`。
 
 ```js
-{
-  enabled: true,            // auto memory 总开关
-  memoryRoot: '',           // 空 => $DSH_HOME/cc-memory；支持 ~/ 前缀
-  indexMaxLines: 200,
-  indexMaxBytes: 25600,
-  autoDreamEnabled: false,
-  minHours: 24,
-  minSessions: 5,
-  scanThrottleMs: 600000,
-  lockTtlMs: 3600000,
-  dreamAnalyzerProvider: '',        // 与 dreamAnalyzerModel 成对；都填才指定模型
-  dreamAnalyzerModel: '',
-  dreamReasoningEffort: '',         // 空值使用默认档位，非空为模型提供方声明的档位
-  dreamAllowDelete: true,
-  dreamMaxTasks: 10,        // 子智能体 Dream：一次最多提供几个候选会话，其余留给下次
-  wikiPageMaxChars: 8000,   // wiki 页面（Dream 专写）：单页字符上限
-  wikiTotalMaxChars: 0,     // 所有 wiki 页面合计的字符预算；0 = 不限
-  dreamYieldToSubagents: false, // true: 用户子智能体在跑时先等待；开始后跑完不停
-  autoExtract: true,        // 每 turn 直接写入；无 Inbox staging
-  autoExtractSkipExternal: false, // true: 窗口里有 mcp__* / web_search / web_fetch 工具调用则跳过
-  userMemory: 'global',     // 'global'|'project'：type user 笔记存 <memoryRoot>/user/memory，所有项目共享
-  tools: true,
-  commands: true,
-  ui: true,
-  contextOrder: 850,
-  maxContentBytes: 131072,  // 单条记忆正文上限
-}
+export const DEFAULTS = {
+  enabled: true, autoMemoryEnabled: true, memoryRoot: '', projectId: '',
+  recallMode: 'model', recallWaitMs: 2500, recallProvider: '', recallModel: '',
+  autoExtract: true, userMemory: 'global', subagentMemory: 'off', autoDreamEnabled: false,
+  dreamAnalyzerProvider: '', dreamAnalyzerModel: '',
+};
+// TUNING：recallTimeoutMs、autoRecallMaxFiles/Chars、autoExtractEveryTurns、indexMaxLines/Bytes、
+// minHours、minSessions、scanThrottleMs、lockTtlMs、dreamMaxTasks、wikiPageMaxChars、tools、secretScan 等。
 ```
 
 ## `src/paths.js`（Lead）

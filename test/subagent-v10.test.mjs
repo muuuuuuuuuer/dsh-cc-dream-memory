@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { toolsEnv, exists } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 function subagent(id, { parentSession = 'main-session', origin } = {}) {
   const header = {};
@@ -30,9 +31,9 @@ async function seed(env) {
 test('v10 subagent: config defaults to off and validates the mode', async (t) => {
   const env = await toolsEnv(t);
   assert.equal(env.config.subagentMemory, 'off');
-  const invalid = env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'bogus' });
+  const invalid = testConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'bogus' });
   assert.equal(invalid.subagentMemory, 'off', 'invalid mode falls back to off');
-  const shared = env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'shared' });
+  const shared = testConfig({ memoryRoot: env.memoryRoot, subagentMemory: 'shared' });
   assert.equal(shared.subagentMemory, 'shared');
 });
 

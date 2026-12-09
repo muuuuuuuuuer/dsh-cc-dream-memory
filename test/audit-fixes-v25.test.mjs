@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { makeTempDir, loadModule } from './helpers.mjs';
+import { makeTempDir, loadModule, testConfig } from './helpers.mjs';
 import { toolsEnv, streamOf, exists } from './v10-helpers.mjs';
 
 const now = Date.parse('2026-11-15T10:00:00Z');
@@ -265,7 +265,7 @@ test('Dream uses the configured provider and model', async (t) => {
 
 test('the legacy dreamAgent config toggle is gone', async () => {
   const { resolveConfig } = await loadModule('../src/config.js', { requireExports: ['resolveConfig'] });
-  const config = resolveConfig({});
+  const config = testConfig({});
   assert.equal(Object.hasOwn(config, 'dreamAgent'), false);
 });
 

@@ -4,11 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveConfig, DEFAULTS } from '../src/config.js';
+import { TUNING } from '../src/config.js';
 import { buildPaths } from '../src/paths.js';
 import { MemoryStore } from '../src/store.js';
 import { expandQueryTerms } from '../src/recall-aliases.js';
 import { attachRecall, buildRecallText, rankForQuery, recallManifest, RECALL_SOURCE_KIND } from '../src/recall.js';
+import { testConfig } from './helpers.mjs';
 
 async function makeTempStore(t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-memory-opt-test-'));
@@ -17,14 +18,14 @@ async function makeTempStore(t) {
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = resolveConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   return { paths, store, config };
 }
 
 async function runPreStep({ store, paths, query, streamImpl, configOverrides = {} }) {
-  const cfg = resolveConfig({
+  const cfg = testConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
     autoRecallWholeStore: false,
@@ -312,7 +313,7 @@ test('renderRecallItems deduplicates a synthesized Wiki guide with rewritten hea
     streamImpl: stubStream,
   });
   assert.ok(stubRes.lastRecall.attached.includes('project_heron_409.md'));
-  assert.equal(DEFAULTS.recallTimeoutMs, 6_000);
+  assert.equal(TUNING.recallTimeoutMs, 6_000);
 });
 
 test('pre-prod and pre-production queries are scoped to staging, not production', async (t) => {
@@ -354,7 +355,7 @@ test('recall selector sends reasoningEffort off for DeepSeek routes and omits it
   });
   const captureEffort = async (selection, resolveModelInfo) => {
     let seenEffort;
-    const cfg = resolveConfig({
+    const cfg = testConfig({
       memoryRoot: path.dirname(path.dirname(paths.projectDir)),
       recallMode: 'model',
       autoRecallWholeStore: false,
@@ -419,7 +420,7 @@ test('empty-pool tool failure does not burn turn budget and tool-call arguments 
     description: 'Consult when HERON-503 occurs in staging',
     body: 'STATUS: current\n## Staging only\n\nHERON-503: Run `heron rebuild --env staging` then recheck.',
   });
-  const cfg = resolveConfig({
+  const cfg = testConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
     autoRecallWholeStore: false,
@@ -523,7 +524,7 @@ test('failure recall keeps multi-section procedure remedy when Applies-when head
       'Never run ops_qm7v2n4r in production; escalate to on-call.',
     ].join('\n'),
   });
-  const cfg = resolveConfig({
+  const cfg = testConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
     recallMode: 'model',
     autoRecallWholeStore: false,
@@ -596,7 +597,7 @@ async function stagingFailureRecall(t, body) {
   const file = 'project_heron_fixture.md';
   await store.writeRawEntry(file, { scope: 'project', type: 'project', name: 'Heron staging recovery',
     description: 'Use when a Heron staging check fails with HERON-503.', body });
-  const cfg = resolveConfig({ memoryRoot: path.dirname(path.dirname(paths.projectDir)), recallMode: 'model', autoRecallWholeStore: false, recallAfterToolFailure: true });
+  const cfg = testConfig({ memoryRoot: path.dirname(path.dirname(paths.projectDir)), recallMode: 'model', autoRecallWholeStore: false, recallAfterToolFailure: true });
   let preStep = null;
   let onSessionEvent = null;
   const agent = { id: 'sess-titled-failure' };

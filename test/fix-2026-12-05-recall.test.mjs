@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attachRecall, recallWaitOf, RECALL_SOURCE_KIND } from '../src/recall.js';
-import { resolveConfig } from '../src/config.js';
 import { runtimeEnv, streamOf } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 const userMessage = (text, id = 'u1') => ({ role: 'user', id, content: [{ type: 'text', text }], source: { kind: 'user' } });
 const reply = (text) => streamOf([{ type: 'text-delta', text }, { type: 'finish', reason: { kind: 'stop' } }]);
@@ -67,8 +67,8 @@ test('recallWaitOf clamps to the selector timeout and treats 0 as "wait for all"
   assert.equal(recallWaitOf({ recallWaitMs: 1000, recallTimeoutMs: 6000 }), 1000);
   assert.equal(recallWaitOf({ recallWaitMs: 9000, recallTimeoutMs: 6000 }), 0);
   assert.equal(recallWaitOf({ recallWaitMs: 0 }), 0);
-  assert.equal(resolveConfig({}).recallWaitMs, 2500);
-  assert.equal(resolveConfig({ recallWaitMs: 0 }).recallWaitMs, 0);
+  assert.equal(testConfig({}).recallWaitMs, 2500);
+  assert.equal(testConfig({ recallWaitMs: 0 }).recallWaitMs, 0);
 });
 
 test('a slow selector does not hold the step; its result is attached at the next step of the same turn', async (t) => {

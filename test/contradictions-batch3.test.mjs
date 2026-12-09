@@ -15,12 +15,11 @@ import path from 'node:path';
 import { wikiCreationGuidance } from '../src/wiki.js';
 import { attachRecall, buildRecallText } from '../src/recall.js';
 import { observedEvidenceSection } from '../src/memory-body.js';
-import { resolveConfig } from '../src/config.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import * as dreamCoverage from '../src/dream-coverage.js';
 import * as dreamAgent from '../src/dream-agent.js';
 import { buildSearchSnippets, scoreSearchEntry, searchTokens } from '../src/store-search.js';
-import { PLUGIN_ROOT, makeTempDir } from './helpers.mjs';
+import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
 // ---------------------------------------------------------------------------
@@ -45,7 +44,7 @@ test('C3: when a Wiki covers a cited note prose, recall compacts the source note
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
+    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
   );
   const pctx = await runtime.storeFor(dir);
 
@@ -160,7 +159,7 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    resolveConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true, autoRecallMaxChars: 12_000 }),
+    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true, autoRecallMaxChars: 12_000 }),
   );
   const pctx = await runtime.storeFor(dir);
 

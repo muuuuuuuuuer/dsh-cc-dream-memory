@@ -12,9 +12,9 @@ import { ProjectState } from '../src/state.js';
 import { BACKUP_MANIFEST, exportFullBackup, importFullBackup, importLegacyProject } from '../src/import-export.js';
 import { buildUserPaths, buildPaths, canonicalProjectRoot, projectDirNameOf, projectSlug } from '../src/paths.js';
 import { prepareProjectDir } from '../src/project-dir.js';
-import { resolveConfig } from '../src/config.js';
 import { MemoryStore } from '../src/store.js';
 import { toolsEnv } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 async function tmpDir(t, prefix = 'cc-memory-fix1205-') {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -28,7 +28,7 @@ async function storeIn(t) {
   const workspaceDir = path.join(tmp, 'ws');
   await fs.mkdir(workspaceDir, { recursive: true });
   const paths = buildPaths({ memoryRoot, workspaceDir });
-  const store = new MemoryStore({ paths, getConfig: () => resolveConfig({ memoryRoot }) });
+  const store = new MemoryStore({ paths, getConfig: () => testConfig({ memoryRoot }) });
   await store.ensure();
   return { tmp, paths, store, memoryRoot, workspaceDir };
 }

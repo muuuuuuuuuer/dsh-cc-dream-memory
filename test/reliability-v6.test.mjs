@@ -13,7 +13,7 @@
  *
  * Everything uses fake Host contexts and os.tmpdir() memory roots.
  */
-import { injectNow } from './helpers.mjs';
+import { injectNow, testConfig } from './helpers.mjs';
 import { withCordis } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,7 +85,7 @@ async function makeEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   return { mods, tmp, memoryRoot, workspaceDir, config };
 }
 

@@ -13,7 +13,7 @@
  *
  * Everything runs against fake Host contexts and os.tmpdir() memory roots.
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -76,7 +76,7 @@ async function makeEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   return { mods, tmp, memoryRoot, workspaceDir, config };
 }
 
@@ -478,7 +478,7 @@ test('v5: the status service returns version/health/rules and previews the edita
 
 test('v5: unknown config keys are ignored; DATA_SCHEMA exists', async (t) => {
   const env = await makeEnv(t);
-  const withUnknown = env.mods.config.resolveConfig({
+  const withUnknown = testConfig({
     memoryRoot: env.memoryRoot,
     unknownFutureKey: 'ignored',
     anotherOne: 42,
@@ -488,8 +488,8 @@ test('v5: unknown config keys are ignored; DATA_SCHEMA exists', async (t) => {
   assert.equal(Object.prototype.hasOwnProperty.call(withUnknown, 'anotherOne'), false);
   assert.equal(withUnknown.minHours, 7, 'known keys still apply next to unknown ones');
   assert.deepEqual(
-    env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot, unknownFutureKey: 'ignored' }),
-    env.mods.config.resolveConfig({ memoryRoot: env.memoryRoot }),
+    testConfig({ memoryRoot: env.memoryRoot, unknownFutureKey: 'ignored' }),
+    testConfig({ memoryRoot: env.memoryRoot }),
     'unknown keys must not shift any default',
   );
   assert.equal(env.mods.meta.DATA_SCHEMA, 1, 'DATA_SCHEMA constant must exist');

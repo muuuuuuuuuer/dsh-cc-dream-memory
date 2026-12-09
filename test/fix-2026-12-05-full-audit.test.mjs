@@ -21,10 +21,9 @@ import { exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { createStatusService } from '../src/status.js';
 import { createHttpHandler } from '../src/http.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { resolveConfig } from '../src/config.js';
 import { renderInline } from '../web/markdown.js';
 import { initializeReact } from '../web/react.js';
-import { makeTempDir } from './helpers.mjs';
+import { makeTempDir, testConfig } from './helpers.mjs';
 import { callHttp, fakeRes, runtimeEnv } from './v10-helpers.mjs';
 
 test('security: prompt wrappers escape embedded envelope tags in inject.js and recall.js', () => {
@@ -117,7 +116,7 @@ test('dream-search excludes memory_* tool calls/results from search hits', async
 test('storage: rejects Windows reserved device names, caps CJK slug UTF-8 bytes, and preserves created on backup restore', async (t) => {
   const tmp = await makeTempDir(t);
   const paths = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: path.join(tmp, 'ws') });
-  const store = new MemoryStore({ paths, getConfig: () => resolveConfig({}) });
+  const store = new MemoryStore({ paths, getConfig: () => testConfig({}) });
   await store.ensure();
 
   await assert.rejects(() => store.writeRawEntry('CON.md', { body: 'x', name: 'con', type: 'project' }), { code: 'INVALID_NAME' });
@@ -137,7 +136,7 @@ test('storage: rejects Windows reserved device names, caps CJK slug UTF-8 bytes,
   await exportFullBackup({ paths, targetDir: backupDir, store });
 
   const paths2 = buildPaths({ memoryRoot: path.join(tmp, 'mem2'), workspaceDir: path.join(tmp, 'ws') });
-  const store2 = new MemoryStore({ paths: paths2, getConfig: () => resolveConfig({}) });
+  const store2 = new MemoryStore({ paths: paths2, getConfig: () => testConfig({}) });
   await store2.ensure();
   await importFullBackup({ paths: paths2, sourceDir: backupDir, store: store2, overwrite: true });
   const restored = await store2.readEntry('project_keep.md');
@@ -191,7 +190,7 @@ test('runtime: mid-session workingDirectory switch updates bySession and parent 
       return undefined;
     },
   };
-  const runtime = new MemoryRuntime(ctx, resolveConfig({ memoryRoot: path.join(tmp, 'mem'), subagentMemory: 'shared' }));
+  const runtime = new MemoryRuntime(ctx, testConfig({ memoryRoot: path.join(tmp, 'mem'), subagentMemory: 'shared' }));
   const agent = { id: 'sess-main', session: { header: { id: 'sess-main', cwd: repoA } } };
   const pctxA = await runtime.forAgent(agent);
   assert.equal(pctxA.workspaceDir, repoA);

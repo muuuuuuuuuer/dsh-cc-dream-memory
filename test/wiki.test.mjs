@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attachRecall, buildRecallText, recallManifest } from '../src/recall.js';
 import { statusHidingPage } from '../src/memory-body.js';
-import { resolveConfig } from '../src/config.js';
 import { wikiLinks, resolveWikiLink } from '../src/wiki.js';
 import { mountDreamFixture, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
+import { testConfig } from './helpers.mjs';
 
 const event = (seq, type, text) => ({
   seq, type, time: Date.UTC(2026, 10, 20, 9, seq),
@@ -534,9 +534,9 @@ test('link helpers: file names with or without .md, and a bare slug for a wiki p
 });
 
 test('wiki limits have defaults and clamp', () => {
-  assert.equal(resolveConfig({}).wikiPageMaxChars, 8000);
-  assert.equal(resolveConfig({}).wikiTotalMaxChars, 0, 'no total limit by default');
-  assert.equal(resolveConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500);
-  assert.equal(resolveConfig({ wikiPageMaxChars: 10 }).wikiPageMaxChars, 500);
-  assert.equal(resolveConfig({ wikiTotalMaxChars: '12000' }).wikiTotalMaxChars, 12000);
+  assert.equal(testConfig({}).wikiPageMaxChars, 8000);
+  assert.equal(testConfig({}).wikiTotalMaxChars, 0, 'no total limit by default');
+  assert.equal(testConfig({ wikiTotalMaxChars: 100 }).wikiTotalMaxChars, 500);
+  assert.equal(testConfig({ wikiPageMaxChars: 10 }).wikiPageMaxChars, 500);
+  assert.equal(testConfig({ wikiTotalMaxChars: '12000' }).wikiTotalMaxChars, 12000);
 });

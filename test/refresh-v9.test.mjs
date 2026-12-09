@@ -4,7 +4,7 @@
  * Contract: docs/superpowers/specs/2026-11-07-v9-p0-contract.md §3.
  * Fake host + real runtime/store/inject in os.tmpdir(); no LLM.
  */
-import { withCordis } from './helpers.mjs';
+import { withCordis, testConfig } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -99,7 +99,7 @@ async function injectionEnv(t, configOverrides = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = mods.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = testConfig({ memoryRoot, ...configOverrides });
   const host = fakeHost({ workspaceDir });
   const agent = makeAgent('session-agent');
   host.services.agents = { list: () => [agent], get: (id) => (id === agent.id ? agent : undefined) };

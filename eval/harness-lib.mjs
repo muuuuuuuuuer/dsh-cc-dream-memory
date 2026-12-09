@@ -14,23 +14,19 @@ import path from 'node:path';
 export const HARNESS_CONTRACT = 'v16';
 
 /**
- * Plugin config for one condition. Each condition has its own workspace path, so
- * the project identity is fixed: a path-derived one would make a memory root
- * copied from B invisible to C.
+ * Plugin config for one condition, or null for condition A, which runs with the
+ * plugin disabled. Each condition has its own workspace path, so the project
+ * identity is fixed: a path-derived one would make a memory root copied from B
+ * invisible to C.
  */
-export function conditionConfig(condition, memoryRoot, extra = {}) {
+export function conditionConfig(condition, memoryRoot) {
+  if (condition === 'A') return null;
   return {
     memoryRoot: String(memoryRoot).replaceAll('\\', '/'),
     projectId: 'eval-project',
     enabled: true,
-    autoMemoryEnabled: condition !== 'A',
-    injectIndex: condition !== 'A',
-    tools: condition !== 'A',
-    injectionMode: 'session',
-    userMemoryEnabled: false,
+    autoMemoryEnabled: true,
     autoDreamEnabled: false,
-    evalMode: false,
-    ...extra,
   };
 }
 

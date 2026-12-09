@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MemoryStore } from '../src/store.js';
 import { buildPaths } from '../src/paths.js';
-import { resolveConfig } from '../src/config.js';
+import { testConfig } from './helpers.mjs';
 
 async function newStore(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'ccm-relink-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const paths = buildPaths({ memoryRoot: root, homeDir: root, workspaceDir: path.join(root, 'ws') });
-  const config = resolveConfig({});
+  const config = testConfig({});
   const store = new MemoryStore({ paths, getConfig: () => config });
   await store.ensure();
   return { store, paths, root };

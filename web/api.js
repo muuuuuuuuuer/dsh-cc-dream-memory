@@ -167,11 +167,6 @@ export function createBackend({ api, sessionId, connection }) {
     return Array.isArray(data.models) ? data.models : [];
   }
 
-  async function dreamEfforts(provider, model) {
-    const data = await get('/dream-models', { provider, model });
-    return Array.isArray(data.efforts) ? data.efforts : [];
-  }
-
   async function saveDreamModel(selection) {
     return post('/dream-models', selection);
   }
@@ -272,7 +267,6 @@ export function createBackend({ api, sessionId, connection }) {
     resetRules,
     toggle,
     dreamModels,
-    dreamEfforts,
     saveDreamModel,
     setSessionFlag,
     dream,

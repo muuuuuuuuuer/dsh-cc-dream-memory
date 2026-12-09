@@ -12,8 +12,20 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DEFAULTS, resolveConfig } from '../src/config.js';
 
 export const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * resolveConfig for tests: keys a profile can set go in the profile, every
+ * other key is internal tuning.
+ */
+export function testConfig(overrides = {}, options = {}) {
+  const raw = {};
+  const tuning = { ...(options.tuning ?? {}) };
+  for (const [key, value] of Object.entries(overrides ?? {})) (Object.hasOwn(DEFAULTS, key) ? raw : tuning)[key] = value;
+  return resolveConfig(raw, { ...options, tuning });
+}
 export const PLUGIN_ROOT = path.resolve(TEST_DIR, '..');
 
 const moduleCache = new Map();

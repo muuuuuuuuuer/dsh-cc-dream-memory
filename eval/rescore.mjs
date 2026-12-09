@@ -62,7 +62,7 @@ function toolLockPatch(dir) {
   }
   fs.mkdirSync(dir, { recursive: true });
   const lines = ids.map((id) => `- id: ${id}\n  disabled: true`);
-  lines.push(`- id: cc-dream-memory\n  config:\n    memoryRoot: "${dir.replaceAll('\\', '/')}/memory-root"\n    enabled: false\n    autoMemoryEnabled: false\n    injectIndex: false\n    tools: false\n    evalMode: false`);
+  lines.push('- id: cc-dream-memory\n  disabled: true');
   const patch = path.join(dir, 'patch.yml');
   fs.writeFileSync(patch, lines.join('\n') + '\n', 'utf8');
   return patch;
