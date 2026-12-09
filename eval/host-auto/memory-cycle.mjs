@@ -235,17 +235,28 @@ export async function runMemoryCycle({ ctx, runtime, workRoot, create, turn, sav
     await runtime.setOverrides({ autoDreamEnabled: true });
     report.correctionTrigger = await turn(await create(projectDir), 'Status note only: nothing new happened in this project. Reply "ok" and call no tools.');
     await runtime.drain();
-    let reviewRun = null;
-    for (const stop = Date.now() + 300_000; Date.now() < stop && !reviewRun;) {
-      const run = (await listRunManifests(project.paths)).map(({ manifest }) => manifest).find(({ runId }) => !earlier.has(runId));
-      if (run && ['ready', 'done', 'failed', 'paused', 'cancelled'].includes(run.status)) reviewRun = run;
-      else await new Promise((resolve) => setTimeout(resolve, 1000));
+    const settled = async (accept) => {
+      for (const stop = Date.now() + 300_000; Date.now() < stop;) {
+        const run = (await listRunManifests(project.paths)).map(({ manifest }) => manifest).find(accept);
+        if (run && ['ready', 'done', 'failed', 'paused', 'cancelled'].includes(run.status)) return run;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+      return null;
+    };
+    let reviewRun = await settled(({ runId }) => !earlier.has(runId));
+    // A paused run (e.g. a malformed model reply) resumes at the scheduler's next scan; do that scan now, once.
+    let resumedAfter;
+    if (reviewRun?.status === 'paused') {
+      resumedAfter = reviewRun.error;
+      const since = Date.now();
+      const resumed = await runtime.startDream(project, { runId: reviewRun.runId, resume: true, trigger: 'auto' });
+      if (resumed.started) reviewRun = await settled(({ runId, updatedAt }) => runId === reviewRun.runId && updatedAt >= since) ?? reviewRun;
     }
     await runtime.setOverrides({ autoDreamEnabled: false });
     await runtime.drain();
     const maintained = reviewRun?.parameters?.maintenance?.map(({ file: target }) => target) ?? [];
     report.correction = { dream: reviewRun && { runId: reviewRun.runId, status: reviewRun.status, reason: reviewRun.reason, error: reviewRun.error,
-      maintenance: maintained, usage: reviewRun.usage }, skip: reviewRun ? undefined : project.state.snapshot().lastDreamSkipReason };
+      maintenance: maintained, usage: reviewRun.usage, resumedAfter }, skip: reviewRun ? undefined : project.state.snapshot().lastDreamSkipReason };
     await save();
     progress(`Cycle correction Dream: ${reviewRun ? `${reviewRun.status} (${reviewRun.reason})` : 'not started, ' + report.correction.skip}`);
     grade('the counterexample reaches an automatic Dream', () => {
