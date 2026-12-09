@@ -5,8 +5,7 @@
  *   - Contradiction 4: unified `resolveEffectiveTrust` priority order and bounded
  *     `mergeObservedEvidence` with `## History` rollover.
  *   - Contradiction 5: single-source configEditor pruning from `.plugin-state.json`,
- *     persisted `recallExposures` across runtime restart, BroadcastChannel chip sync,
- *     and enriched `ccMemoryActivity` projection (`lastWriteFile`, `lastRecallSeq`).
+ *     persisted `recallExposures` across runtime restart, and BroadcastChannel chip sync.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -222,7 +221,7 @@ test('C4: mergeObservedEvidence bounds line and char budgets and rolls evicted l
 });
 
 // ---------------------------------------------------------------------------
-// Contradiction 5: Single-source config pruning, persistent recall feedback, projection, BroadcastChannel
+// Contradiction 5: Single-source config pruning, persistent recall feedback, BroadcastChannel
 // ---------------------------------------------------------------------------
 
 test('C5: setOverrides prunes keys persisted via live configEditor + volatile out of .plugin-state.json', async (t) => {

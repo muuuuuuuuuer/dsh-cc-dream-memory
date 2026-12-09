@@ -28,7 +28,6 @@ import { memoryInstructions } from './inject.js';
 import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
 import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
-import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
 import {
   SECRET_DETECTED,
@@ -170,56 +169,18 @@ function lossless(value) {
 }
 
 /**
- * Shape the v8 metrics summary for the status/web surfaces.
- * The canonical summary keys are kept (the v8 tests read `metrics.injections`),
- * and `inject` is added as the short alias the contract lists for `/status`.
- * @param {object} summary `metricsSummary()` result
- */
-function buildMetricsView(summary) {
-  const value = summary && typeof summary === 'object' ? summary : {};
-  const injections = value.injections ?? { count: 0, lastAt: 0 };
-  const dreams = value.dreams && typeof value.dreams === 'object' ? value.dreams : {};
-  return {
-    since: Number(value.since) || 0,
-    updatedAt: Number(value.updatedAt) || 0,
-    // Never alias the same object twice: the payload must stay lossless JSON
-    // (a shared reference would make status JSON.stringify throw on cycles).
-    injections: { ...injections },
-    inject: { ...injections },
-    reads: value.reads ?? { total: 0, top: [] },
-    writes: value.writes ?? { total: 0 },
-    searches: value.searches ?? { count: 0, hits: 0 },
-    recalls: value.recalls ?? { count: 0, files: 0, lastAt: 0 },
-    dreams: {
-      proposed: Number(dreams.proposed) || 0,
-      applied: Number(dreams.applied) || 0,
-      rejected: Number(dreams.rejected) || 0,
-      failed: Number(dreams.failed) || 0,
-      acceptanceRate: Number(dreams.acceptanceRate) || 0,
-      appliedOps: Number(dreams.appliedOps) || 0,
-    },
-  };
-}
-
-/**
  * Record a save the user made deliberately: a `/remember` command, a panel
  * save, or an `/memory edit`. All three mean "the user looked at these exact
- * bytes and committed them", so they share one post-save step — count the write
- * and mark the bytes verified (the trust badge in the Memory panel). Both
- * records are best-effort: a note that is written but not recorded is still
- * saved.
- * @param {{store:object, paths?:object, scope?:string, file?:string,
+ * bytes and committed them", so they share one post-save step: mark the bytes
+ * verified (the trust badge in the Memory panel). The record is best-effort: a
+ * note that is written but not recorded is still saved.
+ * @param {{store:object, scope?:string, file?:string,
  *   entry?:{name?:string, description?:string, bodyHash?:string}}} [options]
  * @returns {Promise<'recorded'|'pending'>} whether this exact version is in the
  *   ledger now; `pending` means the bytes are on disk but not recorded
  */
-export async function recordUserConfirmedSave({ store, paths, scope = 'project', file, entry } = {}) {
+export async function recordUserConfirmedSave({ store, scope = 'project', file, entry } = {}) {
   if (typeof file !== 'string' || file === '') return 'pending';
-  try {
-    await recordWrite(paths, file);
-  } catch {
-    /* metrics are best-effort */
-  }
   if (!entry || typeof entry.bodyHash !== 'string' || entry.bodyHash === '') return 'pending';
   try {
     const record = await recordVerifiedEntry({
@@ -601,26 +562,6 @@ export function createStatusService(runtime) {
   }
 
   /**
-   * Effect metrics for one project: injections, reads (with top), writes,
-   * searches, recalls and dream acceptance.
-   * @param {object} pctx project context
-   */
-  async function metrics(pctx) {
-    requireStore(pctx);
-    return buildMetricsView(metricsSummary(await readMetrics(pctx?.paths), { topLimit: 5 }));
-  }
-
-  /**
-   * Metrics report: the canonical summary plus the status/web view of it.
-   * @param {object} pctx
-   */
-  async function metricsReport(pctx) {
-    requireStore(pctx);
-    const summary = metricsSummary(await readMetrics(pctx?.paths), { topLimit: 5 });
-    return { summary, metrics: buildMetricsView(summary) };
-  }
-
-  /**
    * Ranked search with pagination. The store computes the ranked hits; `total`
    * is the number of matches before the offset/limit window.
    * @param {object} pctx
@@ -710,7 +651,6 @@ export function createStatusService(runtime) {
       const entry = await store.readEntry(result.file, scope);
       const verification = await recordUserConfirmedSave({
         store,
-        paths: target.paths,
         scope,
         file: result.file,
         entry: result,
@@ -792,7 +732,6 @@ export function createStatusService(runtime) {
     }
     const verification = await recordUserConfirmedSave({
       store,
-      paths: target.paths,
       scope,
       file: result.file,
       entry: result,
@@ -923,11 +862,6 @@ export function createStatusService(runtime) {
       missing: Array.isArray(audit?.appended) ? audit.appended : [],
       dangling: Array.isArray(audit?.removed) ? audit.removed : [],
     };
-    try {
-      await recordWrite(pctx?.paths, result.file);
-    } catch {
-      /* metrics are best-effort */
-    }
     await invalidateAll('merge');
     const entry = await store.readEntry(result.file, scope);
     return { ok: true, file: result.file, entry, trashed, reconciled };
@@ -1094,13 +1028,6 @@ export function createStatusService(runtime) {
       if (userImported.length) sourceAvailability.unavailable.push(...await checkImported(userImported, user.store, inspectUser, 'user/'));
       sourceAvailability.available = imported.length + userImported.length - sourceAvailability.unavailable.length;
     }
-    for (const file of imported) {
-      try {
-        await recordWrite(pctx.paths, file);
-      } catch {
-        /* metrics are best-effort */
-      }
-    }
     await invalidateAll('import');
     return {
       ok: true,
@@ -1187,12 +1114,11 @@ export function createStatusService(runtime) {
     const config = configOf();
     const store = requireStore(pctx);
     const rulesValue = rules(pctx);
-    const [index, entries, trashCount, changelogTail, rawMetrics, user, dreamRuns, dreamTasks] = await Promise.all([
+    const [index, entries, trashCount, changelogTail, user, dreamRuns, dreamTasks] = await Promise.all([
       store.injectedIndex('project'),
       store.listEntries('project'),
       store.countTrash().catch(() => 0),
       readTail(pctx?.paths?.changelogFile, DEFAULT_LOG_LINES),
-      readMetrics(pctx?.paths),
       rt.userContext?.(pctx),
       recentDreamRuns(pctx),
       options.includeDreamCoverage === false ? undefined
@@ -1210,7 +1136,6 @@ export function createStatusService(runtime) {
     stateView.dreamProposals = pendingProposalViews(snapshot);
     stateView.settledCorrectionCount = snapshot.settledCorrections?.length ?? 0;
     stateView.openCorrectionCount = snapshot.correctionQueue?.length ?? 0;
-    const metricsView = buildMetricsView(metricsSummary(rawMetrics, { topLimit: 5 }));
     const wiki = (await wikiOverview({ store, entries, bodies, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
 
@@ -1262,7 +1187,6 @@ export function createStatusService(runtime) {
       changelogTail,
       trashCount,
       rules: rulesValue,
-      metrics: metricsView,
       subagentPolicy: {
         mode: config.subagentMemory === 'shared' ? 'shared' : 'off',
       },
@@ -1315,7 +1239,6 @@ export function createStatusService(runtime) {
     if (!target) throw coded('invalid-scope', 'the user memory layer is off');
     if (await pctx.state.dismissRecall(sessionId, `${scope}/${file}`)) {
       await rt.invalidateInjection?.(sessionId, 'recall-dismissed');
-      await recordDismissal(target.paths, file);
     }
     return { ok: true, dismissed: true, file, scope, sessionId };
   }
@@ -1652,8 +1575,6 @@ export function createStatusService(runtime) {
     backups,
     trash,
     restore,
-    metrics,
-    metricsReport,
     search,
     writeFile,
     mergeFiles,

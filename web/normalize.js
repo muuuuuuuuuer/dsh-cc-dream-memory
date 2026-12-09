@@ -62,66 +62,6 @@ function normalizeEntry(entry) {
   };
 }
 
-export function normalizeMetrics(raw) {
-  const record = raw && typeof raw === 'object' ? raw : {};
-  // `/status` pins `inject`; the raw `.metrics.json` summary uses
-  // `injections` — accept either and expose both names downstream.
-  const inject =
-    record.injections && typeof record.injections === 'object'
-      ? record.injections
-      : record.inject && typeof record.inject === 'object'
-        ? record.inject
-        : {};
-  const reads = record.reads && typeof record.reads === 'object' ? record.reads : {};
-  const writes = record.writes && typeof record.writes === 'object' ? record.writes : {};
-  const searches = record.searches && typeof record.searches === 'object' ? record.searches : {};
-  const dreams = record.dreams && typeof record.dreams === 'object' ? record.dreams : {};
-  const top = Array.isArray(reads.top)
-    ? reads.top
-        .filter((entry) => entry && typeof entry === 'object' && typeof entry.file === 'string')
-        .map((entry) => ({ file: entry.file, reads: asNumber(entry.reads, 0) }))
-        .slice(0, 20)
-    : [];
-  const applied = asNumber(dreams.applied, 0);
-  const rejected = asNumber(dreams.rejected, 0);
-  const considered = applied + rejected;
-  // The host summary reports 0 for "no decisions yet"; display treats that
-  // as "no rate" so the card can show a dash instead of a misleading 0%.
-  let acceptanceRate = null;
-  if (considered > 0) {
-    acceptanceRate = Number.isFinite(Number(dreams.acceptanceRate))
-      ? Math.max(0, Math.min(1, Number(dreams.acceptanceRate)))
-      : applied / considered;
-  }
-  const injectBlock = { count: asNumber(inject.count, 0), lastAt: asNumber(inject.lastAt, 0) };
-  const metrics = {
-    since: asNumber(record.since, 0),
-    updatedAt: asNumber(record.updatedAt, 0),
-    inject: injectBlock,
-    injections: injectBlock,
-    reads: { total: asNumber(reads.total, 0), top },
-    writes: { total: asNumber(writes.total, 0) },
-    searches: { count: asNumber(searches.count, 0), hits: asNumber(searches.hits, 0) },
-    dreams: {
-      proposed: asNumber(dreams.proposed, 0),
-      applied,
-      rejected,
-      failed: asNumber(dreams.failed, 0),
-      acceptanceRate,
-      appliedOps: asNumber(dreams.appliedOps, 0),
-    },
-  };
-  metrics.hasData =
-    metrics.injections.count > 0 ||
-    metrics.reads.total > 0 ||
-    metrics.writes.total > 0 ||
-    metrics.searches.count > 0 ||
-    metrics.dreams.proposed > 0 ||
-    metrics.dreams.applied > 0 ||
-    metrics.updatedAt > 0;
-  return metrics;
-}
-
 /** Normalize the `rules` fragment shared by /status, /rules and /memory json. */
 export function normalizeRules(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
@@ -433,7 +373,6 @@ export function normalizeStatus(raw) {
     changelogTail: typeof record.changelogTail === 'string' ? record.changelogTail : '',
     trashCount: asNumber(record.trashCount, 0),
     rules: normalizeRules(record.rules),
-    metrics: normalizeMetrics(record.metrics),
     subagentPolicy: {
       mode: record.subagentPolicy?.mode === 'shared' ? 'shared' : 'off',
     },

@@ -31,7 +31,7 @@ See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recordin
 - **Stronger physical evidence in Dream notes.** Dream attaches verbatim host-verified quotes (`## Observed Evidence`) from tool results and user messages, tracks physical tool-event coverage, and includes separate Heron and Kestrel synthetic fixtures for evaluation.
 - **Dedicated memory tool rows in chat.** `memory_save`, `memory_update`, `memory_read`, and `memory_search` render compact native tool rows with streaming targets, expandable details, and trajectory inspect links.
 - **Global Settings tab and instant composer chip.** Configure all six memory switches and the Dream model under **Settings → Built-in plugins → Memory** even before opening a conversation. The composer Memory chip refreshes immediately after saves, toggles, or Dream reviews and jumps straight to the Memory tab when clicked.
-- **Deeper DSH host integration.** Isolated sessions, disabled plugins, and `subagentMemory: 'off'` subagents hide `memory_*` tools natively via `agent.ctx.tools.restrict`. Runtime toggles sync through `configEditor`, an optional `ccMemoryActivity` session projection tracks activity, and Plugin Manager metadata includes `DETAIL.md` and a light/dark preview diagram.
+- **Deeper DSH host integration.** Isolated sessions, disabled plugins, and `subagentMemory: 'off'` subagents hide `memory_*` tools natively via `agent.ctx.tools.restrict`. Runtime toggles sync through `configEditor`, and Plugin Manager metadata includes `DETAIL.md` and a light/dark preview diagram.
 
 [0.33.0 changes and measured results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
 

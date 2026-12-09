@@ -24,7 +24,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { currentBody, currentFactLines, isCurrentPage, MEMORY_CAVEAT_RE as CAVEAT_LINE, memoryBodyLines, memoryStatusOf, observedEvidenceSection, stripObservedEvidence } from './memory-body.js';
-import { recordRecall, recordRecallOutcome, recordRecallTimeout } from './metrics.js';
+import { recordRecall } from './metrics.js';
 import { tokenize } from './policy.js';
 import {
   hasRetrievalTerm,
@@ -1500,7 +1500,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         }
         for (const { scope, ctx } of layers) {
           const files = attached.filter(({ item, mode }) => item.scope === scope && mode !== 'pointer').map(({ item }) => item.file);
-          if (files.length > 0) runtime.track?.(recordRecall(ctx.paths, files.length, files));
+          if (files.length > 0) runtime.track?.(recordRecall(ctx.paths, files));
         }
         const evidence = attached.map(recalledEvidence).filter(Boolean);
         if (evidence.length && (runtime.sessionFlags?.(project, agent.id)?.learn !== false)) {
@@ -1603,7 +1603,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           return finish();
         }
         const { attachedFiles, delivery, nextDecision } = attachItems([], filteredSources);
-        runtime.track?.(recordRecallOutcome(project.paths, { status: 'filtered-out', omittedByBudget: 0 }));
         recordOutcome({
           offered: 0,
           totalCandidates: entries.length,
@@ -1684,7 +1683,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         };
         if (recallDisabled(diagBase)) return decision;
         if (selection.status === 'timeout') {
-          runtime.track?.(recordRecallTimeout(project.paths));
           if (!warnedTimeout) {
             warnedTimeout = true;
             // eslint-disable-next-line no-console
@@ -1700,12 +1698,10 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const literal = selection.files.length === 0 && !['pinned-only', 'small-store'].includes(selection.reason)
           ? literalCandidates(literalPool, query, selectionShown, scope) : null;
         if (!failureStatus && files.length === 0 && !literal?.tokenHit) {
-          runtime.track?.(recordRecallOutcome(project.paths, { status: 'no-match', omittedByBudget: diagBase.omittedByBudget }));
           recordOutcome({ ...diagBase, status: 'no-match', attached: [] }, { skipObservations: late });
           return finish();
         }
         if (failureStatus && !literal && pinnedNow.length === 0) {
-          runtime.track?.(recordRecallOutcome(project.paths, { status: failureStatus, omittedByBudget: diagBase.omittedByBudget }));
           recordOutcome({ ...diagBase, status: failureStatus, reason: selection.reason ?? failureStatus, attached: [] }, { skipObservations: late });
           return finish();
         }
@@ -1731,7 +1727,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const filteredSources = sourceWarnings.filter(allowed).map(refOf);
         const { attachedFiles, delivery, nextDecision } = attachItems(items.filter(allowed), filteredSources);
         const finalStatus = attachedFiles.length > 0 ? 'attached' : (filteredSources.length > 0 ? 'filtered-out' : failureStatus || 'no-match');
-        runtime.track?.(recordRecallOutcome(project.paths, { status: finalStatus, omittedByBudget: diagBase.omittedByBudget }));
         recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles, delivery }, { skipObservations: late });
         return finish(nextDecision);
       };
@@ -1789,7 +1784,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         }
       };
       late.unused = () => {
-        runtime.track?.(recordRecallOutcome(project.paths, { status: 'late-unused' }));
         recordOutcome({ ...pendingInfo, selectorMs: Date.now() - selectorStartedAt, status: 'late-unused',
           reason: 'selector-finished-after-last-step', attached: [] });
       };

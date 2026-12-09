@@ -62,19 +62,18 @@
 
 | 文件 | 职责 | 关键导出 |
 |---|---|---|
-| `index.js` | 插件入口：可选导出 Schemastery `Config`（含 `.volatile()` 动态开关）、`resolveConfig` → `MemoryRuntime` → `mount()` 各能力（含可选 `sessionProjections`）；整体 try/catch；统一清理 | `apply`, `Config`, `inject=['tools','systemPrompt']` |
+| `index.js` | 插件入口：可选导出 Schemastery `Config`（含 `.volatile()` 动态开关）、`resolveConfig` → `MemoryRuntime` → `mount()` 各能力；整体 try/catch；统一清理 | `apply`, `Config`, `inject=['tools','systemPrompt']` |
 | `src/config.js` | profile 的 14 个设置（`DEFAULTS`）与内部调节值（`TUNING`）：校验、默认值、clamp、冻结，解包 Schemastery `.volatile()` 包装器；`CC_MEMORY_EVAL` 打开评测模式 | `DEFAULTS`, `TUNING`, `resolveConfig(raw, { env, tuning })` |
 | `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存）、live `.volatile()` 同步 + `configEditor` 单源写回（自动清理已同步的 `.plugin-state.json` 键）、rules 读写、持久化召回暴露反馈、dream 入口、含全局 `all:true` 的注入失效广播 | `MemoryRuntime` |
 | `src/store.js` + `src/store-search.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性；`store-search.js` 独立负责分词、相关性打分与片段提取 | `MemoryStore`, `searchTokens`, `scoreSearchEntry`, `buildSearchSnippets` |
 | `src/state.js` | 项目状态 JSON：dream 节奏、独立 `dreamPending` 提案队列、水位线、`recallOutcomes` 执行结果账本、`recallExposures` 跨重启暴露记录、`extractSeqs` 游标与会话标志 | `ProjectState` |
 | `src/inject.js` | 每 agent 注册 `systemPrompt.context`、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
 | `src/trust.js` | 唯一决定笔记可信状态的优先级状态机（`stale > disputed > source-drifted > verified > confirmed > cited > changed > unverified`；`verified` 只来自执行验证，引文台账只产生 `confirmed`/`cited`），面板只显示它的结果（`effectiveTrust`），不自行推导 | `resolveEffectiveTrust` |
-| `src/projection.js` | 可选 DSH `ctx.sessionProjections` 纯同步投影（`ccMemoryActivity`）：追踪轮次、召回、工具失败、记忆写入与最近写入目标，忽略事件原引用返回 | `registerMemoryProjection`, `applyMemoryProjectionEvent` |
 | `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计 | `collectToolObservations`, `toolCoverageGaps` |
 | `src/write-review.js` | 正文合成：`STATUS: current` 标记、`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
 | `src/policy.js` | 写入策略：重复/相反停止写入，其余 advisory | `evaluateWrite`, `loadPolicyEntries` |
 | `src/tools.js` | 4 个 `memory_*` 工具（JSON Schema + output.render）；关闭态门控 | `registerTools` |
-| `src/commands.js` | `/memory`（`status`/`search`/`dream`/`undo`/`session`）与 `/remember`；纯函数解析器 | `registerCommands`, `parseCommandLine`, `parseRememberInput` |
+| `src/commands.js` | `/memory`（`status`/`dream run|status|resume|cancel`/`undo`/`session`/`import`/`export`）与 `/remember`；纯函数解析器 | `registerCommands`, `parseCommandLine`, `parseRememberInput` |
 | `src/scheduler.js` | 监听 `session/event` 的 `turn/end`；auto dream 闸门（含退避）；auto-extract（写互斥 + 每 N 轮 + 5-turn 工具循环）；跳过 subagent 会话 | `registerScheduler` |
 | `src/dream.js` | 人工收尾：把 shadow 副本切换进记忆（整目录备份 + 逐文件哈希）或丢弃，并从切换记录 undo；模型运行在 `dream-agent.js` | `DreamEngine`, `listSwitches` |
 | `src/dream-session-text.js` | 会话事件 → 带来源标签的转写：默认只保留用户消息、每条用户消息前的那一条助手回复、失败的工具调用及报错（自动抽取用这个视图）；Dream 的读取视图（`{work:true}`）另保留每次工具调用（名称加截断到 400 字符的参数）、每条工具结果（头 400 加尾 400 字符，尾部的 `[stderr]`、`[exit code: N]`、超时与截断标记保留）和全部助手消息（各截断到 1500 字符）；`countFailedToolResults` 数出报错或退出码非 0 的结果；过滤宿主注入、识别 `[user-pasted]`、日期标记、转义伪造的标签行。`renderTranscriptPage` 把它分页成带 `seq` 的文本（脱敏），供 `dream_read_session`；`chunkTranscript` 供自动抽取按字符切块 | `buildSessionTranscript`, `renderTranscriptPage`, `chunkTranscript`, `extractSessionText`, `isProbeSession` |
@@ -94,9 +93,9 @@
 | `src/paths.js` | 项目根探测（向上找 `.git` 30 层）、slug（镜像 `~/.dsh/sessions` 命名）、全部路径 | `buildPaths`, `projectSlug`, `resolveProjectRoot` |
 | `src/meta.js` | 版本（读 package.json）、`DATA_SCHEMA`、健康检查 | `VERSION`, `DATA_SCHEMA`, `buildHealth` |
 | `src/frontmatter.js` | 无第三方 YAML 的 frontmatter 解析/序列化（v7 支持可选 provenance 字段） | `parseFrontmatter`, `stringifyFrontmatter` |
-| `src/status.js` | **共用服务层**：HTTP 与 commands 的唯一状态来源；status/file/rules/toggle/dream/delete/backups/trash/restore/metrics/merge/import/export | `createStatusService` |
+| `src/status.js` | **共用服务层**：HTTP 与 commands 的唯一状态来源；status/file/rules/toggle/dream/delete/backups/trash/restore/merge/import/export | `createStatusService` |
 | `src/secrets.js` | **v7 机密扫描**：8 类规则 + 高熵 base64；warn/deny/off | `scanSecrets`, `secretScanMode`, `secretWarnings` |
-| `src/metrics.js` | **v8 效果指标**：`.metrics.json`（注入/读写/search/召回/dream 接受率，跨进程合并，锁用 `lock.js`） | `readMetrics`, `record*`, `metricsSummary` |
+| `src/metrics.js` | 每条笔记的使用计数：`.metrics.json` 只存 `entries[file] = {reads, recalls, lastRecallAt}`，供索引排序（注入、`store.js`）与 Dream 焦点排序使用；跨进程合并，锁用 `lock.js`；旧文件里的其它字段读取时忽略、下次写入时丢弃 | `readMetrics`, `recordRead`, `recordRecall` |
 | `src/policy.js` | **写入信号**：名称/简介相似度（`similarEntries`，不读正文），模型工具只在回执里报告近似重复，不拦写入；`/remember` 用 `evaluateWrite`（读正文、同主题极性冲突）对人仍会停下；`tokenize` 是召回、`dream_list_notes` 和 `memory_search` 共用的分词（拉丁词 + 汉字/假名/韩文 bigram） | `textSimilarity`, `similarEntries`, `evaluateWrite`, `tokenize` |
 | `src/pending-writes.js` | **已删除（v24）**：模型写入直接落盘，没有待审队列（与 Claude Code auto memory 一致） | — |
 | `src/identity.js` | **v9 项目身份**：config.projectId > workspace 标记 > git root > workspace | `resolveIdentity` |
@@ -131,7 +130,7 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     ├── .project-root                     # 这个目录属于哪个项目根（迁移与冲突检查用，见 4.4）
     ├── .state.json                       # Dream 节奏、待审队列和成本摘要（不再含会话开关）
     ├── .session-flags.json               # 会话开关 use/learn/isolate/revoke（独立文件、独立锁，见第 16 节）
-    ├── .metrics.json                     # 效果指标（注入/读写/search/召回/dream，跨进程合并）
+    ├── .metrics.json                     # 笔记使用计数（reads/recalls，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
     ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
     ├── .dreams/<ts>/                     # 切换前的完整备份 + meta.json（撤销用；切换后只留最近 30 份，运行目录同样最多 30 个）
@@ -375,7 +374,7 @@ agent/pre-step（异步瀑布）
         → 追加 {source.kind:'plugin:cc-memory-recall'} 消息（标明是背景、可能过时）
 ```
 
-`autoRecall`、`autoRecallBody`、`recallMode:'lexical'` 已删除。Dream 的转写按 `source.kind` 过滤掉召回消息，所以召回内容不会被当成用户的话再写回记忆。计数在 `/memory metrics`。
+`autoRecall`、`autoRecallBody`、`recallMode:'lexical'` 已删除。Dream 的转写按 `source.kind` 过滤掉召回消息，所以召回内容不会被当成用户的话再写回记忆。每条笔记被召回的次数记在 `.metrics.json`。
 
 #### 历史工具结果与决定状态
 
@@ -513,8 +512,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 - `enabled:false` 时仅 `/status`、`/toggle` 可用，其余返回 `{ok:false,error:'plugin-disabled'}`。
 - 备份/回收站（v7）：`GET /backups`、`GET /trash` → `{ok,items:[{id,at,files}]}`；`POST /restore {kind,id,file?}` → `{ok,restored,reconciled}`（只允许 `.dreams`/`.trash` 下单段路径，写入 changelog + reconcile）。
 - Dream 通过 `POST /dream` 操作。`estimate` 返回粗略的输入 token 估算。`start` 启动后台任务，`run` 等待结果，两者都支持 `focus` 和 `noSessions`。`status`、`cancel` 和 `resume` 按 `runId` 操作。只有仍然有效的检查点可以续跑，检查点冲突后需重新启动。`switch` 接受 `reject`、`defer`、`confirm` 进行逐页审阅，也可 `discard` 丢弃副本或 `undo` 撤销上次切换。
-- 召回“不相关”（v0.24）：`POST /recall-dismiss` 与 `/memory recall dismiss` 共用 `status.dismissRecall`。该会话此后不再附加该文件，`metrics.recalls.dismissed` 和该文件的 `dismissals` 加一。`/status?sessionId=` 另带 `session:{id,use,learn}`、`userMemory:{mode,memoryDir,entries}`、`archive:{days,candidates}`。
-- 指标（v8）：`GET /metrics` → `{ok,metrics}`（canonical summary：inject/reads/writes/searches/recalls/dreams，另带 `injections` 别名）；`/status` 自带 `metrics`。
+- 召回“不相关”（v0.24）：`POST /recall-dismiss` 调用 `status.dismissRecall`。该会话此后不再附加该文件。`/status?sessionId=` 另带 `session:{id,use,learn}`、`userMemory:{mode,memoryDir,entries}`、`archive:{days,candidates}`。
 
 | 方法 | 路径 | 入参 | 返回 |
 |---|---|---|
@@ -524,7 +522,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | GET | `/log` | `?sessionId&lines=40` | `{ok,tail}` |
 | GET | `/search` | `?sessionId&q=` | `{ok,query,total,items}` |
 | POST | `/rules` | `{sessionId?,scope:'project'\|'global',text}` | `{ok,rules}`（空 text=删除覆盖） |
-| POST | `/recall-dismiss` | `{sessionId,file,scope?}` | `{ok,dismissed,file,scope,sessionId}`（该会话不再附加该文件；计入指标） |
+| POST | `/recall-dismiss` | `{sessionId,file,scope?}` | `{ok,dismissed,file,scope,sessionId}`（该会话不再附加该文件） |
 | POST | `/toggle` | `{enabled?,autoMemoryEnabled?,autoDreamEnabled?,autoExtract?}` | `{ok,overrides,config}` |
 | GET | `/dream-models` | — | 模型目录 |
 | POST | `/dream-models` | `{provider,model}` | `{ok,config}` |
@@ -639,13 +637,13 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 |---|---|
 | 让模型记住 | 直接说「记住…」或「remember that…」（模型按规则调用 `memory_save`） |
 | 手动记一条 | `/remember [--type=…] [--scope=…] <内容>` |
-| 看/管记忆 | Web「记忆」页；或 `/memory`、`/memory search <词>` |
+| 看/管记忆 | Web「记忆」页（含搜索）；或 `/memory`；模型用 `memory_search` 工具 |
 | 改「什么值得记」规则 | Web「设置」页 Rules 卡（保存 project/global/重置）；或直接编辑 `<projectDir>/memory-rules.md` / `~/.dsh/cc-memory/memory-rules.md` |
 | 关/开自动记忆 / 自动Dream | Web「设置」页开关，或 `POST /api/cc-memory/toggle` |
 | 关/开整个插件功能 | Web「设置」页开关（随时可开回），或 `POST /api/cc-memory/toggle` |
 | 开自动Dream | 配置 `autoDreamEnabled:true` 或在 Web「设置」页打开。显式纠错和恢复可即时触发，常规复盘遵循时间和会话门槛 |
 | 手动Dream | Web「Dream」页 Estimate / Start；`/memory dream run [--focus]` |
-| 切换 Dream | 副本就绪后在 Web 选择切换或丢弃，也可用 `/memory dream switch\|discard`（撤销用 `/memory undo`） |
+| 切换 Dream | 副本就绪后在 Web「Dream」页审阅并选择切换或丢弃（撤销用 `/memory undo`） |
 | 删一条记忆 | Web「记忆」页删除（软删除到 `.trash/`，需 `dreamAllowDelete:true`） |
 
 ### 10.4 更新（不炸的前提）
@@ -726,11 +724,11 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 
 模型 save/update 的执行边界统一到 write-review.js；底层 policy 提供按语句的词面评估，不将 advisory 当成写入授权。更新使用存储写锁内的 SHA-256 比较（`expectedHash`）保护并发编辑。（本节原先写的“冲突放入待审队列”已过期：待审队列和 `pending-writes` 接口在 v24 删除，现在没有写入审批队列，需要人看的只有 Dream 提案。）
 
-Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来源位置由宿主输入确定，包含短会话和长会话笔记的 sessionId/seq。检查证明引用存在，不证明语义蕴含。自动 Dream 的语义修改先进入提案；纯机械修改才直接应用。既有用户类原句可以搬运，改写转审阅；每次预览列出正文删行，已有提案阻止后续生成覆盖。`POST /dream {action:'estimate'}` 和 `/memory dream estimate` 只读估算输入、不调用模型；界面在付费 dry-run 前展示估算并要求确认。
+Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来源位置由宿主输入确定，包含短会话和长会话笔记的 sessionId/seq。检查证明引用存在，不证明语义蕴含。自动 Dream 的语义修改先进入提案；纯机械修改才直接应用。既有用户类原句可以搬运，改写转审阅；每次预览列出正文删行，已有提案阻止后续生成覆盖。`POST /dream {action:'estimate'}` 只读估算输入、不调用模型；界面在付费 dry-run 前展示估算并要求确认。
 
 ## 0.12.1 首轮可见性与可续跑 Dream
 
-- **显式写入进首轮**：`/remember`、面板保存、`/memory edit`（`src/status.js` 的 `writeFile`）都是用户亲手提交的字节，写入成功后由 `recordUserConfirmedSave` 统一记一次写入指标并把写入时的确切版本记进台账（`source: 'user-explicit'`）；`memory_save`、`memory_update` 的 `citations` 里只要有一条在 `user` 事件（不是 `user-pasted`）中核验到，就写 `STATUS: current` 并走同一台账（`source: 'user-citation'`）；Dream 切换时，最终版本带有已核验 `user` 引用的页面同样记账。台账只表示“这条笔记引用了用户亲手写下的原话”（或用户自己保存），不代表内容被核对过，也不影响注入或召回，只驱动面板里的信任标记。台账按**字段**记录名称、简介、正文三份指纹（`fieldHashes`，正文忽略宿主标记），只覆盖当初写入的字节；只有整页哈希的旧记录不能说明用户确认过哪条简介，首轮一律只显示名称。读-改-写按台账文件串行，两个并发的核验都会留下。工具自己写的 STATUS/VERIFIED 不能升级任何页面。
+- **显式写入进首轮**：`/remember`、面板保存、`/memory edit`（`src/status.js` 的 `writeFile`）都是用户亲手提交的字节，写入成功后由 `recordUserConfirmedSave` 统一把写入时的确切版本记进台账（`source: 'user-explicit'`）；`memory_save`、`memory_update` 的 `citations` 里只要有一条在 `user` 事件（不是 `user-pasted`）中核验到，就写 `STATUS: current` 并走同一台账（`source: 'user-citation'`）；Dream 切换时，最终版本带有已核验 `user` 引用的页面同样记账。台账只表示“这条笔记引用了用户亲手写下的原话”（或用户自己保存），不代表内容被核对过，也不影响注入或召回，只驱动面板里的信任标记。台账按**字段**记录名称、简介、正文三份指纹（`fieldHashes`，正文忽略宿主标记），只覆盖当初写入的字节；只有整页哈希的旧记录不能说明用户确认过哪条简介，首轮一律只显示名称。读-改-写按台账文件串行，两个并发的核验都会留下。工具自己写的 STATUS/VERIFIED 不能升级任何页面。
 - **首轮索引取自 `MEMORY.md` 原文**：注入 `store.injectedIndex('project')` 的头部，默认以 200 行和 25 KB 中先到的限制为准。笔记正文可用 `memory_read` 按需打开。
 - **写入回执带版本与核验状态**：`memory_save`/`memory_update`/`/remember`/面板保存都返回 `version`（内容指纹，无变更时不翻新）与 `verification: 'recorded'|'pending'`；`pending` 表示字节已落盘但台账没更新（面板不显示「你确认过」）。
 - **Dream 运行可观测、可续跑**：每次运行在 `.dreams/<runId>/` 先落 `manifest.json`（runId、项目、模型、输入会话与单元范围、计数、用量、错误、状态），每个单元通过解析与证据校验后写 `analysis/<session>/<unitId>.json`。同一项目同时只有一个 worker，锁由 runId 持有并在每个单元后续期；`/memory dream status|cancel|resume` 与 `POST /dream {action:'status'|'cancel'|'resume', runId}` 操作同一个运行。重启、取消或失败后 `resume` 只补齐缺失单元，已完成单元不再调用模型。

@@ -85,7 +85,7 @@ test('backups and restore handle Dream switch memory/ backups and ignore shadow 
   assert.match(await store.indexText('project'), /project_deploy\.md/u);
 });
 
-test('rejecting a Dream proposal increments metrics.dreams.rejected while deferring or undoing does not write metrics', async (t) => {
+test('rejecting a Dream proposal settles it as rejected while deferring settles it as deferred', async (t) => {
   const env = await commandEnv(t);
   const { paths, state } = env.pctx;
   const shadowDir = path.join(paths.dreamsDir, 'shadow');
@@ -100,7 +100,7 @@ test('rejecting a Dream proposal increments metrics.dreams.rejected while deferr
 
   const pending = {
     dir: shadowDir,
-    runId: 'run-reject-metrics',
+    runId: 'run-reject-decision',
     summary: 'Add project_b.md',
     base: {},
     files: [{ file: 'project_b.md', action: 'added' }],
@@ -115,10 +115,8 @@ test('rejecting a Dream proposal increments metrics.dreams.rejected while deferr
   await writeProposed();
   await state.setShadowPending(pending, { runId: pending.runId, status: 'ready', finishedAt: Date.now() });
 
-  // Deferring must leave no spurious metrics file and zero rejected count.
   const deferred = await env.runtime.discardDream({ pctx: env.pctx, runId: pending.runId });
   assert.equal(deferred.decision, 'deferred');
-  assert.equal(await exists(paths.metricsFile), false);
 
   // Recreate shadow & reject all changes via switchDream(reject).
   await writeProposed();
@@ -126,10 +124,6 @@ test('rejecting a Dream proposal increments metrics.dreams.rejected while deferr
 
   const rejected = await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, reject: ['project_b.md'] });
   assert.equal(rejected.decision, 'rejected');
-
-  const metrics = await env.mods.metrics.readMetrics(paths);
-  assert.equal(metrics.dreams.rejected, 1);
-  assert.equal(metrics.dreams.applied, 0);
 });
 
 test('memory_update carryWikiCorrection survives cross-process corrections and case-insensitive input filenames', async (t) => {
@@ -169,25 +163,6 @@ test('memory_update carryWikiCorrection survives cross-process corrections and c
   const wiki = await store.readEntry('wiki_release.md');
   assert.deepEqual(wiki.frontmatter.cited, ['project_shipping_flow.md']);
   assert.match(wiki.body, /\[\[project_shipping_flow\]\]/u);
-});
-
-test('/memory dream switch returns error result and leaves prompt cache intact when switch fails', async (t) => {
-  const env = await commandEnv(t);
-  let invalidated = 0;
-  env.runtime.onInvalidate(() => {
-    invalidated += 1;
-  });
-  env.runtime.switchDream = async () => ({
-    ok: false,
-    error: 'evidence-required',
-    files: ['project_release.md'],
-  });
-
-  const out = await env.invokeMemory('dream switch');
-  assert.equal(out.kind, 'error');
-  assert.match(out.text, /dream switch: not switched/u);
-  assert.match(out.text, /project_release\.md/u);
-  assert.equal(invalidated, 0);
 });
 
 test('reading existing notes uses their exact Windows spelling without enumerating the memory directory', async (t) => {

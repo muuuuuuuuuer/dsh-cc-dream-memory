@@ -64,8 +64,8 @@ test('buildFocus prioritizes recalled actionable notes and excludes recall-only 
   const recalled = await note('recalled');
   const old = await note('old');
   await note('quiet');
-  await recordRecall(env.pctx.paths, 1, [recalled.file]);
-  await recordRecall(env.pctx.paths, 1, [brokenRecent.file]);
+  await recordRecall(env.pctx.paths, [recalled.file]);
+  await recordRecall(env.pctx.paths, [brokenRecent.file]);
   await env.pctx.state.noteCorrected(corrected.file);
   await env.pctx.state.noteCorrected('deleted_since.md');
   // An old note nobody reads: age the file itself, then nothing has touched it.
@@ -104,7 +104,7 @@ const turnEnd = (env) => env.host.emit('session/event', { id: 's1', header: { cw
 test('the automatic Dream skips with no-focus when nothing names a target', async (t) => {
   const { env, starts } = await schedulerEnv(t);
   const recalled = await env.pctx.store.saveEntry({ name: 'frequently used', type: 'project', content: 'A current project fact.' });
-  await recordRecall(env.pctx.paths, 1, [recalled.file]);
+  await recordRecall(env.pctx.paths, [recalled.file]);
   await env.pctx.store.writeRawEntry('project_idle.md', { type: 'project', body: 'An old fact.' });
   const archived = path.join(env.pctx.paths.memoryDir, 'project_idle.md');
   const raw = await readFile(archived, 'utf8');
@@ -352,7 +352,7 @@ test('the status payload carries the session switches of the active conversation
 
 // ------------------------------------------------------------ recall dismiss
 
-test('"not relevant": the route marks the file dismissed for that session and counts it', async (t) => {
+test('"not relevant": the route marks the file dismissed for that session', async (t) => {
   const env = await httpEnv(t, { userMemory: 'global' });
   const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'STATUS: current\nDeploys use make release.' });
   const res = await callHttp(env, { method: 'POST', path: '/recall-dismiss', body: { sessionId: 's1', file: saved.file } });
@@ -361,13 +361,9 @@ test('"not relevant": the route marks the file dismissed for that session and co
   const retry = await callHttp(env, { method: 'POST', path: '/recall-dismiss', body: { sessionId: 's1', file: saved.file } });
   assert.equal(retry.statusCode, 200, retry.bodyText());
   assert.ok((await env.pctx.state.readRecallDismissals('s1')).has(`project/${saved.file}`));
-  const metrics = await readMetrics(env.pctx.paths);
-  assert.equal(metrics.recalls.dismissed, 1);
-  assert.equal(metrics.entries[saved.file].dismissals, 1);
 
   const user = await callHttp(env, { method: 'POST', path: '/recall-dismiss', body: { sessionId: 's1', file: 'user_role.md', scope: 'user' } });
   assert.equal(user.json().scope, 'user');
-  assert.equal((await readMetrics((await env.runtime.userContext(env.pctx)).paths)).recalls.dismissed, 1);
 
   for (const body of [{ sessionId: 's1', file: '../x.md' }, { sessionId: 's1', file: 'a.md', scope: 'team' }, { file: 'a.md' }]) {
     const bad = await callHttp(env, { method: 'POST', path: '/recall-dismiss', body });
@@ -411,12 +407,11 @@ test('status.dismissRecall rejects invalid input and retired /memory recall erro
 
 test('recall counts attached files per note', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
-  await recordRecall(env.pctx.paths, 2, ['a.md', 'b.md']);
-  await recordRecall(env.pctx.paths, 1, ['a.md']);
+  await recordRecall(env.pctx.paths, ['a.md', 'b.md']);
+  await recordRecall(env.pctx.paths, ['a.md']);
   const metrics = await readMetrics(env.pctx.paths);
   assert.equal(metrics.entries['a.md'].recalls, 2);
   assert.ok(metrics.entries['a.md'].lastRecallAt > 0);
-  assert.equal(metrics.recalls.count, 2);
 });
 
 // ------------------------------------------------- the recall row in the chat
@@ -461,7 +456,7 @@ test('an over-budget index keeps the most used entries first; the file on disk i
   const before = await env.pctx.store.indexText();
   await recordRead(env.pctx.paths, files[4], 's');
   await recordRead(env.pctx.paths, files[4], 's');
-  await recordRecall(env.pctx.paths, 1, [files[3]]);
+  await recordRecall(env.pctx.paths, [files[3]]);
   const { entries } = await readMetrics(env.pctx.paths);
   const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
   const head = await env.pctx.store.injectedIndex('project', { usage });

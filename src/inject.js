@@ -20,7 +20,7 @@
  * @module dsh-cc-dream-memory/inject
  */
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { readMetrics, recordInjection } from './metrics.js';
+import { readMetrics } from './metrics.js';
 import { attachRecall } from './recall.js';
 import { MEMORY_SELECTION, VERIFIED_FIX_RULE } from './rules.js';
 
@@ -228,8 +228,6 @@ export function registerInjection(ctx, runtime) {
       rulesSource: rules?.source,
       userMemory: effective.userMemory,
     });
-    // A metrics failure never blocks or changes the injected text.
-    runtime.track(recordInjection(projectContext.paths));
     return { text, allowTools };
   };
 

@@ -4,7 +4,6 @@ import { createStatusService, recordUserConfirmedSave } from './status.js';
 import { ensureCurrentStatus } from './write-review.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { loadPolicyEntries, policyCandidate } from './tools.js';
-import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
 
 /** Root command names, also accepted by `parseCommandLine` with a leading slash. */
 const MEMORY_NAME = 'memory';
@@ -16,8 +15,8 @@ const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference'])
 /** Fast membership check for the supported frontmatter types. */
 const TYPE_SET = new Set(MEMORY_TYPES);
 
-const MEMORY_HINT = '[search <query> | dream [action] | undo | session [use|learn|isolate on|off | revoke on|off] | import <path> | export <path>]';
-const DREAM_HINT = 'run|status|estimate|resume|cancel|diff|switch|discard';
+const MEMORY_HINT = '[dream [action] | undo | session [use|learn|isolate on|off | revoke on|off] | import <path> | export <path>]';
+const DREAM_HINT = 'run|status|resume|cancel';
 /** Notes this similar to a /remember are listed for the user to compare. */
 const RELATED_SIMILARITY = 0.35;
 const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>';
@@ -343,8 +342,7 @@ function deriveName(text) {
  * memory directory can never break the command surface.
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx plugin context.
- * @param {{config: object, forAgent: Function, dream: Function, switchDream?: Function, discardDream?: Function,
- *   undoLastDream?: Function,
+ * @param {{config: object, forAgent: Function, dream: Function, undoLastDream?: Function,
  *   setOverrides?: Function, overrides?: Function, rulesFor?: Function, invalidateInjection?: Function,
  *   invalidateAllInjections?: Function}} runtime
  * @returns {() => void} disposer that unregisters both commands.
@@ -414,7 +412,7 @@ export function registerCommands(ctx, runtime) {
         lines.push(`last recall: ${lr.status}${extra ? ` (${extra})` : ''}`);
       }
     }
-    if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab or via /memory dream diff <file>.');
+    if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab.');
     if (state.lastExtractReason) {
       lines.push(`last extraction: ${state.lastExtractReason}, ${state.lastExtractWritten ?? 0} written${state.lastExtractIncomplete ? ' (unfinished)' : ''}`);
     }
@@ -497,19 +495,11 @@ export function registerCommands(ctx, runtime) {
   async function memoryDream(invocation, args) {
     const { flags, positional } = splitFlags(args, { booleanFlags: new Set(['wait', 'memory-only', 'micro']) });
     const sub = (positional[0] ?? 'status').toLowerCase();
-    if (['run', 'resume', 'cancel', 'switch', 'discard'].includes(sub)) {
+    if (['run', 'resume', 'cancel'].includes(sub)) {
       const blocked = subagentGuard(invocation);
       if (blocked) return blocked;
     }
     const pctx = await requireProject(invocation);
-    if (sub === 'estimate') {
-      try {
-        const response = await service.dream(pctx, { action: 'estimate', noSessions: flags['memory-only'] === true });
-        if (!response.ok) return fail(`dream estimate: ${response.message || response.error}`);
-        const estimate = response.result;
-        return ok(`Dream rough input estimate: ${estimate.estimatedTokens} tokens\nActual usage depends on the work needed to finish.`);
-      } catch (error) { return fail(`dream estimate: ${errorText(error)}`); }
-    }
     if (sub === 'status' && !positional[1] && typeof flags.run !== 'string') {
       const status = await service.status(pctx, { sessionId: invocation?.agent?.id });
       const pending = status.state.shadowPending;
@@ -523,7 +513,7 @@ export function registerCommands(ctx, runtime) {
       for (const proposal of proposals) {
         lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
       }
-      if (pending) lines.push('Review with /memory dream diff <file> --run <proposal>, then /memory dream switch --run <proposal> or /memory dream discard --run <proposal>.');
+      if (pending) lines.push('Review and apply the pending proposal in the Dream tab.');
       if (status.state.lastError) lines.push(`last error: ${status.state.lastError}`);
       if (status.dreamRuns?.[0]) lines.push(formatDreamRunStatus(status.dreamRuns[0]));
       lines.push('Start with /memory dream run [--focus <text>] [--memory-only].');
@@ -564,7 +554,7 @@ export function registerCommands(ctx, runtime) {
           `dream run ${started.reused === true ? 'already running' : 'started'}: ${runId}`,
           `progress:  /memory dream status ${runId}`,
           `stop:      /memory dream cancel ${runId}`,
-          'the run continues in the background; stopping it throws its copy away, and live memory is never touched before you switch.',
+          'the run continues in the background; stopping it throws its copy away, and live memory is never touched until you apply a result in the Dream tab.',
         ].join('\n'),
       );
     }
@@ -587,121 +577,8 @@ export function registerCommands(ctx, runtime) {
       }
       return ok(formatDreamRunStatus(response.result));
     }
-    if (sub === 'diff') {
-      // Read one pending change before deciding on it (needed for --confirm).
-      const file = positional[1] ?? '';
-      if (file === '') return fail('usage: /memory dream diff <file> [--run <proposal>]');
-      await pctx.state.read?.();
-      const snapshot = pctx.state.snapshot();
-      const proposals = pendingProposalViews(snapshot).filter((item) => file === 'MEMORY.md' || item.files.some((row) => row.file === file));
-      if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
-      const id = typeof flags.run === 'string' ? flags.run : proposals[0]?.runId;
-      const target = id && pendingDreamTarget(snapshot, id);
-      if (!target) return fail('no matching pending dream result');
-      const pending = target.batch;
-      let detail;
-      try {
-        detail = await service.dreamDiff(pctx, id, file);
-      } catch (error) {
-        return fail(`dream diff: ${errorText(error)}`);
-      }
-      const proof = (pending.proofs ?? []).find((item) => item.file === file);
-      const lines = [`dream diff: ${file}`];
-      if (detail.rationale) lines.push(`What changes next time: ${detail.rationale}`);
-      const sourced = proof && proof.kind !== 'missing' && (proof.kind !== 'citation'
-        || (typeof proof.highImpact === 'boolean' && proof.unsupportedClaims?.length === 0));
-      lines.push(sourced ? `source: ${proof.kind}` : 'source: needs direct confirmation (apply with --confirm)');
-      if (proof?.highImpact) lines.push(`high-impact change (${proof.impactKinds?.join(', ') || 'review needed'}): apply with --confirm`);
-      for (const item of detail.removedLines ?? []) lines.push(`- ${item.text}`);
-      for (const item of detail.addedLines ?? []) lines.push(`+ ${item.text}`);
-      for (const item of detail.evidence ?? []) {
-        lines.push(`evidence: ${item.memoryFile ?? `${item.sessionId}#${item.seq}`}${item.role || item.eventType ? ` (${item.role || item.eventType})` : ''} — ${item.quote}${item.verified ? '' : ' (not checked)'}`);
-        for (const claim of item.claims ?? []) lines.push(`  supports: ${claim}`);
-      }
-      for (const claim of detail.unsupportedClaims) lines.push(`requires confirmation: ${claim}`);
-      for (const claim of detail.heldClaims ?? []) lines.push(`left out of this draft: ${claim}`);
-      for (const item of pending.rejectedBefore?.[file] ?? []) lines.push(`rejected before: ${item}`);
-      return ok(lines.join('\n'));
-    }
-    if (sub === 'switch') {
-      let response;
-      try {
-        // `--reject a.md,b.md` keeps those files as they are; the rest is applied.
-        // `--defer` leaves files out without remembering a rejection; `--confirm`
-        // accepts files that require explicit review after you read their diff.
-        const list = (value) => (typeof value === 'string' ? value.split(',').map((file) => file.trim()).filter(Boolean) : []);
-        const reject = list(flags.reject);
-        await pctx.state.read?.();
-        const proposals = pendingProposalViews(pctx.state.snapshot());
-        if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
-        response = await service.dream(pctx, {
-          agent: invocation.agent, action: 'switch', reject, defer: list(flags.defer), confirm: list(flags.confirm),
-          runId: typeof flags.run === 'string' ? flags.run : proposals[0]?.runId,
-        });
-      } catch (error) {
-        return fail(`dream switch: ${errorText(error)}`);
-      }
-      if (!response.ok) return fail(`dream switch: ${response.message || response.error}`);
-      const result = response.result ?? {};
-      if (result.ok !== true) return fail(formatDreamSwitch(result));
-      invalidate(invocation);
-      return ok(formatDreamSwitch(result));
-    }
-    if (sub === 'discard') {
-      let response;
-      try {
-        await pctx.state.read?.();
-        const proposals = pendingProposalViews(pctx.state.snapshot());
-        if (typeof flags.run !== 'string' && proposals.length > 1) return fail('choose the proposal with --run <proposal> from /memory dream status');
-        response = await service.dream(pctx, { agent: invocation.agent, action: 'discard',
-          runId: typeof flags.run === 'string' ? flags.run : proposals[0]?.runId });
-      } catch (error) {
-        return fail(`dream discard: ${errorText(error)}`);
-      }
-      if (!response.ok) return fail(`dream discard: ${response.message || response.error}`);
-      const result = response.result ?? {};
-      if (result.discarded === true || (!result.counts && result.decision === 'deferred')) {
-        return ok(result.discarded === true
-          ? 'deferred the dream result; its sessions remain eligible'
-          : 'deferred the dream proposal; remaining pending proposals are unchanged');
-      }
-      return fail(`dream discard: ${result.reason || result.error || 'nothing to discard'}`);
-    }
     return fail(`unknown dream subcommand "${sub}".
 usage: /memory dream ${DREAM_HINT}`);
-  }
-
-  async function memorySearch(invocation, args) {
-    const { flags, positional } = splitFlags(args);
-    const query = positional.join(' ').trim() || (typeof flags.q === 'string' ? flags.q.trim() : '');
-    if (query === '') {
-      return fail('usage: /memory search <query> [--type=user|feedback|project|reference] [--scope=all|project|user] [--limit=10]');
-    }
-    const pctx = await requireProject(invocation);
-    const scopeFlag = typeof flags.scope === 'string' && ['all', 'project', 'user'].includes(flags.scope.toLowerCase())
-      ? flags.scope.toLowerCase()
-      : 'all';
-    let result;
-    try {
-      result = await service.search(pctx, {
-        query,
-        scope: scopeFlag,
-        type: flags.type,
-        limit: Number(flags.limit) || 10,
-      });
-    } catch (error) {
-      return fail(`memory search: ${errorText(error)}`);
-    }
-    const lines = [`search "${query}" — ${result.total} match(es)`];
-    for (const hit of result.items) {
-      lines.push(`- ${hit.file}  [${hit.type}] ${hit.name}  (score ${hit.score})`);
-      if (hit.description) lines.push(`  ${truncate(hit.description, 120)}`);
-      for (const snippet of (Array.isArray(hit.snippets) ? hit.snippets : []).slice(0, 2)) {
-        lines.push(`  » ${truncate(snippet, 140)}`);
-      }
-    }
-    if (result.items.length === 0) lines.push('(no matches)');
-    return ok(lines.join('\n'));
   }
 
   async function remember(invocation) {
@@ -769,11 +646,10 @@ usage: /memory dream ${DREAM_HINT}`);
       runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
       const verification = typeof saved?.file === 'string' && saved.file !== ''
         // The user typed this note themselves, so the saved bytes are the
-        // confirmed value: count the write and record it as confirmed (the trust
-        // badge in the Memory panel).
+        // confirmed value: record it as confirmed (the trust badge in the Memory
+        // panel).
         ? await recordUserConfirmedSave({
           store: target.store,
-          paths: target.paths,
           file: saved.file,
           entry: saved,
         })
@@ -841,8 +717,6 @@ usage: /memory dream ${DREAM_HINT}`);
         case '':
         case 'status':
           return await memoryStatus(invocation);
-        case 'search':
-          return await memorySearch(invocation, args);
         case 'dream':
           return await memoryDream(invocation, args);
         case 'undo':
@@ -978,45 +852,8 @@ function formatDreamRun(result) {
     lines.push(`  - ${String(file.action ?? 'changed')} ${file.file ?? ''}`);
   }
   if (files.length > 40) lines.push(`  … ${files.length - 40} more`);
-  if (result.shadowDir) lines.push(`result kept in: ${result.shadowDir} (apply with /memory dream switch [--reject <file,...>] [--defer <file,...>] [--confirm <file,...>], defer with /memory dream discard)`);
+  if (result.shadowDir) lines.push(`result kept in: ${result.shadowDir} (review and apply it in the Dream tab)`);
   if (result.error) lines.push(`error: ${errorText(result.error)}`);
   if (Array.isArray(result.warnings)) for (const warning of result.warnings) lines.push(`warning: ${truncate(warning, 500)}`);
-  return lines.join('\n');
-}
-
-/** Render one `switchShadow` result as chat text. */
-function formatDreamSwitch(result) {
-  if (!result || typeof result !== 'object') return 'dream switch: the engine returned no result';
-  const lines = [];
-  if (result.ok !== true) {
-    lines.push(`dream switch: not switched (${errorText(result.error || result.reason || 'unknown')})`);
-    if (result.error === 'wiki-links' && result.message) lines.push(result.message);
-    if (result.error === 'evidence-required' && Array.isArray(result.files)) {
-      lines.push(`explicit review required for: ${result.files.join(', ')}`);
-      lines.push('Read each diff with /memory dream diff <file>, then add --confirm <file,...> to accept it, --defer to leave it for later, or --reject to turn it down.');
-    }
-    if (Array.isArray(result.conflicts) && result.conflicts.length > 0) {
-      lines.push('memory changed while the dream ran, so nothing was replaced:');
-      for (const item of result.conflicts.slice(0, 10)) {
-        lines.push(`  - ${item.file}: ${item.reason}`);
-      }
-      lines.push('Run /memory dream run again to rebuild the result from the current notes.');
-    }
-    return lines.join('\n');
-  }
-  if (result.discarded === true || (!result.counts && (result.decision === 'rejected' || result.decision === 'deferred'))) {
-    return result.decision === 'rejected'
-      ? 'dream result rejected; no live notes were changed'
-      : 'dream result deferred; no live notes were changed';
-  }
-  const counts = result.counts && typeof result.counts === 'object' ? result.counts : {};
-  lines.push('memory switched to the dream result');
-  lines.push(`added: ${Number(counts.added) || 0}   changed: ${Number(counts.changed) || 0}   removed: ${Number(counts.removed) || 0}`);
-  if (Array.isArray(result.confirmedWithoutSource) && result.confirmedWithoutSource.length > 0) {
-    lines.push(`accepted without a checked source: ${result.confirmedWithoutSource.join(', ')}`);
-  }
-  if (Array.isArray(result.deferred) && result.deferred.length > 0) lines.push(`left for later: ${result.deferred.join(', ')}`);
-  if (result.backupDir) lines.push(`backup: ${result.backupDir}`);
-  lines.push('undo with /memory undo');
   return lines.join('\n');
 }

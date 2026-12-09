@@ -29,7 +29,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 - **Dream 保留原始证据。** Dream 把经过宿主核验的工具输出与用户原话作为 `## Observed Evidence` 随笔记保存，并统计工具事件覆盖情况。Heron 和 Kestrel 是两个独立的合成评测夹具。
 - **聊天流专用记忆工具行。** `memory_save`、`memory_update`、`memory_read`、`memory_search` 拥有紧凑的专用工具卡片，支持流式参数展示、展开查看结果与轨迹跳转。
 - **全局设置页与即时同步状态角标。** 无需先打开会话，即可在「设置 → 内置插件 → 记忆」统一管理全部 6 个全局开关与 Dream 模型。输入框旁的记忆角标在写入、切换开关、Dream 审阅或忽略召回后立即刷新，点击可直接打开记忆标签页。
-- **更深度的 DSH 宿主集成。** 关闭插件、隔离会话与 `subagentMemory: 'off'` 子代理会通过 `agent.ctx.tools.restrict` 原生隐藏 `memory_*` 工具；开关状态同步写回 `configEditor`；新增可选 `ccMemoryActivity` 会话投影；插件市场与管理器补齐中英文详情页与自适应深浅色预览图。
+- **更深度的 DSH 宿主集成。** 关闭插件、隔离会话与 `subagentMemory: 'off'` 子代理会通过 `agent.ctx.tools.restrict` 原生隐藏 `memory_*` 工具；开关状态同步写回 `configEditor`；插件市场与管理器补齐中英文详情页与自适应深浅色预览图。
 
 [0.33.0 的版本差异与实测结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
 

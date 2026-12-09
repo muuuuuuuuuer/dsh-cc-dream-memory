@@ -6,9 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { captureShadowDraft, restoreShadowDraft, shadowPathsOf } from '../src/dream-shadow.js';
 import { MemoryStore } from '../src/store.js';
-import { registerCommands } from '../src/commands.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
-import { withCordis } from './helpers.mjs';
 import { buildFocus } from '../src/dream-focus.js';
 import { pendingCounterexamples } from '../src/recall-outcomes.js';
 
@@ -188,7 +186,7 @@ test('dream abortAll (plugin disposal) does not trigger 24h auto-Dream cancel co
   assert.equal(env.pctx.state.snapshot().lastAutoCancelAt, 0);
 });
 
-test('commands: partial group discard succeeds and partial group reject does not claim switch applied', async (t) => {
+test('service: deferring one proposal group and rejecting another settle each as decided, not applied', async (t) => {
   const env = await setupDream(t);
   await env.pctx.store.saveEntry({ name: 'note a', type: 'project', description: 'A', content: 'Old A' });
   await env.pctx.store.saveEntry({ name: 'note b', type: 'project', description: 'B', content: 'Old B' });
@@ -209,22 +207,10 @@ test('commands: partial group discard succeeds and partial group reject does not
   const views = pendingProposalViews(env.pctx.state.snapshot());
   assert.equal(views.length, 2);
 
-  let registered = null;
-  const cmdCtx = withCordis({
-    ...env.host.services,
-    workingDirectory: { ensure: async () => env.workspaceDir },
-    commands: { register(def) { if (def.name === 'memory') registered = def; return () => {}; } },
-  });
-  const dispose = registerCommands(cmdCtx, env.runtime);
-  t.after(() => dispose?.());
-  const invokeCmd = (raw) => registered.handler({ agent: env.parent, rawInput: raw, sessionId: env.parent.id });
+  const deferred = await env.runtime.discardDream({ pctx: env.pctx, runId: views[0].runId });
+  assert.equal(deferred.decision, 'deferred');
 
-  const discardGroup1 = await invokeCmd(`dream discard --run ${views[0].runId}`);
-  assert.equal(discardGroup1.kind, 'success');
-  assert.match(discardGroup1.text, /deferred/iu);
-
-  const rejectGroup2 = await invokeCmd(`dream switch --run ${views[1].runId} --reject ${views[1].files[0].file}`);
-  assert.equal(rejectGroup2.kind, 'success');
-  assert.match(rejectGroup2.text, /rejected/iu);
-  assert.doesNotMatch(rejectGroup2.text, /switched/iu);
+  const rejected = await env.runtime.switchDream({ pctx: env.pctx, runId: views[1].runId, reject: [views[1].files[0].file] });
+  assert.equal(rejected.decision, 'rejected');
+  assert.equal(rejected.counts, undefined, 'a fully rejected group applies nothing');
 });

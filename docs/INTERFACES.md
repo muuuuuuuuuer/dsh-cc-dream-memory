@@ -250,9 +250,9 @@ export function registerCommands(ctx, runtime): () => void
 export function parseCommandLine(rawInput): { verb, args }   // 纯函数，便于测试
 export function parseRememberInput(rawInput): { type, text, force? }
 ```
-`/memory` 收拢为五个高频子命令：`status`（默认）、`search <query>`、`dream <status|run|estimate|resume|cancel|diff|switch|discard>`、`undo`、`session [status|use on|off|learn on|off]`，外加 `/remember [--type=..] [--force] <text>`。
+`/memory` 收拢为四个高频子命令：`status`（默认）、`dream <status|run|resume|cancel>`、`undo`、`session [status|use on|off|learn on|off]`，外加 `/remember [--type=..] [--force] <text>`。
 - 返回 `{kind:'success', text}` 或 `{kind:'error', text}`。
-- `/memory dream run` 调用 `runtime.dream` / `startDream`；`switch` 调 `switchDream`；`discard` 调 `discardDream`；`/memory undo` 调 `undoLastDream`。
+- `/memory dream run` 调用 `runtime.dream` / `startDream`；`/memory undo` 调 `undoLastDream`。Dream 提案的审阅、切换（`switchDream`）和丢弃（`discardDream`）只在 Web「Dream」页和 `POST /dream` 里，没有斜杠命令；搜索用 `memory_search` 工具或面板。
 
 ## `client.js`（由 `web/*.js` + `locale/*.json` 经 `npm run build` 打包）
 

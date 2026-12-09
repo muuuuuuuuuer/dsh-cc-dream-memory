@@ -1,7 +1,7 @@
 /**
  * Verification tests for the DSH host integration upgrades (P0, P1, P2):
  *   P0: Plugin metadata/DETAIL/preview.svg, per-agent tools.restrict, volatile Config unwrap
- *   P1: configEditor integration, sessionProjections unit, instant chip-bus sync
+ *   P1: configEditor integration, instant chip-bus sync
  *   P2: tool.call.toolview memory rows, settings.plugins.tab global settings + /status?view=global
  */
 import { test } from 'node:test';
@@ -12,13 +12,6 @@ import vm from 'node:vm';
 
 import { resolveConfig } from '../src/config.js';
 import { MEMORY_TOOL_NAMES, registerInjection } from '../src/inject.js';
-import {
-  MEMORY_PROJECTION_DEFINITION,
-  MEMORY_PROJECTION_KEY,
-  applyMemoryProjectionEvent,
-  initialMemoryProjectionState,
-  registerMemoryProjection,
-} from '../src/projection.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { createHttpHandler } from '../src/http.js';
 import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
@@ -207,52 +200,6 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
   await assert.rejects(runtime.setOverrides({ autoDreamEnabled: false }), /read-only config/);
   assert.equal(runtime.config.autoDreamEnabled, true);
   assert.equal(runtime.overrides().autoDreamEnabled, undefined);
-});
-
-// ---------------------------------------------------------------------------
-// P1: Optional sessionProjections unit
-// ---------------------------------------------------------------------------
-
-test('P1: session projection publishes completed writes and disposes the asynchronous host handle', async () => {
-  const s0 = initialMemoryProjectionState();
-  const def = MEMORY_PROJECTION_DEFINITION;
-  const view = def.wire.view;
-  assert.equal(applyMemoryProjectionEvent(s0, { type: 'assistant/text', seq: 1 }), s0);
-
-  const turn = applyMemoryProjectionEvent(s0, { type: 'turn/end', seq: 2 });
-  const recalled = applyMemoryProjectionEvent(turn, {
-    type: 'user/message', seq: 3, data: { source: { kind: 'plugin:cc-memory-recall' } },
-  });
-  const failed = applyMemoryProjectionEvent(recalled, {
-    type: 'tool/result', seq: 4, data: { name: 'bash', content: [{ type: 'text', text: 'ERROR\n[exit code: 2]' }] },
-  });
-  const call = (state, seq, callId) => applyMemoryProjectionEvent(state, {
-    type: 'tool/call', seq, data: { name: 'memory_save', callId, arguments: '{"name":"requested-name"}' },
-  });
-  const finish = (state, seq, toolCallId, value, isError = false) => applyMemoryProjectionEvent(state, {
-    type: 'tool/result', seq, data: { message: { toolCallId, isError, content: [{ type: 'text', text: JSON.stringify(value) }] } },
-  });
-  const requested = call(failed, 5, 'no-op');
-  assert.equal(view(requested), view(failed));
-  const unchanged = finish(requested, 6, 'no-op', { ok: true, written: false, file: 'existing.md' });
-  const rejected = finish(call(unchanged, 7, 'rejected'), 8, 'rejected', { ok: false }, true);
-  assert.equal(view(rejected), view(failed));
-  const saved = finish(call(rejected, 9, 'saved'), 10, 'saved', { ok: true, written: true, file: 'project_actual.md' });
-  assert.deepEqual(def.stateSchema.parse(JSON.parse(JSON.stringify(saved))), saved);
-  assert.deepEqual(def.wire.viewSchema.parse(view(saved)), {
-    turns: 1, recalls: 1, toolFailures: 1, memoryWrites: 1, lastWriteFile: 'project_actual.md', lastRecallSeq: 3, lastSeq: 10,
-  });
-
-  let disposed = false;
-  const fakeCtx = { get: (name) => name === 'sessionProjections' ? {
-    async register(definition) {
-      assert.equal(definition.key, MEMORY_PROJECTION_KEY);
-      assert.equal(definition.stateVersion, 2);
-      return { async dispose() { disposed = true; } };
-    },
-  } : undefined };
-  await registerMemoryProjection(fakeCtx)();
-  assert.equal(disposed, true);
 });
 
 // ---------------------------------------------------------------------------

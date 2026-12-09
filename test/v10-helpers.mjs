@@ -43,7 +43,7 @@ export function modules() {
       runtime: await loadModule('../src/runtime.js', { requireExports: ['MemoryRuntime'] }),
       meta: await loadModule('../src/meta.js', { requireExports: ['VERSION'] }),
       metrics: await loadModule('../src/metrics.js', {
-        requireExports: ['readMetrics', 'recordInjection', 'recordRead', 'recordWrite', 'recordSearch', 'recordDream', 'metricsSummary'],
+        requireExports: ['readMetrics', 'recordRead', 'recordRecall'],
       }),
       status: await loadModule('../src/status.js', { requireExports: ['createStatusService'] }),
       http: await loadModule('../src/http.js', { requireExports: ['createHttpHandler', 'API_PREFIX'] }),

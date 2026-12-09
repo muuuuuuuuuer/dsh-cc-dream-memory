@@ -15,7 +15,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
-import { recordDream } from './metrics.js';
 import { matchesRecord, readLedger, recordVerification, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
 import { RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
 import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream-proposals.js';
@@ -56,23 +55,6 @@ function warn(scope, error) {
     console.warn(`[dsh-cc-memory] ${scope}: ${errorMessage(error)}`);
   } catch {
     // stderr may be unavailable
-  }
-}
-
-/**
- * Record one dream metrics event (`applied` / `rejected` / `failed`).
- * @param {object|undefined} paths project paths (metrics module owns the file).
- * @param {object} payload `{ event, ops? }`
- * @returns {Promise<boolean>} whether the event was recorded.
- */
-export async function recordDreamEvent(paths, payload) {
-  try {
-    if (!paths) return false;
-    await recordDream(paths, payload);
-    return true;
-  } catch (error) {
-    warn('record dream metrics', error);
-    return false;
   }
 }
 
@@ -252,7 +234,6 @@ export class DreamEngine {
       const decision = deferredFiles.length > 0 ? 'deferred' : 'rejected';
       await settleWithoutSwitch(store, state, pending, decision, proposalsOf(pending, rejectedFiles), settledReads, remaining);
       if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
-      if (decision === 'rejected') await recordDreamEvent(paths, { event: 'rejected' });
       return { ok: true, discarded: !remaining, decision, rejected: rejectedFiles, deferred: deferredFiles };
     }
     const confirmed = new Set(confirm);
@@ -408,10 +389,6 @@ export class DreamEngine {
     // The copy is settled into live memory; the backup under `.dreams/` stays.
     if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
     await pruneDreams(paths);
-    await recordDreamEvent(paths, {
-      event: 'applied',
-      ops: (result.counts.added ?? 0) + (result.counts.changed ?? 0) + (result.counts.removed ?? 0),
-    });
     this.runtime?.invalidateAllInjections?.('dream-switch');
     invalidate(this.runtime, agent);
     return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };

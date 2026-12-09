@@ -25,7 +25,7 @@
  */
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, statusHidingMessage, statusHidingPage, stripVerification } from './memory-body.js';
-import { recordRead, recordSearch, recordWrite } from './metrics.js';
+import { recordRead } from './metrics.js';
 import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
@@ -698,7 +698,6 @@ export function registerTools(ctx, runtime) {
         invalidate(runtime, resolved.agent);
         let verification = 'not-applicable';
         if (typeof result?.file === 'string' && result.file !== '') {
-          await recordWrite(projectContext.paths, result.file);
           if (cited.userHeld && !historical) {
             verification = await recordExplicitVerification({
               store: projectContext.store,
@@ -967,7 +966,6 @@ export function registerTools(ctx, runtime) {
         invalidate(runtime, resolved.agent);
         let verification = 'not-applicable';
         if (typeof result?.file === 'string' && result.file !== '') {
-          await recordWrite(projectContext.paths, result.file);
           if (cited.userHeld && (typeof newBody === 'string' || keepsVerification)) {
             verification = await recordExplicitVerification({
               store: projectContext.store,
@@ -1222,7 +1220,6 @@ export function registerTools(ctx, runtime) {
             limit: input.limit, type: input.type, currentOnly: true, wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
             allowEntry, sourceRoot,
           });
-          await recordSearch(layer.paths, found.length);
           for (const hit of found) hits.push({ ...hit, scope });
         }
         hits.sort((a, b) => b.score - a.score);

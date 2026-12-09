@@ -205,7 +205,6 @@ export function SettingsTab(props) {
     ),
   );
 
-  const metrics = status.metrics;
   return h(
     React.Fragment,
     null,
@@ -371,18 +370,6 @@ export function SettingsTab(props) {
             icon('copy', 14),
           ),
         ),
-        metrics.hasData
-          ? h(
-              'div',
-              { className: 'ccm-help', style: { marginTop: 12 } },
-              t('about.usage', {
-                inject: metrics.injections.count,
-                reads: metrics.reads.total,
-                writes: metrics.writes.total,
-                searches: metrics.searches.count,
-              }),
-            )
-          : null,
         status.version
           ? h(
               'div',

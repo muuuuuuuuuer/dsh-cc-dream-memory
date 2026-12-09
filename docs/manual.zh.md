@@ -34,7 +34,7 @@ $DSH_HOME/cc-memory/
 | `memory_read` | 读取一条记忆的当前内容（已退休/被替换的旧值不返回），附 `ageDays`；满 30 天再加 `staleness`，提醒先核实再引用 |
 | `memory_search` | 相关度排序检索（name/desc/body 权重 + phrase + recency + type/limit，返回 score/snippets） |
 
-人类操作面（不占模型工具预算）：`/memory [status]`、`/memory search`、`/memory dream`、`/memory undo`、`/memory session`、`/remember`、Web「记忆 / Dream / 设置」页与 HTTP API。
+人类操作面（不占模型工具预算）：`/memory [status]`、`/memory dream`、`/memory undo`、`/memory session`、`/remember`、Web「记忆 / Dream / 设置」页与 HTTP API。
 
 类型：`user`（用户角色/偏好）、`feedback`（纠正与已确认做法）、`project`（代码与 git 推导不出的进行中工作/决策）、`reference`（外部信息在哪找）。
 
@@ -83,14 +83,10 @@ $DSH_HOME/cc-memory/
 日常与排障使用精简后的命令集合，浏览、编辑、删除、规则与恢复操作收拢在 Web「记忆」面板和 HTTP API 中：
 
 - `/memory`（或 `/memory status`）— 状态总览：开关状态、索引大小、条目数、本会话策略、待审 Dream 状态与健康警告。
-- `/memory search <query> [--type= --limit=]` — 按标题、简介和当前正文检索（附 score 与片段）。
 - `/memory dream status [runId]` — 查看 Dream 状态、待切换副本、最近运行或指定 `runId` 进度。
 - `/memory dream run [--focus <主题>] [--memory-only] [--wait]` — 跑一轮整理（写进 `.dreams/shadow/` 副本，原记忆不动）；`--memory-only` 只整理已有笔记、不读对话；`--wait` 等待完成。
-- `/memory dream estimate [--memory-only]` — 估算本轮 Dream 输入 token。
 - `/memory dream resume <runId> [--wait]` / `/memory dream cancel [runId]` — 从检查点继续暂停的运行，或中止运行中任务。
-- `/memory dream diff <file>` — 查看某页待切换改动的行级差异、引用核验状态与历史拒收记录。
-- `/memory dream switch [--reject 文件,...] [--defer 文件,...] [--confirm 文件,...]` — **应用副本里通过的修改**（先整目录备份，写 changelog；可用 `/memory undo` 退回）。
-- `/memory dream discard` — 暂缓本轮副本，原记忆不变，相关会话留待下次复查。
+- Dream 副本的审阅、应用（switch，先整目录备份，写 changelog；可用 `/memory undo` 退回）和暂缓（discard）只在 Web「Dream」页（及 `POST /dream`）进行，没有对应的斜杠命令；搜索用 `memory_search` 工具或面板搜索框。
 - `/memory undo` — 撤销最近一次切换（只还原被那次切换改过的笔记并把新建文件移入 `.trash/`，其余保持你的修改）。
 - `/memory session [status|use on|off|learn on|off]` — 控制当前对话是否加载/召回记忆（`use`）以及是否参与自动抽取和 Dream（`learn`）。
 - `/remember [--type=user|feedback|project|reference] [--force] <内容>` — 自动命名取正文首行前 32 个字符（支持中文，不互相覆盖，不在英文单词中间截断）。和已有记忆重复或矛盾时拒绝写入，加 `--force` 强制保存；会列出相关记忆供你核对。
@@ -132,11 +128,11 @@ $DSH_HOME/cc-memory/
 - 成功/失败用底部 toast 提示；破坏性操作都是两段确认；跟随宿主亮/暗主题变量；容器宽度 ≤720px 时变单列，详情页带「返回」。
 - 输入框下方 dock 的状态 chip（`conversation.composer.dock`）：`记忆 N`，有等待切换的 Dream 副本时追加「N 项待处理」，60 秒轮询。
 
-效果指标、文件历史、合并与导入/导出可通过 HTTP API 查询。
+文件历史、合并与导入/导出可通过 HTTP API 查询。
 
 **数据通道是静默 HTTP API**：`GET/POST /api/cc-memory/*`；loopback + `x-cc-memory-token`（token 持久化在 `~/.dsh/cc-memory/.api-token`，插件重载不再失效）+ 只接受 loopback 来源 + POST 校验 Origin；写 rules 会追加审计到 `<projectDir>/.memory-rules.log`（scope/source/bytes/sha256）。页面拿不到 API（加载早于插件安装/重载）时显示明确 banner 和「刷新页面」按钮，不再静默降级为命令模式；`enabled:false` 时除 `/status`、`/toggle` 外一律返回 `plugin-disabled`。
 
-API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /search`、`GET /backups`、`GET /trash`、`GET /metrics`、`POST /rules`、`POST /toggle`、`POST /dream`（`run|start|status|cancel|resume|switch|discard|estimate|undo`）、`POST /delete`、`POST /restore`、`POST /merge`、`POST /import`、`POST /export`。
+API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /search`、`GET /backups`、`GET /trash`、`POST /rules`、`POST /toggle`、`POST /dream`（`run|start|status|cancel|resume|switch|discard|estimate|undo`）、`POST /delete`、`POST /restore`、`POST /merge`、`POST /import`、`POST /export`。
 
 ## Dream（后台整理）
 
@@ -151,7 +147,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 5. **校验**：路径必须在 memory 目录内、只允许 `.md`、笔记数与正文长度有上限；单条正文超过内部上限 `maxContentBytes`（128 KB）的不写入。
 6. **证据检查**：读过会话时，新事实须有操作级引用，宿主核对引用是否存在并记录真实来源；新 `user`/`feedback` 事实仍须有 `[user]` 来源。完整既有用户类记忆的原句可跨文件搬运，不必重读旧会话；项目/参考记忆不能借此升级成用户偏好。引用存在不证明语义正确。宿主列出正文删行并告警；任何写入被过滤，相关批次的删除改动一并停用。
 7. **副本而不是直接写**：分析结果先写进 `.dreams/shadow/`（当前记忆的完整副本），与当前记忆逐文件比对得出新增/修改/删除。没有差异时这一轮记为 `nothing-new`；有差异时把副本路径与差异清单记进 state，等你切换或丢弃。
-8. **切换**（`/memory dream switch` 或 UI）：先把当前记忆目录整目录备份到 `.dreams/<ts>/`，再把副本文件写回、把副本里删掉的文件移入回收站、把副本的 `MEMORY.md` 写回并重建索引（`MOVED TO` 退休桩保留），写 `meta.json`（含每个文件切换后的哈希）与 changelog；之后可用 `/memory undo` 退回去。
+8. **切换**（Web「Dream」页）：先把当前记忆目录整目录备份到 `.dreams/<ts>/`，再把副本文件写回、把副本里删掉的文件移入回收站、把副本的 `MEMORY.md` 写回并重建索引（`MOVED TO` 退休桩保留），写 `meta.json`（含每个文件切换后的哈希）与 changelog；之后可用 `/memory undo` 退回去。
 8b. **冲突与退休留在页面上**：同一条事实在两处给出不同的值、宿主又无法判定该替换哪一行时，页面里会留一行 `- CONFLICT: "<旧值>" vs "<新值>" — the sources disagree; a person has to pick one. ^[…]`，两边的引文都在，重复运行不会叠加；模型判定某页内容已并入另一页时（`retire`），该页被删除、索引留下 `- [名字](旧文件) — MOVED TO [[目标]]`，旧名字仍然找得到去向。索引是扁平列表（`- [名字](文件) — 说明`），与 Claude Code 的 `MEMORY.md` 一致。
 9. 写副本 → 重建副本索引 → 与当前记忆比对 → 追加 `.dream-log.md` → 更新 state → 释放锁。
 10. 中途失败不回滚已写到副本的东西（副本不是记忆）：切换时若发现某个文件在运行期间被改过或删过，切换直接返回 `conflict` 并列出文件，原记忆完全不动。
@@ -202,23 +198,19 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 
 ## 会话内即时刷新（v9）
 
-冻结注入的默认策略不变（第一轮注入、会话内稳定），但不再“只能等下一个会话”：
-
-- `/dream run|status|switch|history|undo`：等价于 `/memory dream …`。
-- `/memory refresh`（命令/UI）：**立即重建当前会话注入**（冻结模式也强制）；
-- 配置/规则变更、compaction 仍照旧刷新。
+冻结注入的默认策略不变（第一轮注入、会话内稳定），但不再“只能等下一个会话”：配置/规则变更、compaction 会刷新当前会话的注入。
 
 ## dream 就绪度（v9）
 
 - **就绪度**：调度器按 `dreamReadiness` 判断自动 Dream 能否启动（auto 关闭/未到 24h/会话数不足/节流/退避/有等待切换的副本/锁）。
 - **副本不过期**：Dream 写出的副本一直等你处理，不会自动消失，也不阻塞自动 Dream 以外的任何东西。
-- Dream 以本批工作完成为结束条件，状态会记录模型用量。自动运行由 `/memory dream on|off` 管理。用 `/memory dream cancel <runId>` 停止正在运行的任务。
+- Dream 以本批工作完成为结束条件，状态会记录模型用量。自动运行由设置页的「自动 Dream」开关（`autoDreamEnabled`）管理。用 `/memory dream cancel <runId>` 停止正在运行的任务。
 
 ## P1 新增：恢复/编辑/检索/指标/互通/一致性（v10）
 
 - **恢复语义**：每次切换生成 `.dreams/<ts>/meta.json`（含被改/新建/删除的文件与切换后的哈希）；`/memory undo`（或 UI Dream 历史里的 Restore）只还原被那次切换改过的笔记、只把新建的文件移入 `.trash/`，其余保持你现在的修改；连续 undo 会逐个批次回退；Dream 标签的历史列出批次。
 - **编辑/合并/审计**：`POST /file`、`POST /merge`、`GET /file-history` + UI（Edit 表单、文件多选 Merge、History 折叠）替代“只能靠工具改”。
-- **检索**　`memory_search`、`/memory search` 和面板搜索框都支持按名称、简介、文件名和正文查找。完整错误码、路径和代码符号可直接粘贴。多个查询词共同命中时排名更高，中英术语可以交叉匹配。返回的摘录优先展示匹配最充分的正文行。搜索支持类型、范围和分页。
+- **检索**　`memory_search` 和面板搜索框都支持按名称、简介、文件名和正文查找。完整错误码、路径和代码符号可直接粘贴。多个查询词共同命中时排名更高，中英术语可以交叉匹配。返回的摘录优先展示匹配最充分的正文行。搜索支持类型、范围和分页。
 - **Claude Code 互通**：`/memory import <dir>` 读取 CC 的 `memory/MEMORY.md`+topic 文件（有/无 frontmatter 均可，重复跳过）；`/memory export <dir>` 产出同款布局 + `rules` 写到 `.claude/rules/dsh-memory.md`。
 - **团队/子会话**：`subagentMemory` 明确归属；所有写工具/写命令对 `off` 模式下的 subagent 返回 `subagent-readonly`，只读工具照常；`shared` 写项目库，`own` 只写自己的目录。
 - **事务一致性**：`src/lock.js` 跨进程写锁包裹 store 所有 mutating 方法（`.write.lock`，TTL 30s），与 dream 的 `.consolidate-lock` 互补；各 op 写入 + reconcile 仍是“最终一致”，不是跨文件事务。
@@ -244,7 +236,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 - **模型覆写留历史**：`.history/<file>/<ts>-<hash8>.md`，`keepHistory`/`historyMaxPerFile` 控制；模型 update/save 与 dream 写入前都保留旧版本。
 - **单一作用域**：记忆只有项目作用域（`scope:'user'` 已删除，传 `'user'` 抛 `INVALID_SCOPE`）；跨项目偏好写进全局 `memory-rules.md`。
 - **注入文案修正**：不再让模型跑 `/memory dream run`、不暴露绝对记忆路径。
-- **其它**：memory_read 指标 best-effort；重复检查只读 ≤12 个候选 body；锁 stale 回收检查 pid 存活（仍是 best-effort 跨进程锁，不是严格 mutex）。
+- **其它**：重复检查只读 ≤12 个候选 body；锁 stale 回收检查 pid 存活（仍是 best-effort 跨进程锁，不是严格 mutex）。
 
 ## 评估（eval/）
 
@@ -294,7 +286,7 @@ profile 只能设这 14 项，其余键一律忽略。召回超时、自动抽�
 - **可恢复**：`.dreams/<ts>` 备份（保留最近 30 份）与 `.trash/<ts>` 回收站（30 天后删除）可通过 `/memory backups|trash`、UI「备份与回收站」卡或 `POST /restore` 恢复整批/单文件（写 changelog + reconcile）。
 - **provenance**：新写入的记忆 frontmatter 带 `created`/`source_session`/`via`（tool/command/dream），可追溯来源；`/memory list` 与 UI 文件行展示。
 - **机密扫描**：写记忆/改规则/dream 写文件前扫描 19 条规则（AWS key、私钥块、sk-*/sk-proj-/sk-ant-、github_pat_/gho_/ghp_、AIza、JWT、密码连接串、中文「密码：」、slack 等明确格式 → **deny 拒写**；Bearer、`api_key=`/`password=` 赋值、高熵 base64 → **warn**）；`secretScan: warn|deny|off`（默认 warn，明确格式的密钥即使在 warn 下也拒绝；deny 全部拒绝；off 跳过），只记录前 12 字符摘要，不入日志。
-- `<projectDir>/.metrics.json` 记录注入、读写、搜索、召回和 Dream 接受率。`/status.metrics`、`GET /metrics`、`/memory metrics` 与 UI「效果」卡均可查询。
+- `<projectDir>/.metrics.json` 只记录每条笔记的读取与召回次数（`reads`、`recalls`、`lastRecallAt`），供索引排序和 Dream 焦点排序使用；没有注入、搜索、写入或 Dream 接受率计数，也没有 `/status.metrics`、`GET /metrics` 和设置页用量行。
 
 ## 与 Claude Code 的差异（有意为之）
 
@@ -355,7 +347,7 @@ node --test "test/*.test.mjs"
 node scripts/verify.mjs
 ```
 
-集成验证在 Harness 内进行：`plugin_manager` 安装/重载 → `cordis_inspect_list` 确认工具（应为 4 个：save/update/read/search）→ 调用 `memory_save` / `memory_search` → `/memory status`、`/memory dream run` → `/memory dream status <runId>` → `/memory dream switch` → Web 页面刷新。
+集成验证在 Harness 内进行：`plugin_manager` 安装/重载 → `cordis_inspect_list` 确认工具（应为 4 个：save/update/read/search）→ 调用 `memory_save` / `memory_search` → `/memory status`、`/memory dream run` → `/memory dream status <runId>` → 在 Web「Dream」页切换 → Web 页面刷新。
 
 ## 已知限制
 
@@ -378,12 +370,12 @@ node scripts/verify.mjs
 
 **仍未做 / 待观察**
 
-- ⏳ **效果价值评估**：已统计使用量与接受率，但还不能证明记忆“让回答更好”；需要 A/B 或人工评估层（路线图第一优先级）。
+- ⏳ **效果价值评估**：目前只记录读取与召回次数，不能证明记忆“让回答更好”；需要 A/B 或人工评估层（路线图第一优先级）。
 - ⏳ **浏览器 E2E**：v7/v8 新 UI（diff/恢复/效果卡/成本）有 vm+shim 测试，仍需真实页面刷新验收；无 Playwright 覆盖。
 - ✅ 项目身份已补 marker/config `projectId` 与 user 独立空间；**团队/多用户共享**仍未设计。
 - ✅ v10 已实现与 Claude Code 记忆格式互通（`/memory import|export`，含 `.claude/rules` 导出）。
 - ⏳ 机密扫描仍是启发式（格式规则 + 熵），无 HTTP 限流；本机多用户/权限隔离未做（单用户设计）。
-- ⚠️ `dream switch` 写回时会检查「运行期间是否有人改过笔记」，改过就整次拒绝（`conflict`），不带自动合并；需要先丢弃副本再重跑。
+- ⚠️ Dream 切换（switch）写回时会检查「运行期间是否有人改过笔记」，改过就整次拒绝（`conflict`），不带自动合并；需要先丢弃副本再重跑。
 - ⚠️ dream 锁冲突在 HTTP 侧以 `{ok:false,error:'dream-locked'}`（结果对象）返回，未映射成 409；UI 以错误文案呈现。
 - ⚠️ 客户端视觉（挂载/交互细节）需在真实页面刷新后验收；仓库内已有 vm+React shim 测试，但不是浏览器 E2E。
 - ⚠️ 有等待切换的副本时会阻塞自动 dream（有意的「等人处理」语义），副本不会自动过期。

@@ -20,7 +20,6 @@ import { registerTools } from './src/tools.js';
 import { registerCommands } from './src/commands.js';
 import { registerScheduler } from './src/scheduler.js';
 import { registerHttpApi } from './src/http.js';
-import { registerMemoryProjection } from './src/projection.js';
 import { VERSION } from './src/meta.js';
 
 /** Hard dependencies only; everything else is looked up optionally. */
@@ -90,7 +89,6 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
     mount('slash commands', () => registerCommands(ctx, runtime));
     mount('dream scheduler', () => registerScheduler(ctx, runtime));
     mount('web api', () => registerHttpApi(ctx, runtime));
-    mount('session projection', () => registerMemoryProjection(ctx));
     try {
       const dispose = runtime.subagents.attach(ctx);
       if (typeof dispose === 'function') subagentCleanup = dispose;

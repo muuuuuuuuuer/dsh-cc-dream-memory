@@ -16,7 +16,6 @@ import { checkCitation } from '../src/citation.js';
 import { buildInjectionText } from '../src/inject.js';
 import { buildRecallText } from '../src/recall.js';
 import { createDreamSearch } from '../src/dream-search.js';
-import { readMetrics, recordRecallOutcome } from '../src/metrics.js';
 import { exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { createStatusService } from '../src/status.js';
 import { createHttpHandler } from '../src/http.js';
@@ -236,7 +235,7 @@ test('dispose: aborts background Dream/extract BEFORE releasing subagent confine
   assert.ok(order.indexOf('abortBackground') < order.indexOf('release-restrict'));
 });
 
-test('applicability, write-review, aliases, store-search, sources, metrics, and /memory search all work cleanly', async (t) => {
+test('applicability, write-review, aliases, store-search, sources, and service search all work cleanly', async (t) => {
   // 1. Applicability without Memory kind, Chinese negations, Chinese component, and multi-section notes
   assert.equal(evaluateApplicability(memoryUseRules('Applies when: staging'), { query: 'deploy to production' }).verdict, 'scope-mismatch');
   assert.equal(evaluateApplicability(memoryUseRules('Applies when: staging')).verdict, 'usable');
@@ -273,17 +272,8 @@ test('applicability, write-review, aliases, store-search, sources, metrics, and 
   const afterFn = 'export function deploy() {\n  const port = 9090;\n  return port;\n}\n';
   assert.notEqual(sourceFingerprint(beforeFn, 'deploy'), sourceFingerprint(afterFn, 'deploy'));
 
-  // 6. metrics preserves recall outcome fields across normalize/read
+  // 6. service.search({ scope: 'all' }) finds global user notes
   const env = await runtimeEnv(t);
-  await recordRecallOutcome(env.pctx.paths, { status: 'invalid-reply' });
-  await recordRecallOutcome(env.pctx.paths, { status: 'error', omittedByBudget: 2 });
-  const m = await readMetrics(env.pctx.paths);
-  assert.equal(m.recalls.invalidReplies, 1);
-  assert.equal(m.recalls.errors, 1);
-  assert.equal(m.recalls.budgetTruncated, 1);
-  assert.equal(m.recalls.lastOutcome, 'error');
-
-  // 7. service.search({ scope: 'all' }) finds global user notes
   const userCtx = await env.runtime.userContext(env.pctx);
   await userCtx.store.saveEntry({ name: 'Prefers pnpm', type: 'user', description: 'Package manager', content: 'Always use pnpm.' });
   const svc = createStatusService(env.runtime);

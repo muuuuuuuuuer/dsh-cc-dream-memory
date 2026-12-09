@@ -542,16 +542,6 @@ export function createHttpHandler({ runtime, token }) {
         const result = await service.trash(projectContext);
         return sendJson(res, 200, { ok: true, items: result.items });
       }
-      if (route === '/metrics' && method === 'GET') {
-        const projectContext = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
-        if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
-        const report = await service.metricsReport(projectContext);
-        return sendJson(res, 200, {
-          ok: true,
-          metrics: report.metrics,
-          summary: report.summary,
-        });
-      }
       if (route === '/restore' && method === 'POST') {
         const body = await readBody(req);
         const resolved = await resolveProject(body.sessionId);

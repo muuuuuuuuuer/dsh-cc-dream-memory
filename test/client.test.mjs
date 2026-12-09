@@ -940,71 +940,6 @@ test('client: a bridge with an empty API base leaves the backend unavailable', a
 });
 
 // ---------------------------------------------------------------------------
-// v8: normalizeMetrics hook
-// ---------------------------------------------------------------------------
-
-/** Accept both status-metrics (`inject`) and raw-metrics (`injections`) shapes. */
-function metricNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
-}
-
-test('client: __CC_MEMORY_INTERNALS__ exposes normalizeMetrics with safe defaults', async (t) => {
-  const client = await loadClient();
-  const internals = internalsOrSkip(t, client);
-  if (!internals) return;
-  if (typeof internals.normalizeMetrics !== 'function') {
-    t.skip('[waiting] normalizeMetrics is not exposed by client.js yet (v8 contract §4, ui-commands)');
-    return;
-  }
-
-  const empty = internals.normalizeMetrics(null);
-  assert.equal(typeof empty, 'object');
-  const inject = empty.inject ?? empty.injections;
-  assert.ok(inject && typeof inject === 'object', 'normalizeMetrics must expose the injection counter block');
-  assert.equal(metricNumber(inject.count), 0);
-  assert.ok(empty.reads && typeof empty.reads === 'object');
-  assert.equal(metricNumber(empty.reads.total), 0);
-  // vm-realm arrays: compare by length/spread, not strict deepEqual.
-  assert.equal(empty.reads.top.length, 0);
-  assert.equal(metricNumber((empty.writes ?? {}).total), 0);
-  assert.ok(empty.searches && typeof empty.searches === 'object');
-  assert.equal(metricNumber(empty.searches.count), 0);
-  assert.equal(metricNumber(empty.searches.hits), 0);
-  assert.ok(empty.dreams && typeof empty.dreams === 'object');
-  assert.equal(metricNumber(empty.dreams.acceptanceRate), 0);
-  assert.equal(metricNumber(empty.dreams.appliedOps), 0);
-  assert.equal(metricNumber(empty.updatedAt), 0);
-
-  // Dirty values are sanitized (numbers stay finite, arrays filtered); the
-  // contract does not require clamping counters to zero, only safe normalization.
-  const dirty = internals.normalizeMetrics({
-    injections: { count: 'bad', lastAt: 'nope' },
-    inject: { count: 'bad', lastAt: 'nope' },
-    reads: {
-      total: 'bad',
-      top: [null, 'bad', { file: 'a.md', reads: '2' }, { file: 7, reads: 1 }],
-    },
-    writes: { total: 'lots' },
-    searches: { count: 'x', hits: 'y' },
-    dreams: { applied: '2', rejected: 1, acceptanceRate: 'x', appliedOps: 'z' },
-    updatedAt: 'nope',
-  });
-  const dirtyInject = dirty.inject ?? dirty.injections;
-  assert.equal(Number.isFinite(dirtyInject.count), true, 'a bad counter normalizes to a finite number');
-  assert.equal(metricNumber(dirtyInject.lastAt), 0, 'non-numeric timestamps normalize to 0');
-  assert.equal(Number.isFinite(dirty.reads.total), true);
-  assert.equal(dirty.reads.top.every((item) => item && typeof item.file === 'string'), true, 'top entries are filtered');
-  assert.equal(dirty.reads.top.length, 1, 'only the well-formed top entry survives');
-  assert.equal(Number.isFinite((dirty.writes ?? {}).total), true);
-  assert.equal(Number.isFinite(dirty.searches.count), true);
-  assert.equal(Number.isFinite(dirty.searches.hits), true);
-  assert.equal(metricNumber(dirty.dreams.acceptanceRate) >= 0, true);
-  assert.equal(metricNumber(dirty.dreams.acceptanceRate) <= 1, true);
-  assert.equal(Number.isFinite(dirty.dreams.appliedOps), true);
-  assert.equal(metricNumber(dirty.updatedAt), 0);
-});
-
-// ---------------------------------------------------------------------------
 // v9: pending writes surface
 // ---------------------------------------------------------------------------
 
@@ -1019,7 +954,6 @@ test('client: normalizeStatus carries the pending writes block and drops what th
     entries: [],
     userScope: { enabled: false, entries: [] },
     state: {},
-    metrics: { injections: { count: 0, lastAt: 0 }, reads: { total: 0, top: [] }, dreams: {} },
     pendingWrites: {
       count: 1,
       items: [{ id: 'p1', createdAt: 1, candidate: { name: 'queued note', type: 'user', description: 'd' }, reasons: ['write-mode-confirm'], source: 'tool:memory_save' }],
@@ -1056,7 +990,6 @@ test('client: normalizeStatus carries the subagent policy and leaves Dream histo
     entries: [],
     userScope: { enabled: false, entries: [] },
     state: {},
-    metrics: {},
     subagentPolicy: { mode: 'shared' },
     search: { query: '', items: [] },
   });

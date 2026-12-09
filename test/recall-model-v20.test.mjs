@@ -292,9 +292,6 @@ test('the recall deadline releases the turn even when the stream ignores abort',
     assert.equal(decision.messages.length, 1);
     assert.equal(signal?.aborted, true);
     await env.runtime.drain();
-    const { readMetrics, metricsSummary } = await import('../src/metrics.js');
-    const summary = metricsSummary(await readMetrics(env.pctx.paths));
-    assert.equal(summary.recalls.timeouts, 1);
   } finally {
     clearTimeout(timer);
     resolve();

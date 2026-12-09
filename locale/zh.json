@@ -6,7 +6,6 @@
   },
   "about.dir": "记忆目录",
   "about.title": "存储",
-  "about.usage": "载入 {inject} 次 · 读取 {reads} · 写入 {writes} · 搜索 {searches}",
   "about.version": "插件版本 {v}",
   "banner.autoMemoryOff": "自动记忆已关闭：新会话不会载入记忆，智能体也不能保存记忆。",
   "banner.backendStale": "记忆插件的后台还在运行旧代码，和这个页面对不上：可信度标记、待处理详情等新功能会出错。请完全退出 DeepSeek Harness 再重新打开。",

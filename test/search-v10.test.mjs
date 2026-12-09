@@ -1,12 +1,12 @@
 /**
- * v10 P1-8: ranked search + memory_recall + HTTP /search + /memory search.
+ * v10 P1-8: ranked search + memory_recall + HTTP /search.
  * Contract §3. os.tmpdir() only; no LLM.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { makeEnv, toolsEnv, commandEnv, httpEnv, memoryFile, callHttp } from './v10-helpers.mjs';
+import { makeEnv, toolsEnv, httpEnv, memoryFile, callHttp } from './v10-helpers.mjs';
 
 async function seedRaw(env, items) {
   const written = [];
@@ -97,7 +97,7 @@ test('v10 search: memory_search absorbed recall ranking (score/snippets)', async
   assert.ok(Array.isArray(items[0].snippets) && items[0].snippets.length >= 1);
 });
 
-test('v10 search: HTTP GET /search and /memory search command', async (t) => {
+test('v10 search: HTTP GET /search', async (t) => {
   const env = await httpEnv(t);
   await seedRaw(env, [
     { file: 'user_http_search.md', name: 'http zebra', description: 'http search note', body: 'http search body' },
@@ -115,12 +115,4 @@ test('v10 search: HTTP GET /search and /memory search command', async (t) => {
   const typed = await callHttp(env, { path: '/search?q=zebra&type=reference' });
   assert.equal(typed.statusCode, 200);
   assert.equal(typed.json().ok, true);
-
-  const commandEnvV = await commandEnv(t);
-  await seedRaw(commandEnvV, [
-    { file: 'user_cmd_search.md', name: 'command zebra', description: 'command search note', body: 'command search body' },
-  ]);
-  const output = await commandEnvV.invokeMemory('search zebra');
-  assert.equal(output.kind, 'success', output.text);
-  assert.match(output.text, /zebra|command zebra/i);
 });

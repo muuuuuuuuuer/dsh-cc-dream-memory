@@ -27,17 +27,8 @@ test('dream status <runId> shows that run, not the newest', async (t) => {
   assert.match(messageOf(overview), /^dream status/m, 'without a run id the overview stays');
 });
 
-test('dream switch --reject and dream run --memory-only reach the runtime', async (t) => {
+test('dream run --memory-only reaches the runtime', async (t) => {
   const e = await commandEnv(t);
-  const switches = [];
-  e.runtime.switchDream = async (options) => {
-    switches.push(options.reject);
-    return { ok: true, counts: { added: 0, changed: 1, removed: 0 }, rejected: options.reject };
-  };
-  const switched = await e.invokeMemory('dream switch --reject a.md,b.md');
-  assert.deepEqual(switches, [['a.md', 'b.md']]);
-  assert.doesNotMatch(messageOf(switched), /not switched/, 'a successful switch is reported as one');
-
   const starts = [];
   e.runtime.startDream = async (pctx, options) => {
     starts.push(options.noSessions);
@@ -63,8 +54,17 @@ test('dream resume --wait continues the named run and reports its result', async
 test('memory registers two commands and retires the old command surfaces', async (t) => {
   const env = await commandEnv(t);
   assert.deepEqual([...env.commandDefinitions.keys()].sort(), ['memory', 'remember']);
-  for (const verb of ['inbox', 'json', 'metrics', 'edit', 'plugin', 'recall']) {
+  for (const verb of ['inbox', 'json', 'metrics', 'edit', 'plugin', 'recall', 'search zebra']) {
     assert.match((await env.invokeMemory(verb)).text, /unknown \/memory subcommand/);
   }
   assert.match((await env.invokeMemory('undo')).text, /undo/i);
+});
+
+test('review and apply are not commands: estimate, diff, switch and discard are unknown', async (t) => {
+  const e = await commandEnv(t);
+  for (const sub of ['estimate', 'diff a.md', 'switch', 'discard']) {
+    const out = await e.invokeMemory(`dream ${sub}`);
+    assert.equal(out.kind, 'error', sub);
+    assert.match(out.text, /unknown dream subcommand "[a-z]+"[\s\S]*run\|status\|resume\|cancel/u, sub);
+  }
 });
