@@ -128,8 +128,8 @@ test('a native volatile edit refreshes open agents and keeps the host value at r
   assert.equal(new MemoryRuntime(host, resolveConfig(rawConfig), { rawConfig }).config.enabled, true);
 });
 
-test('explicit Markdown applicability still filters automatic recall with envRegex disabled', async (t) => {
-  const { runtime, pctx, workspaceDir, definitions } = await toolsEnv(t, { scaffolds: { envRegex: false }, userMemory: 'project' });
+test('explicit Markdown applicability filters automatic recall', async (t) => {
+  const { runtime, pctx, workspaceDir, definitions } = await toolsEnv(t, { userMemory: 'project' });
   const { file } = await pctx.store.saveEntry({
     name: 'deployment', type: 'project', description: 'Deploy port',
     content: 'Memory kind: procedure\nApplies when: staging\n\nUse port 4173.',

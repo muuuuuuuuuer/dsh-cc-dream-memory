@@ -43,7 +43,6 @@ import { wikiNoteSources } from './wiki-citations.js';
 import { contentToText, isMemoryToolName, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
 import { declaredEnvironments, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED } from './memory-applicability.js';
 import { recalledEvidence, recallOutcomesForContext, recallOutcomeWeight, recallUserKey } from './recall-outcomes.js';
-import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { lookupToolEvidence } from './tool-evidence.js';
 import { isDelegated } from './session-kind.js';
@@ -300,7 +299,7 @@ function wikiCoversNote(wikiText, noteBody) {
  * Remove a cited note when a rendered Wiki guide already delivers its concrete
  * anchors and core content after budget allocation.
  */
-function renderRecallItems(items, maxChars, failure, { scaffolds } = {}) {
+function renderRecallItems(items, maxChars, failure) {
   const render = (picked) => {
     const attached = [];
     const text = buildRecallText(picked, { maxChars, attached, failure });
@@ -308,7 +307,7 @@ function renderRecallItems(items, maxChars, failure, { scaffolds } = {}) {
   };
   let picked = items;
   let delivery = render(picked);
-  if (!isScaffoldEnabled(scaffolds, 'wikiDedup') || items.length <= 1 || !items.some((item) => item.citedNotes.length > 0)) return delivery;
+  if (items.length <= 1 || !items.some((item) => item.citedNotes.length > 0)) return delivery;
 
   const removed = [];
   for (const item of items) {
@@ -618,12 +617,8 @@ function resolvePoolLink(target, byScopeFile, scope) {
 }
 
 /** Rank the strongest field first, using the other field, fact co-occurrence, and 1-hop Wiki graph links as corroboration. */
-export function rankForQuery(entries, query, { scaffolds } = {}) {
-  const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
-  const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
-  const { exact: wanted, groups, units: aliasUnits } = useAliases
-    ? expandQueryTerms(query)
-    : { exact: [...retrievalTokens(query)], groups: [], units: [] };
+export function rankForQuery(entries, query) {
+  const { exact: wanted, groups, units: aliasUnits } = expandQueryTerms(query);
   const bodyWanted = bodyQueryTerms(wanted);
   // The concepts of the question: each word with its aliases, or a remaining term alone.
   const units = aliasUnits.map((unit) => bodyQueryTerms([...unit])).filter((unit) => unit.length > 0);
@@ -631,7 +626,7 @@ export function rankForQuery(entries, query, { scaffolds } = {}) {
   const metaWanted = bodyWanted.length ? bodyWanted : wanted.filter((t) => !isSecondaryTerm(t));
   const groupTokens = groups.flatMap((g) => bodyQueryTerms(g));
   const metaCache = new Map(entries.map((entry) => [entry, metadataTerms(entry)]));
-  const idf = useIdf ? buildTermIdf(entries, [...metaWanted, ...groupTokens], metaCache) : null;
+  const idf = buildTermIdf(entries, [...metaWanted, ...groupTokens], metaCache);
   const avgBodyTerms = entries.length > 0
     ? entries.reduce((sum, entry) => sum + (entry.bodyTerms?.size ?? 0), 0) / entries.length
     : 0;
@@ -811,23 +806,17 @@ function manifestDescription(entry, limit) {
 }
 
 /** One line per offered file, within the candidate and prompt budgets. */
-export function recallManifest(entries, { query = '', shown = new Set(), maxCandidates = DEFAULT_MAX_CANDIDATES, scope = environmentsIn(query), scaffolds } = {}) {
+export function recallManifest(entries, { query = '', shown = new Set(), maxCandidates = DEFAULT_MAX_CANDIDATES, scope = environmentsIn(query) } = {}) {
   const lines = [];
   const files = new Map();
   const list = Array.isArray(entries) ? entries : [];
-  const useAliases = isScaffoldEnabled(scaffolds, 'zhAliases');
-  const useIdf = isScaffoldEnabled(scaffolds, 'idfRank');
-  const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
-  const { exact, expanded, groups, matchedAliases } = useAliases
-    ? expandQueryTerms(query)
-    : { exact: [...retrievalTokens(query)], expanded: [], groups: [], matchedAliases: [] };
+  const { exact, expanded, groups, matchedAliases } = expandQueryTerms(query);
   const wanted = bodyQueryTerms(exact);
   const lookup = lookupIdentifier(query, exact);
   const expandedBody = bodyQueryTerms(expanded);
   const groupTokens = groups.flatMap((g) => bodyQueryTerms(g));
   const metaCache = new Map(list.map((entry) => [entry, metadataTerms(entry)]));
-  const idf = useIdf ? buildTermIdf(list, [...wanted, ...groupTokens, ...expandedBody], metaCache) : null;
-  const effectiveScope = useEnvRegex ? scope : 0;
+  const idf = buildTermIdf(list, [...wanted, ...groupTokens, ...expandedBody], metaCache);
   const poolFilesByScope = new Set(list.map((entry) => `${entry.scope ?? 'project'}/${entry.file}`));
   let chars = 0;
   const shownFiles = new Set();
@@ -848,7 +837,7 @@ export function recallManifest(entries, { query = '', shown = new Set(), maxCand
       omittedFiles.push(refOf(entry));
       continue;
     }
-    const match = matchExcerpt(entry, wanted, shown, expandedBody, idf, effectiveScope, groups);
+    const match = matchExcerpt(entry, wanted, shown, expandedBody, idf, scope, groups);
     if (match === false) {
       outOfScopeFiles.add(refOf(entry));
       continue;
@@ -985,7 +974,6 @@ export async function selectRecallByModel({
     shown,
     scope,
     maxCandidates: Number(config.recallMaxCandidates) || DEFAULT_MAX_CANDIDATES,
-    scaffolds: config.scaffolds,
   });
   if (manifest.text === '') return { status: 'ok', files: [] };
   const resolvedModel = resolveModel(ctx, { provider: config.recallProvider, model: config.recallModel });
@@ -1131,14 +1119,14 @@ function lastUserQuery(messages) {
 const EDIT_TOOL_RE = /^(?:fs_(?:write|edit|replace|patch)|apply_patch)$/iu;
 const HEADER_RULE_LINE_RE = /^\s*(?:[-*]\s+)?(?:Memory kind|Applies when|Verify with|记忆类型|适用条件|核实方式)\s*[:：]/iu;
 
-function failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex) {
+function failureRecallMatch(entry, match, matchesFailure, scope) {
   const facts = entry.facts ?? [];
   const byParagraph = new Map();
   for (const fact of facts) {
     if (!byParagraph.has(fact.paragraphStart)) byParagraph.set(fact.paragraphStart, []);
     byParagraph.get(fact.paragraphStart).push(fact);
   }
-  const compatibleParagraph = (paraFacts) => !useEnvRegex || paraFacts.every((fact) => {
+  const compatibleParagraph = (paraFacts) => paraFacts.every((fact) => {
     const env = factEnvironment(fact);
     return !env || !environmentConflict(scope, env);
   });
@@ -1404,10 +1392,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const candidates = [];
       // Every current, undismissed note in scope, including ones already attached.
       const eligible = [];
-      const scaffolds = effective?.scaffolds ?? resolveScaffolds();
-      const useEnvRegex = isScaffoldEnabled(scaffolds, 'envRegex');
-      const useLiteralFallback = isScaffoldEnabled(scaffolds, 'literalFallback');
-      const effectiveScope = useEnvRegex ? scope : 0;
       const feedbackRows = project.state?.snapshot?.().recallOutcomes ?? {};
       const formatOutcomeMeter = (entry) => {
         if (entry.scope !== 'project') return '';
@@ -1426,10 +1410,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         : new RegExp(`(?:\\bexit(?:[ _]?code| status)?|退出码)\\s*[:=：]?\\s*${failure.exitCode}(?![\\d.])`, 'iu');
       const failureException = failure?.exception && new RegExp(`\\b${failure.exception}\\b`, 'iu');
       const matchesFailure = (fact) => {
-        if (useEnvRegex) {
-          const applicability = factEnvironment(fact);
-          if (applicability && ((scope !== STAGING && scope !== PRODUCTION) || environmentConflict(scope, applicability))) return false;
-        }
+        const applicability = factEnvironment(fact);
+        if (applicability && ((scope !== STAGING && scope !== PRODUCTION) || environmentConflict(scope, applicability))) return false;
         return failureIds.size > 0
           ? extractTechnicalIdentifiers(fact.text.toUpperCase()).some((id) => failureIds.has(id))
           : failureExit?.test(fact.text) || failureException?.test(fact.text);
@@ -1489,7 +1471,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         return finish();
       }
       if (failure && activeTurn) activeTurn.attempted = true;
-      const entries = rankForQuery(candidates, query, { scaffolds });
+      const entries = rankForQuery(candidates, query);
 
       const attachItems = (items, warnings) => {
         let notice = '';
@@ -1500,7 +1482,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           const labels = names.length <= room ? names : room > 1 ? `${names.slice(0, room - 1)}…` : '';
           notice = `${SOURCE_CHECK_LINE}${labels}\n${advisory}\n`;
         }
-        const { attached, text: sections } = renderRecallItems(items, Math.max(0, maxChars - notice.length), Boolean(failure), { scaffolds });
+        const { attached, text: sections } = renderRecallItems(items, Math.max(0, maxChars - notice.length), Boolean(failure));
         if (failure && !attached.some(({ mode }) => mode !== 'pointer') && warnings.length === 0) {
           return { attachedFiles: [], delivery: [], nextDecision: decision };
         }
@@ -1582,7 +1564,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             // Attach the applicable failure paragraph and any scope-compatible
             // companion procedure steps so structured notes keep their remedy.
             if (!match || !entry.facts?.some((fact) => fact.paragraphStart === match.paragraphStart && matchesFailure(fact))) continue;
-            match = failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex);
+            match = failureRecallMatch(entry, match, matchesFailure, scope);
           }
           if (seen(recallKey(item)) || seen(clippedRecallKey(item, match)) || scanSecrets(currentBody(item.body)).matches.length !== 0) continue;
           const verifyFirst = use.verdict === 'verify-first'
@@ -1644,7 +1626,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       // the pool so a changed source is still reported.
       const smallStorePool = async () => {
         if (eligible.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0) > 4 * maxChars) return null;
-        const inScope = (list) => (useEnvRegex ? list.filter((entry) => matchExcerpt(entry, [], selectionShown, [], null, effectiveScope) !== false) : list);
+        const inScope = (list) => list.filter((entry) => matchExcerpt(entry, [], selectionShown, [], null, scope) !== false);
         let chars = WRAPPER_OPEN.length + WRAPPER_INTRO.length + WRAPPER_CLOSE.length + 4;
         for (const entry of inScope(eligible)) {
           const item = await cachedRead(entry);
@@ -1660,7 +1642,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const pinnedNotes = async () => {
         const slots = Math.min(MODEL_MAX_FILES, maxFiles) - 1;
         if (slots <= 0) return [];
-        const inScope = (entry) => !useEnvRegex || matchExcerpt(entry, [], selectionShown, [], null, effectiveScope) !== false;
+        const inScope = (entry) => matchExcerpt(entry, [], selectionShown, [], null, scope) !== false;
         const wanted = candidates.filter((entry) => PINNED_TYPES.includes(entry.type) && inScope(entry) && matchesFastConditions(entry))
           .sort((a, b) => String(b.modified ?? '').localeCompare(String(a.modified ?? '')));
         const chosen = [];
@@ -1715,8 +1697,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const files = [...pinnedNow.map(refOf), ...selection.files];
         // A pinned-only pass is not a selector miss: the literal fallback waits for the selector's answer.
         const literalPool = withPinned ? selectable : entries;
-        const literal = useLiteralFallback && selection.files.length === 0 && !['pinned-only', 'small-store'].includes(selection.reason)
-          ? literalCandidates(literalPool, query, selectionShown, effectiveScope) : null;
+        const literal = selection.files.length === 0 && !['pinned-only', 'small-store'].includes(selection.reason)
+          ? literalCandidates(literalPool, query, selectionShown, scope) : null;
         if (!failureStatus && files.length === 0 && !literal?.tokenHit) {
           runtime.track?.(recordRecallOutcome(project.paths, { status: 'no-match', omittedByBudget: diagBase.omittedByBudget }));
           recordOutcome({ ...diagBase, status: 'no-match', attached: [] }, { skipObservations: late });
@@ -1767,7 +1749,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         entries: selectable,
         messages: payload?.messages,
         signal: controller.signal,
-        scope: effectiveScope,
+        scope,
         failureTask,
         shown: selectionShown,
         maxFiles: Math.max(1, Math.min(MODEL_MAX_FILES, maxFiles) - pinned.length),

@@ -1,5 +1,4 @@
 /** Documented settings for a plugin profile. */
-import { resolveScaffolds } from './scaffolds.js';
 
 export const PUBLIC_CONFIG = Object.freeze({
   enabled: true,
@@ -211,7 +210,6 @@ export function resolveConfig(raw, { env } = {}) {
     keepHistory: bool(input.keepHistory, DEFAULTS.keepHistory),
     evalMode: bool(input.evalMode, DEFAULTS.evalMode),
     historyMaxPerFile: integer(input.historyMaxPerFile, DEFAULTS.historyMaxPerFile, { min: 0, max: 200 }),
-    scaffolds: resolveScaffolds(input.scaffolds, env),
   };
   return Object.freeze(config);
 }

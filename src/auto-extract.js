@@ -21,7 +21,6 @@ import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.j
 import { isCurrentPage } from './memory-body.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { rankForQuery, recallManifest } from './recall.js';
-import { isScaffoldEnabled } from './scaffolds.js';
 import { scanSecrets } from './secrets.js';
 
 export { isDirectMemoryEvent };
@@ -234,8 +233,7 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
   const userExcerpts = new Map((chunk.evidenceBlocks ?? []).filter(({ tag }) => tag === 'user')
     .map(({ seq, text }) => [seq, text.replace(/^\[user\]\s*/u, '')]));
   const userBlocks = new Map([...userExcerpts].map(([seq, text]) => [seq, normalizeForMatch(text)]));
-  const useLocaleHeuristics = isScaffoldEnabled(config.scaffolds, 'localeHeuristics');
-  if (userBlocks.size === 0 || (useLocaleHeuristics && fresh.every((event) => !event.type.startsWith('tool/'))
+  if (userBlocks.size === 0 || (fresh.every((event) => !event.type.startsWith('tool/'))
     && transcript.userMessages.every((message) => SOCIAL_MESSAGE.test(message.trim())))) {
     await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
     runtime.extractCursors?.set(sessionId, maxSeq);

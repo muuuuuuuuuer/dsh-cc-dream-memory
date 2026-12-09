@@ -50,7 +50,6 @@ import { createDreamSearch, probeSearchAvailable, sessionTitles } from './dream-
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { detectExplicitCorrections } from './dream-topics.js';
 import { IMMEDIATE_DREAM } from './dream-trigger.js';
-import { isScaffoldEnabled, resolveScaffolds } from './scaffolds.js';
 import { isDelegated } from './session-kind.js';
 import { ignoredDirs } from './git-ignored.js';
 import { MEMORY_SELECTION } from './rules.js';
@@ -240,14 +239,12 @@ async function listDreamNotes(store, files, args = {}) {
     const notes = (await store.listEntries('project')).filter((entry) => files.has(entry.file));
     let ranked = notes;
     if (query) {
-      const searchQuery = prepareSearchQuery(query, { aliases: isScaffoldEnabled(store.config?.scaffolds, 'zhAliases') });
+      const searchQuery = prepareSearchQuery(query);
       const redacted = notes.map((entry) => ({ ...entry, description: publicDescription(entry) }));
-      const idf = isScaffoldEnabled(store.config?.scaffolds, 'idfRank')
-        ? buildSearchIdf(redacted.map((entry) => [
-          entry.name, entry.description, entry.file, entry.category,
-          ...(Array.isArray(entry.sources) ? entry.sources : []),
-        ].filter(Boolean).join('\n')), searchQuery)
-        : null;
+      const idf = buildSearchIdf(redacted.map((entry) => [
+        entry.name, entry.description, entry.file, entry.category,
+        ...(Array.isArray(entry.sources) ? entry.sources : []),
+      ].filter(Boolean).join('\n')), searchQuery);
       ranked = redacted
         .map((entry) => ({ entry, hit: scoreSearchEntry({ meta: entry, body: '', query: searchQuery, idf, includeSnippets: false }) }))
         .filter(({ hit }) => hit !== null)
@@ -1333,13 +1330,7 @@ export class DreamAgent {
           const skipped = new Set();
           const firstSeq = (item) => (item.lookback ? 0 : (item.readSeq ?? -1) + 1);
           const pageKey = ({ session_id, from_seq, limit, mode }) => JSON.stringify([session_id, from_seq, limit, mode ?? 'work']);
-          const scaffolds = config?.scaffolds ?? resolveScaffolds();
-          const useClaimSupportRegex = isScaffoldEnabled(scaffolds, 'claimSupportRegex');
-          const useDigestFold = isScaffoldEnabled(scaffolds, 'digestFold');
-          const effectiveReadMode = (rawMode) => {
-            const requested = rawMode === 'dialogue' ? 'dialogue' : rawMode === 'digest' ? 'digest' : 'work';
-            return !useDigestFold && requested === 'digest' ? 'work' : requested;
-          };
+          const effectiveReadMode = (rawMode) => (rawMode === 'dialogue' ? 'dialogue' : rawMode === 'digest' ? 'digest' : 'work');
           const readSession = async (args) => {
             const item = readable.find(({ id }) => id === args.session_id);
             if (!item) return 'ERROR: session_id is not one of the offered sessions';
@@ -1609,10 +1600,8 @@ export class DreamAgent {
               for (const [plan, result] of staged) recordChange(plan, result);
               const wikiNow = await wikiUsage(shadowStore, noteFiles);
               if (wikiNow.pages > 0 || plans.some(({ change }) => isWikiFile(change.file))) replies.push(wikiUsageLine(wikiNow, config));
-              const feedbackPlans = useClaimSupportRegex
-                ? plans.filter(({ change }) => change.op !== 'delete' && !failures.has(change.file)
-                  && (scope || isWikiFile(change.file))).slice(0, 8)
-                : [];
+              const feedbackPlans = plans.filter(({ change }) => change.op !== 'delete' && !failures.has(change.file)
+                && (scope || isWikiFile(change.file))).slice(0, 8);
               const claimFeedback = (await Promise.all(feedbackPlans.map(async ({ change, valid }) => {
                 const [previous, draft] = await Promise.all([
                   Object.hasOwn(shadowBase, change.file) ? store.readEntry(change.file).catch(() => null) : null,
@@ -1723,20 +1712,18 @@ export class DreamAgent {
           // extra dream_read_session turns.
           const inlineSessionBlocks = [];
           let inlineSessionChars = 0;
-          if (useDigestFold) {
-            for (const item of orderedReadable) {
-              if (!item.bounds?.all?.size) continue;
-              const from = firstSeq(item);
-              item.transcripts ??= {};
-              item.transcripts.digest ??= buildSessionTranscript([...item.bounds.all.values()], { digest: true });
-              const page = renderTranscriptPage(item.transcripts.digest, { fromSeq: from, limit: 100 });
-              if (page.nextFromSeq !== null || page.text.trim() === '') continue;
-              if (page.text.length > PROMPT_INLINE_SINGLE_SESSION_CHARS) continue;
-              const block = `### ${item.id} (complete digest, from_seq=${from}, last_seq=${item.bounds.lastSeq})\n${page.text}`;
-              if (inlineSessionChars + block.length > PROMPT_INLINE_SESSIONS_CHARS) continue;
-              inlineSessionBlocks.push(block);
-              inlineSessionChars += block.length + 2;
-            }
+          for (const item of orderedReadable) {
+            if (!item.bounds?.all?.size) continue;
+            const from = firstSeq(item);
+            item.transcripts ??= {};
+            item.transcripts.digest ??= buildSessionTranscript([...item.bounds.all.values()], { digest: true });
+            const page = renderTranscriptPage(item.transcripts.digest, { fromSeq: from, limit: 100 });
+            if (page.nextFromSeq !== null || page.text.trim() === '') continue;
+            if (page.text.length > PROMPT_INLINE_SINGLE_SESSION_CHARS) continue;
+            const block = `### ${item.id} (complete digest, from_seq=${from}, last_seq=${item.bounds.lastSeq})\n${page.text}`;
+            if (inlineSessionChars + block.length > PROMPT_INLINE_SESSIONS_CHARS) continue;
+            inlineSessionBlocks.push(block);
+            inlineSessionChars += block.length + 2;
           }
 
           const wikiStartUsage = await wikiUsage(shadowStore, noteFiles);
@@ -1893,34 +1880,30 @@ export class DreamAgent {
           }
           return await finishNoChanges(coverage, settledReads, checked);
         }
-        const runScaffolds = config?.scaffolds ?? resolveScaffolds();
-        const applyClaimSupportRegex = isScaffoldEnabled(runScaffolds, 'claimSupportRegex');
-        let proofs = await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex });
+        let proofs = await citationProofs({ diff, shadowStore, baseStore: store, links, evidence });
         const heldClaims = new Map();
         const linked = new Set([...Object.keys(links), ...Object.values(links)]);
-        if (applyClaimSupportRegex) {
-          for (const proof of proofs) {
-            const { file, action, unsupportedClaims, claimReviews } = proof;
-            if (action !== 'changed' || isWikiFile(file) || linked.has(file) || unsupportedClaims.length === 0) continue;
-            const [before, after] = await Promise.all([store.readEntry(file), shadowStore.readEntry(file)]);
-            if (!currentBody(before.body).trim() || statusHidingPage(before.body, after.body)) continue;
-            const body = supportedParagraphEdits({ before: before.body, after: after.body, claimReviews });
-            if (body === null) continue;
-            const quotes = evidence.filter((item) => item.file === file && item.verified === true);
-            if (analyzeClaimSupport({ before: before.body, after: body, quotes }).unsupportedClaims.length > 0) continue;
-            // Neither the proposed description (it describes the held claim) nor the live one (the old body) fits,
-            // so describe what is kept: the first current line of the kept body, never the held paragraph.
-            const keptLine = currentFactLines(stripObservedEvidence(body)).find((fact) => !fact.heading && !fact.fenced && fact.text.trim() !== '');
-            const description = (keptLine?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
-              || String(before.frontmatter.name ?? '').trim() || file.replace(/\.md$/u, '');
-            await shadowStore.writeRawEntry(file, {
-              body, description, name: before.frontmatter.name, type: before.frontmatter.type,
-              sources: before.frontmatter.sources ?? [], sourceVersions: before.frontmatter.source_versions ?? [],
-              // The shadow page already carries the evidence sessions writeNote recorded; the store merges them.
-              expectedHash: proof.revision, source: { via: 'dream-agent' },
-            });
-            heldClaims.set(file, unsupportedClaims);
-          }
+        for (const proof of proofs) {
+          const { file, action, unsupportedClaims, claimReviews } = proof;
+          if (action !== 'changed' || isWikiFile(file) || linked.has(file) || unsupportedClaims.length === 0) continue;
+          const [before, after] = await Promise.all([store.readEntry(file), shadowStore.readEntry(file)]);
+          if (!currentBody(before.body).trim() || statusHidingPage(before.body, after.body)) continue;
+          const body = supportedParagraphEdits({ before: before.body, after: after.body, claimReviews });
+          if (body === null) continue;
+          const quotes = evidence.filter((item) => item.file === file && item.verified === true);
+          if (analyzeClaimSupport({ before: before.body, after: body, quotes }).unsupportedClaims.length > 0) continue;
+          // Neither the proposed description (it describes the held claim) nor the live one (the old body) fits,
+          // so describe what is kept: the first current line of the kept body, never the held paragraph.
+          const keptLine = currentFactLines(stripObservedEvidence(body)).find((fact) => !fact.heading && !fact.fenced && fact.text.trim() !== '');
+          const description = (keptLine?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
+            || String(before.frontmatter.name ?? '').trim() || file.replace(/\.md$/u, '');
+          await shadowStore.writeRawEntry(file, {
+            body, description, name: before.frontmatter.name, type: before.frontmatter.type,
+            sources: before.frontmatter.sources ?? [], sourceVersions: before.frontmatter.source_versions ?? [],
+            // The shadow page already carries the evidence sessions writeNote recorded; the store merges them.
+            expectedHash: proof.revision, source: { via: 'dream-agent' },
+          });
+          heldClaims.set(file, unsupportedClaims);
         }
         const refreshed = await refreshDraftedCitations({
           store,
@@ -1929,7 +1912,7 @@ export class DreamAgent {
           notes: new Set(diff.changed.filter((file) => !isWikiFile(file))),
         });
         if (heldClaims.size > 0 || refreshed) {
-          proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex }))
+          proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence }))
             .map((proof) => heldClaims.has(proof.file) ? { ...proof, heldClaims: heldClaims.get(proof.file) } : proof);
         }
         const seenProposals = new Set(pendingDreams(stateAtStart)

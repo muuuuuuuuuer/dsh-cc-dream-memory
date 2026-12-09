@@ -37,7 +37,6 @@ import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
 import { recordVerifiedEntry, removeVerification, verifiedPage } from './verification-ledger.js';
 import { composeCorrection, ensureCurrentStatus, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
-import { isScaffoldEnabled } from './scaffolds.js';
 
 /**
  * Record that a page cites words the user wrote.
@@ -664,8 +663,7 @@ export function registerTools(ctx, runtime) {
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value only when the claim matches the quote.
         const historical = Boolean(exec?.extractionEvidence) && memoryStatusOf(input.content) === 'historical'
-          && (!isScaffoldEnabled(config.scaffolds, 'localeHeuristics')
-            || cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase())));
+          && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
         const writeContent = cited.userHeld && !historical ? ensureCurrentStatus(input.content) : input.content;
         const hiding = statusHidingPage(undefined, writeContent);
         if (hiding && !historical) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };

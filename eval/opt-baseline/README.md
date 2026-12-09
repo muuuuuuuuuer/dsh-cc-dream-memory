@@ -31,14 +31,9 @@ node eval/opt-baseline/run.mjs --check --live --compare-thinking --timeout=4000 
 
 Live 层验证证据进入实际召回消息；主代理是否用对证据由 `eval/host-auto` 验证。当前 Live 适配器在收到整包响应后产生事件，验证流式早停需要真正的流式适配器。
 
-## 脚手架减法消融（0.32.0）
+## 召回启发式减法消融（0.32.0）
 
-为了区分永久薄内核（凭据拦截、源漂移校验、历史页隔离等）与可随模型演进卸载的召回脚手架（`src/scaffolds.js`），可按单块或全量关闭脚手架做减法消融：
-
-```powershell
-node eval/opt-baseline/ablate.mjs
-node eval/opt-baseline/ablate.mjs --live
-```
+0.35 删掉了启发式的开关和消融脚本 `ablate.mjs`，启发式本身常开。下表是删除前最后一次结果，也是 `docs/ARCHITECTURE.md` 第 15 节那份「模型变强后可删」清单的依据。
 
 2026-12-03 在 `deepseek/deepseek-flash`（召回显式 `reasoningEffort: 'off'`，timeout 6000 ms，每变体 1 轮，55 条活动笔记未触及 12 KB manifest 截断上限）上的实测结果：
 

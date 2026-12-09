@@ -70,7 +70,6 @@
 | `src/inject.js` | 每 agent 注册 `systemPrompt.context`、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
 | `src/trust.js` | 统一可信度优先级状态机（`stale > disputed > source-drifted > changed > verified > unverified`），防止执行失败或代码源漂移被绿色已核实徽章遮蔽 | `resolveEffectiveTrust` |
 | `src/projection.js` | 可选 DSH `ctx.sessionProjections` 纯同步投影（`ccMemoryActivity`）：追踪轮次、召回、工具失败、记忆写入与最近写入目标，忽略事件原引用返回 | `registerMemoryProjection`, `applyMemoryProjectionEvent` |
-| `src/scaffolds.js` | 可移除脚手架注册表（8 项：`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`、`localeHeuristics`），支持按 `config.scaffolds` 或环境变量独立消融 | `SCAFFOLD_REGISTRY`, `resolveScaffolds`, `isScaffoldEnabled` |
 | `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计 | `collectToolObservations`, `toolCoverageGaps` |
 | `src/write-review.js` | 正文合成：`STATUS: current` 标记、`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
 | `src/policy.js` | 写入策略：重复/相反停止写入，其余 advisory | `evaluateWrite`, `loadPolicyEntries` |
@@ -764,7 +763,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ## 15. 物理分层：永久薄内核 vs. 透明表计 vs. 可卸载脚手架（0.32+）
 
-为了顺应模型能力演进（避免启发式规则在更强模型上线后反而成为瓶颈），代码库按「若明天出现完美模型，这段代码是否仍不可替代」划为三层，并要求 **单向依赖（Scaffold → Kernel）**：
+为了顺应模型能力演进（避免启发式规则在更强模型上线后反而成为瓶颈），代码库按「若明天出现完美模型，这段代码是否仍不可替代」划为三层，并要求 **单向依赖（启发式 → 内核）**：
 
 1. **永久薄内核（Permanent Thin Kernel — 守物理事实与权限边界）**
    - 存储与并发：`store.js`、`lock.js`、`paths.js`、`frontmatter.js`、`memory-body.js`、`state.js`、`import-export.js`、`identity.js`
@@ -774,9 +773,16 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
    - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
    - Dream 子代理（`dream-agent.js`）：`dream_read_session` 响应头透出 `unreviewed_sessions`，`dream_submit` 透出 Wiki 页大小与待审会话进度。
    - 召回与主动读取（`recall.js` / `tools.js`）：召回页眉显示与当前环境相符的执行结果。`memory_read` 返回结构化 `outcomes` 与 `applicability`。Dream 复查可以回看同一版本的成功与失败事件。
-3. **可卸载脚手架（Removable Scaffolds — 集中登记于 `src/scaffolds.js`）**
-   - 所有针对当前模型短板编写的词典、正则、启发式兜底与压缩折叠（`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`）均统一登记在 `src/scaffolds.js`，并支持通过 `config.scaffolds` 或 `CC_MEMORY_DISABLE_SCAFFOLDS=<id1,id2>` 独立关闭。
-   - **减法消融流程**：每当底层模型升级，运行 `node eval/opt-baseline/ablate.mjs`（加 `--live` 跑真实模型），对照关闭每块脚手架后的离线/在线得分与延迟；凡是关闭后新模型得分不降反升且无内核安全退化的脚手架，即按其 `exitCriteria` 退役删除。
+3. **随模型变强可删的启发式（常开，没有开关）**
+   - 这些代码弥补当前模型的短板。新模型上线后一次删一条，用 `eval/host-auto`（真实模型）和 `eval/opt-baseline`（离线门禁）对照，得分不降、内核门禁不变才删。2026-12-03 关掉各条后的结果见 `eval/opt-baseline/README.md`。
+   - 中英别名展开：`src/recall-aliases.js` 的 `expandQueryTerms`、`aliasGroupsForQuery`，用在 `recall.js` 的 `rankForQuery`、`recallManifest` 和 `store-search.js` 的 `prepareSearchQuery`。笔记多到 manifest 放不下时作用最大。
+   - IDF 加权：`recall.js` 的 `buildTermIdf`；`store-search.js` 的 `buildSearchIdf`，用在 `store.js` 的搜索和 `dream-agent.js` 的笔记搜索。
+   - 字面兜底：`recall.js` 的 `literalCandidates`。选择器一条都没选时，按问题里的唯一标识符补一条。选择器超时或答错时仍需要它。
+   - 环境正则：`recall.js` 的 `factEnvironment`，用在 `matchExcerpt`、`failureRecallMatch` 和失败召回的 `matchesFailure`，从没有结构的正文推断 staging/production。笔记里写明的适用条件不靠它。
+   - Wiki 去重：`recall.js` 的 `renderRecallItems`。Wiki 页已经给出的被引笔记不再重复附上。
+   - 声明对引用的正则复核：`dream-evidence.js` 的 `analyzeClaimSupport`，用在 `citationProofs`、`dream-agent.js` 的写入反馈和保留段落回退。
+   - 会话摘要折叠：`dream-agent.js` 的 `digest` 读模式，以及提示词里预载的短会话摘要（`buildSessionTranscript(..., { digest: true })`）。
+   - 本地语言启发式：`auto-extract.js` 的 `SOCIAL_MESSAGE`（只有寒暄的轮次不提取），`tools.js` 判断历史笔记时用的旧词正则。
 
 ---
 

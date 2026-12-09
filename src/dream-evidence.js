@@ -499,7 +499,7 @@ export function bodyLineChanges(before, after) {
  * a changed page without one stays 'missing' and needs a direct confirmation.
  * A removed page whose facts moved elsewhere depends on the page they moved to.
  */
-export async function citationProofs({ diff, shadowStore, baseStore, links, evidence, useClaimSupportRegex = true }) {
+export async function citationProofs({ diff, shadowStore, baseStore, links, evidence }) {
   const endOfMove = (file) => {
     const visited = new Set();
     while (Object.hasOwn(links, file)) {
@@ -524,13 +524,11 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
     ]);
     const fileEvidence = evidence.filter((item) => item.file === file && item.verified === true);
     const kind = fileEvidence.length > 0 ? 'citation' : 'missing';
-    const analysis = useClaimSupportRegex
-      ? analyzeClaimSupport({
-        before: prev?.body ?? '',
-        after: next?.body ?? '',
-        quotes: fileEvidence,
-      })
-      : { unsupportedClaims: [], claimReviews: [], impactKinds: [] };
+    const analysis = analyzeClaimSupport({
+      before: prev?.body ?? '',
+      after: next?.body ?? '',
+      quotes: fileEvidence,
+    });
     const impactKinds = action === 'removed' && !analysis.impactKinds.includes('rule-delete')
       ? [...analysis.impactKinds, 'rule-delete']
       : analysis.impactKinds;

@@ -4,7 +4,7 @@
  *     prose deduplication (compact evidence cooperation), and Wiki tab one-click
  *     "Revise with Dream" trigger.
  *   - Contradiction 6: Modular extractions (`dream-coverage.js`, `store-search.js`),
- *     `localeHeuristics` scaffold ablation, updated ARCHITECTURE.md, and a
+ *     updated ARCHITECTURE.md, and a
  *     20 KB+ large-store regression benchmark crossing the 12 KB whole-store boundary.
  */
 import { test } from 'node:test';
@@ -17,8 +17,6 @@ import { attachRecall, buildRecallText } from '../src/recall.js';
 import { observedEvidenceSection } from '../src/memory-body.js';
 import { resolveConfig } from '../src/config.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { resolveScaffolds, SCAFFOLD_IDS } from '../src/scaffolds.js';
-import { runAutoExtract } from '../src/auto-extract.js';
 import * as dreamCoverage from '../src/dream-coverage.js';
 import * as dreamAgent from '../src/dream-agent.js';
 import { buildSearchSnippets, scoreSearchEntry, searchTokens } from '../src/store-search.js';
@@ -121,7 +119,7 @@ test('C3: client.js includes the one-click Wiki Revise with Dream action and i18
 });
 
 // ---------------------------------------------------------------------------
-// Contradiction 6: Modular extractions, localeHeuristics scaffold, 20 KB+ store
+// Contradiction 6: Modular extractions, 20 KB+ store
 // ---------------------------------------------------------------------------
 
 test('C6: extracted modules dream-coverage.js and store-search.js preserve exports and behavior', () => {
@@ -139,37 +137,6 @@ test('C6: extracted modules dream-coverage.js and store-search.js preserve expor
   });
   assert.ok(scored && scored.score > 5);
   assert.deepEqual(buildSearchSnippets('foo\nRun heron rollback --env staging\nbar', ['staging'], 'staging'), ['Run heron rollback --env staging']);
-});
-
-test('C6: localeHeuristics scaffold controls hardcoded social-chatter skip in auto-extract', async (t) => {
-  assert.ok(SCAFFOLD_IDS.includes('localeHeuristics'));
-  const off = resolveScaffolds({ localeHeuristics: false }, {});
-  assert.equal(off.localeHeuristics, false);
-
-  const env = await toolsEnv(t, { autoExtract: true, scaffolds: { localeHeuristics: false } });
-  env.host.services.sessionQuery = {
-    readSession: async () => ({
-      events: [{ seq: 1, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'thanks!' }] } }],
-    }),
-  };
-  let llmInvoked = false;
-  env.host.services.llm = {
-    async *stream() {
-      llmInvoked = true;
-      yield { type: 'text-delta', text: 'DONE' };
-      yield { type: 'finish', reason: { kind: 'stop' } };
-    },
-  };
-  env.host.services.agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'm' }) };
-
-  await runAutoExtract({
-    ctx: env.host,
-    runtime: env.runtime,
-    pctx: env.pctx,
-    sessionId: 'sess-no-locale-scaffold',
-    agent: { id: 'sess-no-locale-scaffold' },
-  });
-  assert.equal(llmInvoked, true, 'disabling localeHeuristics must let the model see social-only turns instead of regex-skipping');
 });
 
 test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store boundary without bloat', async (t) => {

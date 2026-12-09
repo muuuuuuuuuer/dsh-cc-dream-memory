@@ -30,7 +30,6 @@ import { currentBody, currentFactLines, isCurrentPage, memoryBodyLines, memorySt
 import { isMemorySnapshot, memoryUseRules } from './memory-applicability.js';
 import { retrievalTokens } from './retrieval-terms.js';
 import { buildSearchIdf, buildSearchSnippets, prepareSearchQuery, scoreSearchEntry, searchSnippets, searchTokens } from './store-search.js';
-import { isScaffoldEnabled } from './scaffolds.js';
 import { readMetrics } from './metrics.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
@@ -2460,7 +2459,7 @@ export class MemoryStore {
     const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.trunc(offsetValue)) : 0;
     const typeFilter = MEMORY_TYPES.includes(options.type) ? options.type : '';
     const currentOnly = options.currentOnly === true;
-    const searchQuery = prepareSearchQuery(text, { aliases: isScaffoldEnabled(this.config.scaffolds, 'zhAliases') });
+    const searchQuery = prepareSearchQuery(text);
     const now = Date.now();
     const dir = this._scopeDir(scope);
     const entries = await this.listEntries(scope);
@@ -2485,13 +2484,10 @@ export class MemoryStore {
       const body = currentOnly ? currentBody(parsed.body) : parsed.body;
       return { meta, frontmatter: parsed.data, body };
     });
-    const useIdf = isScaffoldEnabled(this.config.scaffolds, 'idfRank');
-    const idf = useIdf
-      ? buildSearchIdf(loaded.map(({ meta, body }) => [
-        meta.name, meta.description, meta.file, meta.category,
-        ...(Array.isArray(meta.sources) ? meta.sources : []), body,
-      ].filter(Boolean).join('\n')), searchQuery)
-      : null;
+    const idf = buildSearchIdf(loaded.map(({ meta, body }) => [
+      meta.name, meta.description, meta.file, meta.category,
+      ...(Array.isArray(meta.sources) ? meta.sources : []), body,
+    ].filter(Boolean).join('\n')), searchQuery);
     const avgBodyLen = loaded.length > 0
       ? loaded.reduce((sum, { body }) => sum + body.length, 0) / loaded.length
       : 0;
