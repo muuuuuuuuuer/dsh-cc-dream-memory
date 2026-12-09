@@ -13,7 +13,6 @@ import { dreamSwitchJournalPath, prepareShadow } from '../src/dream-shadow.js';
 import { listSwitches } from '../src/dream.js';
 import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { MemoryStore } from '../src/store.js';
 import { makeTempDir } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
@@ -77,73 +76,6 @@ for (const interruptedAt of ['first-write', 'after-settlement']) {
     }
     assert.equal((await restarted.undoLastDream(fresh)).ok, true);
     for (const file of files) assert.equal((await fresh.store.readEntry(file)).body, 'Before ' + file);
-    await restarted.drain();
-  });
-}
-
-for (const interruption of ['after the shared write', 'after settlement']) {
-  test('shared Dream recovery preserves the index after a crash ' + interruption, async (t) => {
-    const { runtime, pctx } = await toolsEnv(t, { userMemory: 'global' });
-    const { store: userStore } = await runtime.userContext(pctx);
-    const file = 'user_role.md';
-    const shadowFile = 'user-layer--' + file;
-    const runId = 'interrupted-shared-switch';
-    await userStore.writeRawEntry(file, { name: 'Role', type: 'user', body: 'Original shared memory.' });
-    const original = (await userStore.readEntry(file)).raw;
-    const { base, shadowStore } = await prepareShadow({ ...pctx, config: runtime.config, runId, userStore });
-    await shadowStore.writeRawEntry(shadowFile, { name: 'Role', type: 'user', body: 'Uncommitted edit.' });
-    const staged = (await shadowStore.readEntry(shadowFile)).raw;
-    await pctx.state.setShadowPending({
-      dir: shadowStore.paths.memoryDir, createdAt: Date.now(), runId, summary: 'Shared edit', base,
-      files: [{ file: shadowFile, action: 'changed' }],
-      proofs: [{ file: shadowFile, action: 'changed', kind: 'preserved', requiresExplicitReview: true,
-        revision: createHash('sha256').update(staged).digest('hex') }],
-      counts: { added: 0, changed: 1, removed: 0 },
-    });
-    const childProgram = [
-      "import path from 'node:path';",
-      "import { MemoryRuntime } from './src/runtime.js';",
-      "import { resolveConfig } from './src/config.js';",
-      'const [cwd, memoryRoot, runId, file, shadowFile, interruption] = process.argv.slice(1);',
-      "const runtime = new MemoryRuntime(null, resolveConfig({ memoryRoot, userMemory: 'global' }));",
-      'const pctx = await runtime.storeFor(cwd);',
-      'const { store, paths } = await runtime.userContext(pctx);',
-      `if (interruption === 'after settlement') {`,
-      '  const settle = pctx.state.settleShadowPending.bind(pctx.state);',
-      '  pctx.state.settleShadowPending = async (...args) => { await settle(...args); process.exit(73); };',
-      '} else {',
-      'const write = store._atomicWrite.bind(store);',
-      'store._atomicWrite = async (target, ...args) => {',
-      '  await write(target, ...args);',
-      '  if (target === path.join(paths.memoryDir, file)) process.exit(73);',
-      '};',
-      '}',
-      'console.log(await runtime.switchDream({ pctx, runId, confirm: [shadowFile] }));',
-    ].join('\n');
-    const child = spawnSync(process.execPath, [
-      '--input-type=module', '-e', childProgram, pctx.workspaceDir, runtime.config.memoryRoot, runId, file, shadowFile, interruption,
-    ], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 15_000 });
-    assert.equal(child.status, 73, child.stdout + child.stderr);
-    const published = await fs.readFile(path.join(userStore.paths.memoryDir, file), 'utf8');
-    assert.match(published, /Uncommitted edit/u);
-    const committed = interruption === 'after settlement';
-    const expected = committed ? published : original;
-    const independent = new MemoryStore({ paths: userStore.paths, getConfig: () => runtime.config });
-    const { file: otherFile } = await independent.saveEntry({ name: 'Second project preference', type: 'user', description: 'New item', content: 'Keep this independent change.' });
-
-    // The user store can recover before the owner project is opened again.
-    assert.equal((await userStore.readEntry(file)).raw, expected);
-    assert.ok((await userStore.indexText()).includes(otherFile));
-    await assert.rejects(fs.access(dreamSwitchJournalPath(userStore.paths)), { code: 'ENOENT' });
-
-    const restarted = new MemoryRuntime(null, runtime.config);
-    const fresh = await restarted.storeFor(pctx.workspaceDir);
-    const { store: reopened } = await restarted.userContext(fresh);
-    assert.equal((await reopened.readEntry(file)).raw, expected);
-    assert.match((await reopened.readEntry(otherFile)).body, /independent change/u);
-    assert.ok((await reopened.indexText()).includes(otherFile));
-    await assert.rejects(fs.access(dreamSwitchJournalPath(fresh.paths)), { code: 'ENOENT' });
-    assert.equal(fresh.state.snapshot().dreamPending.length, committed ? 0 : 1);
     await restarted.drain();
   });
 }

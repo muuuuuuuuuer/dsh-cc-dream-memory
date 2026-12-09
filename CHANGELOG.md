@@ -19,6 +19,7 @@
 - Removed `dreamAutoApplySafe`, the opt-in that adopted a new Dream note without review when it quoted a whole user message. Every Dream change now waits for the reviewer. An old value of the key is ignored.
 - Dream: a new note longer than one short fact needs a description. Recall and the `MEMORY.md` index choose a note by its description; a real-model Dream note was adopted with a blank one, and the recall selector then passed it over for the exact failure it covers.
 - Removed the `own` value of `subagentMemory` and `agentMemoryPresets`. Subagents either get no memory (`off`, the default) or share the project store (`shared`). A private subagent store had no outcome record and made each Dream read extra notes. A profile that still says `own` now gets `off`; notes already in `agents/<preset>/memory` stay on disk and can be copied into the project with `/memory import`.
+- Dream no longer changes shared user notes. It still reads them and may cite them in a project note; a correction goes into a project note, and shared notes are edited by hand. A pending proposal from an older version that changes a shared note must have that change rejected (`shared-note-read-only`), and an applied batch that changed one cannot be undone with `/memory undo`: its old copies are in the batch backup under `user-layer/`.
 
 ## 0.34.0 (2026-12-07)
 

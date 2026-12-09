@@ -28,7 +28,6 @@ import { memoryInstructions } from './inject.js';
 import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
 import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
-import { isUserLayerFile, userLayerNote } from './user-layer.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
 import { archiveCandidates } from './dream-focus.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
@@ -997,21 +996,14 @@ export function createStatusService(runtime) {
     }
     const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, pending.dir), getConfig: configOf });
     const raw = async (from) => (await from.readEntry(file, 'project')).raw;
-    // A shared user note's current text is in the user store, not the project's.
-    const liveRaw = async () => {
-      if (!isUserLayerFile(file)) return raw(store);
-      const user = await rt.userContext?.(pctx);
-      if (!user) throw coded('invalid-scope', 'the global user memory layer is unavailable');
-      return (await user.store.readEntry(userLayerNote(file), 'project')).raw;
-    };
     const [before, draft] = await Promise.all(file === 'MEMORY.md'
       ? [store.indexText('project'), copy.indexText('project')]
-      : [change.action === 'added' ? '' : liveRaw().catch((error) => {
+      : [change.action === 'added' ? '' : raw(store).catch((error) => {
         if (error?.code !== 'NOT_FOUND') throw error;
         return '';
       }), change.action === 'removed' ? '' : raw(copy)]);
     const after = file === 'MEMORY.md' && pending.groups?.length
-      ? mergeIndexText(before, draft, new Set((group?.files ?? pending.files.map(({ file }) => file)).filter((name) => !isUserLayerFile(name))))
+      ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file)))
       : draft;
     const proof = (pending.proofs ?? []).find((item) => item.file === file);
     if (pending.groups?.length && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
@@ -1044,11 +1036,7 @@ export function createStatusService(runtime) {
     const switches = await listSwitches(pctx.paths);
     const target = switches.find((meta) => meta.undone !== true);
     const items = switches.map((meta) => {
-      const projectFiles = Array.isArray(meta.files) ? meta.files : [];
-      const userFiles = Array.isArray(meta.userLayer)
-        ? meta.userLayer.map((item) => (typeof item?.name === 'string' && item.name ? `user-layer--${item.name}` : '')).filter(Boolean)
-        : [];
-      const allFiles = [...projectFiles, ...userFiles];
+      const allFiles = Array.isArray(meta.files) ? meta.files : [];
       return {
         ts: meta.batch,
         appliedAt: Number(meta.appliedAt) || 0,

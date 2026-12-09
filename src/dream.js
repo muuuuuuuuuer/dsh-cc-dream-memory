@@ -22,11 +22,9 @@ import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { untilAborted } from './dream-transcript.js';
-import { applyUserLayer, isUserLayerFile, restoreUserLayer, userLayerConflicts, userLayerNote, userLayerUndoConflicts, withUserLayer } from './user-layer.js';
+import { isUserLayerFile, withUserLayer } from './user-layer.js';
 import {
   mergeIndexText,
-  dreamSwitchJournalPath,
-  journalSharedDream,
   diffShadow,
   shadowConflicts,
   shadowPathsOf,
@@ -275,46 +273,29 @@ export class DreamEngine {
       message: 'Review and explicitly confirm, defer, or reject: ' + unconfirmed.map(({ file }) => file).join(', ') };
     const confirmedWithoutSource = passed.filter((item) => !sourced(item)).map(({ file }) => file);
     const passedFiles = new Set(passed.map((item) => item.file));
-    // Shared user notes are not part of this project's switch: they are checked
-    // here, before anything is published, and written to the user store inside it.
-    const userPassed = passed.filter(({ file }) => isUserLayerFile(file));
-    const projectPassed = passed.filter(({ file }) => !isUserLayerFile(file));
-    const needsUserStore = userPassed.length > 0
-      || boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
-    const userStore = needsUserStore ? (await this.runtime.userContext?.(pctx))?.store : undefined;
-    if (userPassed.length > 0) {
-      if (!userStore) return { ok: false, error: 'user-layer-unavailable', message: 'The shared user memory is not available, so its changes cannot be applied.' };
-      const conflicts = await userLayerConflicts({ userStore, shadowStore, files: userPassed, base: pending.base, proofs });
-      if (conflicts.length > 0) return { ok: false, error: 'conflict', conflicts };
-    }
+    // Dream no longer changes shared user notes; reject such a change from an older proposal.
+    const sharedChanged = passed.filter(({ file }) => isUserLayerFile(file)).map(({ file }) => file);
+    if (sharedChanged.length > 0) return { ok: false, error: 'shared-note-read-only', files: sharedChanged,
+      message: 'Dream does not change shared user notes. Reject: ' + sharedChanged.join(', ') };
+    // A change may quote a shared user note; its citation is checked against the user store.
+    const citesShared = boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
+    const userStore = citesShared ? (await this.runtime.userContext?.(pctx))?.store : undefined;
     const readStore = userStore ? withUserLayer(store, userStore) : store;
     const appliedSources = passed.map(({ file }) => sourcesOf(file));
     const appliedSessions = new Set(appliedSources.flat());
     const undoScope = group ? pending.reviewRecords ?? [] : settledReads;
     const undoReads = appliedSources.includes(null) ? undoScope : undoScope.filter(({ id }) => appliedSessions.has(id));
     const priorLedger = await readLedger(store, 'project').catch(() => ({ entries: {} }));
-    const priorVerification = Object.fromEntries(projectPassed.map(({ file }) => [file, priorLedger.entries?.[file] ?? null]));
-    const priorUserLedger = userPassed.length > 0 && userStore
-      ? await readLedger(userStore, 'project').catch(() => ({ entries: {} }))
-      : { entries: {} };
-    const userPriorVerification = Object.fromEntries(
-      userPassed.map(({ file }) => {
-        const name = userLayerNote(file);
-        return [name, priorUserLedger.entries?.[name] ?? null];
-      }),
-    );
-    let userCounts = { changed: 0, removed: 0 };
-    let userNotes = [];
+    const priorVerification = Object.fromEntries(passed.map(({ file }) => [file, priorLedger.entries?.[file] ?? null]));
     const result = await commitShadow({
       store,
       readStore,
-      userStore: userPassed.length > 0 ? userStore : undefined,
       shadowStore,
       paths,
       base: pending.base,
       stamp,
-      files: new Set(projectPassed.map(({ file }) => file)),
-      revisions: new Map(projectPassed.map(({ file }) => [file, proofs.get(file).revision])),
+      files: passedFiles,
+      revisions: new Map(passed.map(({ file }) => [file, proofs.get(file).revision])),
       // A quote taken from another page is a dependency too: editing that page
       // before the switch leaves the approved change without the support the
       // reviewer read it on.
@@ -363,36 +344,18 @@ export class DreamEngine {
         }
         return [...invalid];
       },
-      recordSwitch: async ({ backupDir, counts, switchReceipt, updateJournal }) => {
+      recordSwitch: async ({ backupDir, counts, switchReceipt }) => {
         const publish = async () => {
-          // A failure here (a stale note, a write error) rolls back both the
-          // project pages and any journaled shared user notes.
-          if (userPassed.length > 0) {
-            await updateJournal({ sharedUser: true });
-            const { notes, ...appliedUserCounts } = await applyUserLayer({
-              userStore,
-              shadowStore,
-              files: userPassed,
-              base: pending.base,
-              proofs,
-              backupDir,
-              recordJournal: (entries) => journalSharedDream(userStore, paths, switchReceipt, entries),
-            });
-            userCounts = appliedUserCounts;
-            userNotes = notes;
-          }
           await writeSwitchMeta(store, paths, {
-            stamp, backupDir, counts, files: projectPassed, summary: group ? passed.map(({ file }) => file).join(', ') : pending.summary,
+            stamp, backupDir, counts, files: passed, summary: group ? passed.map(({ file }) => file).join(', ') : pending.summary,
             sessions: undoReads.map(({ id }) => id), runId: pending.runId, confirmedWithoutSource,
             ...(group ? { proposalId: group.id, readRanges: undoReads } : {}),
             evidence: evidence.filter((item) => passedFiles.has(item.file)),
             priorVerification,
-            ...(Object.keys(userPriorVerification).length > 0 ? { userPriorVerification } : {}),
-            userLayer: userNotes,
           });
           // Settlement is the last step under the write transaction. A failed
           // state write must restore the same pages and index as a failed copy.
-          const liveNotes = await Promise.all(projectPassed.map(({ file }) => store.readEntry(file, 'project').catch(() => null)));
+          const liveNotes = await Promise.all(passed.map(({ file }) => store.readEntry(file, 'project').catch(() => null)));
           const sessionIds = [...new Set([
             ...boundEvidence.filter(({ file }) => passedFiles.has(file)).map(({ sessionId }) => sessionId),
             ...liveNotes.flatMap((note) => [
@@ -407,11 +370,8 @@ export class DreamEngine {
           await state.settleShadowPending(pending.runId,
             rejectedFiles.length > 0 || deferredFiles.length > 0 ? 'partially-applied' : 'applied',
             proposalsOf(pending, rejectedFiles), { reads: settledReads, appliedFiles: passedFiles, remaining, groupOnly: Boolean(group), switchReceipt });
-          if (userPassed.length > 0) {
-            await fs.rm(dreamSwitchJournalPath(userStore.paths), { force: true }).catch((error) => warn('clear shared Dream journal', error));
-          }
         };
-        return userPassed.length > 0 ? userStore.withWriteTransaction(publish) : publish();
+        return publish();
       },
     });
     if (result.ok !== true) {
@@ -422,12 +382,8 @@ export class DreamEngine {
     // already happened.
     for (const item of passed) {
       const { file, action } = item;
-      const isUser = isUserLayerFile(file);
-      const targetStore = isUser ? userStore : store;
-      const targetFile = isUser ? userLayerNote(file) : file;
-      if (!targetStore) continue;
       if (action === 'removed') {
-        await removeVerification(targetStore, 'project', targetFile).catch(() => {});
+        await removeVerification(store, 'project', file).catch(() => {});
         continue;
       }
       if (!sourced(item)) continue;
@@ -435,12 +391,11 @@ export class DreamEngine {
       if (!revision || revision === 'removed'
         || !boundEvidence.some((ev) => ev.file === file && ev.role === 'user' && ev.revision === revision)) continue;
       try {
-        const entry = await targetStore.readEntry(targetFile);
-        const publishedHash = isUser ? userNotes.find(({ name }) => name === targetFile)?.after : revision;
-        if (hashText(entry.raw) !== publishedHash) continue;
+        const entry = await store.readEntry(file);
+        if (hashText(entry.raw) !== revision) continue;
         await recordVerification({
-          store: targetStore,
-          file: targetFile,
+          store,
+          file,
           name: entry.frontmatter.name,
           description: entry.frontmatter.description,
           body: entry.body,
@@ -455,12 +410,11 @@ export class DreamEngine {
     await pruneDreams(paths);
     await recordDreamEvent(paths, {
       event: 'applied',
-      ops: (result.counts.added ?? 0) + (result.counts.changed ?? 0) + (result.counts.removed ?? 0) + userCounts.changed + userCounts.removed,
+      ops: (result.counts.added ?? 0) + (result.counts.changed ?? 0) + (result.counts.removed ?? 0),
     });
     this.runtime?.invalidateAllInjections?.('dream-switch');
     invalidate(this.runtime, agent);
-    return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource,
-      ...(userPassed.length > 0 ? { userLayer: userCounts } : {}) };
+    return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
   }
 
   /**
@@ -557,33 +511,13 @@ export class DreamEngine {
         conflicts.push({ file: name, expected, actual, reason: 'edited since the switch' });
       }
     }
-    // Shared user notes the switch wrote are checked with the rest, before anything is restored.
-    const userNotes = (Array.isArray(meta.userLayer) ? meta.userLayer : [])
-      .filter((item) => item && typeof item.name === 'string' && item.name !== '' && item.name === path.basename(item.name));
-    let userStore;
-    let userDone = new Set();
-    if (userNotes.length > 0) {
-      userStore = (await this.runtime.userContext?.(pctx))?.store;
-      if (!userStore) {
-        conflicts.push(...userNotes.map(({ name }) => ({ file: `user-layer--${name}`, reason: 'the shared user memory is not available' })));
-      } else {
-        const checked = await userLayerUndoConflicts({ userStore, notes: userNotes, backupDir });
-        conflicts.push(...checked.conflicts);
-        userDone = checked.done;
-      }
+    // A batch from before 0.35 may have changed shared user notes; their old copies are in `<dir>/user-layer/`.
+    for (const item of Array.isArray(meta.userLayer) ? meta.userLayer : []) {
+      if (typeof item?.name === 'string') conflicts.push({ file: `user-layer--${item.name}`, reason: 'restore this shared note by hand from the batch backup' });
     }
     if (conflicts.length > 0) return { ok: false, error: 'conflict', conflicts };
     const restored = [];
     const failed = [];
-    let userRestored = [];
-    if (userNotes.length > 0) {
-      const outcome = await restoreUserLayer({ userStore, notes: userNotes, backupDir, done: userDone });
-      if (outcome.conflicts.length > 0) {
-        return { ok: false, error: 'conflict', conflicts: outcome.conflicts };
-      }
-      userRestored = outcome.restored;
-      failed.push(...outcome.failed);
-    }
     for (const name of [...rewritten, ...removed]) {
       if (alreadyRestored.has(name)) {
         restored.push(name);
@@ -619,8 +553,7 @@ export class DreamEngine {
       await store.refreshIndex('project').catch(() => {});
       this.runtime.invalidateAllInjections('dream-undo');
       invalidate(this.runtime, agent);
-      return { ok: false, error: 'undo-partial', partial: true, restored, trashed, failed, backupDir,
-        ...(userNotes.length > 0 ? { userRestored } : {}) };
+      return { ok: false, error: 'undo-partial', partial: true, restored, trashed, failed, backupDir };
     }
     // Reconciliation preserves existing hooks, so restore just this batch's
     // index lines from the backup before reconciling the restored pages.
@@ -656,17 +589,6 @@ export class DreamEngine {
           }
         }
       }
-      if (userStore && meta.userPriorVerification && typeof meta.userPriorVerification === 'object') {
-        for (const name of userRestored) {
-          if (!Object.hasOwn(meta.userPriorVerification, name)) continue;
-          const prev = meta.userPriorVerification[name];
-          if (prev && typeof prev === 'object') {
-            await restoreVerificationRecord({ store: userStore, scope: 'project', file: name, record: prev });
-          } else {
-            await removeVerification(userStore, 'project', name);
-          }
-        }
-      }
     } catch {
       /* ledger cleanup is best effort */
     }
@@ -688,13 +610,12 @@ export class DreamEngine {
           `## ${new Date().toISOString()} undo of ${batch}`,
           `- restored: ${restored.length === 0 ? 'nothing' : restored.join(', ')}`,
           `- trashed: ${trashed.length === 0 ? 'nothing' : trashed.join(', ')}`,
-          ...(userRestored.length > 0 ? [`- shared user notes restored: ${userRestored.join(', ')}`] : []),
         ].join('\n'),
       )
       .catch((error) => warn('undo changelog', error));
     this.runtime.invalidateAllInjections('dream-undo');
     invalidate(this.runtime, agent);
-    return { ok: true, batch, restored, trashed, backupDir, ...(userNotes.length > 0 ? { userRestored } : {}) };
+    return { ok: true, batch, restored, trashed, backupDir };
   }
 }
 
@@ -730,9 +651,6 @@ async function writeSwitchMeta(store, paths, payload) {
     confirmedWithoutSource: Array.isArray(payload.confirmedWithoutSource) ? payload.confirmedWithoutSource : [],
     evidence: payload.evidence,
     ...(payload.priorVerification ? { priorVerification: payload.priorVerification } : {}),
-    ...(payload.userPriorVerification ? { userPriorVerification: payload.userPriorVerification } : {}),
-    // Shared user notes this switch wrote; the pre-switch copies sit in `<dir>/user-layer/`.
-    ...(Array.isArray(payload.userLayer) && payload.userLayer.length > 0 ? { userLayer: payload.userLayer } : {}),
     backupDir,
     hashes,
   }, null, 2)}\n`);

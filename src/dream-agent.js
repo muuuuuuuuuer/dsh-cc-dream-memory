@@ -58,7 +58,7 @@ import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-se
 import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { readMetrics } from './metrics.js';
-import { isUserLayerFile, linksUserLayer, markUserLayerProofs, withUserLayer } from './user-layer.js';
+import { isUserLayerFile, withUserLayer } from './user-layer.js';
 import { pendingCounterexamples } from './recall-outcomes.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
@@ -531,7 +531,6 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
         if (error?.code !== 'NOT_FOUND') throw error;
         return null;
       });
-      if (isUserLayerFile(file) && !previous) return 'ERROR: user-layer notes can only be edited or deleted; create new notes in the project';
       if (config.userMemory === 'global'
         && (textOf(args.type).trim() === 'user' || (!previous && file.startsWith('user_')))
         && previous?.frontmatter.type !== 'user') {
@@ -578,9 +577,6 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
       // Recall and the index pick a note by its description; a blank one is never chosen.
       if (!wiki && !previous && !shortFact && !description) return `ERROR: ${file}: a new note needs a description; say when to open it in the index`;
       const requestedSources = normalizeSources(args.sources);
-      if (isUserLayerFile(file) && requestedSources && requestedSources.length > 0) {
-        return `ERROR: ${file}: shared user notes cannot carry repo-relative sources; record project code references in a project note instead`;
-      }
       const projectRoot = liveStore?.paths?.workspaceRoot || liveStore?.paths?.projectRoot;
       const knownSources = previous?.frontmatter.sources ?? [];
       const newSources = (requestedSources ?? []).filter((anchor) => !knownSources.includes(anchor));
@@ -1454,8 +1450,8 @@ export class DreamAgent {
                   ...(movedTo !== '' ? { moved_to: movedTo } : {}),
                   ...(Array.isArray(merges) ? { merges: merges.filter(Boolean) } : {}),
                 };
-                if (linksUserLayer(normalizedChange)) {
-                  problems.push(`${file}: a user-layer note cannot be merged into, or retired into, another note`);
+                if ([file, normalizedChange.moved_to, ...(normalizedChange.merges ?? [])].some(isUserLayerFile)) {
+                  problems.push(`${file}: shared user notes are read-only for Dream; put a correction in a project note`);
                   continue;
                 }
                 const { evidence: valid, problems: invalid } = await checkCitations(change.citations);
@@ -1753,7 +1749,7 @@ export class DreamAgent {
               : '',
             config.userMemory === 'global'
               ? (userStore
-              ? 'Notes named user-layer--<file> are the shared user notes that every project sees. Treat them as read-only reference: propose an edit or a deletion of one only when the offered sessions show it is wrong or obsolete, citing that session. You cannot create or merge them. Every change to them is held for the human reviewer and is never applied automatically. Otherwise only consolidate project notes.'
+              ? 'Notes named user-layer--<file> are the shared user notes that every project sees. Read and cite them as reference; you cannot change them. Put a correction of one in a project note. Otherwise only consolidate project notes.'
               : 'Only consolidate project notes. Leave shared user memory alone. Existing project-local user notes may stay local.')
               : 'User notes in this project are part of the project notes.',
             wikiUsageLine(wikiStartUsage, config),
@@ -1899,7 +1895,7 @@ export class DreamAgent {
         }
         const runScaffolds = config?.scaffolds ?? resolveScaffolds();
         const applyClaimSupportRegex = isScaffoldEnabled(runScaffolds, 'claimSupportRegex');
-        let proofs = markUserLayerProofs(await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex }));
+        let proofs = await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex });
         const heldClaims = new Map();
         const linked = new Set([...Object.keys(links), ...Object.values(links)]);
         if (applyClaimSupportRegex) {
@@ -1933,8 +1929,8 @@ export class DreamAgent {
           notes: new Set(diff.changed.filter((file) => !isWikiFile(file))),
         });
         if (heldClaims.size > 0 || refreshed) {
-          proofs = markUserLayerProofs((await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex }))
-            .map((proof) => heldClaims.has(proof.file) ? { ...proof, heldClaims: heldClaims.get(proof.file) } : proof));
+          proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence, useClaimSupportRegex: applyClaimSupportRegex }))
+            .map((proof) => heldClaims.has(proof.file) ? { ...proof, heldClaims: heldClaims.get(proof.file) } : proof);
         }
         const seenProposals = new Set(pendingDreams(stateAtStart)
           .flatMap((batch) => (batch.groups ?? []).map(({ fingerprint }) => fingerprint)));

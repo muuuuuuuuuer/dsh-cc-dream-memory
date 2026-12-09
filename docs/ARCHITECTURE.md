@@ -815,8 +815,5 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ### 16.6 用户层与 Dream（`src/user-layer.js`）
 
-- `userMemory: 'global'` 时，Dream 的影子副本里除了项目笔记，还有共享用户笔记，名字加前缀 `user-layer--<file>`（提示词里有一段说明）。`prepareShadow` 把它们和项目笔记一起复制并记基线哈希；Dream 用同样的读、`dream_submit` 工具和引用规则**只能修改或删除**它们（不能新建、不能作为 `moved_to`/`merges` 的两端）。
-- 这类改动的 proof 一律标 `highImpact` 和 `requiresExplicitReview`，切换时必须在 `confirm` 里点名。
-- 切换时的陈旧性检查：先在发布任何东西之前，核对实时用户笔记的 SHA-256 等于运行开始时记下的基线（`pending.base`）、且影子页等于审阅过的版本（proof 的 revision），否则整个切换返回 `conflict`，什么都不写；写入时再用 `expectedHash` 在用户库的写锁内核对一次。这是比较基线哈希，没有重走一遍证据流程，因为引用检查在项目侧已做过。
-- 项目发布期间持有用户库写锁。先备份共享笔记并在用户库记录即将写入正文和元数据的哈希，再发布到用户库。发布中断后，下一次从任何项目打开用户库都会先检查发布结果。恢复在用户库写锁下回滚未提交的改动，只修改本次涉及的索引行。`meta.json` 保留发布后版本的哈希。`/undo` 在恢复项目前检查共享笔记当前版本。用户已经编辑或重建该笔记时会报冲突，部分撤销后的重试也会识别已恢复的版本。
-- 审阅界面的 diff（`status.js` 的 `dreamDiff`）对这类文件用用户库里的当前文本做“之前”。
+- `userMemory: 'global'` 时，Dream 的影子副本里除了项目笔记，还有共享用户笔记，名字加前缀 `user-layer--<file>`（提示词里有一段说明）。Dream 可以读、可以在项目笔记里引用它们，但不能修改：`dream_submit` 里凡是以它们为目标、或在 `moved_to`/`merges` 里出现它们的改动都会被拒绝，提示把更正写进项目笔记。共享笔记只由用户手动编辑。
+- 0.35 以前的版本里 Dream 可以提议修改共享笔记。遗留的待审批次若含这类改动，切换返回 `shared-note-read-only`，需要先拒绝它们；已应用的这类批次不能用 `/undo` 撤销，旧副本在该批次备份的 `user-layer/` 目录里，需手动恢复。

@@ -2,10 +2,8 @@
  * Regression suite for Dream, shadow publication, undo, citation, and Wiki fixes.
  */
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { readLedger } from '../src/verification-ledger.js';
 import { captureShadowDraft, restoreShadowDraft, shadowPathsOf } from '../src/dream-shadow.js';
 import { MemoryStore } from '../src/store.js';
 import { registerCommands } from '../src/commands.js';
@@ -51,47 +49,6 @@ async function setupDream(t, config = {}) {
     child: (fn) => { play = fn; },
   };
 }
-
-test('dream undo restores userPriorVerification for shared user-layer edits', async (t) => {
-  const env = await setupDream(t);
-  const user = await env.runtime.userContext(env.pctx);
-  const saved = await user.store.saveEntry({
-    name: 'role', type: 'user', description: 'Role', content: 'STATUS: current\nUser writes Rust.',
-  });
-  const service = (await import('../src/status.js')).createStatusService(env.runtime);
-  const { recordVerifiedEntry } = await import('../src/verification-ledger.js');
-  const beforeLedger = await recordVerifiedEntry({
-    store: user.store, scope: 'project', file: saved.file, name: 'role', description: 'Role',
-    bodyHash: saved.bodyHash, source: 'user',
-  });
-  assert.ok(beforeLedger);
-
-  const quote = 'I moved from Rust to Go for work.';
-  env.sessions.s1 = [event(0, 'user/message', quote)];
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    await invoke('dream_submit', {
-      changes: [{
-        file: `user-layer--${saved.file}`, op: 'write', name: 'role', type: 'user',
-        description: 'Role', body: 'STATUS: current\nUser writes Go.',
-        citations: [{ session_id: 's1', seq: 0, quote }],
-      }],
-      done: true,
-    });
-  });
-  const res = await env.run();
-  assert.equal(res.ready, true, res.error);
-  const sw = await env.runtime.switchDream({ pctx: env.pctx, runId: res.runId, confirm: [`user-layer--${saved.file}`] });
-  assert.equal(sw.ok, true);
-
-  const midLedger = await readLedger(user.store, 'project');
-  assert.notEqual(midLedger.entries[saved.file].bodyHash, beforeLedger.bodyHash);
-
-  const undone = await service.dream(env.pctx, { agent: env.parent, action: 'undo' });
-  assert.equal(undone.ok, true);
-  const afterLedger = await readLedger(user.store, 'project');
-  assert.equal(afterLedger.entries[saved.file].bodyHash, beforeLedger.bodyHash);
-});
 
 test('dream_list_notes hides revoked-session notes from both list and include_body search', async (t) => {
   const env = await setupDream(t);

@@ -16,8 +16,7 @@ import path from 'node:path';
 import { MemoryStore, WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 import { validRunId } from './dream-run.js';
-import { USER_LAYER_PREFIX, isUserLayerFile } from './user-layer.js';
-import { buildUserPaths, projectLayout } from './paths.js';
+import { USER_LAYER_PREFIX } from './user-layer.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
 function hashText(value) {
@@ -70,7 +69,7 @@ export async function prepareShadow({ store, paths, config, runId, userStore }) 
   };
   const snapshots = [
     ...await mapNoteFiles(await store.listEntries('project'), copyFrom(store, '')),
-    // Shared user notes, under a prefix: Dream may propose changes to them, held for review (user-layer.js).
+    // Shared user notes, under a prefix: Dream reads and cites them but cannot change them (user-layer.js).
     ...(userStore ? await mapNoteFiles(await userStore.listEntries('project'), copyFrom(userStore, USER_LAYER_PREFIX)) : []),
   ];
   const failed = snapshots.find(({ error }) => error);
@@ -99,8 +98,7 @@ export async function sealDreamDraft(paths, runId, shadowStore, files) {
   for (const { file, raw } of draft.pages) {
     if (raw !== null) await fs.writeFile(path.join(dir, file), raw, 'utf8');
   }
-  const projectFiles = new Set([...files].filter((file) => !isUserLayerFile(file)));
-  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, projectFiles), 'utf8');
+  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, new Set(files)), 'utf8');
   return dir;
 }
 
@@ -282,80 +280,16 @@ export function dreamSwitchJournalPath(paths) {
   return path.join(paths.projectDir, '.dream-switch.json');
 }
 
-function recoveryUserStore(projectStore) {
-  const paths = buildUserPaths({ memoryRoot: projectStore.paths.root });
-  return new MemoryStore({ paths, getConfig: () => projectStore.config,
-    writeRecovery: { file: dreamSwitchJournalPath(paths), recover: recoverDreamSwitch } });
-}
-
-/** A shared store can recover its own interrupted publication before serving any project. */
-export async function journalSharedDream(store, project, stamp, entries) {
-  const owner = path.basename(project.projectDir);
-  if (path.dirname(project.projectDir) !== path.join(project.root, 'projects')) {
-    throw new Error('Unsupported owner of a shared Dream transaction');
-  }
-  await store._atomicWrite(dreamSwitchJournalPath(store.paths), JSON.stringify({ mode: 'shared', owner, stamp, entries }));
-}
-
-async function recoverSharedDream(store, { owner, stamp, entries }) {
-  const { paths } = store;
-  if (paths.projectDir !== buildUserPaths({ memoryRoot: paths.root }).projectDir
-    || typeof owner !== 'string' || !/^[^/\\:]+$/u.test(owner) || owner === '.' || owner === '..'
-    || !/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(entries)) {
-    throw new Error('Invalid shared Dream switch journal');
-  }
-  const project = projectLayout(path.join(paths.root, 'projects', owner));
-  const raw = await store._readText(project.stateFile);
-  if (!raw || JSON.parse(raw)?.dreamSwitchReceipt !== stamp) {
-    await recoverUserLayer(store, path.join(project.dreamsDir, stamp), entries);
-  }
-  await fs.rm(dreamSwitchJournalPath(paths), { force: true });
-}
-
-async function recoverUserLayer(store, backupBatch, entries) {
-  const userPaths = store.paths;
-  const backupRoot = path.join(backupBatch, 'user-layer');
-  await store.withWriteTransaction(async () => {
-    const restore = [];
-    const touched = new Set();
-    for (const item of entries) {
-      if (!item || typeof item.name !== 'string' || !isMemoryNoteFile(item.name)
-        || (item.userDir !== undefined && path.relative(userPaths.memoryDir, item.userDir) !== '')) {
-        throw new Error('Invalid shared Dream recovery record');
-      }
-      const target = path.join(userPaths.memoryDir, item.name);
-      const current = await store._readText(target);
-      const currentHash = current === undefined ? null : hashText(current);
-      if (currentHash !== item.before && currentHash !== item.after) {
-        console.warn('[cc-memory] shared Dream recovery preserved a newer edit of ' + item.name);
-        continue;
-      }
-      touched.add(item.name);
-      if (currentHash === item.before) continue;
-      const original = item.before === null ? null : await fs.readFile(path.join(backupRoot, item.name), 'utf8');
-      if (original !== null && hashText(original) !== item.before) throw new Error('Shared Dream backup changed for ' + item.name);
-      restore.push({ target, original });
-    }
-    if (touched.size === 0) return;
-    const backupIndex = await fs.readFile(path.join(backupRoot, 'MEMORY.md'), 'utf8');
-    for (const { target, original } of restore) {
-      if (original === null) await fs.rm(target, { force: true });
-      else await store._atomicWrite(target, original);
-    }
-    await store.writeIndex(mergeIndexText(await store.indexText('project'), backupIndex, touched), 'project');
-    await store.refreshIndex('project');
-  });
-}
-
 /** The caller holds the project write lock, including during startup recovery. */
-export async function recoverDreamSwitch(store, userStore) {
+export async function recoverDreamSwitch(store) {
   const { paths } = store;
   const journalPath = dreamSwitchJournalPath(paths);
   const raw = await store._readText(journalPath);
   if (raw === undefined) return;
   const journal = JSON.parse(raw);
-  if (journal.mode === 'shared') return recoverSharedDream(store, journal);
-  const { stamp, files, mode, committed, userLayer, sharedUser } = journal;
+  // A shared-note publication from before 0.35 is not rolled back; the journal is dropped.
+  if (journal.mode === 'shared') return fs.rm(journalPath, { force: true });
+  const { stamp, files, mode, committed } = journal;
   if (!/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(files)
     || files.some(({ file }) => !isMemoryNoteFile(file))) {
     throw new Error('Invalid Dream switch recovery record');
@@ -372,9 +306,6 @@ export async function recoverDreamSwitch(store, userStore) {
   }
   const backupBatch = path.join(paths.dreamsDir, restoreMode ? 'restore-' + stamp : stamp);
   const backup = path.join(backupBatch, 'memory');
-  if (!restoreMode && sharedUser === true) {
-    await (userStore ?? recoveryUserStore(store)).withWriteTransaction(() => {});
-  }
   if (restoreMode ? !committed : state?.dreamSwitchReceipt !== stamp) {
     // Check all targets before restoring any. A manual edit while the host was
     // stopped is neither the published revision nor the one we backed up.
@@ -399,9 +330,6 @@ export async function recoverDreamSwitch(store, userStore) {
     }
     await store._atomicWrite(paths.indexFile, index);
     await store.syncWikiIndexFile();
-    if (!restoreMode && Array.isArray(userLayer) && userLayer.length > 0) {
-      await recoverUserLayer(userStore ?? recoveryUserStore(store), backupBatch, userLayer);
-    }
     await fs.rm(path.join(backupBatch, 'meta.json'), { force: true });
   }
   await fs.rm(journalPath, { force: true });
@@ -440,7 +368,7 @@ export async function startRestoreJournal(store, plan) {
  * @param {{store:object, shadowStore:object, paths:object, base?:Record<string,string>, stamp?:string, files:Iterable<string>}} input
  * @returns {Promise<{ok: boolean, error?: string, conflicts?: Array<{file:string,reason:string}>, backupDir?: string, counts?: Record<string, number>}>}
  */
-export async function switchShadow({ store, readStore, userStore, shadowStore, paths, base, stamp = '', files, revisions, dependencies = [], beforePublish, recordSwitch }) {
+export async function switchShadow({ store, readStore, shadowStore, paths, base, stamp = '', files, revisions, dependencies = [], beforePublish, recordSwitch }) {
   const passed = new Set(files);
   return store.withWriteTransaction(async () => {
     // Only a passed file can be overwritten, so only its live edits conflict.
@@ -500,15 +428,11 @@ export async function switchShadow({ store, readStore, userStore, shadowStore, p
       }
       await store.writeIndex(mergeIndexText(await store.indexText('project'), await shadowStore.indexText('project'), passed), 'project');
       await store.refreshIndex('project');
-      const updateJournal = async (patch) => {
-        Object.assign(journal, patch);
-        await store._atomicWrite(journalPath, JSON.stringify(journal));
-      };
-      await recordSwitch?.({ backupDir, counts, switchReceipt: backupStamp, updateJournal });
+      await recordSwitch?.({ backupDir, counts, switchReceipt: backupStamp });
     } catch (error) {
       const rollbackFailed = [];
       try {
-        await recoverDreamSwitch(store, userStore);
+        await recoverDreamSwitch(store);
       } catch (rollbackError) {
         rollbackFailed.push({ file: '.dream-switch.json', error: String(rollbackError?.message ?? rollbackError) });
       }
