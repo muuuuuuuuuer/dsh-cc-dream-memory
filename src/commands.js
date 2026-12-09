@@ -5,273 +5,102 @@ import { ensureCurrentStatus } from './write-review.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { loadPolicyEntries, policyCandidate } from './tools.js';
 
-/** Root command names, also accepted by `parseCommandLine` with a leading slash. */
 const MEMORY_NAME = 'memory';
 const REMEMBER_NAME = 'remember';
 
 /** Supported frontmatter types for a hand-written memory note. */
 const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference']);
 
-/** Fast membership check for the supported frontmatter types. */
-const TYPE_SET = new Set(MEMORY_TYPES);
-
 const MEMORY_HINT = '[dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
-const DREAM_HINT = 'run|status|resume|cancel';
-/** Notes this similar to a /remember are listed for the user to compare. */
-const RELATED_SIMILARITY = 0.35;
+const DREAM_ACTIONS = Object.freeze(['run', 'status', 'resume', 'cancel']);
 const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>';
 
-/**
- * The raw argument after a verb, keeping the backslashes of Windows paths that
- * the shell-style tokenizer would treat as escapes. A quoted argument runs to
- * its closing quote; an unquoted one stops at the next flag.
- * @param {unknown} rawInput full command text handed to the handler
- * @param {string} verb command verb (`import`, `export`)
- * @returns {string}
- */
-function parsePathAndFlags(rawInput, verb) {
-  const raw = typeof rawInput === 'string' ? rawInput : '';
-  const match = new RegExp(`(?:^|\\s)${verb}\\s+`, 'iu').exec(raw);
-  if (match === null) return { path: '', format: '', overwrite: false };
-  let rest = raw.slice(match.index + match[0].length).trim();
-  let format = '';
-  let overwrite = false;
-  // Consume leading flags before the path.
-  for (;;) {
-    const fmt = /^--format=([^\s]+)(?=\s|$)/iu.exec(rest);
-    if (fmt) {
-      format = fmt[1].toLowerCase();
-      rest = rest.slice(fmt[0].length).trim();
-      continue;
-    }
-    const ow = /^--overwrite(?=\s|$)/iu.exec(rest);
-    if (ow) {
-      overwrite = true;
-      rest = rest.slice(ow[0].length).trim();
-      continue;
-    }
-    break;
-  }
-  const quote = rest[0];
-  let pathArg = '';
-  if (quote === '"' || quote === "'") {
-    const end = rest.indexOf(quote, 1);
-    pathArg = (end > 0 ? rest.slice(1, end) : rest.slice(1)).trim();
-    rest = end > 0 ? rest.slice(end + 1).trim() : '';
-  } else {
-    const flagIndex = rest.search(/\s+--/u);
-    if (flagIndex >= 0) {
-      pathArg = rest.slice(0, flagIndex).trim();
-      rest = rest.slice(flagIndex).trim();
-    } else {
-      pathArg = rest.trim();
-      rest = '';
-    }
-  }
-  // Consume trailing flags after the path.
-  const trailingFmt = /(?:^|\s)--format=([^\s]+)(?=\s|$)/iu.exec(rest);
-  if (trailingFmt && !format) format = trailingFmt[1].toLowerCase();
-  if (/(?:^|\s)--overwrite(?=\s|$)/iu.test(rest)) overwrite = true;
-  return { path: pathArg, format, overwrite };
-}
+/** Notes this similar to a /remember are listed for the user to compare. */
+const RELATED_SIMILARITY = 0.35;
+
+/** Flags that take a value; every other `--flag` is a boolean switch. */
+const VALUE_FLAGS = new Set(['type', 'focus', 'format']);
+
+/** A word, a quoted span, or a lone quote character; adjacent pieces form one token. */
+const TOKEN_PATTERN = /(?:"[^"]*"|'[^']*'|[^\s"']+|["'])+/gu;
 
 function warn(scope, error) {
   // eslint-disable-next-line no-console
   console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
 }
 
-
 /** Build one successful command result. */
 function ok(text) {
-  return { kind: 'success', text: typeof text === 'string' ? text : String(text ?? '') };
+  return { kind: 'success', text: String(text ?? '') };
 }
 
 /** Build one failed command result (never throw out of a handler). */
 function fail(text) {
-  return { kind: 'error', text: typeof text === 'string' ? text : String(text ?? 'command failed') };
+  return { kind: 'error', text: String(text ?? 'command failed') };
 }
 
 /** Render any thrown value without trusting its string coercion. */
 function errorText(error) {
-  if (error === null || error === undefined) return 'unknown error';
   if (typeof error === 'string') return error;
-  if (typeof error === 'object') {
-    const code = typeof error.code === 'string' && error.code !== '' ? `${error.code}: ` : '';
-    if (typeof error.message === 'string' && error.message !== '') return `${code}${error.message}`;
-  }
-  try {
-    return String(error);
-  } catch {
-    return 'unprintable error';
-  }
+  const code = typeof error?.code === 'string' && error.code !== '' ? `${error.code}: ` : '';
+  if (typeof error?.message === 'string' && error.message !== '') return `${code}${error.message}`;
+  return 'unknown error';
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing (pure, exported for tests)
-// ---------------------------------------------------------------------------
-
 /**
- * Split a command argument string into tokens, honouring quotes and
- * backslash escapes while keeping each token's source range.
+ * Split an argument string into quote-aware tokens with their source offsets.
+ * Backslashes are literal, so Windows paths survive unquoted.
  * @param {string} raw
- * @returns {{value:string,start:number,end:number}[]}
+ * @returns {{value: string, start: number}[]}
  */
 function tokenize(raw) {
-  const tokens = [];
-  let index = 0;
-  while (index < raw.length) {
-    const char = raw[index];
-    if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
-      index += 1;
-      continue;
-    }
-    const start = index;
-    let value = '';
-    let quote = '';
-    while (index < raw.length) {
-      const current = raw[index];
-      if (quote !== '') {
-        if (current === quote) {
-          quote = '';
-          index += 1;
-          continue;
-        }
-        if (current === '\\' && index + 1 < raw.length) {
-          value += raw[index + 1];
-          index += 2;
-          continue;
-        }
-        value += current;
-        index += 1;
-        continue;
-      }
-      if (current === '"' || current === "'") {
-        quote = current;
-        index += 1;
-        continue;
-      }
-      if (current === ' ' || current === '\t' || current === '\n' || current === '\r') break;
-      if (current === '\\' && index + 1 < raw.length) {
-        value += raw[index + 1];
-        index += 2;
-        continue;
-      }
-      value += current;
-      index += 1;
-    }
-    tokens.push({ value, start, end: index });
-  }
-  return tokens;
+  return Array.from(raw.matchAll(TOKEN_PATTERN), (match) => ({
+    value: match[0].replace(/"([^"]*)"|'([^']*)'/gu, (_whole, double, single) => double ?? single),
+    start: match.index,
+  }));
 }
 
 /**
- * Parse the argument string a command handler receives into a verb and the
- * remaining tokens.
- *
- * The host hands a handler only the text after the command name, so
- * `parseCommandLine('dream run --dry-run')` reports `verb: 'dream'` and
- * `args: ['run', '--dry-run']`. A complete slash line is also accepted
- * (`'/memory json'`), which keeps the function convenient for tests and
- * callers that have the whole line.
- *
+ * Parse the text a handler receives into positional words and `--flags`.
+ * `--name=value` always works; `--name value` works for focus, format and type.
+ * With `stopAtText`, flags are only read before the first word and `text` is
+ * everything from that word on, exactly as typed (used by `/remember`).
  * @param {unknown} rawInput
- * @returns {{verb: string, args: string[]}}
+ * @param {{stopAtText?: boolean}} [options]
+ * @returns {{positional: string[], flags: Record<string, string|true>, text: string}}
  */
-export function parseCommandLine(rawInput) {
-  const raw = typeof rawInput === 'string' ? rawInput.trim() : '';
-  const tokens = tokenize(raw).map((token) => token.value);
-  const head = tokens[0] ?? '';
-  const name = head.startsWith('/') ? head.slice(1) : head;
-  if (name === MEMORY_NAME) return { verb: MEMORY_NAME, args: tokens.slice(1) };
-  if (name === REMEMBER_NAME) return { verb: REMEMBER_NAME, args: tokens.slice(1) };
-  return { verb: name.toLowerCase(), args: tokens.slice(1) };
-}
-
-/**
- * Parse a `/remember` argument string into the note payload: optional
- * `--type=` / `--force` flags followed by the free-form text.
- *
- * The text is sliced from the original string so internal whitespace,
- * punctuation and newlines survive untouched.
- *
- * @param {unknown} rawInput
- * @returns {{type: string, text: string, force?: true}}
- */
-export function parseRememberInput(rawInput) {
+export function parseArgs(rawInput, { stopAtText = false } = {}) {
   const raw = typeof rawInput === 'string' ? rawInput : '';
   const tokens = tokenize(raw);
-  let type = 'user';
-  let force = false;
-  let index = 0;
-  while (index < tokens.length) {
-    const token = tokens[index].value;
-    if (/^--force$/iu.test(token)) {
-      force = true;
-      index += 1;
-      continue;
-    }
-    const match = /^--(type)(?:=(.*))?$/iu.exec(token);
-    if (match === null) break;
-    let value = match[2];
-    if (value === undefined) {
-      index += 1;
-      value = tokens[index]?.value ?? '';
-      index += 1;
-    } else {
-      index += 1;
-    }
-    type = value.toLowerCase();
-  }
-  const text = raw.slice(tokens[index]?.start ?? raw.length).trim();
-  return force ? { type, text, force } : { type, text };
-}
-
-/**
- * Split flag-like tokens (`--scope=user`, `--dry-run`) from positional ones.
- * A flag without `=` consumes the following token when it exists and does not
- * itself look like a flag; otherwise it becomes `true`.
- * @param {string[]} args
- * @returns {{flags: Record<string, string|true>, positional: string[]}}
- */
-function splitFlags(args, { booleanFlags = new Set() } = {}) {
   const flags = Object.create(null);
   const positional = [];
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    const match = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/iu.exec(arg);
+  let textStart = raw.length;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const { value, start } = tokens[index];
+    const match = /^--([a-z][a-z0-9-]*)(?:=(.*))?$/iu.exec(value);
     if (match === null) {
-      positional.push(arg);
+      if (positional.length === 0) textStart = start;
+      positional.push(value);
+      if (stopAtText) {
+        positional.push(...tokens.slice(index + 1).map((token) => token.value));
+        break;
+      }
       continue;
     }
     const key = match[1].toLowerCase();
+    const next = tokens[index + 1]?.value;
     if (match[2] !== undefined) {
       flags[key] = match[2];
-      continue;
-    }
-    if (booleanFlags.has(key)) {
-      flags[key] = true;
-      continue;
-    }
-    const next = args[index + 1];
-    if (next !== undefined && !next.startsWith('--')) {
+    } else if (VALUE_FLAGS.has(key) && next !== undefined && !next.startsWith('--')) {
       flags[key] = next;
       index += 1;
-      continue;
+    } else {
+      flags[key] = true;
     }
-    flags[key] = true;
   }
-  return { flags, positional };
+  return { positional, flags, text: raw.slice(textStart).trim() };
 }
 
-/**
- * Extract the raw argument following a verb from the original input, preserving
- * backslashes (Windows paths) that the shell-style tokenizer would otherwise
- * consume as escape characters. Quoted arguments keep everything up to the
- * closing quote; unquoted ones stop at the next flag.
- * @param {unknown} rawInput full command text handed to the handler
- * @param {string} verb command verb (`import`, `export`)
- * @returns {string}
- */
 function formatBytes(value) {
   const bytes = Number(value);
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -283,47 +112,22 @@ function formatBytes(value) {
 /** ISO-8601 timestamp for a millisecond epoch, or `never`. */
 function formatTime(value) {
   const ms = Number(value);
-  if (!Number.isFinite(ms) || ms <= 0) return 'never';
-  try {
-    return new Date(ms).toISOString();
-  } catch {
-    return String(value);
-  }
+  return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : 'never';
 }
 
-/** Truncate one long single-line string for display. */
-function truncate(text, max) {
-  const value = String(text ?? '').replace(/\s+/gu, ' ').trim();
-  return value.length > max ? `${value.slice(0, Math.max(1, max - 1))}…` : value;
-}
-
-/** First non-empty line of a text, shortened for a frontmatter description. */
+/** One-line frontmatter description: the first non-empty line, at most 160 characters. */
 function firstLine(text) {
-  for (const line of String(text ?? '').split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed !== '') return trimDescription(trimmed);
-  }
-  return '';
-}
-
-/** One-line frontmatter description at most 160 characters. */
-function trimDescription(text) {
-  const value = String(text ?? '').replace(/\s+/gu, ' ').trim();
-  if (value.length <= 160) return value;
-  return `${value.slice(0, 159).trimEnd()}…`;
+  const line = String(text ?? '').split(/\r?\n/u).map((item) => item.trim()).find((item) => item !== '') ?? '';
+  const value = line.replace(/\s+/gu, ' ');
+  return value.length <= 160 ? value : `${value.slice(0, 159).trimEnd()}…`;
 }
 
 /**
  * Deterministic note name from free text: the first line's first 32 characters
- * (Unicode kept as-is; the store slugifies it and suffixes duplicates). Empty
- * content falls back to `note`.
+ * (the store slugifies it and suffixes duplicates). Empty content becomes `note`.
  */
 function deriveName(text) {
-  const first = String(text ?? '')
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .find((line) => line !== '') ?? '';
-  const chars = Array.from(first);
+  const chars = Array.from(firstLine(text));
   let clipped = chars.slice(0, 32).join('');
   // Do not end the name in the middle of a Latin word ("make" -> "mak").
   if (chars.length > 32 && /[\p{L}\p{N}]$/u.test(clipped) && /^[A-Za-z0-9]/u.test(chars[32])) {
@@ -332,6 +136,35 @@ function deriveName(text) {
   }
   clipped = clipped.trim();
   return clipped === '' ? 'note' : clipped;
+}
+
+/**
+ * Render a Dream run (a status summary or a finished run result) as chat text:
+ * run id, state, reviewed sessions and tokens, counts, error, and what to do next.
+ */
+function formatDreamRun(run) {
+  if (!run || typeof run !== 'object') return 'dream: the engine returned no result';
+  if (run.ok === false && run.status === undefined) return `dream: ${run.error ?? 'unavailable'}${run.message ? ` — ${run.message}` : ''}`;
+  if (run.status === 'none') return 'no dream runs recorded yet; start one with /memory dream run';
+  const skipped = run.ran === false;
+  const state = run.status ?? (skipped ? 'skipped' : 'finished');
+  const lines = [`dream run ${run.runId || '(unknown)'}: ${state}${run.stage ? ` at ${run.stage}` : ''}`];
+  lines.push(`sessions reviewed: ${Number(run.sessionsReviewed) || 0}, tokens: ${Number(run.usage?.totalTokens) || 0}`);
+  if (run.counts && typeof run.counts === 'object') {
+    lines.push(`result: +${Number(run.counts.added) || 0} added, ~${Number(run.counts.changed) || 0} changed, -${Number(run.counts.removed) || 0} removed`);
+  }
+  if (run.skipReason) lines.push(`skipped: ${run.skipReason}`);
+  if (run.blockedReason) lines.push(`blocked: ${run.blockedReason}`);
+  if (run.error) lines.push(`error: ${errorText(run.error)}`);
+  if (run.shadowDir) lines.push('the result is waiting: review and apply it in the Dream tab');
+  if (run.status === 'running') {
+    lines.push(`stop: /memory dream cancel ${run.runId}`);
+  } else if (run.resumable && run.error !== 'checkpoint-conflict') {
+    lines.push(`continue: /memory dream resume ${run.runId}`);
+  } else if (skipped || run.error || ['failed', 'cancelled', 'blocked'].includes(run.status)) {
+    lines.push('run again: /memory dream run');
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -352,9 +185,8 @@ export function registerCommands(ctx, runtime) {
   // The shared status service owns every project read/mutation so `/memory` and
   // the HTTP API cannot drift apart again.
   const service = createStatusService(runtime);
-  // `commands` is an optional service for this plugin: resolve it through the
-  // optional accessor so a Harness build without it degrades to "no slash
-  // commands" instead of keeping the whole plugin inactive.
+  // `commands` is an optional service for this plugin: a Harness build without
+  // it degrades to "no slash commands" instead of keeping the plugin inactive.
   const commandsService = ctx.get('commands');
 
   /** Resolve this agent's project context, or throw one readable error. */
@@ -370,18 +202,13 @@ export function registerCommands(ctx, runtime) {
   function invalidate(invocation) {
     try {
       const sessionId = invocation?.agent?.id;
-      if (typeof sessionId === 'string') {
-        runtime.invalidateInjection(sessionId);
-      }
+      if (typeof sessionId === 'string') runtime.invalidateInjection(sessionId);
     } catch (error) {
       warn('invalidateInjection', error);
     }
   }
 
-  /**
-   * v10: `/memory` write commands refuse delegated subagents when
-   * `subagentMemory:'off'`. Returns a failed CommandResult or null.
-   */
+  /** Write commands refuse delegated subagents when `subagentMemory:'off'`. Returns a failed result or null. */
   function subagentGuard(invocation) {
     if (runtime.canWriteMemory(invocation?.agent)) return null;
     return fail('subagent-readonly: this subagent session cannot write memory under the current subagentMemory policy');
@@ -399,47 +226,35 @@ export function registerCommands(ctx, runtime) {
       `index: ${index.lines} lines, ${formatBytes(index.bytes)}${index.overflow ? ' (over budget)' : ''}   notes: ${status.entries.length}`,
     ];
     if (session) {
-      const isolateText = session.isolate ? ', isolate ON (tools blocked)' : '';
-      lines.push(`this conversation: learn ${session.learn ? 'ON' : 'OFF'} (auto extract/Dream)${isolateText}`);
+      lines.push(`this conversation: learn ${session.learn ? 'ON' : 'OFF'}${session.isolate ? ', isolate ON (tools blocked)' : ''}`);
       if (session.lastRecall) {
-        const lr = session.lastRecall;
-        const extra = [
-          lr.offered ? `offered ${lr.offered}/${lr.totalCandidates}` : '',
-          lr.omittedByBudget ? `budget omitted ${lr.omittedByBudget}` : '',
-          lr.filteredSources?.length ? `skipped changed sources: ${lr.filteredSources.join(', ')}` : '',
-          lr.reason ? (lr.status === 'attached' ? `literal fallback after ${lr.reason}` : `reason: ${lr.reason}`) : '',
-        ].filter(Boolean).join(', ');
-        lines.push(`last recall: ${lr.status}${extra ? ` (${extra})` : ''}`);
+        const { status: recallStatus, reason } = session.lastRecall;
+        lines.push(`last recall: ${recallStatus}${reason ? ` (${reason})` : ''}`);
       }
     }
     if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab.');
     if (state.lastExtractReason) {
       lines.push(`last extraction: ${state.lastExtractReason}, ${state.lastExtractWritten ?? 0} written${state.lastExtractIncomplete ? ' (unfinished)' : ''}`);
     }
-    const lastExtractDay = Object.entries(state.extractDaily ?? {}).at(-1);
-    if (lastExtractDay) {
-      const [day, stats] = lastExtractDay;
-      lines.push(`Extraction (${day} UTC): ${stats.attempts} attempts, ${stats.maxTurns} turn-cap stops (${stats.maxTurnsWithoutWrites} without writes), ${stats.explicitOpen}/${stats.explicitRequests} explicit requests left incomplete across attempts.`);
-    }
-    if (state.settledCorrectionCount || state.openCorrectionCount) {
-      lines.push(`Memory corrections: ${state.settledCorrectionCount ?? 0} recently settled, ${state.openCorrectionCount ?? 0} awaiting follow-up`);
-    }
     if (state.lastError) lines.push(`last Dream error: ${state.lastError}`);
     for (const warning of status.health?.warnings?.slice(0, 6) ?? []) lines.push(`warning: ${warning}`);
-    lines.push(`Commands: /memory ${MEMORY_HINT}`, `          /remember ${REMEMBER_HINT}`);
+    lines.push(`usage: /memory ${MEMORY_HINT}`, `       /remember ${REMEMBER_HINT}`);
     return ok(lines.join('\n'));
   }
 
   /** `/memory import [--format=auto|claude|full|legacy] [--overwrite] <path>`: import memory or a full plugin backup. */
-  async function memoryImport(invocation) {
+  async function memoryImport(invocation, sourceDir, flags) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    const { path: sourceDir, format, overwrite } = parsePathAndFlags(invocation?.rawInput, 'import');
     if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full|legacy] [--overwrite] <path>');
     const pctx = await requireProject(invocation);
     let result;
     try {
-      result = await service.importMemory(pctx, { sourceDir, ...(format ? { format } : {}), overwrite });
+      result = await service.importMemory(pctx, {
+        sourceDir,
+        ...(typeof flags.format === 'string' ? { format: flags.format.toLowerCase() } : {}),
+        overwrite: flags.overwrite === true,
+      });
     } catch (error) {
       return fail(`memory import: ${errorText(error)}`);
     }
@@ -450,9 +265,6 @@ export function registerCommands(ctx, runtime) {
     ];
     if (result.wikiImported?.length) lines.push(`wiki pages: ${result.wikiImported.length}`);
     if (result.userImported?.length) lines.push(`user notes: ${result.userImported.length}`);
-    if (result.skipped.length > 0) {
-      lines.push(`skipped files: ${result.skipped.slice(0, 5).map((item) => item?.file ?? item).join(', ')}`);
-    }
     if (result.sourceAvailability) {
       const { available, unavailable } = result.sourceAvailability;
       lines.push(`notes passing the session source check: ${available}   withheld: ${unavailable.length}`);
@@ -464,19 +276,20 @@ export function registerCommands(ctx, runtime) {
   }
 
   /** `/memory export [--format=claude|full] <path>`: export into Claude Code layout or a full plugin backup. */
-  async function memoryExport(invocation) {
-    const { path: targetDir, format } = parsePathAndFlags(invocation?.rawInput, 'export');
+  async function memoryExport(invocation, targetDir, flags) {
     if (targetDir === '') return fail('usage: /memory export [--format=claude|full] <target-dir>');
     const pctx = await requireProject(invocation);
     let result;
     try {
-      result = await service.exportMemory(pctx, { targetDir, ...(format ? { format } : {}) });
+      result = await service.exportMemory(pctx, {
+        targetDir,
+        ...(typeof flags.format === 'string' ? { format: flags.format.toLowerCase() } : {}),
+      });
     } catch (error) {
       return fail(`memory export: ${errorText(error)}`);
     }
-    const formatNote = result.format === 'full' ? ' [full backup]' : '';
     const conflictNote = result.conflicts?.length ? `\nPreserved existing files: ${result.conflicts.join(', ')}` : '';
-    return ok(`exported ${result.exported} file(s)${formatNote} to ${result.targetDir}${result.rules ? ' (rules included)' : ''}${conflictNote}`);
+    return ok(`exported ${result.exported} file(s)${result.format === 'full' ? ' [full backup]' : ''} to ${result.targetDir}${conflictNote}`);
   }
 
   async function memoryUndo(invocation) {
@@ -492,110 +305,99 @@ export function registerCommands(ctx, runtime) {
     return ok(`undid dream batch ${result.batch}: restored ${result.restored?.length ?? 0}, trashed ${result.trashed?.length ?? 0}`);
   }
 
-  async function memoryDream(invocation, args) {
-    const { flags, positional } = splitFlags(args, { booleanFlags: new Set(['wait', 'memory-only', 'micro']) });
-    const sub = (positional[0] ?? 'status').toLowerCase();
-    if (['run', 'resume', 'cancel'].includes(sub)) {
+  /** Call the Dream service; returns `{failure}` (a failed result) or `{result}`. */
+  async function callDream(pctx, invocation, label, request) {
+    let response;
+    try {
+      response = await service.dream(pctx, { agent: invocation.agent, ...request });
+    } catch (error) {
+      return { failure: fail(`dream ${label}: ${errorText(error)}`) };
+    }
+    if (!response.ok) return { failure: fail(`dream ${label}: ${response.message || response.error}`) };
+    return { result: response.result ?? {} };
+  }
+
+  /** `/memory dream status` without a run id: the review queue plus the latest run. */
+  async function dreamOverview(pctx, invocation) {
+    const status = await service.status(pctx, { sessionId: invocation?.agent?.id });
+    const proposals = status.state.dreamProposals ?? [];
+    const lines = [
+      'dream status',
+      `auto dream: ${status.config.autoDreamEnabled ? 'ON' : 'OFF'}   last dream: ${formatTime(status.state.lastDreamAt)}`,
+      `pending dream proposals: ${proposals.length}`,
+    ];
+    for (const proposal of proposals) {
+      lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
+    }
+    if (status.state.shadowPending) lines.push('Review and apply the pending proposal in the Dream tab.');
+    if (status.dreamRuns?.[0]) lines.push(formatDreamRun(status.dreamRuns[0]));
+    else lines.push('Start with /memory dream run [--focus <text>] [--memory-only] [--wait].');
+    return ok(lines.join('\n'));
+  }
+
+  async function memoryDream(invocation, [action = 'status', runId = ''], flags) {
+    const sub = action.toLowerCase();
+    if (!DREAM_ACTIONS.includes(sub)) {
+      return fail(`unknown dream subcommand "${sub}".\nusage: /memory dream ${DREAM_ACTIONS.join('|')}`);
+    }
+    if (sub !== 'status') {
       const blocked = subagentGuard(invocation);
       if (blocked) return blocked;
     }
     const pctx = await requireProject(invocation);
-    if (sub === 'status' && !positional[1] && typeof flags.run !== 'string') {
-      const status = await service.status(pctx, { sessionId: invocation?.agent?.id });
-      const pending = status.state.shadowPending;
-      const proposals = status.state.dreamProposals ?? [];
-      const lines = [
-        'dream status',
-        `auto dream: ${status.config.autoDreamEnabled ? 'ON' : 'OFF'}`,
-        `last dream: ${formatTime(status.state.lastDreamAt)}`,
-        `pending dream proposals: ${proposals.length}`,
-      ];
-      for (const proposal of proposals) {
-        lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
-      }
-      if (pending) lines.push('Review and apply the pending proposal in the Dream tab.');
-      if (status.state.lastError) lines.push(`last error: ${status.state.lastError}`);
-      if (status.dreamRuns?.[0]) lines.push(formatDreamRunStatus(status.dreamRuns[0]));
-      lines.push('Start with /memory dream run [--focus <text>] [--memory-only].');
-      return ok(lines.join('\n'));
-    }
+    if (sub === 'status' && runId === '') return dreamOverview(pctx, invocation);
+
     if (sub === 'run' || sub === 'resume') {
       // `--wait` blocks until the run finishes; otherwise it runs in the background.
       const wait = flags.wait === true;
-      const resumeId = sub === 'resume' ? positional[1] : '';
-      if (sub === 'resume' && !resumeId) return fail('usage: /memory dream resume <runId> [--wait]');
-      if (flags.micro !== undefined) return fail('Use /memory dream run [--wait]. Immediate Dream runs start automatically when auto Dream is enabled.');
-      let response;
-      try {
-        response = await service.dream(pctx, {
-          agent: invocation.agent,
-          sessionId: invocation?.agent?.id,
-          action: resumeId ? 'resume' : wait ? 'run' : 'start',
-          ...(resumeId ? { runId: resumeId, wait } : {}),
-          trigger: 'manual',
-          focus: typeof flags.focus === 'string' ? flags.focus : '',
-          // `--memory-only` tidies the saved pages and reads no conversation.
-          noSessions: flags['memory-only'] === true,
-        });
-      } catch (error) {
-        return fail(`dream run: ${errorText(error)}`);
-      }
-      if (!response.ok) return fail(`dream run: ${response.message || response.error}`);
+      if (sub === 'resume' && runId === '') return fail('usage: /memory dream resume <runId> [--wait]');
+      const { failure, result } = await callDream(pctx, invocation, sub, {
+        sessionId: invocation?.agent?.id,
+        action: sub === 'resume' ? 'resume' : wait ? 'run' : 'start',
+        ...(sub === 'resume' ? { runId, wait } : {}),
+        trigger: 'manual',
+        focus: typeof flags.focus === 'string' ? flags.focus : '',
+        // `--memory-only` tidies the saved pages and reads no conversation.
+        noSessions: flags['memory-only'] === true,
+      });
+      if (failure) return failure;
       invalidate(invocation);
-      if (wait) return response.result?.ran === undefined && response.result?.ok === false
-        ? fail(`dream ${sub}: ${response.result.error}`) : ok(formatDreamRun(response.result));
-      const started = response.result ?? {};
-      if (started.started !== true && started.reused !== true) {
-        return fail(`dream run: ${started.message || started.error || 'could not start'}`);
+      if (wait) {
+        return result.ran === undefined && result.ok === false
+          ? fail(`dream ${sub}: ${result.error}`)
+          : ok(formatDreamRun(result));
       }
-      const runId = String(started.runId ?? '');
-      return ok(
-        [
-          `dream run ${started.reused === true ? 'already running' : 'started'}: ${runId}`,
-          `progress:  /memory dream status ${runId}`,
-          `stop:      /memory dream cancel ${runId}`,
-          'the run continues in the background; stopping it throws its copy away, and live memory is never touched until you apply a result in the Dream tab.',
-        ].join('\n'),
-      );
+      if (result.started !== true && result.reused !== true) {
+        return fail(`dream ${sub}: ${result.message || result.error || 'could not start'}`);
+      }
+      const startedId = String(result.runId ?? '');
+      return ok([
+        `dream run ${result.reused === true ? 'already running' : 'started'}: ${startedId}`,
+        `progress: /memory dream status ${startedId}`,
+        `stop: /memory dream cancel ${startedId}`,
+        'it runs in the background; live memory only changes when you apply the result in the Dream tab.',
+      ].join('\n'));
     }
-    if (sub === 'cancel' || sub === 'status') {
-      const runId = positional[1] ?? (typeof flags.run === 'string' ? flags.run : '');
-      const action = sub === 'cancel' ? 'cancel' : 'status';
-      let response;
-      try {
-        response = await service.dream(pctx, { agent: invocation.agent, action, runId });
-      } catch (error) {
-        return fail(`dream ${action}: ${errorText(error)}`);
-      }
-      if (!response.ok) return fail(`dream ${action}: ${response.message || response.error}`);
-      if (action === 'cancel') {
-        const result = response.result ?? {};
-        // DreamAgent.cancel answers {ok:true, status:'cancelling'}.
-        return result.ok === true
-          ? ok(`dream run ${result.runId} is stopping; its copy is thrown away. Run /memory dream run to start again.`)
-          : fail(`no running dream run${runId ? ` ${runId}` : ''} to cancel`);
-      }
-      return ok(formatDreamRunStatus(response.result));
-    }
-    return fail(`unknown dream subcommand "${sub}".
-usage: /memory dream ${DREAM_HINT}`);
+
+    const { failure, result } = await callDream(pctx, invocation, sub, { action: sub, runId });
+    if (failure) return failure;
+    if (sub === 'status') return ok(formatDreamRun(result));
+    // DreamAgent.cancel answers {ok:true, status:'cancelling'}.
+    return result.ok === true
+      ? ok(`dream run ${result.runId} is stopping; its copy is thrown away. Run /memory dream run to start again.`)
+      : fail(`no running dream run${runId ? ` ${runId}` : ''} to cancel`);
   }
 
   async function remember(invocation) {
-    const parsed = parseRememberInput(invocation?.rawInput);
-    if (parsed.text === '') return fail(`usage: /remember ${REMEMBER_HINT}`);
+    const { flags, text } = parseArgs(invocation?.rawInput, { stopAtText: true });
+    if (text === '') return fail(`usage: /remember ${REMEMBER_HINT}`);
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    const type = TYPE_SET.has(parsed.type) ? parsed.type : '';
-    if (type === '') {
-      return fail(`unknown memory type "${parsed.type}"; use one of ${MEMORY_TYPES.join(', ')}`);
+    const type = flags.type === undefined ? 'user' : String(flags.type).toLowerCase();
+    if (!MEMORY_TYPES.includes(type)) {
+      return fail(`unknown memory type "${type}"; use one of ${MEMORY_TYPES.join(', ')}`);
     }
-    let pctx;
-    try {
-      pctx = await requireProject(invocation);
-    } catch (error) {
-      return fail(`remember: ${errorText(error)}`);
-    }
+    const pctx = await requireProject(invocation);
     const config = runtime.config;
     if (runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent)?.learn === false) {
       return fail('remember: learning is off for this conversation, so nothing is saved; run `/memory session learn on` first');
@@ -605,93 +407,80 @@ usage: /memory dream ${DREAM_HINT}`);
     }
     const user = type === 'user' ? await runtime.userContext?.(pctx) : undefined;
     const target = user ?? pctx;
-    const name = deriveName(parsed.text);
-    const description = firstLine(parsed.text);
+    const name = deriveName(text);
+    const description = firstLine(text);
     let related = [];
-    if (parsed.force !== true) {
+    if (flags.force !== true) {
       // A person typing gets a stop: a duplicate or an opposite fact is named
-      // before it is saved (the model tools only report the same signals). Pages on the same subject are
-      // listed so the user can see a contradiction the gate cannot detect.
+      // before it is saved. Pages on the same subject are listed so the user can
+      // see a contradiction the gate cannot detect.
       try {
-        const candidate = policyCandidate({ name, type, description, content: parsed.text });
+        const candidate = policyCandidate({ name, type, description, content: text });
         const entries = await loadPolicyEntries(target.store, 'project', '', candidate);
         const decision = evaluateWrite({ candidate, entries, config });
         if (decision?.action === 'duplicate' || decision?.action === 'conflict') {
-          const file = decision.action === 'duplicate' ? decision.existingFile : decision.conflicts?.[0]?.file;
+          const isDuplicate = decision.action === 'duplicate';
+          const file = isDuplicate ? decision.existingFile : decision.conflicts?.[0]?.file;
           return fail([
-            decision.action === 'duplicate'
-              ? `remember: ${file} already covers this; edit that note instead.`
-              : `remember: this contradicts ${file}; edit that note instead.`,
+            `remember: ${isDuplicate ? `${file} already covers this` : `this contradicts ${file}`}; edit that note instead.`,
             'Add --force to save it anyway.',
           ].join('\n'));
         }
         related = entries
-          .map((entry) => ({ entry, score: textSimilarity(`${name}\n${parsed.text}`, `${entry.name}\n${entry.description}`) }))
+          .map((entry) => ({ entry, score: textSimilarity(`${name}\n${text}`, `${entry.name}\n${entry.description}`) }))
           .filter((item) => item.score >= RELATED_SIMILARITY)
           .sort((left, right) => right.score - left.score)
           .slice(0, 3)
           .map((item) => item.entry);
       } catch (error) {
-        console.warn('[cc-memory] remember: write check failed:', error?.message ?? error);
+        warn('remember: write check failed', error);
       }
     }
-    try {
-      const saved = await target.store.saveEntry({
-        name,
-        type,
-        description,
-        // The human typed this themselves, so it is the current value without a
-        // model-authored status line or a citation.
-        content: ensureCurrentStatus(parsed.text),
-        source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
-      });
-      invalidate(invocation);
-      runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
-      const verification = typeof saved?.file === 'string' && saved.file !== ''
-        // The user typed this note themselves, so the saved bytes are the
-        // confirmed value: record it as confirmed (the trust badge in the Memory
-        // panel).
-        ? await recordUserConfirmedSave({
-          store: target.store,
-          file: saved.file,
-          entry: saved,
-        })
-        : 'pending';
-      const lines = [`saved memory: ${typeof saved?.file === 'string' ? saved.file : name}`];
-      lines.push(`type: ${typeof saved?.type === 'string' ? saved.type : type}   name: ${typeof saved?.name === 'string' ? saved.name : name}`);
-      if (user) lines.push(`scope: global user memory (shared across all projects) — ${target.paths.memoryDir}`);
-      else lines.push(`scope: project memory — ${target.paths.memoryDir}`);
-      if (typeof saved?.version === 'string' && saved.version !== '') lines.push(`version: ${saved.version}`);
-      lines.push(
-        verification === 'recorded'
-          ? 'verification: confirmed by you'
-          : 'verification: pending (saved; the Memory panel shows it unverified)',
-      );
-      for (const entry of related) {
-        lines.push(`related: ${entry.file} — ${entry.description || entry.name} (check that the two notes agree)`);
-      }
-      if (saved?.index?.warning) lines.push(`warning: ${saved.index.warning}`);
-      if (Array.isArray(saved?.warnings)) {
-        for (const warning of saved.warnings) lines.push(`warning: ${warning}`);
-      }
-      lines.push(
-        `index: ${Number(saved?.index?.lines) || 0}/${Number(config.indexMaxLines) || 0} lines, ${formatBytes(saved?.index?.bytes)}/${formatBytes(config.indexMaxBytes)}`,
-      );
-      return ok(lines.join('\n'));
-    } catch (error) {
-      return fail(`remember: ${errorText(error)}`);
+    const saved = await target.store.saveEntry({
+      name,
+      type,
+      description,
+      // The human typed this themselves, so it is the current value without a
+      // model-authored status line or a citation.
+      content: ensureCurrentStatus(text),
+      source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
+    });
+    invalidate(invocation);
+    runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
+    // The user typed the note, so the saved bytes are the confirmed value (the
+    // trust badge in the Memory panel).
+    const verification = typeof saved?.file === 'string' && saved.file !== ''
+      ? await recordUserConfirmedSave({ store: target.store, file: saved.file, entry: saved })
+      : 'pending';
+    const lines = [
+      `saved memory: ${saved?.file || name}   type: ${saved?.type || type}`,
+      user
+        ? `scope: global user memory (shared across all projects) — ${target.paths.memoryDir}`
+        : `scope: project memory — ${target.paths.memoryDir}`,
+      verification === 'recorded'
+        ? 'verification: confirmed by you'
+        : 'verification: pending (saved; the Memory panel shows it unverified)',
+    ];
+    for (const entry of related) {
+      lines.push(`related: ${entry.file} — ${entry.description || entry.name} (check that the two notes agree)`);
     }
+    for (const warning of [saved?.index?.warning, ...(Array.isArray(saved?.warnings) ? saved.warnings : [])]) {
+      if (warning) lines.push(`warning: ${warning}`);
+    }
+    lines.push(`index: ${Number(saved?.index?.lines) || 0}/${Number(config.indexMaxLines) || 0} lines, ${formatBytes(saved?.index?.bytes)}/${formatBytes(config.indexMaxBytes)}`);
+    return ok(lines.join('\n'));
   }
 
   /** `/memory session [status | learn on|off | isolate on|off]`: per-conversation switches. */
   async function memorySession(invocation, args) {
     const sessionId = invocation?.agent?.id;
     if (typeof sessionId !== 'string' || sessionId === '') return fail('session: there is no active conversation');
-    const [sub = 'status', value] = args.map((item) => String(item).toLowerCase());
-    const usage = 'usage: /memory session [status | learn on|off | isolate on|off]';
+    const [sub = 'status', value] = args.map((item) => item.toLowerCase());
     const pctx = await requireProject(invocation);
     if (sub !== 'status') {
-      if (!['learn', 'isolate'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
+      if (!['learn', 'isolate'].includes(sub) || !['on', 'off'].includes(value)) {
+        return fail('usage: /memory session [status | learn on|off | isolate on|off]');
+      }
       try {
         await service.setSessionFlag(pctx, { sessionId, key: sub, value: value === 'on' });
       } catch (error) {
@@ -700,31 +489,31 @@ usage: /memory dream ${DREAM_HINT}`);
       }
     }
     const flags = runtime.sessionFlags(pctx, sessionId);
-    const isolated = flags.isolate === true;
-    const lines = [
-      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (OFF: nothing from it is learned or saved: no auto-extract, Dream, memory_save, memory_update or /remember, and it is withdrawn as a source)`,
-      `isolate this session: ${isolated ? 'ON' : 'OFF'}   (ON: blocks automatic inject/recall/extract/Dream AND blocks memory_read, memory_search, memory_save, memory_update tools)`,
-    ];
-    return ok(lines.join('\n'));
+    return ok([
+      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (OFF: nothing from it is learned or saved, and it is withdrawn as a source)`,
+      `isolate this session: ${flags.isolate === true ? 'ON' : 'OFF'}   (ON: no automatic inject/recall/extract/Dream, and the memory tools are blocked)`,
+    ].join('\n'));
   }
 
   async function handleMemory(invocation) {
     try {
-      const { verb, args } = parseCommandLine(invocation?.rawInput);
+      const { positional, flags } = parseArgs(invocation?.rawInput);
+      const [head = '', ...args] = positional;
+      const verb = head.toLowerCase();
       switch (verb) {
         case '':
         case 'status':
           return await memoryStatus(invocation);
         case 'dream':
-          return await memoryDream(invocation, args);
+          return await memoryDream(invocation, args, flags);
         case 'undo':
           return args.length ? fail('usage: /memory undo') : await memoryUndo(invocation);
         case 'session':
           return await memorySession(invocation, args);
         case 'import':
-          return await memoryImport(invocation);
+          return await memoryImport(invocation, args.join(' '), flags);
         case 'export':
-          return await memoryExport(invocation);
+          return await memoryExport(invocation, args.join(' '), flags);
         default:
           return fail(`unknown /memory subcommand "${verb}".\nusage: /memory ${MEMORY_HINT}`);
       }
@@ -776,82 +565,4 @@ usage: /memory dream ${DREAM_HINT}`);
       }
     }
   };
-}
-
-// ---------------------------------------------------------------------------
-// Dream result rendering
-// ---------------------------------------------------------------------------
-
-/** What a run covered: sessions reviewed and total tokens reported. */
-function runProgressLine(run) {
-  const offered = Array.isArray(run?.input?.sessions) ? run.input.sessions.length : Number(run?.sessionsOffered) || 0;
-  const tokens = Number(run?.usage?.totalTokens) || 0;
-  return `sessions: ${Number(run?.sessionsReviewed) || 0}/${offered} reviewed, tokens: ${tokens}`;
-}
-
-/** Render one resumable-run summary as chat text. */
-function formatDreamRunStatus(run) {
-  if (!run || typeof run !== 'object') return 'no dream run recorded';
-  if (run.ok === false) return `dream status: ${run.error ?? 'unavailable'}${run.message ? ` — ${run.message}` : ''}`;
-  if (run.status === 'none') return 'no dream runs recorded yet; start one with /memory dream run';
-  const lines = [];
-  lines.push(`dream run ${run.runId || '(unknown)'} — ${run.status || 'unknown'}${run.stage ? ` at ${run.stage}` : ''}`);
-  lines.push(runProgressLine(run));
-  if (run.trigger === 'auto' && run.reason) lines.push(`automatic trigger: ${run.reason}`);
-  if (run.focus) lines.push(`focus: ${truncate(run.focus, 300)}`);
-  for (const range of run.reviewRanges ?? []) {
-    if ((range.throughSeq ?? -1) < range.lastSeq) {
-      lines.push(`remaining ${range.id}: seq ${(range.throughSeq ?? -1) + 1}–${range.lastSeq}`);
-    }
-  }
-  if (run.decision) lines.push(`review decision: ${run.decision}`);
-  if (run.blockedReason) lines.push(`blocked: ${truncate(run.blockedReason, 300)}`);
-  if (run.error) lines.push(run.error === 'checkpoint-unavailable'
-    ? 'The saved checkpoint is missing or damaged.'
-    : `error: ${truncate(run.error, 300)}`);
-  if (run.skipReason) lines.push(`skipped: ${run.skipReason}`);
-  const errors = Array.isArray(run.errors) ? run.errors : [];
-  for (const item of errors.slice(0, 3)) {
-    lines.push(`failed ${item.sessionId ?? '?'}: ${truncate(String(item.error ?? ''), 200)}`);
-  }
-  if (run.status === 'running') {
-    lines.push(`stop: /memory dream cancel ${run.runId}`);
-  } else if (run.resumable) {
-    if (run.checkpointed > 0) lines.push(`sessions with saved analysis: ${run.checkpointed}`);
-    lines.push(`continue: /memory dream resume ${run.runId}`);
-  } else if (['failed', 'cancelled', 'blocked'].includes(run.status)) {
-    lines.push('run again: /memory dream run');
-  }
-  return lines.join('\n');
-}
-
-/** Render one `DreamRunResult` as chat text. */
-function formatDreamRun(result) {
-  if (!result || typeof result !== 'object') return 'dream run: the engine returned no result';
-  if (result.error === 'checkpoint-conflict') return 'The saved Dream analysis is out of date. Start a new run with /memory dream run.';
-  const lines = [];
-  lines.push('dream run');
-  if (result.resumable) lines.push(`paused: continue with /memory dream resume ${result.runId}`);
-  if (Number.isFinite(result.estimatedTokens)) lines.push(`rough input estimate: ${result.estimatedTokens} tokens (actual total can be higher)`);
-  if (result.ran === false) {
-    lines.push(`skipped: ${result.skipReason ?? 'unknown reason'}`);
-    if (result.error) lines.push(`error: ${errorText(result.error)}`);
-    return lines.join('\n');
-  }
-  lines.push(`sessions reviewed: ${Number(result.sessionsReviewed) || 0}`);
-  if (result.summary) lines.push(`summary: ${String(result.summary)}`);
-  const counts = result.counts && typeof result.counts === 'object' ? result.counts : null;
-  if (counts) {
-    lines.push(`result: +${Number(counts.added) || 0} added, ~${Number(counts.changed) || 0} changed, -${Number(counts.removed) || 0} removed`);
-  }
-  const files = Array.isArray(result.files) ? result.files : [];
-  for (const item of files.slice(0, 40)) {
-    const file = item && typeof item === 'object' ? item : {};
-    lines.push(`  - ${String(file.action ?? 'changed')} ${file.file ?? ''}`);
-  }
-  if (files.length > 40) lines.push(`  … ${files.length - 40} more`);
-  if (result.shadowDir) lines.push(`result kept in: ${result.shadowDir} (review and apply it in the Dream tab)`);
-  if (result.error) lines.push(`error: ${errorText(result.error)}`);
-  if (Array.isArray(result.warnings)) for (const warning of result.warnings) lines.push(`warning: ${truncate(warning, 500)}`);
-  return lines.join('\n');
 }

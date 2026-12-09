@@ -19,7 +19,7 @@ test('dream status <runId> shows that run, not the newest', async (t) => {
   };
   const result = await e.invokeMemory('dream status 2026-11-11T08-00-00-aaaaaa');
   assert.deepEqual(asked, ['2026-11-11T08-00-00-aaaaaa']);
-  assert.match(messageOf(result), /dream run 2026-11-11T08-00-00-aaaaaa — failed/);
+  assert.match(messageOf(result), /dream run 2026-11-11T08-00-00-aaaaaa: failed/);
   assert.match(messageOf(result), /run again: \/memory dream run/);
   assert.doesNotMatch(messageOf(result), /resume/);
 
@@ -47,9 +47,12 @@ test('dream resume --wait continues the named run and reports its result', async
   env.runtime.startDream = async (_pctx, options) => {
     assert.equal(options.runId, runId);
     assert.equal(options.resume, true);
-    return { started: true, runId, done: Promise.resolve({ ran: true, summary: 'Draft restored' }) };
+    return { started: true, runId, done: Promise.resolve({ ran: true, runId, counts: { added: 2, changed: 1, removed: 0 }, usage: { totalTokens: 1234 } }) };
   };
-  assert.match(messageOf(await env.invokeMemory(`dream resume ${runId} --wait`)), /Draft restored/u);
+  const finished = messageOf(await env.invokeMemory(`dream resume ${runId} --wait`));
+  assert.match(finished, new RegExp(`dream run ${runId}: finished`, 'u'));
+  assert.match(finished, /\+2 added, ~1 changed, -0 removed/u);
+  assert.match(finished, /tokens: 1234/u);
 });
 test('memory registers two commands and retires the old command surfaces', async (t) => {
   const env = await commandEnv(t);
