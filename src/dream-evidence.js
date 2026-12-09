@@ -42,6 +42,7 @@ const NON_VALUE_CAPITALIZED = new Set([
 const PREDICATE_GLUE = new Set([
   'the', 'a', 'an', 'to', 'for', 'in', 'on', 'of', 'with', 'this', 'that', 'it', 'them', 'is', 'are',
   'not', 'only', 'always', 'never', 'all', 'every', 'any', 'same', 'current', 'new', 'old',
+  'exactly', 'still', 'also', 'just', 'usually', 'typically', 'then',
   'true', 'false', 'used', 'using', 'one', 'two', 'more', 'less', 'here', 'there', 'now',
   'command', 'value', 'mode', 'option', 'setting', 'config', 'file', 'path', 'branch',
   'gone', 'deprecated', 'retired', 'removed', 'disabled', 'enabled', 'unchanged',
