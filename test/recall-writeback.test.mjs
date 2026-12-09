@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { correctionFeedback, executionFeedback, recalledEvidence, recallOutcomesForContext, recallOutcomeWeight } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { annotateTrust } from '../src/status.js';
+import { registerScheduler } from '../src/scheduler.js';
 import { toolsEnv } from './v10-helpers.mjs';
 
 const ev = (seq, type, data) => ({ seq, type, data, time: 1796240000000 + seq });
@@ -165,4 +166,77 @@ test('a procedure verified in two sessions reaches Dream once with a Wiki hint',
   await record(env, file, revision, failed, 'local-c');
   assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, [{ file, reason: 'execution-feedback' }]);
   assert.equal((await trustOf()).outcomes.verified, false);
+});
+
+test('a failure is kept when the same turn rewrites the recalled note; a success on the old version is not', async (t) => {
+  const env = await toolsEnv(t, { autoDreamEnabled: false, autoExtract: false });
+  t.after(registerScheduler(env.host, env.runtime));
+  const file = 'project_heron.md';
+  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: Run `' + repair + '`.' });
+  const first = (await env.pctx.store.readEntry(file)).revision;
+  const turnEnd = async (sessionId, events) => {
+    env.runtime.rememberRecallFeedback(sessionId, 'id:first', exposure(heron(first)));
+    env.host.services.sessionQuery = { readSession: async () => ({ events }) };
+    env.host.emit('session/event', { id: sessionId, header: { id: sessionId, cwd: env.workspaceDir } }, ev(9, 'turn/end', {}));
+    await env.runtime.drain();
+    await env.pctx.state.read();
+    return env.pctx.state.snapshot().recallOutcomes[file];
+  };
+  // The model rewrites the note within the turn, before the turn ends.
+  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: Run `' + repair + '` (manifest v2).' });
+  const second = (await env.pctx.store.readEntry(file)).revision;
+  const tried = [...staged, call(3, 'fix', repair), result(4, 'fix', 0)];
+  assert.equal(await turnEnd('helped-run', [...tried, call(5, 'chk', check), result(6, 'chk', 0)]), undefined);
+  const row = await turnEnd('failed-run', [...tried, call(5, 'chk', check), result(6, 'chk', 17)]);
+  assert.deepEqual([row.revision, row.helped, row.failed], [second, 0, 0]);
+  assert.deepEqual(row.observations.map(({ kind, sessionId, revision, verification }) => [kind, sessionId, revision, verification.exitCode]),
+    [['failed', 'failed-run', first, 17]]);
+  const [entry] = await env.pctx.store.listEntries('project');
+  const [trusted] = await annotateTrust(env.pctx.store, [entry], { recallOutcomes: env.pctx.state.snapshot().recallOutcomes });
+  assert.equal(trusted.effectiveTrust, 'disputed');
+  const focus = await buildFocus(env.pctx, { onUse: true });
+  assert.deepEqual(focus.files, [{ file, reason: 'execution-feedback' }]);
+  assert.match(focus.text, /session failed-run, seq 6, on an earlier version of this note\): after "heron check --env staging" \(exit 17\) failed/u);
+});
+
+test('a Wiki guide citing a note whose recalled step failed is flagged until that failure is reviewed', async (t) => {
+  const env = await toolsEnv(t);
+  const file = 'project_heron.md';
+  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: Run `' + repair + '`.' });
+  const { revision } = await env.pctx.store.readEntry(file);
+  await env.pctx.store.writeRawEntry('wiki_heron.md', { type: 'wiki', name: 'Heron', description: 'Recovering HERON-503',
+    body: 'Run `' + repair + '`; see [[project_heron]].', wiki: { category: 'ops', cited: [file], verified: '2026-12-01' } });
+  assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
+  await record(env, file, revision, executionFeedback([...staged, call(3, 'fix', repair), result(4, 'fix', 9)], exposure(heron(revision))), 'staging-run');
+  const focus = await buildFocus(env.pctx, { onUse: true });
+  assert.deepEqual(focus.files, [{ file: 'wiki_heron.md', reason: 'wiki-correction' }, { file, reason: 'execution-feedback' }]);
+  assert.match(focus.text, /- wiki_heron\.md: cited notes failed when their recalled step was run, not reviewed yet: project_heron\.md \(session staging-run, seq 4\)/u);
+  // It waits for the same Dream as the note's own review.
+  assert.equal(focus.bypassMinSessions, false);
+  await env.pctx.state.markRecallOutcomesReviewed(focus.maintenance);
+  assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
+});
+
+test('a note recalled with the request and run as written records a failure it does not expect', () => {
+  const ask = user(0, 'first', 'Rebuild the staging manifest.');
+  const say = (seq, id, text) => ev(seq, 'tool/result', { message: { toolCallId: id, content: [{ type: 'text', text }] } });
+  const opening = (note, step = 0) => ({ key: 'id:first', opening: [{ ...note, step }] });
+  const run = (events, exposed = opening(heron())) => executionFeedback([ask, ...events], exposed);
+  const failed = run([call(1, 'fix', repair), say(2, 'fix', 'manifest locked by deploy 88\n[exit code: 9]')]);
+  assert.deepEqual([failed.kind, failed.file, failed.environment, failed.seq, failed.receipt], ['failed', 'project_heron.md', 'staging', 2, 'opening:1']);
+  assert.deepEqual(failed.record, { action: { command: repair, exitCode: 9, output: 'manifest locked by deploy 88' } });
+  // With no failed check before it, a success verifies nothing.
+  assert.equal(run([call(1, 'fix', repair), result(2, 'fix', 0)]), null);
+  // An error the note names is the failure path's to attribute.
+  assert.equal(run([call(1, 'fix', repair), say(2, 'fix', 'HERON-503 stale manifest\n[exit code: 9]')]), null);
+  // Not taken on the note's advice: other work first, a step before the note arrived, or the user's own command.
+  assert.equal(run([call(1, 'other', 'heron apply-alternative'), result(2, 'other', 0), call(3, 'fix', repair), result(4, 'fix', 9)]), null);
+  assert.equal(run([ev(1, 'tool/call', { id: 'fix', name: 'shell', step: 0, arguments: { command: repair } }), result(2, 'fix', 9)],
+    opening(heron(), 1)), null);
+  assert.equal(executionFeedback([user(0, 'first', 'Please run `' + repair + '`.'), call(1, 'fix', repair), result(2, 'fix', 9)],
+    opening(heron())), null);
+  // Two recalled notes with the same command: no single note to blame.
+  assert.equal(run([call(1, 'fix', repair), result(2, 'fix', 9)],
+    { key: 'id:first', opening: [heron(), recalledEvidence({ item: { file: 'project_other.md', scope: 'project', revision: 'v1' },
+      mode: 'passages', text: 'Run `' + repair + '`.' })] }), null);
 });

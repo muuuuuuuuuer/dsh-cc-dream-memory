@@ -110,6 +110,7 @@ test('a unique remedy in opening recall still earns a receipt after the observed
   const payload = { turn: 1, step: 0, messages: [attempted[0].data.message] };
   const preStep = (step) => listeners.get('agent/pre-step')({ ...payload, step }, () => ({ kind: 'enter', messages: payload.messages }));
   assert.equal((await preStep(0)).messages.length, 2);
+  assert.equal(runtime.recallFeedback(session.id, pctx)[0].opening[0].step, 0);
   const failure = ev(2, 'tool/result', { message: { toolCallId: 'initial', content: [
     { type: 'text', text: 'HERON-503 stale manifest\n[exit code: 17]' },
   ] } });

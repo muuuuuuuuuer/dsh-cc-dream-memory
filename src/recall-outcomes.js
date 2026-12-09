@@ -146,7 +146,46 @@ function openingEvent(events, exposure) {
     && recallUserKey(event.data?.message ?? event.data, eventText(event)) === exposure.key);
 }
 
+/**
+ * A note recalled with the user's message, its command run as written as the turn's first action,
+ * failing with an error the note does not describe. Only the failure counts: with no failed check
+ * before it, a success verifies nothing.
+ */
+function openingFeedback(events, exposure) {
+  const notes = (exposure?.opening ?? []).filter((note) => note.scope === 'project' && note.commands?.length);
+  const user = notes.length ? openingEvent(events, exposure) : null;
+  if (!user) return null;
+  let first = null;
+  let step;
+  let result = null;
+  for (const event of events) {
+    if (event.seq <= user.seq || isInjectedEvent(event)) continue;
+    if (event.type === 'user/message') break;
+    if (event.type === 'tool/call' && !first) {
+      first = toolCall(event);
+      step = event.data?.step;
+    } else if (first && event.type === 'tool/result' && toolCallIdOf(event) === first.id) {
+      result = event;
+      break;
+    }
+  }
+  const outcome = result && resultOutcome(result);
+  if (outcome?.kind !== 'failed' || !first.command) return null;
+  const asked = eventText(user);
+  // Run because of the note: delivered before this step, and not a command the user gave.
+  const matched = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step)
+    && note.commands.some((command) => runsRecalledCommand(first.command, command) && !asked.includes(command)));
+  if (matched.length !== 1) return null;
+  const [note] = matched;
+  // An error the note names is one it expects; the failure path handles its remedy.
+  if (note.correctionAnchors.some((anchor) => outcome.text.includes(anchor))) return null;
+  const environment = environmentName(declaredEnvironments(first.command) || declaredEnvironments(asked));
+  return { ...note, kind: 'failed', seq: result.seq, receipt: 'opening:' + first.seq, environment,
+    record: { action: recordStep(first, outcome) } };
+}
+
 export function executionFeedback(events, exposure) {
+  if (!exposure?.failure) return openingFeedback(events, exposure);
   const { failure, execution } = exposure ?? {};
   if (!Number.isSafeInteger(failure?.seq) || execution?.length !== 1 || execution[0].scope !== 'project') return null;
   const note = execution[0];

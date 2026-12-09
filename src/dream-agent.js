@@ -59,6 +59,7 @@ import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { readMetrics } from './metrics.js';
 import { isUserLayerFile, linksUserLayer, markUserLayerProofs, withUserLayer } from './user-layer.js';
+import { pendingCounterexamples } from './recall-outcomes.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 
@@ -498,6 +499,8 @@ function sourceHash(candidate, through) {
  */
 function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, agentNotes, wikiCorrections, allowNote, onMutate, onPageRead }) {
   const pageReads = new Map();
+  // Every version read in full: reading an edited draft afterwards does not undo an earlier full read.
+  const fullReads = new Set();
   const pendingNotePages = new Map();
   const notePageKey = (args) => JSON.stringify([textOf(args.file), Number(args.offset ?? 0)]);
   function noteDelivered(args, text) {
@@ -511,6 +514,7 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     if (offset !== 0 && (read?.version !== version || offset > read.end)) return;
     const covered = Math.max(end, read?.version === version ? read.end : 0);
     pageReads.set(file, { version, end: covered, complete: covered === length });
+    if (covered === length) fullReads.add(JSON.stringify([file, version]));
   }
 
   async function readNote(args) {
@@ -717,7 +721,7 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     },
   });
 
-  return { applyChange, checkCitations, plannedBody, readNote, pageReads, noteDelivered };
+  return { applyChange, checkCitations, plannedBody, readNote, pageReads, fullReads, noteDelivered };
 }
 
 export class DreamAgent {
@@ -1017,6 +1021,8 @@ export class DreamAgent {
       }
       const checkpointableFocus = scanSecrets(focus).matches.length === 0;
       const maintenanceTargets = checkpointableFocus && Array.isArray(maintenance) ? maintenance : [];
+      // Notes whose recall outcomes this run was given to review.
+      const reviewingOutcomes = new Set(maintenanceTargets.filter(({ recall }) => recall).map(({ file }) => file));
       const transcript = checkpoint ? checkpoint.version === 2 : typeof this.ctx?.get?.('sessionQuery')?.readSession === 'function';
       const delegation = transcript ? this.#delegation(pctx, { agent, sessionId }) : null;
       // Dream runs only as host subagents; there is no model loop inside the plugin.
@@ -1296,7 +1302,7 @@ export class DreamAgent {
         // Events of other project sessions the child read with dream_read_event: id -> seq -> event.
         const readEvents = new Map();
         const allowNote = await memorySourcePolicy(this.runtime, pctx, loopSignal);
-        const { applyChange, checkCitations, plannedBody, readNote, pageReads, noteDelivered } = workspaceFor({
+        const { applyChange, checkCitations, plannedBody, readNote, pageReads, fullReads, noteDelivered } = workspaceFor({
           config,
           allowNote,
           shadowStore,
@@ -1309,8 +1315,7 @@ export class DreamAgent {
           onPageRead: (file) => readFiles.add(file),
         });
         const readMaintenanceVersion = ({ file, version, related = [] }) => {
-          const read = pageReads.get(file);
-          return read?.complete && read.version === version && related.every((name) => pageReads.get(name)?.complete);
+          return fullReads.has(JSON.stringify([file, version])) && related.every((name) => pageReads.get(name)?.complete);
         };
         const checkpointNow = async () => {
           const draft = await captureShadowDraft(shadowStore, writes.map(({ file }) => file));
@@ -1521,6 +1526,14 @@ export class DreamAgent {
                   const userCited = valid.find((item) => item.source === 'memory' && isUserLayerFile(item.memoryFile));
                   if (userCited) {
                     problems.push(`${file}: wiki pages cannot cite shared user-layer notes (${userCited.memoryFile}); cite project notes or session events instead`);
+                  }
+                  // A guide does not rest on a note whose recalled step failed until Dream has reviewed that failure.
+                  const outcomes = state.snapshot().recallOutcomes ?? {};
+                  const disputed = [...new Set(valid.filter((item) => item.source === 'memory' && !isUserLayerFile(item.memoryFile))
+                    .map(({ memoryFile }) => memoryFile))].filter((name) => !reviewingOutcomes.has(name)
+                    && pendingCounterexamples(outcomes[name], outcomes[name]?.revision).some(({ sessionId }) => state.flagsOf(sessionId).learn !== false));
+                  if (disputed.length) {
+                    problems.push(`${file}: ${disputed.join(', ')} failed when its recalled step was run, and that failure is not reviewed yet; cite other evidence, or leave this guide until a Dream review of that note`);
                   }
                 }
                 normalizedRequested.push({ change: normalizedChange, valid, invalid });

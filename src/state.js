@@ -88,7 +88,7 @@ function normalizeRecallOutcomes(value) {
             .filter((name) => name === '' || RECALL_ENVIRONMENTS.includes(name)))] } : {}),
         } : {}),
       }])
-      .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0)
+      .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0 || row.observations?.length > 0)
       .sort((a, b) => b[1].lastAt - a[1].lastAt || a[0].localeCompare(b[0]))
       .slice(0, MAX_RECALL_OUTCOMES),
   );
@@ -783,9 +783,15 @@ export class ProjectState {
     });
   }
 
-  /** Persist a revision-bound outcome once. Keep legacy rows readable. */
-  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, receipt, evidence, environment, record } = {}) {
+  /**
+   * Persist a revision-bound outcome once. Keep legacy rows readable.
+   * `revision` is the note's current version, `observedRevision` the one the outcome was seen on.
+   * An outcome seen on an earlier version is kept only as a failure or correction awaiting Dream.
+   */
+  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, observedRevision = revision, receipt, evidence, environment, record } = {}) {
     if (!['helped', 'contradicted', ...(revision ? ['executed', 'failed'] : [])].includes(kind)) return;
+    const earlier = Boolean(revision) && observedRevision !== revision;
+    if (earlier && !(observedRevision && evidence && (kind === 'failed' || kind === 'contradicted'))) return;
     const names = [...new Set((Array.isArray(files) ? files : [])
       .map((file) => String(file ?? '').trim())
       .filter((file) => file.endsWith('.md') && !/[/\\]/u.test(file)))];
@@ -795,7 +801,7 @@ export class ProjectState {
       for (const file of names) {
         const prior = state.recallOutcomes[file];
         if (!revision && prior?.revision) continue;
-        const key = receipt && JSON.stringify([file, revision, receipt]);
+        const key = receipt && JSON.stringify([file, observedRevision, receipt]);
         if (key && state.recallOutcomeReceipts.includes(key)) continue;
         // Counts start over on a new revision; failures Dream has not reviewed carry over.
         const carried = revision && prior?.revision && prior.revision !== revision
@@ -804,12 +810,13 @@ export class ProjectState {
           : [];
         const row = prior?.revision === revision && prior ? prior : { helped: 0, contradicted: 0, lastAt: 0,
           ...(revision ? { revision } : {}), ...(carried.length ? { observations: carried } : {}) };
-        row[kind] = (row[kind] ?? 0) + 1;
+        // Counts belong to the current version; an earlier version's failure is an observation only.
+        if (!earlier) row[kind] = (row[kind] ?? 0) + 1;
         row.lastAt = Math.max(row.lastAt, Number(now) || Date.now());
-        if (evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
+        if (!earlier && evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
         if (revision && evidence && kind !== 'executed') {
           row.observations = [...(row.observations ?? []),
-            { ...record, kind, environment, sessionId: evidence.sessionId, seq: evidence.seq, revision }];
+            { ...record, kind, environment, sessionId: evidence.sessionId, seq: evidence.seq, revision: observedRevision }];
         }
         state.recallOutcomes[file] = row;
         if (key) state.recallOutcomeReceipts.push(key);

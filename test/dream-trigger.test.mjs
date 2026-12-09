@@ -45,6 +45,16 @@ test('structured memory respects scope and currentness, while old notes stay rea
   const component = { ...procedure, appliesWhen: 'staging; component: release-api' };
   assert.equal(evaluateApplicability(component, { query: 'staging; component: worker' }).verdict, 'scope-mismatch');
   assert.equal(evaluateApplicability(component, { query: 'staging' }).verdict, 'verify-first');
+  // "non-zero" is an exit code; "non-production" still excludes an environment.
+  const exit = (appliesWhen) => evaluateApplicability({ ...procedure, appliesWhen }, { query: 'staging' }).verdict;
+  assert.equal(exit('a staging check exits non-zero with HERON-503'), 'usable');
+  assert.equal(exit('a non-production check exits non-zero'), 'verify-first');
+  // Excluding another environment does not hold back a task in the stated one; other exclusions still do.
+  const scoped = { ...procedure, appliesWhen: 'the staging check fails with HERON-503; do not generalize to production or other environments.' };
+  assert.equal(evaluateApplicability(scoped, { query: 'staging' }).verdict, 'usable');
+  assert.equal(evaluateApplicability(scoped, { query: 'production' }).verdict, 'scope-mismatch');
+  assert.equal(evaluateApplicability(scoped).verdict, 'verify-first');
+  assert.equal(exit('staging; never during a deploy freeze'), 'verify-first');
 });
 
 test('a late recheck can trigger Dream after the repair was already observed', () => {

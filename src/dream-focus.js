@@ -85,9 +85,15 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     return check.broken.length ? { entry, check, reason: 'broken' } : undefined;
   });
   const knownFiles = new Set(entries.map(({ file }) => file));
+  const revisions = new Map(entries.map(({ file, revision }) => [file, revision]));
+  // Unreviewed failures of a cited note, as "file (session S, seq N)".
+  const failedUse = (name) => pendingCounterexamples(snapshot.recallOutcomes?.[name], revisions.get(name))
+    .filter(({ sessionId }) => !awaiting.has(sessionId) && pctx.state.flagsOf(sessionId).learn !== false)
+    .map(({ sessionId, seq }) => `${name} (session ${sessionId}, seq ${seq})`);
   const wiki = (await mapNoteFiles(entries, async (entry) => {
     if (!isWikiFile(entry.file)) return undefined;
-    if (onUse && !usedWithExpiredSource(entry)) return undefined;
+    const disputed = wikiNoteSources(entry.cited).filter((file) => knownFiles.has(file)).flatMap(failedUse);
+    if (onUse && !usedWithExpiredSource(entry) && !disputed.length) return undefined;
     const correctedCited = wikiCorrectionSources(entry.cited, snapshot.wikiCorrections).filter((file) => knownFiles.has(file));
     const modifiedCited = entry.citedVersions
       ? (await pctx.store.wikiModifiedSources(entry.cited, entry.citedVersions)).filter((file) => knownFiles.has(file))
@@ -95,8 +101,8 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     const related = [...new Set([...correctedCited, ...modifiedCited])];
     const missing = wikiNoteSources(entry.cited).filter((file) => !knownFiles.has(file));
     const unchecked = (await pctx.store.wikiUncheckedSources(entry.cited, knownFiles)).filter((file) => knownFiles.has(file));
-    return related.length || missing.length || unchecked.length
-      ? { entry, related, modifiedCited, missing, unchecked, reason: 'wiki-correction' } : undefined;
+    return related.length || missing.length || unchecked.length || disputed.length
+      ? { entry, related, modifiedCited, missing, unchecked, disputed, reason: 'wiki-correction' } : undefined;
   })).sort((a, b) => byRecall(a.entry, b.entry));
   const brokenByFile = new Map(broken.map(({ entry, check }) => [entry.file, check]));
   const correctedFiles = new Set(correctedTargets.map(({ entry }) => entry.file));
@@ -113,7 +119,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   ];
   const counts = Object.fromEntries(Object.keys(LIMITS).map((reason) => [reason, 0]));
   const selected = [];
-  for (const { entry, reason, check, related, modifiedCited, missing, unchecked, siblings, observations, verified } of targets) {
+  for (const { entry, reason, check, related, modifiedCited, missing, unchecked, disputed, siblings, observations, verified } of targets) {
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
@@ -131,6 +137,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       inputs.push(citedHashes);
     }
     if (missing?.length) inputs.push(missing);
+    if (disputed?.length) inputs.push(disputed);
     if (unchecked?.length) inputs.push(await Promise.all(unchecked.map(async (name) => {
       const cited = entries.find(({ file }) => file === name);
       return [name, cited.revision, (await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, cited.sources,
@@ -140,13 +147,13 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     if (observations) inputs.push(observations);
     const key = memoryHash(JSON.stringify(inputs));
     if (!wikiOnly && (snapshot.dreamMaintenance?.[file] === key || pendingMaintenance.has(key))) continue;
-    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, unchecked, siblings, observations,
+    selected.push({ file, reason, version, key, brokenSources: sources.broken, related, modifiedCited, missing, unchecked, disputed, siblings, observations,
       ...(observations ? { recall: { revision: entry.revision, observations: observations.map(({ kind, sessionId, seq }) => ({ kind, sessionId, seq })),
         ...(verified ? { verified } : {}) } } : {}) });
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
-  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, siblings, observations }) => {
+  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, disputed, siblings, observations }) => {
     if (reason === 'verified-procedure') return `- ${file}: ${describeVerifiedProcedure(observations)}`;
     if (observations) return `- ${file}: ${describeRecallConcern(observations)}`;
     if (related) {
@@ -157,7 +164,8 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
       const edited = diskEdited.length ? `cited notes modified on disk: ${diskEdited.join(', ')}. Re-check and update the page.` : '';
       const lost = missing?.length ? `cited notes missing: ${missing.join(', ')}. Recheck affected claims against surviving evidence, then update or retire the page.` : '';
       const anchors = unchecked?.length ? `repository anchors need review for ${unchecked.join(', ')}. Recheck those notes before treating the guide as current.` : '';
-      return `- ${file}: ${[updated, edited, lost, anchors].filter(Boolean).join(' ')}`;
+      const failed = disputed?.length ? `cited notes failed when their recalled step was run, not reviewed yet: ${disputed.join(', ')}. Read those events; if this guide repeats the failed step, narrow it to the conditions that still work.` : '';
+      return `- ${file}: ${[updated, edited, lost, anchors, failed].filter(Boolean).join(' ')}`;
     }
     const [first] = brokenSources;
     const correction = reason === 'corrected'
@@ -198,7 +206,9 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     `- session ${item.sessionId} (seq ${item.seq}, topic ${item.topic}): explicit correction missed by auto-extract — ${JSON.stringify(item.snippet)}`);
   const text = (files.length === 0 && queueLines.length === 0) ? ''
     : `For maintenance, check these items in priority order. Anchor failures are lookup results. Verify the fact and its scope before changing or retiring it.${queueLines.length ? ' For missed corrections, read the offered source session and cite the original user event.' : ''}\n${[...parts, ...queueLines].join('\n')}`;
-  const bypassMinSessions = selected.some(({ reason, siblings, brokenSources }) => reason === 'wiki-correction'
+  // A failed use of a cited note waits for the same Dream as the note's own review.
+  const bypassMinSessions = selected.some(({ reason, siblings, brokenSources, related, missing, unchecked }) =>
+    (reason === 'wiki-correction' && (related.length || missing.length || unchecked.length))
     || brokenSources.length > 0
     || (reason === 'corrected' && Array.isArray(siblings) && siblings.length > 0))
     || queueLines.length > 0;

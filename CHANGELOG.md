@@ -1,5 +1,15 @@
 # Changelog — dsh-cc-dream-memory
 
+## Unreleased
+
+- Outcome record: a failure or correction seen on a note that is rewritten before the turn ends (often by that same turn) is no longer dropped. It stays on the earlier version until a Dream review of it finishes and does not count toward the new version's ranking. A success on the earlier version is still not recorded.
+- Wiki: a Dream run cannot cite a note in a Wiki guide while that note has an unreviewed failure after recall, unless the run is reviewing that failure. A Wiki page that cites such a note is listed for maintenance with the failure's session and seq. This does not bypass Dream's session and time gates.
+- Opening recall: when a note recalled with the user's message has its command run as written as the turn's first action, and the command fails with an error the note does not name, the failure is recorded against that note. A success there is not recorded, because no failed check came before it. A command the user gave, an action taken before the note arrived and a command shared by two recalled notes are not attributed.
+- Dream review: a Dream run that edits a note with an unreviewed failure, then reads its own draft again, now marks that failure reviewed. Before, the second read replaced the record of the full read of the original version, so the failure stayed pending after the correction was adopted. Found in a real-model run of the memory cycle
+- Failure recall: when a note's title names the error, the paragraph that names it is now chosen as the remedy. Before, the title made every paragraph match, so the first one in the note was chosen even when it held no step. In a real-model run this filled the budget with a disclaimer and the introduction to a step list, and dropped the list that held the command
+- Applicability: "non-zero" in an `Applies when:` line is no longer read as a negation like "non-production". Before, a note whose condition said the check "exits non-zero" was marked verify-first and was never delivered after a failure. Found in a real-model run, where Dream wrote that phrase
+- Applicability: an `Applies when:` line that names the task's environment and only excludes other environments ("do not generalize to production") is usable for a task in the named one. Before, any negation made the note verify-first, so a failure recall delivered nothing from it. Dream adds exactly this kind of scope caveat. A negation about anything else ("never during a deploy freeze") still needs verification first
+
 ## 0.34.0 (2026-12-07)
 
 Recall outcomes now keep a record that can be checked without the original conversation, and verified use reaches recall, Dream and the Memory panel under one rule. "Recalled", "executed" and "verified" stay separate outcomes.

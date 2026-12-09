@@ -83,22 +83,24 @@ export function evaluateApplicability(rules = {}, { query = '', observedEnvironm
   const clauses = Array.isArray(rules.multiAppliesWhen) && rules.multiAppliesWhen.length > 1
     ? rules.multiAppliesWhen
     : [appliesWhen];
-  const PREFIX_NEG_RE = /(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上|预发布|预生产|预览|本地|staging|prod|preview|local))[^,;。.；)]*/giu;
+  // "non-zero" describes an exit code, not an excluded environment.
+  const PREFIX_NEG_RE = /(?:\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上|预发布|预生产|预览|本地|staging|prod|preview|local))[^,;。.；)]*/giu;
   const POST_NEG_RE = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
   const analyzeClause = (clause) => {
     const text = String(clause ?? '');
     const prefixMatches = text.match(PREFIX_NEG_RE) ?? [];
     const postMatches = [...text.matchAll(POST_NEG_RE)].map((m) => m[1] ?? '');
     const neg = prefixMatches.length > 0 || postMatches.length > 0
-      || /\b(?:not|except|never|excluding|non[- ])\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(text);
-    const negatedSpan = [...prefixMatches, ...postMatches].join(' ');
-    const negatedEnv = neg
-      ? (declaredEnvironments(negatedSpan) | (/非(?:生产|生產|线上|線上)/iu.test(negatedSpan) ? PRODUCTION : 0))
-      : 0;
+      || /\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(text);
+    const spanEnv = (span) => declaredEnvironments(span) | (/非(?:生产|生產|线上|線上)/iu.test(span) ? PRODUCTION : 0);
+    const spans = [...prefixMatches, ...postMatches];
+    const negatedEnv = neg ? spanEnv(spans.join(' ')) : 0;
+    // Every negation only excludes environments, e.g. "do not use in production".
+    const negatesOnlyEnv = spans.length > 0 && spans.every((span) => spanEnv(span) !== 0);
     const positiveSpan = text.replace(POST_NEG_RE, ' ').replace(PREFIX_NEG_RE, ' ');
     const decl = declaredEnvironments(positiveSpan);
     const comp = componentIn(text);
-    return { neg, decl, comp, negatedEnv };
+    return { neg, decl, comp, negatedEnv, negatesOnlyEnv };
   };
   const clauseConflicts = (clause) => {
     const { neg, decl, comp, negatedEnv } = analyzeClause(clause);
@@ -125,8 +127,9 @@ export function evaluateApplicability(rules = {}, { query = '', observedEnvironm
   }
   const matchingClauses = clauses.filter((_, index) => conflictKinds[index] === '');
   const isClauseUsable = (clause) => {
-    const { neg, decl, comp } = analyzeClause(clause);
-    if (neg) return false;
+    const { neg, decl, comp, negatedEnv, negatesOnlyEnv } = analyzeClause(clause);
+    // An excluded environment that is not the task's does not limit the task.
+    if (neg && !(negatesOnlyEnv && observed && (observed & negatedEnv) === 0)) return false;
     if (comp && !requestedComponent) return false;
     if (decl && (!observed || (observed & ~decl))) return false;
     return true;

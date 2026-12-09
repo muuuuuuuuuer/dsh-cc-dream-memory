@@ -403,7 +403,7 @@ function fastRecallCondition(query) {
   const queryTerms = new Set(bodyQueryTerms([...tokenize(query)]));
   const observed = declaredEnvironments(query);
   const postExclusion = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
-  const prefixExclusion = /(?:\b(?:not|except|never|excluding|non[- ])\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上))[^,;。.；)]*/giu;
+  const prefixExclusion = /(?:\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上))[^,;。.；)]*/giu;
   return ({ useRules }) => {
     if (!useRules?.appliesWhen) return true;
     const clauses = useRules.multiAppliesWhen ?? [useRules.appliesWhen];
@@ -1137,17 +1137,16 @@ function failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex) {
     const env = factEnvironment(fact);
     return !env || !environmentConflict(scope, env);
   });
-  const isRuleOnly = (paraFacts) => paraFacts.length > 0 && paraFacts.every((fact) => {
-    const text = fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text;
-    return HEADER_RULE_LINE_RE.test(text);
-  });
+  const ownText = (fact) => (fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text);
+  const isRuleOnly = (paraFacts) => paraFacts.length > 0 && paraFacts.every((fact) => HEADER_RULE_LINE_RE.test(ownText(fact)));
   const primaryFacts = byParagraph.get(match.paragraphStart) ?? [];
   const primaryIsRuleOnly = isRuleOnly(primaryFacts);
   const companions = [];
   for (const [paraStart, paraFacts] of byParagraph) {
     if (paraStart === match.paragraphStart) continue;
     if (!compatibleParagraph(paraFacts)) continue;
-    const hit = paraFacts.find(matchesFailure);
+    // A heading naming the error would make every paragraph under it match; the paragraph itself must.
+    const hit = paraFacts.find((fact) => matchesFailure({ ...fact, text: ownText(fact) }));
     if (hit) companions.push({ fact: hit, hasFailureHit: true, paraFacts });
     else if (primaryIsRuleOnly && paraStart > match.paragraphStart) companions.push({ fact: paraFacts[0], hasFailureHit: false, paraFacts });
   }
@@ -1517,7 +1516,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const evidence = attached.map(recalledEvidence).filter(Boolean);
         if (evidence.length && (runtime.sessionFlags?.(project, agent.id)?.learn !== false)) {
           if (!failure) {
-            runtime.rememberRecallFeedback?.(agent.id, turn.key, { opening: evidence }, project);
+            // The step that delivered each note: actions before it were not taken on the note's advice.
+            runtime.rememberRecallFeedback?.(agent.id, turn.key, { opening: evidence.map((item) => ({ ...item, step: payload.step })) }, project);
           } else {
             rememberExecution(evidence);
           }

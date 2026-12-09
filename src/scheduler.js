@@ -140,10 +140,13 @@ export function registerScheduler(ctx, runtime) {
         : executionFeedback(events, exposure)).find(Boolean);
       if (!signal) return;
       const note = await projectContext.store.readEntry(signal.file).catch(() => null);
-      if (note?.revision !== signal.revision) return;
+      if (!note?.revision) return;
       const at = Number(events.find(({ seq }) => seq === signal.seq)?.time) || Date.now();
+      // The note may have changed since it was recalled, often in the same turn as a reaction to the
+      // failure: the failure is then kept on the earlier version until Dream reviews it.
       await projectContext.state.recordRecallOutcomeSignal?.([signal.file], signal.kind, at, {
-        revision: signal.revision, receipt: JSON.stringify([sessionId, signal.receipt]), environment: signal.environment,
+        revision: note.revision, observedRevision: signal.revision,
+        receipt: JSON.stringify([sessionId, signal.receipt]), environment: signal.environment,
         evidence: { sessionId, seq: signal.seq }, record: signal.record,
       });
     } catch (error) {
