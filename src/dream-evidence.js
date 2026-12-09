@@ -105,7 +105,8 @@ export function extractValueTokens(text) {
   for (const m of exits) add(`exit ${m[1]}`);
   for (const m of input.matchAll(ISO_DATE)) add(m[0]);
   const freeNumbers = input.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').replace(STEP_REFERENCE, ' ');
-  for (const m of freeNumbers.matchAll(/\b\d{1,2}:\d{2}\b|\b\d+(?:\.\d+)*\b/gu)) add(m[0]);
+  // A number inside a name such as HERON-503 is checked as part of that name.
+  for (const m of freeNumbers.matchAll(/\b\d{1,2}:\d{2}\b|(?<![A-Za-z][-_])\b\d+(?:\.\d+)*\b/gu)) add(m[0]);
   for (const m of input.matchAll(/"([^"\s]{1,60})"|'([^'\s]{1,60})'|「([^」\s]{1,60})」|『([^』\s]{1,60})』/gu)) {
     add(m[1] ?? m[2] ?? m[3] ?? m[4]);
   }

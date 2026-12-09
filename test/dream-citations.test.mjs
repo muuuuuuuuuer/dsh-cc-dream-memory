@@ -54,6 +54,8 @@ test('a cited result carries only its linked command and uses exit codes as exit
   // An adverb after "command is" is not the value; the quoted command is.
   assert.deepEqual(unsupported(`On staging POLLEN_GATE_STALE, check that the command is exactly \`${command}\`.`), []);
   assert.deepEqual(unsupported('Staging POLLEN_GATE_STALE came from the fixture, not from the production CLI or API.'), []);
+  assert.equal(extractValueTokens('Only on staging/HERON-503.').includes('503'), false);
+  assert.ok(extractValueTokens('Ports 3000-3005 are open.').includes('3005'));
   for (const code of ['**17**', '_17_', '`17`']) {
     assert.deepEqual(unsupported(`Staging returned POLLEN_GATE_STALE with exit code ${code}.`), []);
   }

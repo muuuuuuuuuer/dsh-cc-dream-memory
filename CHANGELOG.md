@@ -14,6 +14,7 @@
 - Dream citations: in a table row, the leading row number is not a value, and a bare number that equals the exit code of a cited command written in the same row is supported. A real-model Dream note that listed its steps as a table was held for both
 - Dream citations: an adverb after "is" ("the command is exactly `…`") is not taken for the value. A real-model Dream note was held for "exactly"
 - Dream citations: generic acronyms (CLI, API, URL, JSON, HTTP and similar) are kinds of thing, not values that need a quote. A real-model Dream note was held for "production CLI"
+- Dream citations: a number inside a name such as `HERON-503` is checked as part of that name, not again on its own. A real-model Dream note was held for "staging/HERON-503"
 
 ## 0.34.0 (2026-12-07)
 
