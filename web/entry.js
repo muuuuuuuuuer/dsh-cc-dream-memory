@@ -5,7 +5,7 @@ import { MemoryViewReady } from './view.js';
 import { NS, makeFallbackTranslate, registerDictionaries } from './i18n.js';
 import { RECALL_DEFINITION, RECALL_KIND, RecallRowReady, parseRecall } from './recall-row.js';
 import { apiRequest, createBackend, discoverBridge, sessionIdOf } from './api.js';
-import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, reasonText, splitBody, trustOf, viaLabel } from './model.js';
+import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, reasonText, splitBody, viaLabel } from './model.js';
 import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeMetrics, normalizePendingSwitch, normalizeSearch, normalizeStatus } from './normalize.js';
 import { formatError } from './format.js';
 import { filterWikiPages, groupWikiPages, isListedInIndex, isWikiStale, normalizeWiki, parseCited, resolveWikiLink, wikiAgeDays, wikiHealthCounts, wikiLinksOf } from './wiki-model.js';
@@ -214,7 +214,6 @@ window.__ModuleLoader__.load({
           filterEntries,
           countByType,
           countByTrust,
-          trustOf,
           matchesTrust,
           splitBody,
           loadSummary,

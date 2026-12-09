@@ -769,7 +769,7 @@ usage: /memory dream ${DREAM_HINT}`);
       runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
       const verification = typeof saved?.file === 'string' && saved.file !== ''
         // The user typed this note themselves, so the saved bytes are the
-        // confirmed value: count the write and mark it verified (the trust
+        // confirmed value: count the write and record it as confirmed (the trust
         // badge in the Memory panel).
         ? await recordUserConfirmedSave({
           store: target.store,

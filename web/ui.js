@@ -1,5 +1,5 @@
 import { React, h } from './react.js';
-import { STATUS_NAMES, knownType, trustOf, typeStyle } from './model.js';
+import { STATUS_NAMES, knownType, typeStyle } from './model.js';
 
 const ICONS = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4',
@@ -108,18 +108,25 @@ export function TypeTag(props) {
   return h('span', { className: 'ccm-tag', style: typeStyle(type) }, h('span', { className: 'ccm-dot' }), props.t('type.' + type));
 }
 
-export const TRUST_ICONS = { verified: 'shield', changed: 'edit', stale: 'archive', unverified: 'dot' };
+export const TRUST_ICONS = {
+  verified: 'shield',
+  confirmed: 'check',
+  cited: 'book',
+  changed: 'edit',
+  disputed: 'alert',
+  'source-drifted': 'alert',
+  stale: 'archive',
+  unverified: 'dot',
+};
 
 /** Trust pill; quiet (nothing) for unverified notes. */
 export function TrustBadge(props) {
-  const trust = trustOf(props.entry);
+  const trust = TRUST_ICONS[props.entry.effectiveTrust] ? props.entry.effectiveTrust : 'unverified';
   if (trust === 'unverified') return null;
   const label =
     trust === 'stale'
       ? props.t(STATUS_NAMES.includes(props.entry.status) ? 'status.' + props.entry.status : 'trust.stale')
-      : trust === 'verified'
-        ? props.t(props.entry?.verified?.source === 'user-explicit' ? 'trust.userConfirmed' : 'trust.quoteFound')
-        : props.t('trust.' + trust);
+      : props.t('trust.' + trust);
   return h('span', { className: 'ccm-trust', 'data-trust': trust }, icon(TRUST_ICONS[trust], 11), label);
 }
 

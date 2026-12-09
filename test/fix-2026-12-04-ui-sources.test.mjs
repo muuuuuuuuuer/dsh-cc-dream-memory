@@ -4,7 +4,6 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { initializeReact } from '../web/react.js';
 import { TrustLine } from '../web/memories-tab.js';
-import { trustOf } from '../web/model.js';
 import { toolsEnv } from './v10-helpers.mjs';
 
 const exec = { agent: { id: 'sess-fix-sources' }, sessionId: 'sess-fix-sources' };
@@ -22,10 +21,7 @@ test('trust line renders a note verified by outcomes alone without a ledger reco
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
     Fragment: 'Fragment',
   });
-  const entry = { name: 'n', type: 'project', verified: null, outcomes: { helped: 2, verified: true } };
-  assert.equal(trustOf(entry), 'verified');
-  assert.equal(trustOf({ ...entry, outcomes: { helped: 1, verified: false } }), 'unverified');
-  assert.equal(trustOf({ ...entry, outcomes: { helped: 0, pendingReview: true } }), 'changed');
+  const entry = { name: 'n', type: 'project', verified: null, effectiveTrust: 'verified', outcomes: { helped: 2, verified: true } };
   const t = (key, vars) => key + (vars ? JSON.stringify(vars) : '');
   const tree = TrustLine({ entry, t });
   const text = textOf(tree);

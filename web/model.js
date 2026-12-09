@@ -75,24 +75,11 @@ export function countByType(entries) {
   return counts;
 }
 
-export function trustOf(entry) {
-  const record = entry && typeof entry === 'object' ? entry : {};
-  if (record.current === false) return 'stale';
-  const outcomes = record.outcomes && typeof record.outcomes === 'object' ? record.outcomes : null;
-  if ((Number(outcomes?.contradicted) || 0) > 0 || (Number(outcomes?.failed) || 0) > 0 || outcomes?.pendingReview === true) return 'changed';
-  if (record.sourcesStatus === 'changed' || record.sourcesStatus === 'broken') return 'changed';
-  if (record.verified && typeof record.verified === 'object') return 'verified';
-  if (record.verifiedOutdated === true) return 'changed';
-  // Same bar as the recall ranking bonus: verified recovery in two sessions, no failure there.
-  if (outcomes?.verified === true) return 'verified';
-  return 'unverified';
-}
-
-/** Trust filter: `verified` includes loaded notes, `unverified` includes edited ones. */
+/** Trust filter on the server's `effectiveTrust`: `unverified` is every state except verified and stale. */
 export function matchesTrust(entry, filter) {
   if (!TRUST_FILTERS.includes(filter)) return true;
-  const trust = trustOf(entry);
-  if (filter === 'unverified') return trust === 'unverified' || trust === 'changed';
+  const trust = entry && entry.effectiveTrust;
+  if (filter === 'unverified') return trust !== 'verified' && trust !== 'stale';
   return trust === filter;
 }
 

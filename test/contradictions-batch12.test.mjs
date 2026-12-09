@@ -2,8 +2,8 @@
  * Verification tests for Batch 1 & Batch 2 structural contradiction fixes:
  *   - Contradiction 1: per-turn readCache and fast-path already-shown source-drift rechecks.
  *   - Contradiction 2: auto-extract corrections are not held back by a pending Dream batch.
- *   - Contradiction 4: unified `resolveEffectiveTrust` priority order, UI `trustOf`
- *     consistency, and bounded `mergeObservedEvidence` with `## History` rollover.
+ *   - Contradiction 4: unified `resolveEffectiveTrust` priority order and bounded
+ *     `mergeObservedEvidence` with `## History` rollover.
  *   - Contradiction 5: single-source configEditor pruning from `.plugin-state.json`,
  *     persisted `recallExposures` across runtime restart, BroadcastChannel chip sync,
  *     and enriched `ccMemoryActivity` projection (`lastWriteFile`, `lastRecallSeq`).
@@ -162,7 +162,7 @@ test('C2: auto-extract applies a user correction to a project file currently que
 // Contradiction 4: Unified Trust + Bounded Observed Evidence rollover
 // ---------------------------------------------------------------------------
 
-test('C4: resolveEffectiveTrust enforces highest-risk-wins priority over verified badges', () => {
+test('C4: resolveEffectiveTrust enforces highest-risk-wins priority over trust marks', () => {
   assert.equal(resolveEffectiveTrust({ current: false, verified: { date: '2026-12-01' } }), 'stale');
   assert.equal(
     resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, outcomes: { failed: 1, helped: 2 } }),
@@ -184,6 +184,23 @@ test('C4: resolveEffectiveTrust enforces highest-risk-wins priority over verifie
     resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 2, verified: true } }),
     'verified',
   );
+  // Priority: stale > disputed > source-drifted > verified > confirmed > cited > changed > unverified.
+  const all = {
+    current: false,
+    outcomes: { failed: 1, verified: true },
+    sourcesStatus: 'broken',
+    verified: { source: 'user-explicit' },
+    verifiedOutdated: true,
+  };
+  assert.equal(resolveEffectiveTrust(all), 'stale');
+  assert.equal(resolveEffectiveTrust({ ...all, current: true }), 'disputed');
+  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true, pendingReview: true } }), 'disputed');
+  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true } }), 'source-drifted');
+  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true }, sourcesStatus: 'checked' }), 'verified');
+  assert.equal(resolveEffectiveTrust({ current: true, verified: { source: 'user-explicit' }, verifiedOutdated: true }), 'confirmed');
+  assert.equal(resolveEffectiveTrust({ current: true, verified: { source: 'dream' }, verifiedOutdated: true }), 'cited');
+  // A checked citation alone is never "verified".
+  assert.equal(resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, outcomes: { helped: 1, verified: false } }), 'cited');
   // One recovery is below the recall ranking bar, so it does not earn the badge.
   assert.equal(resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 1 } }), 'unverified');
   assert.equal(resolveEffectiveTrust({ current: true }), 'unverified');
@@ -268,7 +285,7 @@ test('C5: recall exposure feedback persists in state.json across runtime restart
   }]);
 });
 
-test('C5: client chip-bus broadcasts across windows via BroadcastChannel and trustOf downgrades failed notes', async () => {
+test('C5: client chip-bus broadcasts across windows via BroadcastChannel', async () => {
   const source = await fs.readFile(path.join(PLUGIN_ROOT, 'client.js'), 'utf8');
   const posted = [];
   class FakeBroadcastChannel {
@@ -304,7 +321,4 @@ test('C5: client chip-bus broadcasts across windows via BroadcastChannel and tru
   assert.equal(posted[0].name, 'dsh-cc-dream-memory-sync');
   assert.equal(posted[0].msg.sessionId, 'sess-bc');
 
-  // UI trustOf must NOT report green verified when outcomes failed/contradicted or sources drifted
-  assert.equal(internals.trustOf({ verified: { date: '2026-12-01' }, outcomes: { failed: 1 } }), 'changed');
-  assert.equal(internals.trustOf({ verified: { date: '2026-12-01' }, sourcesStatus: 'changed' }), 'changed');
 });

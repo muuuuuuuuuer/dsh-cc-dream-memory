@@ -105,8 +105,8 @@ export const CSS = `
 .ccm-trust{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:99px;font-size:11px;font-weight:600;white-space:nowrap;
   color:var(--ccm-fg2);background:var(--ccm-hover)}
 .ccm-trust svg{flex:none}
-.ccm-trust[data-trust=verified]{color:var(--ccm-ok-fg);background:color-mix(in srgb,var(--ccm-ok) 14%,transparent)}
-.ccm-trust[data-trust=changed]{color:var(--ccm-warn-fg);background:color-mix(in srgb,var(--ccm-warn) 16%,transparent)}
+.ccm-trust[data-trust=verified],.ccm-trust[data-trust=confirmed]{color:var(--ccm-ok-fg);background:color-mix(in srgb,var(--ccm-ok) 14%,transparent)}
+.ccm-trust[data-trust=changed],.ccm-trust[data-trust=disputed],.ccm-trust[data-trust=source-drifted]{color:var(--ccm-warn-fg);background:color-mix(in srgb,var(--ccm-warn) 16%,transparent)}
 .ccm-trust[data-trust=stale]{color:var(--ccm-fg3);background:var(--ccm-hover);text-decoration:line-through;text-decoration-color:transparent}
 
 .ccm-toolbar{display:flex;align-items:center;gap:8px}
@@ -170,10 +170,10 @@ export const CSS = `
 .ccm-trustline{display:flex;align-items:flex-start;gap:9px;margin-top:14px;padding:10px 12px;border-radius:9px;font-size:12.5px;line-height:1.55;
   color:var(--ccm-fg2);background:var(--ccm-hover)}
 .ccm-trustline>svg{flex:none;margin-top:2px}
-.ccm-trustline[data-trust=verified]{background:color-mix(in srgb,var(--ccm-ok) 9%,transparent)}
-.ccm-trustline[data-trust=verified]>svg{color:var(--ccm-ok-fg)}
-.ccm-trustline[data-trust=changed]{background:color-mix(in srgb,var(--ccm-warn) 10%,transparent)}
-.ccm-trustline[data-trust=changed]>svg{color:var(--ccm-warn-fg)}
+.ccm-trustline[data-trust=verified],.ccm-trustline[data-trust=confirmed]{background:color-mix(in srgb,var(--ccm-ok) 9%,transparent)}
+.ccm-trustline[data-trust=verified]>svg,.ccm-trustline[data-trust=confirmed]>svg{color:var(--ccm-ok-fg)}
+.ccm-trustline[data-trust=changed],.ccm-trustline[data-trust=disputed],.ccm-trustline[data-trust=source-drifted]{background:color-mix(in srgb,var(--ccm-warn) 10%,transparent)}
+.ccm-trustline[data-trust=changed]>svg,.ccm-trustline[data-trust=disputed]>svg,.ccm-trustline[data-trust=source-drifted]>svg{color:var(--ccm-warn-fg)}
 .ccm-trustline-text{display:flex;flex-direction:column;gap:2px}
 .ccm-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin-top:14px;padding:12px 14px;border-radius:9px;
   border:1px solid var(--ccm-line);font-size:12.5px}

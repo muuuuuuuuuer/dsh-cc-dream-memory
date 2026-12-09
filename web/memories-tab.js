@@ -1,5 +1,5 @@
 import { ConfirmButton, EmptyState, Field, TRUST_ICONS, TrustBadge, TypeTag, icon } from './ui.js';
-import { MEMORY_TYPES, NOTE_TYPES, STATUS_NAMES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, trustOf, typeStyle, viaLabel } from './model.js';
+import { MEMORY_TYPES, NOTE_TYPES, STATUS_NAMES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, typeStyle, viaLabel } from './model.js';
 import { React, h } from './react.js';
 import { asNumber, dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
@@ -19,28 +19,31 @@ export function rowKeyDown(event) {
 /** The trust sentence under a note's title. */
 export function TrustLine(props) {
   const { entry, t } = props;
-  const trust = trustOf(entry);
+  const trust = TRUST_ICONS[entry.effectiveTrust] ? entry.effectiveTrust : 'unverified';
   let text;
   let iconName = TRUST_ICONS[trust];
   const lines = [];
   if (trust === 'stale') {
     const name = STATUS_NAMES.includes(entry.status) ? t('status.' + entry.status) : t('trust.stale');
     text = t('detail.stale', { status: name });
-  } else if (trust === 'verified' && !entry.verified) {
-    // Trusted by execution outcomes alone: there is no ledger record to cite.
-    text = t('detail.verifiedByOutcome');
   } else if (trust === 'verified') {
-    text = t(entry.verified.source === 'user-explicit' ? 'detail.userConfirmed' : 'detail.verified',
-      { date: entry.verified.date || '—' });
+    text = t('detail.verifiedByOutcome');
+  } else if (trust === 'confirmed') {
+    text = t('detail.userConfirmed', { date: entry.verified.date || '—' });
+  } else if (trust === 'cited') {
+    text = t('detail.cited', { date: entry.verified.date || '—' });
+  } else if (trust === 'disputed') {
+    text = t('detail.changedByOutcome');
+  } else if (trust === 'source-drifted') {
+    text = t('detail.sourcesChanged');
   } else if (trust === 'changed') {
-    const outcomes = entry.outcomes;
-    text = t(outcomes && (outcomes.failed > 0 || outcomes.contradicted > 0 || outcomes.pendingReview) ? 'detail.changedByOutcome' : 'detail.changed');
+    text = t('detail.changed');
   } else {
     iconName = 'info';
     text = t('detail.unverifiedIndex');
   }
   if (entry.sourcesStatus === 'checked') lines.push(t('detail.sourcesChecked'));
-  else if (entry.sourcesStatus === 'changed' || entry.sourcesStatus === 'broken') lines.push(t('detail.sourcesChanged'));
+  else if (trust !== 'source-drifted' && (entry.sourcesStatus === 'changed' || entry.sourcesStatus === 'broken')) lines.push(t('detail.sourcesChanged'));
   if (entry.outcomes) {
     const parts = [];
     if (entry.outcomes.helped > 0) parts.push(t('detail.outcomeHelped', { n: entry.outcomes.helped }));
@@ -204,7 +207,7 @@ export function MemoriesTab(props) {
   const startEdit = () => {
     if (!doc.file) return;
     const front = doc.file.frontmatter || {};
-    const trusted = selectedEntry ? trustOf(selectedEntry) === 'verified' : false;
+    const trusted = selectedEntry ? ['verified', 'confirmed', 'cited'].includes(selectedEntry.effectiveTrust) : false;
     setEditor({
       mode: 'edit',
       file: selected,
@@ -424,7 +427,7 @@ export function MemoriesTab(props) {
           {
             key: entry.file,
             type: 'button',
-            className: 'ccm-row' + (trustOf(entry) === 'stale' ? ' is-stale' : ''),
+            className: 'ccm-row' + (entry.effectiveTrust === 'stale' ? ' is-stale' : ''),
             'aria-current': entry.file === selected ? 'true' : undefined,
             onClick: () => open(entry.file),
             onKeyDown: rowKeyDown,

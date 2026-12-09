@@ -1159,7 +1159,7 @@ test('client v4: every literal t() key used by client.js exists in both dictiona
   for (const type of ['user', 'feedback', 'project', 'reference']) keys.add('edit.typeHint.' + type);
 
   for (const source of ['default', 'project', 'global']) keys.add('rules.source.' + source);
-  for (const trust of ['all', 'verified', 'changed', 'unverified', 'stale']) keys.add('trust.' + trust);
+  for (const trust of ['all', 'verified', 'confirmed', 'cited', 'changed', 'disputed', 'source-drifted', 'unverified', 'stale']) keys.add('trust.' + trust);
   for (const status of ['stale', 'superseded', 'disputed', 'review-needed', 'retired']) keys.add('status.' + status);
   for (const note of ['appliesWhen', 'verify', 'exception', 'observed']) keys.add('notes.' + note);
 
@@ -1173,23 +1173,25 @@ test('client v4: every literal t() key used by client.js exists in both dictiona
 // v5 UI: trust, note bodies, header summary, Dream v2 coverage, wiki links
 // ---------------------------------------------------------------------------
 
-test('client v5: trust levels come from host facts, never from typed body lines', async () => {
+test('client v5: the panel reads the server trust state and never recomputes it', async () => {
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
-  assert.equal(internals.trustOf({ current: false, verified: { date: '2026-11-10' } }), 'stale');
-  assert.equal(internals.trustOf({ verified: { date: '2026-11-10' } }), 'verified');
-  assert.equal(internals.trustOf({ verified: null, verifiedOutdated: true }), 'changed');
-  assert.equal(internals.trustOf({}), 'unverified', 'old entries without trust facts are unverified');
+  assert.equal(internals.trustOf, undefined, 'the panel has no trust state machine of its own');
   const entries = [
-    { file: 'a.md', name: 'a', description: '', verified: { date: 'x' } },
-    { file: 'b.md', name: 'b', description: '', verified: { date: 'x' } },
-    { file: 'c.md', name: 'c', description: '', verifiedOutdated: true },
-    { file: 'd.md', name: 'd', description: '' },
-    { file: 'e.md', name: 'e', description: '', current: false },
+    { file: 'a.md', name: 'a', description: '', effectiveTrust: 'verified' },
+    { file: 'b.md', name: 'b', description: '', effectiveTrust: 'confirmed' },
+    { file: 'c.md', name: 'c', description: '', effectiveTrust: 'cited' },
+    { file: 'd.md', name: 'd', description: '', effectiveTrust: 'changed' },
+    { file: 'e.md', name: 'e', description: '', effectiveTrust: 'unverified' },
+    { file: 'f.md', name: 'f', description: '', effectiveTrust: 'stale' },
+    { file: 'g.md', name: 'g', description: '', effectiveTrust: 'disputed' },
+    { file: 'h.md', name: 'h', description: '', effectiveTrust: 'source-drifted' },
+    { file: 'i.md', name: 'i', description: '', verified: { date: 'x' } },
   ];
-  assert.deepEqual({ ...internals.countByTrust(entries) }, { all: 5, hot: 0, verified: 2, unverified: 2, stale: 1 });
+  assert.deepEqual({ ...internals.countByTrust(entries) }, { all: 9, hot: 0, verified: 1, unverified: 7, stale: 1 });
   const files = (list) => Array.from(list, (entry) => entry.file).sort();
-  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'verified' })), ['a.md', 'b.md']);
-  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'unverified' })), ['c.md', 'd.md']);
+  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'verified' })), ['a.md']);
+  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'stale' })), ['f.md']);
+  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'unverified' })), ['b.md', 'c.md', 'd.md', 'e.md', 'g.md', 'h.md', 'i.md']);
   const status = internals.normalizeStatus({ entries: [{ file: 'a.md', verified: { date: '2026-11-10', source: 'dream' } }] });
   assert.equal(status.entries[0].verified.date, '2026-11-10');
   assert.equal(status.entries[0].current, true);
