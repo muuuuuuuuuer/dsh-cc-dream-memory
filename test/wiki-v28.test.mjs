@@ -323,7 +323,7 @@ test('cited merges new sources ahead of the old ones, unique and at most 20; add
 
 // --- D: lint signals --------------------------------------------------------------
 
-test('health reports orphan, unverified, stale and unused pages', () => {
+test('health reports orphan, unverified and stale pages', () => {
   const now = Date.UTC(2026, 10, 26);
   const iso = (days) => new Date(now - days * DAY).toISOString();
   const day = (days) => iso(days).slice(0, 10);
@@ -343,17 +343,16 @@ test('health reports orphan, unverified, stale and unused pages', () => {
   assert.deepEqual(links['wiki_hub.md'], { out: ['project_a.md', 'wiki_fresh.md'], in: [] }, 'the index link does not count');
   assert.deepEqual(links['project_a.md'], { out: [], in: ['wiki_hub.md'] });
   assert.deepEqual(links['wiki_old.md'].in, ['wiki_fresh.md']);
-  const metrics = { entries: {} };
-  const health = wikiHealth({ pages, links, metrics, archiveDays: 60, now });
+  const health = wikiHealth({ pages, links, now });
   const kinds = (file) => health.filter((item) => item.file === file).map(({ kind }) => kind);
   assert.deepEqual(kinds('wiki_hub.md'), [], 'a hub is never an orphan');
   assert.deepEqual(kinds('wiki_fresh.md'), [], 'the hub links it');
   assert.deepEqual(kinds('wiki_old.md'), ['stale']);
   assert.deepEqual(kinds('wiki_blank.md'), ['orphan', 'unverified']);
-  assert.deepEqual(kinds('wiki_idle.md'), ['unused']);
+  assert.deepEqual(kinds('wiki_idle.md'), [], 'a page nobody read lately is not a health problem');
   assert.match(health.find(({ kind }) => kind === 'stale').detail, /^last cited update 35 days ago$/u);
-  // Unverified is the oldest, then the oldest date; the unused-only page comes last.
-  assert.deepEqual(wikiSuspects(health, pages).map(({ file }) => file), ['wiki_blank.md', 'wiki_old.md', 'wiki_idle.md']);
+  // Unverified is the oldest, then the oldest date.
+  assert.deepEqual(wikiSuspects(health, pages).map(({ file }) => file), ['wiki_blank.md', 'wiki_old.md']);
   assert.equal(wikiSuspects(health, pages, 2).length, 2);
 });
 
@@ -412,7 +411,7 @@ test('status: wiki entries carry category, hub, verified and cited, and the wiki
   assert.equal(wiki.verifyDays, 30);
   assert.ok(Array.isArray(wiki.health));
   // wikiOverview's own view of the same pages.
-  const overview = await wikiOverview({ store, metrics: { entries: {} }, config: env.runtime.config, now: Date.UTC(2026, 11, 30) });
+  const overview = await wikiOverview({ store, config: env.runtime.config, now: Date.UTC(2026, 11, 30) });
   assert.deepEqual(overview.health.map(({ file, kind }) => `${file}:${kind}`), ['wiki_alpha.md:stale', 'wiki_beta.md:stale']);
 });
 
@@ -439,7 +438,7 @@ test('ordinary deletion and merge protect wiki links before changing the store',
 test('an existing broken link shows in wiki health with its target', async (t) => {
   const env = await dreamSetup(t);
   await writePage(env.pctx.store, 'release', { body: 'See [[project_missing]].' });
-  const { health, pages } = await wikiOverview({ store: env.pctx.store, metrics: {}, config: env.runtime.config });
+  const { health, pages } = await wikiOverview({ store: env.pctx.store, config: env.runtime.config });
   assert.match(health.find(({ kind }) => kind === 'broken-link')?.detail ?? '', /project_missing/u);
   assert.equal(wikiHealthCounts({ health }, pages)['broken-link'], 1);
 });

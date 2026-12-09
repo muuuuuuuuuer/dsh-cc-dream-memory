@@ -48,8 +48,6 @@ export const DEFAULTS = Object.freeze({
   // One policy for subagent memory: off (no injection, no writes) or shared
   // (project store, read/write).
   // 'global' keeps type user notes in one directory shared by every project on this machine.
-  // Notes unread and unrecalled this long are listed as archive candidates (never deleted).
-  archiveHintDays: 60,
   indexMaxLines: 200,
   indexMaxBytes: 25 * 1024,
   minHours: 24,
@@ -198,7 +196,6 @@ export function resolveConfig(raw, { env } = {}) {
     autoExtractModel: extractPair ? extractModel : '',
     subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
-    archiveHintDays: integer(input.archiveHintDays, DEFAULTS.archiveHintDays, { min: 1, max: 3650 }),
     tools: bool(input.tools, DEFAULTS.tools),
     contextOrder: integer(input.contextOrder, DEFAULTS.contextOrder, { min: 0, max: 10_000 }),
     maxContentBytes: integer(input.maxContentBytes, DEFAULTS.maxContentBytes, { min: 1024, max: 10 * 1024 * 1024 }),

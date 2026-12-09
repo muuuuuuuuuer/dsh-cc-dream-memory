@@ -283,7 +283,7 @@ test('direct disk edit of a cited Markdown note flags Wiki page for review in wi
   const beforeEntry = await env.pctx.store.readEntry('wiki_deploy.md');
   assert.ok(Array.isArray(beforeEntry.frontmatter.cited_versions) && beforeEntry.frontmatter.cited_versions.length === 1);
 
-  const overviewBefore = await wikiOverview({ store: env.pctx.store, metrics: {}, config: env.config });
+  const overviewBefore = await wikiOverview({ store: env.pctx.store, config: env.config });
   assert.equal(overviewBefore.health.some((h) => h.file === 'wiki_deploy.md' && h.kind === 'needs-review'), false);
 
   // Directly edit the cited Markdown note on disk with an external editor.
@@ -296,7 +296,7 @@ test('direct disk edit of a cited Markdown note flags Wiki page for review in wi
   );
   assert.deepEqual(modifiedSources, [citedNote.file]);
 
-  const overviewAfter = await wikiOverview({ store: env.pctx.store, metrics: {}, config: env.config });
+  const overviewAfter = await wikiOverview({ store: env.pctx.store, config: env.config });
   assert.equal(
     overviewAfter.health.some((h) => h.file === 'wiki_deploy.md' && h.kind === 'needs-review'),
     true,

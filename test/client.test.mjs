@@ -1450,7 +1450,7 @@ test('client 0.28 wiki: groups put hubs first and Other last; search and health 
       health: [
         { file: 'wiki_style.md', kind: 'orphan', detail: '' },
         { file: 'wiki_style.md', kind: 'unverified', detail: '' },
-        { file: 'wiki_deploy.md', kind: 'unused', detail: '' },
+        { file: 'wiki_deploy.md', kind: 'stale', detail: '' },
         { file: 'project_freeze.md', kind: 'orphan', detail: '' },
       ],
     },
@@ -1478,13 +1478,13 @@ test('client 0.28 wiki: groups put hubs first and Other last; search and health 
   assert.deepEqual(search('SHIP'), ['wiki_deploy.md'], 'description match, case-insensitive');
   assert.deepEqual(search('ops'), ['wiki_deploy.md', 'wiki_ops.md'], 'category match');
   assert.deepEqual(search('', 'orphan'), ['wiki_style.md'], 'notes are never counted as pages');
-  assert.deepEqual(search('style', 'unused'), []);
+  assert.deepEqual(search('style', 'stale'), []);
   assert.equal(search('', 'nonsense').length, 4, 'an unknown health kind does not filter');
 
   const counts = internals.wikiHealthCounts(wiki.wiki, all);
-  assert.deepEqual({ ...counts }, { 'needs-review': 0, 'broken-link': 0, orphan: 1, stale: 0, unverified: 1, unused: 1 });
+  assert.deepEqual({ ...counts }, { 'needs-review': 0, 'broken-link': 0, orphan: 1, stale: 1, unverified: 1 });
   // Filtering by a search leaves the counts to the caller; a narrowed page set narrows them.
-  assert.deepEqual({ ...internals.wikiHealthCounts(wiki.wiki, all.filter((entry) => entry.file === 'wiki_deploy.md')) }, { 'needs-review': 0, 'broken-link': 0, orphan: 0, stale: 0, unverified: 0, unused: 1 });
+  assert.deepEqual({ ...internals.wikiHealthCounts(wiki.wiki, all.filter((entry) => entry.file === 'wiki_deploy.md')) }, { 'needs-review': 0, 'broken-link': 0, orphan: 0, stale: 1, unverified: 0 });
 });
 
 test('client 0.28 wiki: backlinks, link resolution, sources and staleness', async () => {

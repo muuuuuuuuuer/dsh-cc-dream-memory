@@ -3,7 +3,7 @@
 import { parseWikiCitation } from '../src/wiki-citations.js';
 
 export const WIKI_INDEX_FILE = 'wiki_index.md';
-export const WIKI_HEALTH_KINDS = ['needs-review', 'broken-link', 'orphan', 'stale', 'unverified', 'unused'];
+export const WIKI_HEALTH_KINDS = ['needs-review', 'broken-link', 'orphan', 'stale', 'unverified'];
 const DAY_MS = 86400000;
 const DEFAULT_VERIFY_DAYS = 30;
 

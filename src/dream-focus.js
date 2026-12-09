@@ -17,31 +17,9 @@ import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { describeRecallConcern, describeVerifiedProcedure, pendingCounterexamples, recallOutcomeEvidence, recallOutcomeSuspects,
   verifiedEnvironments } from './recall-outcomes.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3, 'verified-procedure': 3 };
 /** Notes whose sources are checked per focus build. */
 const MAX_SOURCE_CHECKS = 50;
-
-/**
- * Notes neither read nor recalled for `days`, and not written for `days` either.
- * Nothing is deleted; the list only hints at what could be archived.
- * @param {Array<{file:string, modified?:string}>} entries
- * @param {object} metrics normalized metrics
- * @returns {Array<{file:string, idleDays:number}>} longest idle first.
- */
-export function archiveCandidates(entries, metrics, days, now = Date.now()) {
-  const limit = Math.max(1, Number(days) || 60) * DAY_MS;
-  const rows = metrics?.entries ?? {};
-  const candidates = [];
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    const row = rows[entry.file] ?? {};
-    const written = Date.parse(entry.modified ?? '');
-    const last = Math.max(Number(row.lastReadAt) || 0, Number(row.lastRecallAt) || 0, Number.isFinite(written) ? written : 0);
-    // A note with no timestamp at all has no age to judge.
-    if (last > 0 && now - last > limit) candidates.push({ file: entry.file, idleDays: Math.floor((now - last) / DAY_MS) });
-  }
-  return candidates.sort((a, b) => b.idleDays - a.idleDays || a.file.localeCompare(b.file));
-}
 
 /** Select maintenance targets whose current inputs have not been reviewed. */
 export async function buildFocus(pctx, options = {}) {

@@ -392,7 +392,7 @@ export function registerCommands(ctx, runtime) {
   async function memoryStatus(invocation) {
     const pctx = await requireProject(invocation);
     const status = await service.status(pctx, { sessionId: invocation?.agent?.id });
-    const { config, index, state, session, archive } = status;
+    const { config, index, state, session } = status;
     const lines = [
       `cc-memory v${VERSION}`,
       `project: ${pctx.paths.projectRoot || '(unknown)'}`,
@@ -413,9 +413,6 @@ export function registerCommands(ctx, runtime) {
         ].filter(Boolean).join(', ');
         lines.push(`last recall: ${lr.status}${extra ? ` (${extra})` : ''}`);
       }
-    }
-    if (archive?.candidates?.length) {
-      lines.push(`archive candidates: ${archive.candidates.slice(0, 8).map(({ file }) => file).join(', ')}`);
     }
     if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab or via /memory dream diff <file>.');
     if (state.lastExtractReason) {

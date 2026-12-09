@@ -371,7 +371,6 @@
   "wiki.health.broken-link": "断链",
   "wiki.health.orphan": "孤立",
   "wiki.health.stale": "过期",
-  "wiki.health.unused": "没人用",
   "wiki.health.unverified": "无带来源的更新",
   "wiki.healthHint.needs-review": "来源笔记已纠正，Dream 需要复查本页。",
   "wiki.healthHint.broken-link": "一个或多个链接的目标已找不到。",

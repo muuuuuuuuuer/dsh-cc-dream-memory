@@ -45,7 +45,6 @@
   autoExtract: true,        // 每 turn 直接写入；无 Inbox staging
   autoExtractSkipExternal: false, // true: 窗口里有 mcp__* / web_search / web_fetch 工具调用则跳过
   userMemory: 'global',     // 'global'|'project'：type user 笔记存 <memoryRoot>/user/memory，所有项目共享
-  archiveHintDays: 60,      // 这么久没读没召回的笔记列为归档候选（只提示，不删除）
   tools: true,
   commands: true,
   ui: true,

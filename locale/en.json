@@ -371,7 +371,6 @@
   "wiki.health.broken-link": "Broken link",
   "wiki.health.orphan": "Orphan",
   "wiki.health.stale": "Stale",
-  "wiki.health.unused": "Unused",
   "wiki.health.unverified": "Unverified",
   "wiki.healthHint.needs-review": "A source note was corrected. Dream needs to review this page.",
   "wiki.healthHint.broken-link": "One or more link targets are missing.",

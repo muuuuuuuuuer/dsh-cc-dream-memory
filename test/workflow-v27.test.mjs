@@ -13,7 +13,7 @@ import { resolveConfig } from '../src/config.js';
 import { MEMORY_INSTRUCTIONS } from '../src/inject.js';
 import { readMetrics, recordRead, recordRecall } from '../src/metrics.js';
 import { registerScheduler } from '../src/scheduler.js';
-import { archiveCandidates, buildFocus } from '../src/dream-focus.js';
+import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall } from '../src/recall.js';
 import { registerInjection } from '../src/inject.js';
 import { callHttp, commandEnv, httpEnv, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
@@ -55,8 +55,8 @@ test('a body change through memory_update is recorded as a correction; a subagen
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [], 'a description-only edit is not a body correction');
 });
 
-test('buildFocus prioritizes recalled actionable notes and excludes recall-only and archive-only notes', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'project', archiveHintDays: 30 });
+test('buildFocus prioritizes recalled actionable notes and excludes recall-only and idle notes', async (t) => {
+  const env = await toolsEnv(t, { userMemory: 'project' });
   const store = env.pctx.store;
   const note = (name, extra = {}) => store.saveEntry({ name, type: 'project', description: name, content: `STATUS: current\n${name} fact.`, ...extra });
   const corrected = await note('corrected');
@@ -86,14 +86,6 @@ test('buildFocus prioritizes recalled actionable notes and excludes recall-only 
   assert.match(focus.text, /also-missing\.js.*missing/);
   assert.ok(focus.text.indexOf(corrected.file) < focus.text.indexOf(brokenRecent.file));
   assert.doesNotMatch(focus.text, /deleted_since|quiet|project_recalled|project_old/);
-});
-
-test('archiveCandidates needs both no recent read/recall and no recent write', () => {
-  const now = Date.parse('2026-11-18T00:00:00Z');
-  const old = new Date(now - 100 * DAY).toISOString();
-  const metrics = { entries: { 'read.md': { lastReadAt: now - DAY }, 'recalled.md': { lastRecallAt: now - 2 * DAY } } };
-  const entries = ['read.md', 'recalled.md', 'idle.md', 'fresh.md'].map((file) => ({ file, modified: file === 'fresh.md' ? new Date(now - DAY).toISOString() : old }));
-  assert.deepEqual(archiveCandidates(entries, metrics, 60, now), [{ file: 'idle.md', idleDays: 100 }]);
 });
 
 async function schedulerEnv(t, overrides = {}) {
@@ -482,16 +474,3 @@ test('an over-budget index keeps the most used entries first; the file on disk i
   assert.deepEqual(plain.text.split('\n').filter((line) => line.startsWith('- ')).map((line) => /\((.*?)\)/.exec(line)[1]), files.slice(0, 3));
 });
 
-test('the status lists archive candidates and /memory status says so', async (t) => {
-  const env = await commandEnv(t, { userMemory: 'project', archiveHintDays: 30 });
-  const saved = await env.pctx.store.saveEntry({ name: 'ancient', type: 'project', description: 'old', content: 'old body' });
-  const file = path.join(env.pctx.paths.memoryDir, saved.file);
-  await writeFile(file, (await readFile(file, 'utf8')).replace(/modified: .*/, `modified: ${new Date(Date.now() - 45 * DAY).toISOString()}`));
-  const { createStatusService } = await import('../src/status.js');
-  const payload = await createStatusService(env.runtime).status(env.pctx);
-  assert.deepEqual(payload.archive.candidates, [{ file: saved.file, idleDays: 45 }]);
-  assert.equal(payload.archive.days, 30);
-  const text = (await env.invokeMemory('status')).text;
-  assert.match(text, /archive candidates: project_ancient\.md/);
-  assert.equal((await env.pctx.store.listEntries()).length, 1, 'nothing was deleted');
-});

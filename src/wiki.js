@@ -12,7 +12,6 @@
  * @module dsh-cc-dream-memory/wiki
  */
 import { DEFAULTS } from './config.js';
-import { archiveCandidates } from './dream-focus.js';
 import { currentBody, currentFactsInContext, isCurrentPage, memoryBodyLines } from './memory-body.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { bodyHashOf } from './verification-ledger.js';
@@ -216,13 +215,11 @@ export function wikiLinkGraph(bodies, files, broken = new Map()) {
 
 /**
  * Lint signals of the pages, from what the host knows and nothing it would have
- * to judge: no inbound link, never verified, verified too long ago, not read or
- * recalled for a long time.
- * @param {{pages:Array<object>, links:object, metrics:object, archiveDays:number, now?:number}} input
- * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'unused'|'broken-link'|'needs-review', detail:string}>}
+ * to judge: no inbound link, never verified, verified too long ago.
+ * @param {{pages:Array<object>, links:object, now?:number}} input
+ * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'broken-link'|'needs-review', detail:string}>}
  */
-export function wikiHealth({ pages, links, broken = new Map(), corrections, files, metrics, archiveDays, modifiedSources = new Map(), sourceReview = new Set(), now = Date.now() }) {
-  const idle = new Map(archiveCandidates(pages, metrics, archiveDays, now).map(({ file, idleDays }) => [file, idleDays]));
+export function wikiHealth({ pages, links, broken = new Map(), corrections, files, modifiedSources = new Map(), sourceReview = new Set(), now = Date.now() }) {
   const health = [];
   for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
     const add = (kind, detail) => health.push({ file: page.file, kind, detail });
@@ -242,14 +239,13 @@ export function wikiHealth({ pages, links, broken = new Map(), corrections, file
     const verified = Date.parse(`${page.wikiVerified ?? ''}T00:00:00Z`);
     if (!page.wikiVerified || !Number.isFinite(verified)) add('unverified', 'no cited update recorded');
     else if (now - verified > WIKI_VERIFY_DAYS * DAY_MS) add('stale', `last cited update ${Math.floor((now - verified) / DAY_MS)} days ago`);
-    if (idle.has(page.file)) add('unused', `not read or recalled for ${idle.get(page.file)} days`);
   }
   return health;
 }
 
 /**
  * The pages Dream is told to re-check first: those nothing links to or whose
- * verification is missing or old, oldest verification first, then the unused.
+ * verification is missing or old, broken links first, then the oldest verification.
  * @returns {Array<{file:string, reasons:string[]}>}
  */
 export function wikiSuspects(health, pages, limit = WIKI_SUSPECT_PAGES) {
@@ -259,8 +255,7 @@ export function wikiSuspects(health, pages, limit = WIKI_SUSPECT_PAGES) {
     if (!byFile.has(file)) byFile.set(file, []);
     byFile.get(file).push({ kind, detail });
   }
-  const priority = (items) => items.some(({ kind }) => kind === 'broken-link') ? 2
-    : Number(items.some(({ kind }) => kind !== 'unused'));
+  const priority = (items) => Number(items.some(({ kind }) => kind === 'broken-link'));
   return [...byFile]
     .sort(([a, left], [b, right]) => priority(right) - priority(left)
       // An empty date sorts first: never verified is the oldest.
@@ -275,10 +270,10 @@ const LINKED_FILE_RE = /\]\(([^()\s]+\.md)\)/u;
 /**
  * Everything the status payload and Dream's prompt need to know about the wiki.
  * Retired pages (a STATUS other than current) are not part of it, as in the index.
- * @param {{store:import('./store.js').MemoryStore, entries?:object[], metrics:object, config:object, now?:number}} input
+ * @param {{store:import('./store.js').MemoryStore, entries?:object[], config:object, now?:number}} input
  *   `entries` is the listing the caller already has; `bodies` (file -> body) the bodies it already read.
  */
-export async function wikiOverview({ store, entries: known, bodies: readBodies, metrics, config, corrections, now = Date.now() }) {
+export async function wikiOverview({ store, entries: known, bodies: readBodies, config, corrections, now = Date.now() }) {
   const entries = known ?? await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
   const usage = await wikiUsage(store, files, readBodies);
@@ -306,7 +301,7 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   }
   const reviewPages = await mapNoteFiles(pages, async (page) => (!modifiedSources.has(page.file)
     && await store.wikiNeedsReview(page.cited, corrections, files) ? page.file : undefined));
-  const health = wikiHealth({ pages, links, broken, corrections, files, metrics, archiveDays: config?.archiveHintDays,
+  const health = wikiHealth({ pages, links, broken, corrections, files,
     modifiedSources, sourceReview: new Set(reviewPages), now });
   return {
     usage,

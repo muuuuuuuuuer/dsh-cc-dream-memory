@@ -29,7 +29,6 @@ import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersio
 import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
 import { metricsSummary, readMetrics, recordDismissal, recordWrite } from './metrics.js';
-import { archiveCandidates } from './dream-focus.js';
 import { assertWikiDeletes, emptyWikiSummary, wikiOverview } from './wiki.js';
 import {
   SECRET_DETECTED,
@@ -77,7 +76,6 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoExtractMaxItems',
   'subagentMemory',
   'userMemory',
-  'archiveHintDays',
   'autoExtractSkipExternal',
   'dreamAllowDelete',
   'dreamMaxTasks',
@@ -1219,8 +1217,7 @@ export function createStatusService(runtime) {
     stateView.settledCorrectionCount = snapshot.settledCorrections?.length ?? 0;
     stateView.openCorrectionCount = snapshot.correctionQueue?.length ?? 0;
     const metricsView = buildMetricsView(metricsSummary(rawMetrics, { topLimit: 5 }));
-    const archive = archiveCandidates(entries, rawMetrics, config.archiveHintDays);
-    const wiki = (await wikiOverview({ store, entries, bodies, metrics: rawMetrics, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
+    const wiki = (await wikiOverview({ store, entries, bodies, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
 
     return {
@@ -1261,7 +1258,6 @@ export function createStatusService(runtime) {
         memoryDir: user ? String(user.paths.memoryDir) : '',
         entries: userEntries,
       },
-      archive: { days: Number(config.archiveHintDays) || 60, candidates: archive },
       ...(sessionId === '' ? {} : (() => {
         const lastRecall = rt.getLastRecall?.(sessionId);
         return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId), ...(lastRecall ? { lastRecall } : {}) } };

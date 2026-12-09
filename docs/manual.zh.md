@@ -82,7 +82,7 @@ $DSH_HOME/cc-memory/
 
 日常与排障使用精简后的命令集合，浏览、编辑、删除、规则与恢复操作收拢在 Web「记忆」面板和 HTTP API 中：
 
-- `/memory`（或 `/memory status`）— 状态总览：开关状态、索引大小、条目数、本会话策略、归档候选、待审 Dream 状态与健康警告。
+- `/memory`（或 `/memory status`）— 状态总览：开关状态、索引大小、条目数、本会话策略、待审 Dream 状态与健康警告。
 - `/memory search <query> [--type= --limit=]` — 按标题、简介和当前正文检索（附 score 与片段）。
 - `/memory dream status [runId]` — 查看 Dream 状态、待切换副本、最近运行或指定 `runId` 进度。
 - `/memory dream run [--focus <主题>] [--memory-only] [--wait]` — 跑一轮整理（写进 `.dreams/shadow/` 副本，原记忆不动）；`--memory-only` 只整理已有笔记、不读对话；`--wait` 等待完成。

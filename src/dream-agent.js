@@ -56,7 +56,6 @@ import { MEMORY_SELECTION } from './rules.js';
 import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
 import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
-import { readMetrics } from './metrics.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
 import { pendingCounterexamples } from './recall-outcomes.js';
 import { bodyHashOf } from './verification-ledger.js';
@@ -1697,7 +1696,7 @@ export class DreamAgent {
           // injectedIndex returns a head object; the prompt wants its text.
           const index = String((await shadowStore.injectedIndex('project', { allowEntry: allowNote }))?.text || '');
           const shownSuspects = suspects.filter(({ file }) => visibleNotes.has(file)).slice(0, PROMPT_SUSPECTS);
-          const wikiSuspects = ((await wikiOverview({ store: shadowStore, metrics: await readMetrics(paths), config }).catch(() => null))?.suspects ?? [])
+          const wikiSuspects = ((await wikiOverview({ store: shadowStore, config }).catch(() => null))?.suspects ?? [])
             .filter(({ file }) => visibleNotes.has(file));
           const hasSessionSignal = (item) => (
             correctionQueue.some(({ sessionId }) => sessionId === item.id)

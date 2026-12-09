@@ -7,7 +7,7 @@ Run these in a DeepSeek Harness session. Run bare `/memory` to see the current s
 | Command | What it does |
 |---|---|
 | `/remember [--type=user\|feedback\|project\|reference] [--force] <text>` | Save one note. A duplicate or a contradiction of an existing note is refused unless you add `--force`; related notes are listed so you can check them |
-| `/memory` | Show status: plugin/auto-memory/auto-dream state, index size, entry count, per-conversation flags, archive candidates, pending Dream status, and health warnings |
+| `/memory` | Show status: plugin/auto-memory/auto-dream state, index size, entry count, per-conversation flags, pending Dream status, and health warnings |
 | `/memory status` | Same as bare `/memory` |
 | `/memory search <query> [--type=...] [--limit=10]` | Search names, descriptions, and current bodies |
 | `/memory undo` | Undo the most recent Dream switch (restoring touched notes and moving newly created notes to trash) |
