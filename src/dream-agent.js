@@ -603,6 +603,8 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
       const facts = !previous ? currentFactLines(stripObservedEvidence(content)) : [];
       const shortFact = facts.length === 1 && !facts[0].heading && !facts[0].fenced
         && facts[0].text.length <= 160 ? facts[0].text : '';
+      // Recall and the index pick a note by its description; a blank one is never chosen.
+      if (!wiki && !previous && !shortFact && !description) return `ERROR: ${file}: a new note needs a description; say when to open it in the index`;
       const requestedSources = normalizeSources(args.sources);
       if (isUserLayerFile(file) && requestedSources && requestedSources.length > 0) {
         return `ERROR: ${file}: shared user notes cannot carry repo-relative sources; record project code references in a project note instead`;

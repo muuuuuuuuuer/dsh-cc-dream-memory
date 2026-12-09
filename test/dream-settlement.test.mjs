@@ -53,7 +53,7 @@ test('a cross-sentence citation supports its original Chinese conclusions under 
   const quote = first + second;
   const { pctx, runtime, run } = await setup(t, {}, { s1: quote });
   const body = '## Aurora\n\n' + first + '\n' + second;
-  const result = await run([read('s1'), ['memory_write', { file: release, body, citations: [{ session_id: 's1', seq: 1, quote }] }]], 'run-chinese-span');
+  const result = await run([read('s1'), ['memory_write', { file: release, description: 'Aurora 代号', body, citations: [{ session_id: 's1', seq: 1, quote }] }]], 'run-chinese-span');
   assert.equal(result.ready, true);
   assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).ok, true);
   const applied = await runtime.dreamRun(pctx, result.runId);

@@ -269,9 +269,19 @@ test('automatic Dream compares prior failure and new verification, then recalls 
   env.setChild(async (_task, invoke) => {
     const prior = await invoke('dream_read_session', { session_id: 'failed', mode: 'work' });
     const current = await invoke('dream_read_session', { session_id: 'verified', mode: 'work' });
+    const first = !evidence;
     evidence = [prior, current];
+    if (first) {
+      const blank = await invoke('dream_submit', { done: false, changes: [{
+        file, op: 'write', type: 'project', name: 'Staging release check',
+        body: `Staging only. A stale manifest causes the release check to fail.\nFor staging, regenerate the manifest before the release check.\nRun \`${command}\`. Successful verification reports “Staging manifest verified.”`,
+        citations: [{ session_id: 'verified', seq: 3, quote: 'For staging, regenerate the manifest before the release check.' }],
+      }] });
+      // A short single fact is its own index line; a longer new note needs a description.
+      assert.match(blank, /a new note needs a description/u);
+    }
     const reply = await invoke('dream_submit', { done: false, changes: [{
-      file, op: 'write', type: 'project', name: 'Staging release check',
+      file, op: 'write', type: 'project', name: 'Staging release check', description: 'Staging release check fails on a stale manifest',
       body: `Staging only. A stale manifest causes the release check to fail.\nFor staging, regenerate the manifest before the release check.\nRun \`${command}\`. Successful verification reports “Staging manifest verified.”`,
       citations: [
         { session_id: 'failed', seq: 2, quote: 'Stale manifest detected.' },

@@ -17,6 +17,7 @@
 - Dream citations: a number inside a name such as `HERON-503` is checked as part of that name, not again on its own. A real-model Dream note was held for "staging/HERON-503"
 - Removed `inlineSmallStore`, the opt-in that put a whole small store into the session context. It was off by default and bypassed the recall and outcome record; notes reach a session through recall. An old value of the key is ignored.
 - Removed `dreamAutoApplySafe`, the opt-in that adopted a new Dream note without review when it quoted a whole user message. Every Dream change now waits for the reviewer. An old value of the key is ignored.
+- Dream: a new note longer than one short fact needs a description. Recall and the `MEMORY.md` index choose a note by its description; a real-model Dream note was adopted with a blank one, and the recall selector then passed it over for the exact failure it covers.
 
 ## 0.34.0 (2026-12-07)
 
