@@ -47,6 +47,7 @@ test('a cited result carries only its linked command and uses exit codes as exit
   assert.deepEqual(unsupported(`Run \`${command}\`. POLLEN_GATE_STALE with non-zero exit (17 observed) means the staging manifest is stale. Repeat step 1.`), []);
   assert.deepEqual(unsupported('Staging returned POLLEN_GATE_STALE and `[exit code: 17]`.'), []);
   assert.deepEqual(unsupported('3. Re-run the exact staging command when POLLEN_GATE_STALE appears.'), []);
+  assert.deepEqual(unsupported('When the staging Pollen manifest is stale (POLLEN_GATE_STALE), continue to step 3.'), []);
   for (const code of ['**17**', '_17_', '`17`']) {
     assert.deepEqual(unsupported(`Staging returned POLLEN_GATE_STALE with exit code ${code}.`), []);
   }

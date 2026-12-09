@@ -10,6 +10,7 @@
 - Applicability: "non-zero" in an `Applies when:` line is no longer read as a negation like "non-production". Before, a note whose condition said the check "exits non-zero" was marked verify-first and was never delivered after a failure. Found in a real-model run, where Dream wrote that phrase
 - Applicability: an `Applies when:` line that names the task's environment and only excludes other environments ("do not generalize to production") is usable for a task in the named one. Before, any negation made the note verify-first, so a failure recall delivered nothing from it. Dream adds exactly this kind of scope caveat. A negation about anything else ("never during a deploy freeze") still needs verification first
 - Failure recall: a procedure note with no section for another environment is sent whole, without its `## Observed Evidence` list, when it fits. Before, it was cut into paragraphs by keyword, and in real-model runs that kept missing the step, such as a command in a code block. The failure recall budget is 2,000 characters, up from 1,200; the prose of the notes Dream wrote in those runs was 620–1,469 characters
+- Dream citations: a number right after "step" ("continue to step 3", "steps 2 and 4", "第 3 步") is a reference into the note, not a value that needs a quote. Before, only a few verbs ("see", "repeat", "go to") were recognized, and a real-model correction was held for "continue to step 3"
 
 ## 0.34.0 (2026-12-07)
 

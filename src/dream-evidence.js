@@ -57,7 +57,8 @@ const DEFAULT_CHANGE_CUE_RE = /\b(?:default|defaults|always use|set to|switch(?:
 const EXIT_CODE_RE = /(?:\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status))?)[\s:=]+|(?:退出码|退出状态)(?:\s*(?:为|是|[:：=]))?\s*)(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
 const TEMPLATE_PLACEHOLDER_RE = /<[^<>\n]{1,40}>|\.{3}|…/gu;
 const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
-const STEP_REFERENCE = /\b(?:see|repeat|return to|go (?:back )?to|follow) step \d+\b|(?:见|重复|返回|回到)第?\s*\d+\s*步/giu;
+// A number right after "step" points into the note's own list, not at a fact.
+const STEP_REFERENCE = /\bsteps? \d+(?:(?:\s*,\s*|\s+(?:and|or|to)\s+|\s*[-–]\s*)\d+)*\b|(?:见|重复|返回|回到)第?\s*\d+\s*步|第\s*\d+\s*步/giu;
 const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
 
 /** Compare text ignoring case, whitespace, markdown and punctuation, while keeping signed numeric minus signs. */
