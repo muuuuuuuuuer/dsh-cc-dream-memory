@@ -200,8 +200,6 @@
   "settings.recallNone": "Off; the agent searches when it needs to",
   "settings.recallWholeStore": "Whole-store recall for small memories",
   "settings.recallWholeStoreHint": "Attach the full current memory store when it fits within the recall budget, falling back to model selection when larger.",
-  "settings.dreamAutoApplySafe": "Auto-adopt safe additive Dream notes",
-  "settings.dreamAutoApplySafeHint": "Automatically adopt low-impact new notes that quote a verified user message verbatim. They still have a backup and can be undone.",
   "settings.sessionHint": "Applies only to the active conversation.",
   "settings.sessionIsolate": "Isolate this session",
   "settings.sessionIsolateHint": "Blocks automatic inject/recall/extract/Dream AND blocks memory_read, memory_search, memory_save, and memory_update tools.",

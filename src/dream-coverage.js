@@ -1,6 +1,5 @@
 /**
- * Pure physical tool-observation inventory, Dream coverage meter, and
- * strictly-safe additive Dream auto-apply selection.
+ * Pure physical tool-observation inventory and Dream coverage meter.
  *
  * Extracted from `src/dream-agent.js` to keep the Dream orchestrator focused on
  * lifecycle, checkpoints, and subagent coordination.
@@ -10,10 +9,7 @@
 import { createHash } from 'node:crypto';
 import { eventText, isInjectedEvent, summarizeToolOutput } from './citation.js';
 import { isErrorResult, isMemoryToolName, localDate, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
-import { pendingDreams } from './dream-proposals.js';
 import { scanSecrets } from './secrets.js';
-import { isWikiFile } from './store.js';
-import { isUserLayerFile } from './user-layer.js';
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
@@ -129,43 +125,4 @@ export function toolCoverageGaps(observations, evidence) {
     if (prior.length > 0 && !prior.some((obs) => obs.outputHash === latest.outputHash)) newerSuccess.push(latest);
   }
   return { uncitedNonzero, newerSuccess: newerSuccess.slice(0, 4) };
-}
-
-/**
- * Identify strictly safe Dream proposal groups eligible for `dreamAutoApplySafe`:
- * Newly added direct notes quoting verified user messages verbatim, without
- * high-impact changes or overlap with any other pending Dream proposal.
- */
-export function selectSafeAutoApplyGroups({ groups = [], files = [], proofs = [], evidence = [], pendingSnapshot = null, runId = '' } = {}) {
-  const actionOf = new Map((Array.isArray(files) ? files : []).map((item) => [item.file, item.action]));
-  const proofOf = new Map((Array.isArray(proofs) ? proofs : []).map((item) => [item.file, item]));
-  const physicalEvidenceFiles = new Set(
-    (Array.isArray(evidence) ? evidence : [])
-      .filter((item) => item?.verified === true && item.role === 'user' && item.verbatimUserText === true && typeof item.file === 'string')
-      .map((item) => item.file),
-  );
-  const otherPendingFiles = new Set(
-    pendingDreams(pendingSnapshot)
-      .filter((batch) => batch?.runId && batch.runId !== runId)
-      .flatMap((batch) => (batch.files ?? []).map((item) => String(item?.file ?? '').toLowerCase())),
-  );
-  const safe = [];
-  for (const group of Array.isArray(groups) ? groups : []) {
-    const groupFiles = Array.isArray(group?.files) ? group.files : [];
-    if (groupFiles.length === 0) continue;
-    const eligible = groupFiles.every((file) => {
-      if (isWikiFile(file)) return false;
-      // Shared user notes are always held for the reviewer (and are never 'added').
-      if (isUserLayerFile(file)) return false;
-      if (actionOf.get(file) !== 'added') return false;
-      if (otherPendingFiles.has(String(file).toLowerCase())) return false;
-      if (!physicalEvidenceFiles.has(file)) return false;
-      const proof = proofOf.get(file);
-      if (proof?.kind !== 'citation' || proof.verbatimUserNote !== true || proof.requiresExplicitReview === true) return false;
-      if (proof.highImpact !== false || proof.unsupportedClaims?.length !== 0) return false;
-      return true;
-    });
-    if (eligible && typeof group.id === 'string' && group.id !== '') safe.push(group.id);
-  }
-  return safe;
 }

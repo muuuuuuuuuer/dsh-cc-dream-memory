@@ -15,7 +15,7 @@ import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { MemoryStore } from '../src/store.js';
 import { makeTempDir } from './helpers.mjs';
-import { streamOf, toolsEnv } from './v10-helpers.mjs';
+import { toolsEnv } from './v10-helpers.mjs';
 
 for (const interruptedAt of ['first-write', 'after-settlement']) {
   test('Dream switch recovers after a process exit at ' + interruptedAt, async (t) => {
@@ -147,47 +147,6 @@ for (const interruption of ['after the shared write', 'after settlement']) {
     await restarted.drain();
   });
 }
-
-test('only a new note reproducing an entire verified user statement can be auto-adopted', async (t) => {
-  const quote = 'Put screenshots in the shared design folder.';
-  const unrelated = 'All release notes need a second reviewer.';
-  for (const claimed of [unrelated, quote]) {
-    const { host, runtime, pctx, workspaceDir } = await toolsEnv(t, {
-      dreamAutoApplySafe: true, autoDreamEnabled: false, userMemory: 'project',
-    });
-    const id = 'evidence-session';
-    const file = 'project_rule.md';
-    const event = { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: quote }] } };
-    host.services.sessionQuery = {
-      filterSessions: async () => [{ header: { id, cwd: workspaceDir } }],
-      listEvents: async () => [event],
-      readSession: async () => ({ events: [event] }),
-      readEvent: async () => ({ events: [event] }),
-    };
-    host.services.llm.stream = ({ messages }) => {
-      if (messages.length > 1) return streamOf([{ type: 'finish', reason: { kind: 'stop' } }]);
-      const calls = [
-        ['session_read', { session_id: id, seq: 1 }],
-        ['memory_write', { file, body: claimed, citations: [{ session_id: id, seq: 1, quote }] }],
-        ['work_done', { session_id: id, through_seq: 1, summary: 'Checked the note.' }],
-      ];
-      return streamOf(calls.map(([name, args], i) => ({
-        type: 'block-end', block: { type: 'tool-call', id: 'call-' + i, name, arguments: args },
-      })).concat({ type: 'finish', reason: { kind: 'tool-calls' } }));
-    };
-    const result = await runtime.dream({ pctx, force: true, runId: 'citation-review' });
-    assert.equal(result.ready, true);
-    if (claimed === quote) {
-      assert.deepEqual(result.autoApplied, ['citation-review~1']);
-      assert.equal((await pctx.store.readEntry(file)).body, quote);
-    } else {
-      assert.equal(result.autoApplied, undefined);
-      await assert.rejects(pctx.store.readEntry(file), { code: 'NOT_FOUND' });
-      assert.equal(pctx.state.snapshot().dreamPending.length, 1);
-    }
-    await runtime.drain();
-  }
-});
 
 test('a native volatile edit refreshes open agents and keeps the host value at restart', async (t) => {
   const dir = await makeTempDir(t);

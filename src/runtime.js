@@ -72,7 +72,6 @@ const OVERRIDE_KEYS = [
   'autoExtract',
   'recallAfterToolFailure',
   'autoRecallWholeStore',
-  'dreamAutoApplySafe',
 ];
 
 function runtimeOverrides(data) {
@@ -976,11 +975,11 @@ export class MemoryRuntime {
    * memory is backed up first, so {@link undoLastDream} can put it back.
    * @param {{agent?:object, pctx?:object, reject?:string[]}} [options]
    */
-  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '', autoApply = false } = {}) {
+  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
     const projectContext = pctx ?? (agent ? await this.forAgent(agent) : undefined);
     if (!projectContext) return { ok: false, error: 'no-project' };
     try {
-      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, agent: agent ?? projectContext.agent, reject, defer, confirm, runId, autoApply });
+      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, agent: agent ?? projectContext.agent, reject, defer, confirm, runId });
       if (result?.ok === true) {
         try {
           this.invalidateAllInjections('dream-switch');

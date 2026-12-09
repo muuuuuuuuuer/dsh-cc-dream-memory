@@ -196,10 +196,8 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     const toolName = toolOrigin(event, events).trim();
     const rawEventText = eventText(event);
     const role = eventRole(event);
-    const verbatimUserText = role === 'user' && rawEventText.trim() === quote;
     const observedOutput = event.type === 'tool/result' ? summarizeToolOutput(rawEventText) : '';
     return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role,
-      ...(verbatimUserText ? { verbatimUserText: true } : {}),
       ...citationContext(rawEventText, wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
       ...(toolName ? { toolName } : {}),

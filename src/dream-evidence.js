@@ -494,18 +494,6 @@ export function bodyLineChanges(before, after) {
 }
 
 /**
- * Auto-adoption accepts a literal new note quoting one complete user message.
- * Preserve punctuation and case, and bind the index summary too. Inferences
- * and synthesized observations still use the ordinary Dream review.
- */
-function isVerbatimUserNote(entry, evidence) {
-  if (!entry) return false;
-  const quoteText = entry.body.replace(/^STATUS: current[ \t]*\r?\n/iu, '').trim();
-  if (!quoteText || entry.frontmatter?.description !== quoteText) return false;
-  return evidence.some((item) => item.verbatimUserText === true && item.role === 'user' && item.quote === quoteText);
-}
-
-/**
  * What the reviewer applies is the exact shadow bytes of each changed page. A
  * page counts as sourced when at least one checked citation was recorded for it;
  * a changed page without one stays 'missing' and needs a direct confirmation.
@@ -560,7 +548,6 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
       impactKinds,
       ...(assistantOnly ? { assistantOnly: true } : {}),
       requiresExplicitReview: kind === 'missing' || unsupportedClaims.length > 0 || highImpact,
-      ...(action === 'added' && isVerbatimUserNote(next, fileEvidence) ? { verbatimUserNote: true } : {}),
       kind,
       ...(dest && dest !== file ? { dependsOn: dest } : {}),
     });

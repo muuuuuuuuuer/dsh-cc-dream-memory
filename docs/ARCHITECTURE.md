@@ -63,7 +63,7 @@
 | 文件 | 职责 | 关键导出 |
 |---|---|---|
 | `index.js` | 插件入口：可选导出 Schemastery `Config`（含 `.volatile()` 动态开关）、`resolveConfig` → `MemoryRuntime` → `mount()` 各能力（含可选 `sessionProjections`）；整体 try/catch；统一清理 | `apply`, `Config`, `inject=['tools','systemPrompt']` |
-| `src/config.js` | 行配置校验/默认值/clamp/冻结（解包 Schemastery `.volatile()` 包装器，包含 `autoRecallWholeStore`、`dreamAutoApplySafe`、`recallAfterToolFailure`） | `DEFAULTS`, `resolveConfig(raw)` |
+| `src/config.js` | 行配置校验/默认值/clamp/冻结（解包 Schemastery `.volatile()` 包装器，包含 `autoRecallWholeStore`、`recallAfterToolFailure`） | `DEFAULTS`, `resolveConfig(raw)` |
 | `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存）、live `.volatile()` 同步 + `configEditor` 单源写回（自动清理已同步的 `.plugin-state.json` 键）、rules 读写、持久化召回暴露反馈、dream 入口、含全局 `all:true` 的注入失效广播 | `MemoryRuntime` |
 | `src/store.js` + `src/store-search.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性；`store-search.js` 独立负责分词、相关性打分与片段提取 | `MemoryStore`, `searchTokens`, `scoreSearchEntry`, `buildSearchSnippets` |
 | `src/state.js` | 项目状态 JSON：dream 节奏、独立 `dreamPending` 提案队列、水位线、`recallOutcomes` 执行结果账本、`recallExposures` 跨重启暴露记录、`extractSeqs` 游标与会话标志 | `ProjectState` |
@@ -71,7 +71,7 @@
 | `src/trust.js` | 统一可信度优先级状态机（`stale > disputed > source-drifted > changed > verified > unverified`），防止执行失败或代码源漂移被绿色已核实徽章遮蔽 | `resolveEffectiveTrust` |
 | `src/projection.js` | 可选 DSH `ctx.sessionProjections` 纯同步投影（`ccMemoryActivity`）：追踪轮次、召回、工具失败、记忆写入与最近写入目标，忽略事件原引用返回 | `registerMemoryProjection`, `applyMemoryProjectionEvent` |
 | `src/scaffolds.js` | 可移除脚手架注册表（8 项：`zhAliases`、`idfRank`、`literalFallback`、`envRegex`、`wikiDedup`、`claimSupportRegex`、`digestFold`、`localeHeuristics`），支持按 `config.scaffolds` 或环境变量独立消融 | `SCAFFOLD_REGISTRY`, `resolveScaffolds`, `isScaffoldEnabled` |
-| `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计，以及 `selectSafeAutoApplyGroups`（低风险新增笔记逐字引用核验） | `collectToolObservations`, `toolCoverageGaps`, `selectSafeAutoApplyGroups` |
+| `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计 | `collectToolObservations`, `toolCoverageGaps` |
 | `src/write-review.js` | 正文合成：`STATUS: current` 标记、`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
 | `src/policy.js` | 写入策略：重复/相反停止写入，其余 advisory | `evaluateWrite`, `loadPolicyEntries` |
 | `src/tools.js` | 4 个 `memory_*` 工具（JSON Schema + output.render）；关闭态门控 | `registerTools` |
@@ -817,7 +817,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 ### 16.6 用户层与 Dream（`src/user-layer.js`）
 
 - `userMemory: 'global'` 时，Dream 的影子副本里除了项目笔记，还有共享用户笔记，名字加前缀 `user-layer--<file>`（提示词里有一段说明）。`prepareShadow` 把它们和项目笔记一起复制并记基线哈希；Dream 用同样的读、`dream_submit` 工具和引用规则**只能修改或删除**它们（不能新建、不能作为 `moved_to`/`merges` 的两端）。
-- 这类改动的 proof 一律标 `highImpact` 和 `requiresExplicitReview`，切换时必须在 `confirm` 里点名；`selectSafeAutoApplyGroups` 也显式排除（它本来只收新增的文件），所以 `dreamAutoApplySafe` 永远不会自动采纳它们。
+- 这类改动的 proof 一律标 `highImpact` 和 `requiresExplicitReview`，切换时必须在 `confirm` 里点名。
 - 切换时的陈旧性检查：先在发布任何东西之前，核对实时用户笔记的 SHA-256 等于运行开始时记下的基线（`pending.base`）、且影子页等于审阅过的版本（proof 的 revision），否则整个切换返回 `conflict`，什么都不写；写入时再用 `expectedHash` 在用户库的写锁内核对一次。这是比较基线哈希，没有重走一遍证据流程，因为引用检查在项目侧已做过。
 - 项目发布期间持有用户库写锁。先备份共享笔记并在用户库记录即将写入正文和元数据的哈希，再发布到用户库。发布中断后，下一次从任何项目打开用户库都会先检查发布结果。恢复在用户库写锁下回滚未提交的改动，只修改本次涉及的索引行。`meta.json` 保留发布后版本的哈希。`/undo` 在恢复项目前检查共享笔记当前版本。用户已经编辑或重建该笔记时会报冲突，部分撤销后的重试也会识别已恢复的版本。
 - 审阅界面的 diff（`status.js` 的 `dreamDiff`）对这类文件用用户库里的当前文本做“之前”。

@@ -20,8 +20,8 @@ import { memoryHash, replacePassage } from './write-review.js';
 import { currentBody, currentFactLines, mergeObservedEvidence, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, duplicateWikiBody, wikiBatchProblems, wikiCreationGuidance, wikiOverview, wikiSizeProblem, wikiUsage, wikiUsageLine } from './wiki.js';
-import { collectToolObservations, formatToolObs, selectSafeAutoApplyGroups, toolCoverageGaps } from './dream-coverage.js';
-export { collectToolObservations, selectSafeAutoApplyGroups, toolCoverageGaps };
+import { collectToolObservations, formatToolObs, toolCoverageGaps } from './dream-coverage.js';
+export { collectToolObservations, toolCoverageGaps };
 import { describeLlmError } from './llm-call.js';
 import { scanSecrets } from './secrets.js';
 import { resolveIdentity } from './identity.js';
@@ -972,8 +972,7 @@ export class DreamAgent {
       }
     }
 
-    let safeAutoApplyGroupIds = [];
-    const runResult = await withFileLock(paths.lockFile, async () => {
+    return withFileLock(paths.lockFile, async () => {
       await state.read?.();
       await reconcileRunOutcomes(paths, state);
       await state.dropStaleShadowPending?.();
@@ -2075,16 +2074,6 @@ export class DreamAgent {
         }).catch((error) => warn('record run statistics', error));
         await save({ ...outcome, stage: 'done' });
         await clearCheckpoint();
-        if (config.dreamAutoApplySafe === true) {
-          safeAutoApplyGroupIds = selectSafeAutoApplyGroups({
-            groups,
-            files: diff.files,
-            proofs,
-            evidence: evidence.filter((item) => revisions.has(item.file)),
-            pendingSnapshot: state.snapshot(),
-            runId,
-          });
-        }
         return finish({
           ok: true,
           ready: true,
@@ -2127,19 +2116,5 @@ export class DreamAgent {
         return finish({ ok: false, error: message, runId });
       }
     }, { ttlMs: config.lockTtlMs, waitMs: 2_000, strict: true, reclaimDeadOwner: true });
-
-    if (runResult?.ok === true && runResult?.ready === true && safeAutoApplyGroupIds.length > 0 && typeof this.runtime?.switchDream === 'function') {
-      const autoApplied = [];
-      for (const groupId of safeAutoApplyGroupIds) {
-        try {
-          const switched = await this.runtime.switchDream({ pctx, agent, runId: groupId, autoApply: true });
-          if (switched?.ok === true) autoApplied.push(groupId);
-        } catch (error) {
-          warn('safe auto-apply dream group', error);
-        }
-      }
-      if (autoApplied.length > 0) return { ...runResult, autoApplied };
-    }
-    return runResult;
   }
 }

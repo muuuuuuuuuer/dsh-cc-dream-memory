@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { selectSafeAutoApplyGroups } from '../src/dream-agent.js';
 import { isUserLayerFile } from '../src/user-layer.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
@@ -87,7 +86,7 @@ test('without the shared layer Dream sees no user-layer notes', async (t) => {
 });
 
 test('an edit to a shared note is held: explicit confirmation, hash-checked, written to the user store', async (t) => {
-  const env = await setup(t, { dreamAutoApplySafe: true });
+  const env = await setup(t);
   env.child(async (invoke) => {
     await invoke('dream_read_session', { session_id: 's1' });
     const response = await propose([edit()])(invoke);
@@ -95,14 +94,11 @@ test('an edit to a shared note is held: explicit confirmation, hash-checked, wri
   });
   const result = await env.run();
   assert.equal(result.ok, true, result.error);
-  assert.equal(result.autoApplied, undefined, 'never applied without the reviewer');
   const pending = env.pending();
   assert.deepEqual(pending.files, [{ file: SHADOW_NAME, action: 'changed' }]);
   const [proof] = pending.proofs;
   assert.equal(proof.highImpact, true);
   assert.equal(proof.requiresExplicitReview, true);
-  assert.deepEqual(selectSafeAutoApplyGroups({ groups: pending.groups, files: pending.files, proofs: pending.proofs,
-    evidence: pending.evidence, pendingSnapshot: env.pctx.state.snapshot(), runId: pending.runId }), []);
   assert.match((await env.user.store.readEntry(USER_FILE)).body, /Rust engineer/u, 'nothing is live yet');
 
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId })).error, 'evidence-required');

@@ -127,7 +127,6 @@ test('C3: client.js includes the one-click Wiki Revise with Dream action and i18
 test('C6: extracted modules dream-coverage.js and store-search.js preserve exports and behavior', () => {
   assert.equal(dreamAgent.collectToolObservations, dreamCoverage.collectToolObservations);
   assert.equal(dreamAgent.toolCoverageGaps, dreamCoverage.toolCoverageGaps);
-  assert.equal(dreamAgent.selectSafeAutoApplyGroups, dreamCoverage.selectSafeAutoApplyGroups);
 
   const tokens = searchTokens('回滚部署 staging');
   assert.ok(tokens.includes('staging'));

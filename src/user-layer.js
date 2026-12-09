@@ -5,8 +5,7 @@
  * copy also holds the user-layer notes, named `user-layer--<file>`, so Dream
  * can read them and propose an edit or a deletion with the same tools and the
  * same citations as any other change. They differ in what happens next: such a
- * change always needs the reviewer's explicit confirmation (never the safe
- * auto-apply), it is checked against the live user note's hash before anything
+ * change always needs the reviewer's explicit confirmation, it is checked against the live user note's hash before anything
  * is published, and it is written to the user store, not the project.
  */
 

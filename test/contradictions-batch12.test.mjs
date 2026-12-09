@@ -1,9 +1,7 @@
 /**
  * Verification tests for Batch 1 & Batch 2 structural contradiction fixes:
- *   - Contradiction 1: small-store prefix inlining (no Turn 1 duplication),
- *     per-turn readCache, and fast-path already-shown source-drift rechecks.
- *   - Contradiction 2: auto-extract corrections are not held back by a pending Dream batch
- *     and Dream `selectSafeAutoApplyGroups` strictly additive physical-evidence filter.
+ *   - Contradiction 1: per-turn readCache and fast-path already-shown source-drift rechecks.
+ *   - Contradiction 2: auto-extract corrections are not held back by a pending Dream batch.
  *   - Contradiction 4: unified `resolveEffectiveTrust` priority order, UI `trustOf`
  *     consistency, and bounded `mergeObservedEvidence` with `## History` rollover.
  *   - Contradiction 5: single-source configEditor pruning from `.plugin-state.json`,
@@ -19,7 +17,6 @@ import vm from 'node:vm';
 import { resolveConfig } from '../src/config.js';
 import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import { selectSafeAutoApplyGroups } from '../src/dream-agent.js';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { currentBody, mergeObservedEvidence } from '../src/memory-body.js';
 import { resolveEffectiveTrust } from '../src/trust.js';
@@ -160,48 +157,6 @@ test('C2: auto-extract applies a user correction to a project file currently que
   assert.equal(res.written, 1);
   assert.notEqual(res.reason, 'pending-dream-target');
   assert.match((await env.pctx.store.readEntry(saved.file)).body, /Use staging-b/, 'the correction applies; the pending group goes stale via its base hash');
-});
-
-test('C2: selectSafeAutoApplyGroups accepts only strictly additive verbatim user-cited non-high-impact direct notes', () => {
-  const safe = selectSafeAutoApplyGroups({
-    runId: 'run-new',
-    groups: [
-      { id: 'run-new~1', files: ['project_safe.md'] },
-      { id: 'run-new~2', files: ['project_edited.md'] },
-      { id: 'run-new~3', files: ['project_highimpact.md'] },
-      { id: 'run-new~4', files: ['wiki_guide.md'] },
-      { id: 'run-new~5', files: ['project_overlap.md'] },
-      { id: 'run-new~6', files: ['project_assistant_only.md'] },
-    ],
-    files: [
-      { file: 'project_safe.md', action: 'added' },
-      { file: 'project_edited.md', action: 'changed' },
-      { file: 'project_highimpact.md', action: 'added' },
-      { file: 'wiki_guide.md', action: 'added' },
-      { file: 'project_overlap.md', action: 'added' },
-      { file: 'project_assistant_only.md', action: 'added' },
-    ],
-    proofs: [
-      { file: 'project_safe.md', kind: 'citation', verbatimUserNote: true, highImpact: false, unsupportedClaims: [] },
-      { file: 'project_edited.md', kind: 'citation', verbatimUserNote: true, highImpact: false, unsupportedClaims: [] },
-      { file: 'project_highimpact.md', kind: 'citation', verbatimUserNote: true, highImpact: true, unsupportedClaims: [] },
-      { file: 'wiki_guide.md', kind: 'citation', verbatimUserNote: true, highImpact: false, unsupportedClaims: [] },
-      { file: 'project_overlap.md', kind: 'citation', verbatimUserNote: true, highImpact: false, unsupportedClaims: [] },
-      { file: 'project_assistant_only.md', kind: 'citation', verbatimUserNote: true, highImpact: false, unsupportedClaims: [] },
-    ],
-    evidence: [
-      { file: 'project_safe.md', verified: true, verbatimUserText: true, role: 'user' },
-      { file: 'project_edited.md', verified: true, verbatimUserText: true, role: 'user' },
-      { file: 'project_highimpact.md', verified: true, verbatimUserText: true, role: 'user' },
-      { file: 'wiki_guide.md', verified: true, verbatimUserText: true, role: 'user' },
-      { file: 'project_overlap.md', verified: true, verbatimUserText: true, role: 'user' },
-      { file: 'project_assistant_only.md', verified: true, role: 'assistant' },
-    ],
-    pendingSnapshot: {
-      dreamPending: [{ runId: 'run-older', files: [{ file: 'project_overlap.md', action: 'changed' }] }],
-    },
-  });
-  assert.deepEqual(safe, ['run-new~1']);
 });
 
 // ---------------------------------------------------------------------------

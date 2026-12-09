@@ -22,7 +22,6 @@ import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { untilAborted } from './dream-transcript.js';
-import { selectSafeAutoApplyGroups } from './dream-coverage.js';
 import { applyUserLayer, isUserLayerFile, restoreUserLayer, userLayerConflicts, userLayerNote, userLayerUndoConflicts, withUserLayer } from './user-layer.js';
 import {
   mergeIndexText,
@@ -165,15 +164,15 @@ export class DreamEngine {
    * @param {{pctx:object, agent?:object, reject?:string[], defer?:string[], confirm?:string[], runId?:string}} options
    * @returns {Promise<{ok:boolean, error?:string, conflicts?:object[], backupDir?:string, counts?:object, rejected?:string[], deferred?:string[], confirmedWithoutSource?:string[]}>}
    */
-  async switchShadow({ pctx, agent, reject = [], defer = [], confirm = [], runId = '', autoApply = false } = {}) {
+  async switchShadow({ pctx, agent, reject = [], defer = [], confirm = [], runId = '' } = {}) {
     if (!pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile, async () => {
       await pctx.state?.read?.();
-      return this.#switchShadow({ pctx, agent, reject, defer, confirm, runId, autoApply });
+      return this.#switchShadow({ pctx, agent, reject, defer, confirm, runId });
     }, { strict: true, reclaimDeadOwner: true });
   }
 
-  async #switchShadow({ pctx, agent, reject, defer, confirm, runId, autoApply, discardDeferred = false }) {
+  async #switchShadow({ pctx, agent, reject, defer, confirm, runId, discardDeferred = false }) {
     const store = pctx?.store;
     const paths = pctx?.paths;
     const state = pctx?.state;
@@ -185,13 +184,6 @@ export class DreamEngine {
     if (!target) return { ok: false, error: 'no-pending' };
     const { batch: pending, group } = target;
     const config = this.effectiveConfig;
-    if (autoApply && (config.enabled === false || config.autoMemoryEnabled === false || config.dreamAutoApplySafe !== true
-      || !group || !selectSafeAutoApplyGroups({
-        groups: [group], files: pending.files, proofs: pending.proofs, evidence: pending.evidence,
-        pendingSnapshot: state.snapshot(), runId: pending.runId,
-      }).includes(group.id))) {
-      return { ok: false, error: 'auto-apply-ineligible' };
-    }
     const shadowStore = new MemoryStore({ paths: shadowPathsOf(paths, pending.dir), getConfig: () => config });
     const stamp = timestampName(Date.now());
     const allChanges = pending.files ?? (await diffShadow({ store, shadowStore, base: pending.base })).files;
