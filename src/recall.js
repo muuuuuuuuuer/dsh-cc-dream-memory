@@ -63,7 +63,7 @@ const PINNED_TYPES = ['feedback', 'user'];
 const DEFAULT_MAX_CANDIDATES = 200;
 const QUERY_MAX_CHARS = 4_000;
 const FOLLOW_UP_CONTEXT_CHARS = 600;
-const FAILURE_RECALL_MAX_CHARS = 1_200;
+const FAILURE_RECALL_MAX_CHARS = 2_000;
 const FAILURE_OUTPUT_WINDOW = 1_600;
 const FOLLOW_UP = /(?:^\s*(?:and|also|what about|how about|why did it|where is it)\b|\b(?:that|those|same|previous)\b|那条|那个|那一步|那几|刚才|前面|上面|同样|这个|这些|它的|具体命令|还有吗|然后呢|那.+呢[？?]?$|^[^，。？！?!]{1,12}呢[？?]?$)/iu;
 const MANIFEST_DESCRIPTION_CHARS = 160;
@@ -169,6 +169,11 @@ function recallBodyWithinBudget(body, match, limit, applicability = '', whole = 
   // A slice chosen by word overlap can drop the step that answers the question.
   if (whole) return pointer;
   if (match) {
+    // A procedure read whole keeps its steps; a slice chosen by keywords can miss them.
+    if (match.wholeProse) {
+      const prose = `${lead}${stripObservedEvidence(text).trim()}`;
+      if (prose.length <= limit) return { text: prose, mode: 'full' };
+    }
     const readMore = match.includeReadMore === false ? '' : `\n${CLIPPED_BODY}`;
     const render = (parts) => `${lead}${parts.map((part) => part.text).join('\n\n')}${readMore}`;
     const parts = [matchedPassage(lines, match)];
@@ -1141,6 +1146,8 @@ function failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex) {
   const isRuleOnly = (paraFacts) => paraFacts.length > 0 && paraFacts.every((fact) => HEADER_RULE_LINE_RE.test(ownText(fact)));
   const primaryFacts = byParagraph.get(match.paragraphStart) ?? [];
   const primaryIsRuleOnly = isRuleOnly(primaryFacts);
+  // With no section for another environment, the note can be sent whole.
+  const wholeProse = [...byParagraph.values()].every(compatibleParagraph);
   const companions = [];
   for (const [paraStart, paraFacts] of byParagraph) {
     if (paraStart === match.paragraphStart) continue;
@@ -1161,10 +1168,10 @@ function failureRecallMatch(entry, match, matchesFailure, scope, useEnvRegex) {
       hasFailureHit || paraFacts.some((fact) => /`[^`\n]+`/u.test(fact.text)));
     if (remedyIdx >= 0) {
       const primary = extraMatches.splice(remedyIdx, 1)[0];
-      return { ...primary, excerptOnly: true, extraMatches: [match, ...extraMatches], includeReadMore: false };
+      return { ...primary, excerptOnly: true, extraMatches: [match, ...extraMatches], includeReadMore: false, wholeProse };
     }
   }
-  return { ...match, excerptOnly: true, extraMatches, includeReadMore: false };
+  return { ...match, excerptOnly: true, extraMatches, includeReadMore: false, wholeProse };
 }
 
 function toolCallScope(data) {

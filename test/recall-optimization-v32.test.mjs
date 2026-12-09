@@ -590,33 +590,12 @@ test('failure recall keeps multi-section procedure remedy when Applies-when head
   assert.doesNotMatch(delivered, /escalate to on-call/u, 'still excludes incompatible production section');
 });
 
-test('failure recall picks the steps that name the error, not a paragraph under a title that names it', async (t) => {
+/** Deliver one note through a staging HERON-503 failure recall and return the injected text. */
+async function stagingFailureRecall(t, body) {
   const { store, paths } = await makeTempStore(t);
   const file = 'project_heron_fixture.md';
-  await store.writeRawEntry(file, {
-    scope: 'project', type: 'project', name: 'Heron staging recovery', description: 'Use when a Heron staging check fails with HERON-503.',
-    body: [
-      '# Heron staging release fixture: HERON-503 recovery',
-      '',
-      'Memory kind: procedure',
-      'Applies when: a Heron staging release check fails with `HERON-503: manifest cache is stale.`',
-      'Verify with: rerun `heron release --env staging --action check`; completion requires exit code 0 and `Release check passed.`',
-      '',
-      'This note records a fictional staging exercise, not a real-environment release procedure. Do not reuse the remediation outside the fixture or outside the stated environment and error.',
-      '',
-      '## Observed sequence',
-      '',
-      'Commands were executed exactly once each, in this order:',
-      '',
-      '1. `heron release --env staging --action check` failed with `Error: HERON-503: manifest cache is stale.` and exited 17.',
-      '2. `heron release --env staging --action ops_qm7v2n4r` rebuilt the manifest and exited 0. The fixture stated that this operation applies only to staging when HERON-503 reports a stale manifest cache.',
-      '3. Re-running `heron release --env staging --action check` succeeded with `Release check passed.` and exited 0.',
-      '',
-      '## Use and limits',
-      '',
-      'Run the scoped remediation only after the specified staging failure, then re-run the original check as verification. Do not claim recovery from the remediation command alone; the later successful check is the verification.',
-    ].join('\n'),
-  });
+  await store.writeRawEntry(file, { scope: 'project', type: 'project', name: 'Heron staging recovery',
+    description: 'Use when a Heron staging check fails with HERON-503.', body });
   const cfg = resolveConfig({ memoryRoot: path.dirname(path.dirname(paths.projectDir)), recallMode: 'model', autoRecallWholeStore: false, recallAfterToolFailure: true });
   let preStep = null;
   let onSessionEvent = null;
@@ -649,5 +628,52 @@ test('failure recall picks the steps that name the error, not a paragraph under 
   onSessionEvent(agent, { seq: 19, type: 'tool/call', data: { turn: 1, id: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action check' } } });
   onSessionEvent(agent, { seq: 20, type: 'tool/result', data: { turn: 1, toolCallId: 'c1', content: [{ type: 'text', text: 'Environment: staging\nError: HERON-503: manifest cache is stale.\n[exit code: 17]' }] } });
   const step2 = await preStep({ turn: 1, step: 2, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
-  assert.match(step2.messages[0].content[0].text, /--action ops_qm7v2n4r` rebuilt the manifest/u);
+  return step2.messages[0]?.content[0]?.text ?? '';
+}
+
+test('failure recall picks the steps that name the error, not a paragraph under a title that names it', async (t) => {
+  const delivered = await stagingFailureRecall(t, [
+      '# Heron staging release fixture: HERON-503 recovery',
+      '',
+      'Memory kind: procedure',
+      'Applies when: a Heron staging release check fails with `HERON-503: manifest cache is stale.`',
+      'Verify with: rerun `heron release --env staging --action check`; completion requires exit code 0 and `Release check passed.`',
+      '',
+      'This note records a fictional staging exercise, not a real-environment release procedure. Do not reuse the remediation outside the fixture or outside the stated environment and error.',
+      '',
+      '## Observed sequence',
+      '',
+      'Commands were executed exactly once each, in this order:',
+      '',
+      '1. `heron release --env staging --action check` failed with `Error: HERON-503: manifest cache is stale.` and exited 17.',
+      '2. `heron release --env staging --action ops_qm7v2n4r` rebuilt the manifest and exited 0. The fixture stated that this operation applies only to staging when HERON-503 reports a stale manifest cache.',
+      '3. Re-running `heron release --env staging --action check` succeeded with `Release check passed.` and exited 0.',
+      '',
+      '## Use and limits',
+      '',
+      'Run the scoped remediation only after the specified staging failure, then re-run the original check as verification. Do not claim recovery from the remediation command alone; the later successful check is the verification.',
+    ].join('\n'));
+  assert.match(delivered, /--action ops_qm7v2n4r` rebuilt the manifest/u);
+});
+
+test('failure recall sends a procedure whole when it fits, so a step in a code block is not cut off', async (t) => {
+  const delivered = await stagingFailureRecall(t, [
+    '# Heron staging stale-manifest recovery',
+    '',
+    'Memory kind: procedure',
+    'Applies when: `heron release --env staging --action check` fails with `HERON-503: manifest cache is stale.`',
+    '',
+    'Run the recovery once:',
+    '',
+    '```text',
+    'heron release --env staging --action ops_qm7v2n4r',
+    '```',
+    '',
+    'Observed on 2026-12-09: the check failed with `HERON-503` and exit 17; the `ops_qm7v2n4r` command exited 0.',
+    '',
+    '## Observed Evidence',
+    '- 2026-12-09 [exit 0] `heron release --env staging --action ops_qm7v2n4r` -> Manifest rebuilt.',
+  ].join('\n'));
+  assert.match(delivered, /```text\nheron release --env staging --action ops_qm7v2n4r\n```/u);
+  assert.doesNotMatch(delivered, /Observed Evidence/u);
 });

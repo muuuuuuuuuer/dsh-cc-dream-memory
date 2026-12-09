@@ -125,7 +125,7 @@ test('a tight failure reminder delivers the full matching procedure instead of s
   } } });
   const result = await agentCtx.preStep([], undefined, undefined, { turn: 1, step: 2 });
   const text = result.messages[0]?.content[0]?.text ?? '';
-  assert.ok(text.length <= 1200);
+  assert.ok(text.length <= 2000);
   assert.match(text, /Recent tool failure/u, JSON.stringify(env.runtime.getLastRecall('session-1')));
   assert.match(text, /--rebuild-manifest/u);
   assert.match(text, /Applies when: staging returns HERON-503/u);
