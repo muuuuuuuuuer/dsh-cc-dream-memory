@@ -290,7 +290,7 @@ test('v23 ledger: a whole-page record from the old format is not trusted', async
     .digest('hex')
     .slice(0, 16);
   await env.pctx.store._atomicWrite(
-    path.join(env.pctx.store._scopeDir('project'), 'verification.json'),
+    path.join(env.pctx.store._scopeDir('project'), '.verification.json'),
     `${JSON.stringify({ version: 1, entries: { [saved.file]: { hash: legacyHash, date: '2026-11-01', source: 'user-explicit' } } }, null, 2)}\n`,
   );
 

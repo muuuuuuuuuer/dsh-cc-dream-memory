@@ -141,19 +141,6 @@ test('session flags survive a reset of the state file', async (t) => {
   assert.equal('sessionFlags' in JSON.parse(await fs.readFile(stateFile, 'utf8')), false);
 });
 
-test('flags an older state file carried are moved to the flags file once', async (t) => {
-  const { stateFile, flagsFile } = await tmpState(t);
-  await fs.writeFile(stateFile, JSON.stringify({ sessionFlags: { old: { learn: false } } }), 'utf8');
-  const state = new ProjectState({ stateFile });
-  await state.ensureSession('s1'); // a plain state write must not drop them first
-  assert.equal(state.flagsOf('old').learn, false);
-  assert.equal(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags.old.learn, false);
-  assert.equal('sessionFlags' in JSON.parse(await fs.readFile(stateFile, 'utf8')), false);
-  // The flags file is authoritative from now on.
-  await state.setSessionFlag('old', 'learn', true);
-  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).old, undefined);
-});
-
 test('old stored revoke and use are read as learn off and isolate on, and dropped on the next write', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   await fs.writeFile(flagsFile, JSON.stringify({ sessionFlags: {

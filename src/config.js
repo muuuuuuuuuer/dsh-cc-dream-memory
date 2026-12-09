@@ -157,12 +157,9 @@ export function resolveConfig(raw, { env, tuning } = {}) {
   // Claude Code parity: this environment variable turns auto memory off for
   // every session, whatever the row config says.
   const offByEnv = isAutoMemoryDisabledByEnv(env);
-  // Normalize old profile keys at the configuration boundary. The runtime
-  // sees one complete analyzer selection, or uses the host default.
-  const analyzerProvider = text(input.dreamAnalyzerProvider, '').trim();
-  const analyzerModel = text(input.dreamAnalyzerModel, '').trim();
-  const provider = analyzerProvider && analyzerModel ? analyzerProvider : text(input.dreamProvider, '').trim();
-  const model = analyzerProvider && analyzerModel ? analyzerModel : text(input.dreamModel, '').trim();
+  // The runtime sees one complete analyzer selection, or uses the host default.
+  const provider = text(input.dreamAnalyzerProvider, '').trim();
+  const model = text(input.dreamAnalyzerModel, '').trim();
   const recallProvider = text(input.recallProvider, DEFAULTS.recallProvider).trim();
   const recallModel = text(input.recallModel, DEFAULTS.recallModel).trim();
   const recallPair = recallProvider !== '' && recallModel !== '';

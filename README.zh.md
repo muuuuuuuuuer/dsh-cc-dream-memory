@@ -65,8 +65,8 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/ds
 - 用 `/memory dream run --focus "CI 故障排查与验证"` 整理指定任务。在 **Dream** 查看证据并采纳所选改动，在 **Wiki** 打开已采纳的指南。用 `/memory undo` 撤销上次采纳。
 - 用 `/memory session isolate on` 关闭本会话的记忆使用、学习和记忆工具。
 - 在 **记忆 → 设置 → 记忆规则** 写你自己的补充，相当于记忆版的 CLAUDE.md。内置规则始终生效，同一张卡片里可以展开查看。
-- 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。旧版 v1/v2 备份仍可恢复，但无法补出当时未保存的撤回记录。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
-- 如果旧项目目录与新目录都已有内容，核对旧目录的 `.project-root` 后，运行提示中的 `/memory import --format=legacy "<旧目录>"`。默认跳过同名笔记，并保留旧目录。
+- 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。0.33.0 之前生成的 v1/v2 备份无法恢复。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
+- 0.33.0 之前版本写下的记忆不会被读取或迁移。状态警告提示这一点时，先安装 0.34、打开该项目一次完成迁移，再升级。
 
 记忆保存在本机的 `$DSH_HOME/cc-memory/`。启用模型功能时，召回会把候选片段发给所配置的模型服务，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
 

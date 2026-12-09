@@ -268,8 +268,9 @@ test('v7 status: deleteFile is gated by dreamAllowDelete, trash lists, and trash
 test('v7 status: restore supports a whole backup, a single backup file, and rejects escapes', async (t) => {
   const env = await seedStatusEnv(t);
   const backupId = '2026-11-07T10-00-00';
-  const backupDir = path.join(env.paths.dreamsDir, backupId);
+  const backupDir = path.join(env.paths.dreamsDir, backupId, 'memory');
   await mkdir(backupDir, { recursive: true });
+  await writeFile(path.join(backupDir, '..', 'meta.json'), JSON.stringify({ kind: 'dream-switch' }), 'utf8');
   await writeFile(path.join(backupDir, 'user_backup_a.md'), memoryFileText('backup a', 'A body'), 'utf8');
   await writeFile(path.join(backupDir, 'user_backup_b.md'), memoryFileText('backup b', 'B body'), 'utf8');
 
@@ -403,8 +404,9 @@ async function httpEnv(t, configOverrides = {}) {
 test('v7 http: new backup/trash/restore endpoints work and stay authenticated', async (t) => {
   const env = await httpEnv(t);
   const backupId = '2026-11-07T10-00-00';
-  const backupDir = path.join(env.paths.dreamsDir, backupId);
+  const backupDir = path.join(env.paths.dreamsDir, backupId, 'memory');
   await mkdir(backupDir, { recursive: true });
+  await writeFile(path.join(backupDir, '..', 'meta.json'), JSON.stringify({ kind: 'dream-switch' }), 'utf8');
   await writeFile(path.join(backupDir, 'user_http_backup.md'), memoryFileText('http backup', 'body'), 'utf8');
   await mkdir(path.join(env.paths.trashRoot, backupId), { recursive: true });
   await writeFile(path.join(env.paths.trashRoot, backupId, 'user_http_trash.md'), memoryFileText('http trash', 'body'), 'utf8');
@@ -553,8 +555,9 @@ async function commandHarness(t, configOverrides = {}) {
 test('v7 service & commands: backups/trash/restore work via service while retired CLI verbs error', async (t) => {
   const env = await commandHarness(t, { dreamAllowDelete: true });
   const batchId = '2026-11-07T11-00-00';
-  const backupDir = path.join(env.paths.dreamsDir, batchId);
+  const backupDir = path.join(env.paths.dreamsDir, batchId, 'memory');
   await mkdir(backupDir, { recursive: true });
+  await writeFile(path.join(backupDir, '..', 'meta.json'), JSON.stringify({ kind: 'dream-switch' }), 'utf8');
   await writeFile(path.join(backupDir, 'user_cmd_backup.md'), memoryFileText('cmd backup', 'body'), 'utf8');
   const trashDir = path.join(env.paths.trashRoot, batchId);
   await mkdir(trashDir, { recursive: true });

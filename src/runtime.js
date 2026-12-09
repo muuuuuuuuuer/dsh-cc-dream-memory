@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
-import { prepareProjectDir } from './project-dir.js';
+import { detectPre033Layout } from './project-dir.js';
 import { resolveIdentity } from './identity.js';
 import { MemoryStore, renameWithRetry } from './store.js';
 import { DreamEngine } from './dream.js';
@@ -734,8 +734,7 @@ export class MemoryRuntime {
       return shared;
     }
     const promise = (async () => {
-      // Move an older-named directory first: nothing may open files in the new one before that.
-      const paths = await prepareProjectDir(planned);
+      const paths = await detectPre033Layout(planned);
       // Live provider: runtime toggles must reach an already-open store.
       const store = new MemoryStore({
         paths, getConfig: () => this.config,

@@ -20,8 +20,8 @@ import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
 import { evidenceSessionReader, memorySourceStatus } from './memory-source-policy.js';
-import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup, importLegacyProject } from './import-export.js';
-import { RUN_DIR_RE, dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
+import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from './import-export.js';
+import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
 import { memoryInstructions } from './inject.js';
@@ -409,10 +409,8 @@ async function readRestoreBytes(file, { optional = false } = {}) {
 }
 
 /**
- * Resolve one backup batch under `<projectDir>/.dreams/`:
- * - current Dream switch batches store notes inside `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`);
- * - legacy v7 flat backup directories store notes directly inside `<id>/`;
- * - `shadow/` and Dream run directories (`manifest.json` / `checkpoint.json` / `<runId>`) are never backups.
+ * Resolve one backup batch under `<projectDir>/.dreams/`: Dream switch batches store notes inside
+ * `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`). `shadow/` and Dream run directories are never backups.
  */
 async function resolveBackupBatch(baseDir, id, dirInfo) {
   if (typeof baseDir !== 'string' || baseDir === '' || typeof id !== 'string' || id === '' || id === 'shadow') {
@@ -430,8 +428,7 @@ async function resolveBackupBatch(baseDir, id, dirInfo) {
   }
   if (!info.isDirectory()) return null;
   const meta = await readJsonSafe(path.join(dir, 'meta.json'));
-  if (meta) {
-    if (meta.kind !== 'dream-switch') return null;
+  if (meta?.kind === 'dream-switch') {
     const sourceDir = path.join(dir, 'memory');
     const memInfo = await fs.lstat(sourceDir).catch(() => null);
     if (!memInfo?.isDirectory()) return null;
@@ -443,18 +440,7 @@ async function resolveBackupBatch(baseDir, id, dirInfo) {
       files: await listDirFiles(sourceDir, { notesOnly: true }),
     };
   }
-  if (RUN_DIR_RE.test(id)) return null;
-  const [hasManifest, hasCheckpoint] = await Promise.all([
-    fs.stat(path.join(dir, 'manifest.json')).then(() => true, () => false),
-    fs.stat(path.join(dir, 'checkpoint.json')).then(() => true, () => false),
-  ]);
-  if (hasManifest || hasCheckpoint) return null;
-  return {
-    id,
-    at: timestampOf(id, info.mtimeMs),
-    sourceDir: dir,
-    files: await listDirFiles(dir, { notesOnly: true }),
-  };
+  return null;
 }
 
 /**
@@ -986,14 +972,12 @@ export function createStatusService(runtime) {
     const sourceDir = String(request?.sourceDir ?? request?.path ?? '').trim();
     if (sourceDir === '') throw coded('invalid-path', 'a source directory path is required');
     const requestedFormat = String(request?.format ?? 'auto').toLowerCase();
-    if (!['auto', 'claude', 'full', 'legacy'].includes(requestedFormat)) {
-      throw coded('invalid-format', 'format must be "auto", "claude", "full", or "legacy"');
+    if (!['auto', 'claude', 'full'].includes(requestedFormat)) {
+      throw coded('invalid-format', 'format must be "auto", "claude", or "full"');
     }
     const format = requestedFormat === 'auto' ? await detectImportFormat(sourceDir) : requestedFormat;
     const user = format === 'full' ? await rt.userContext?.(pctx) : null;
-    const result = format === 'legacy'
-      ? await importLegacyProject({ ...pctx, sourceDir, overwrite: request?.overwrite === true })
-      : format === 'full'
+    const result = format === 'full'
       ? await importFullBackup({
         paths: pctx.paths,
         sourceDir,

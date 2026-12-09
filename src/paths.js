@@ -281,7 +281,7 @@ export function buildPaths({ memoryRoot = '', homeDir = '', workspaceDir = '.', 
     projectRoot,
     workspaceRoot,
     // Set for a path-derived project only: the root that names the directory,
-    // and the pre-hash directory name older versions used (see project-dir.js).
+    // and the pre-0.33 directory name (see project-dir.js).
     ...(explicitId === '' ? { canonicalRoot, legacyProjectDirName: legacyProjectSlug(projectRoot) } : {}),
     projectId: explicitId,
     projectDirName,

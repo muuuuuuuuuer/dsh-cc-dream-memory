@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { withFileLock } from '../src/lock.js';
 import { recordVerifiedEntry } from '../src/verification-ledger.js';
-import { exportClaudeMemory, exportFullBackup, importFullBackup, importLegacyProject } from '../src/import-export.js';
+import { exportClaudeMemory, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 import { attachRecall, RECALL_SOURCE_KIND } from '../src/recall.js';
 import { registerInjection } from '../src/inject.js';
@@ -83,7 +83,7 @@ test('verification-ledger: non-ENOENT error fails instead of wiping existing ver
   await assert.rejects(() => recordVerifiedEntry({ store, scope: 'project', file: 'b.md', name: 'B', description: 'D', bodyHash: '5678', source: 'user' }));
 });
 
-test('import-export: overwrite restore does not leak overwritten provenance; legacy import keeps state-meta and expands ~', async (t) => {
+test('import-export: overwrite restore does not leak overwritten provenance', async (t) => {
   const env = await runtimeEnv(t);
   const backupDir = await makeTempDir(t, 'backup-prov-');
   const { store, state, paths } = env.pctx;
@@ -116,27 +116,6 @@ test('import-export: overwrite restore does not leak overwritten provenance; leg
   const exported = await service.exportMemory(env.pctx, { targetDir: claudeOut, format: 'claude' });
   assert.equal(exported.exportedFiles.includes('project_a.md'), true);
   assert.equal(exported.exportedFiles.includes('project_revoked.md'), false);
-});
-
-test('importLegacyProject: rejects relative .project-root and preserves state-meta.json', async (t) => {
-  const env = await runtimeEnv(t);
-  const legacyDir = path.join(env.pctx.paths.root, 'projects', env.pctx.paths.legacyProjectDirName);
-  const oldMemDir = path.join(legacyDir, 'memory');
-  await fs.mkdir(oldMemDir, { recursive: true });
-  await fs.writeFile(path.join(legacyDir, '.project-root'), '.', 'utf8');
-  await assert.rejects(
-    () => importLegacyProject({ paths: env.pctx.paths, sourceDir: legacyDir, store: env.pctx.store, state: env.pctx.state }),
-    /ownership/iu,
-  );
-  await fs.writeFile(path.join(legacyDir, '.project-root'), env.pctx.paths.canonicalRoot, 'utf8');
-  await fs.writeFile(path.join(oldMemDir, 'project_old.md'), stringifyFrontmatter({ name: 'old', type: 'project', description: 'old', modified: new Date().toISOString() }, 'STATUS: current\nOld body'), 'utf8');
-  await fs.writeFile(path.join(legacyDir, '.state.json'), JSON.stringify({
-    wikiCorrections: { 'project_old.md': '22222222-2222-4222-8222-222222222222' },
-    correctedFiles: ['project_old.md'],
-  }), 'utf8');
-  const merged = await importLegacyProject({ paths: env.pctx.paths, sourceDir: legacyDir, store: env.pctx.store, state: env.pctx.state });
-  assert.equal(merged.ok, true);
-  assert.equal(env.pctx.state.snapshot().wikiCorrections['project_old.md'], '22222222-2222-4222-8222-222222222222');
 });
 
 test('applicability: Chinese postposition 除外, combined negative clauses, and multi-section procedure', () => {

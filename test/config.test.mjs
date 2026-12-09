@@ -93,10 +93,6 @@ test('model choices take effect only as a provider and model pair', () => {
   const pair = resolveConfig({ dreamAnalyzerProvider: '  local  ', dreamAnalyzerModel: '  small  ' });
   assert.equal(pair.dreamAnalyzerProvider, 'local');
   assert.equal(pair.dreamAnalyzerModel, 'small');
-  // An old dreamProvider/dreamModel pair still selects the Dream model; the new keys win.
-  assert.equal(resolveConfig({ dreamProvider: 'old', dreamModel: 'old-model' }).dreamAnalyzerModel, 'old-model');
-  assert.equal(resolveConfig({ dreamProvider: 'old', dreamModel: 'old-model', dreamAnalyzerProvider: 'new', dreamAnalyzerModel: 'new-model' }).dreamAnalyzerModel, 'new-model');
-  assert.equal(Object.hasOwn(resolveConfig({ dreamProvider: 'old', dreamModel: 'm' }), 'dreamProvider'), false);
 });
 
 test('subagentMemory is off or shared; an old profile that says own loads as off', () => {

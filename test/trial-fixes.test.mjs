@@ -147,18 +147,6 @@ test('/remember does not cut a Latin word in half when it names the note', async
   assert.doesNotMatch(result.text, /mak(\s|$|\.md)/);
 });
 
-test('the verification ledger is a dot file and replaces the old file name', async (t) => {
-  const env = await toolsEnv(t);
-  const dir = env.pctx.store._scopeDir('project');
-  await fs.mkdir(dir, { recursive: true });
-  await fs.writeFile(path.join(dir, 'verification.json'), '{"version":2,"entries":{}}\n');
-  const { recordVerification } = await import('../src/verification-ledger.js');
-  await recordVerification({ store: env.pctx.store, file: 'project_note.md', name: 'note', description: 'd', body: 'A fact.' });
-  const names = await fs.readdir(dir);
-  assert.ok(names.includes('.verification.json'));
-  assert.ok(!names.includes('verification.json'));
-});
-
 test('a transport failure in one Dream turn is retried once', async () => {
   let calls = 0;
   const llm = {

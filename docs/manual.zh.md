@@ -317,6 +317,7 @@ profile 只能设这 14 项，其余键一律忽略。召回超时、自动抽�
 - **注册全部可清理**：prompt context、事件监听、定时器、HTTP 路由、index tap、工具、命令全部返回 disposer，统一挂在插件 `ctx.effect` 下；重载/卸载后不留监听、定时器或半注册状态（可反复 reload）。
 - **数据读取全容错**：`state.json` / `.plugin-state.json` / `memory-rules.md` 损坏或字段未知 → 回退默认并继续；索引孤儿/悬空行由 `auditIndex/reconcileIndex` 修复并记入 health warnings。
 - **数据与版本解耦**：记忆在 `~/.dsh/cc-memory`（`DATA_SCHEMA: 1`），插件升级/回滚不迁移、不删除数据。
+- **磁盘格式下限是 0.33.0**：更早版本写下的项目目录、状态与账本文件、Dream 备份目录和 v1/v2 备份不再读取，也不再迁移。若当前项目目录不存在、旧布局目录存在，`/memory status` 的警告会提示：先安装 0.34、打开该项目一次完成迁移，再升级。
 
 **健康检查**
 

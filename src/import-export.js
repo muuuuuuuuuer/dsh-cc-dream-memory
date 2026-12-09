@@ -14,12 +14,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ProjectState } from './state.js';
-import { buildUserPaths, projectLayout } from './paths.js';
+import { buildUserPaths } from './paths.js';
 import { evidenceSessionReader } from './memory-source-policy.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
-import { dreamSwitchJournalPath, recoverDreamSwitch } from './dream-shadow.js';
 import { withFileLock } from './lock.js';
-import { MemoryStore, isMemoryNoteFile, isWikiFile, renameWithRetry, sourceVersionsOf, WIKI_INDEX_FILE, wikiFieldsOf } from './store.js';
+import { isMemoryNoteFile, isWikiFile, renameWithRetry, sourceVersionsOf, WIKI_INDEX_FILE, wikiFieldsOf } from './store.js';
 import { saveRulesFile } from './rules.js';
 import { scanSecrets, secretScanDecision } from './secrets.js';
 import { matchesRecord, readLedger, restoreVerificationRecord } from './verification-ledger.js';
@@ -449,7 +448,7 @@ async function importBackupScopeLocked({ srcMemoryDir, ledgerFile, targetStore, 
   const skipped = [];
   const errors = [];
   const emptyIndex = !(await targetStore.indexText()).trim();
-  const names = (files ?? await listMarkdown(srcMemoryDir))
+  const names = files
     .filter((file) => file !== WIKI_INDEX_FILE)
     // Import regular notes before Wiki pages so cited_versions and wiki links resolve cleanly.
     .sort((a, b) => (isWikiFile(a) === isWikiFile(b) ? a.localeCompare(b) : (isWikiFile(a) ? 1 : -1)));
@@ -540,32 +539,6 @@ async function importBackupScopeLocked({ srcMemoryDir, ledgerFile, targetStore, 
   return { imported, wikiImported, skipped, errors };
 }
 
-// Reuse the portable backup path so merging old notes preserves provenance, hooks and withdrawals.
-export async function importLegacyProject({ paths, sourceDir, store, state, overwrite }) {
-  const resolvedSource = typeof sourceDir === 'string' ? expandHome(sourceDir.trim()) : '';
-  const expected = paths.legacyProjectDirName && path.join(paths.root, 'projects', paths.legacyProjectDirName);
-  if (!expected || resolvedSource === '' || path.relative(expected, path.resolve(resolvedSource)) !== '' || path.relative(paths.projectDir, expected) === '') {
-    throw new Error('Choose the legacy directory of this project');
-  }
-  const owner = (await fs.readFile(path.join(expected, '.project-root'), 'utf8')).trim();
-  const sameRoot = owner && path.isAbsolute(owner)
-    && targetKey(path.resolve(owner)) === targetKey(path.resolve(paths.canonicalRoot));
-  if (!sameRoot) throw new Error('Legacy project ownership must be confirmed first');
-  const legacy = { ...paths, ...projectLayout(expected), globalRulesFile: undefined };
-  const oldStore = new MemoryStore({ paths: legacy, getConfig: () => store.config,
-    writeRecovery: { file: dreamSwitchJournalPath(legacy), recover: recoverDreamSwitch } });
-  const oldState = new ProjectState(legacy);
-  await oldState.read().catch(() => {});
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-memory-legacy-'));
-  try {
-    await oldStore.withWriteTransaction(() => exportFullBackup({ paths: legacy, targetDir: temp, store: oldStore, state: oldState }));
-    const result = await importFullBackup({ paths, sourceDir: temp, store, state, overwrite });
-    return { ...result, format: 'legacy', sourceDir: expected };
-  } finally {
-    await fs.rm(temp, { recursive: true, force: true });
-  }
-}
-
 /**
  * Restore a full plugin backup written by {@link exportFullBackup}.
  */
@@ -578,48 +551,42 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
   } catch {
     return { ok: false, error: 'backup-manifest-missing', imported: [], skipped: [], errors: [] };
   }
-  if (manifest?.format !== BACKUP_FORMAT || ![1, 2, 3].includes(manifest.version)) {
+  if (manifest?.format !== BACKUP_FORMAT || manifest.version !== 3) {
     return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
   }
-  const files = manifest.version >= 2 ? manifest.files : undefined;
-  let snapshotDir = dir;
-  if (manifest.version >= 2) {
-    const validFiles = (value) => Array.isArray(value) && value.every(isMemoryNoteFile) && new Set(value).size === value.length;
-    if (!SNAPSHOT_ID_RE.test(manifest.snapshot ?? '') || !validFiles(files?.project) || !validFiles(files?.user)) {
-      return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
-    }
-    snapshotDir = path.join(dir, 'snapshots', manifest.snapshot);
-    if (!(await fs.stat(path.join(snapshotDir, 'project', 'memory')).then((stat) => stat.isDirectory(), () => false))) {
-      return { ok: false, error: 'backup-snapshot-missing', imported: [], skipped: [], errors: [] };
-    }
+  const files = manifest.files;
+  const validFiles = (value) => Array.isArray(value) && value.every(isMemoryNoteFile) && new Set(value).size === value.length;
+  if (!SNAPSHOT_ID_RE.test(manifest.snapshot ?? '') || !validFiles(files?.project) || !validFiles(files?.user)) {
+    return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
   }
-  if (manifest.version === 3) {
-    const ids = manifest.revokedSessions;
-    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim())) {
-      return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
-    }
-    if (ids.length) {
-      await new ProjectState(buildUserPaths({ memoryRoot: paths.root })).restoreRevocations(ids);
-      await (state?.restoreRevocations ? state : new ProjectState(paths)).restoreRevocations(ids);
-    }
+  const snapshotDir = path.join(dir, 'snapshots', manifest.snapshot);
+  if (!(await fs.stat(path.join(snapshotDir, 'project', 'memory')).then((stat) => stat.isDirectory(), () => false))) {
+    return { ok: false, error: 'backup-snapshot-missing', imported: [], skipped: [], errors: [] };
+  }
+  const ids = manifest.revokedSessions;
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id.trim())) {
+    return { ok: false, error: 'invalid-backup-format', imported: [], skipped: [], errors: [] };
+  }
+  if (ids.length) {
+    await new ProjectState(buildUserPaths({ memoryRoot: paths.root })).restoreRevocations(ids);
+    await (state?.restoreRevocations ? state : new ProjectState(paths)).restoreRevocations(ids);
   }
   const projectRes = await importBackupScope({
     srcMemoryDir: path.join(snapshotDir, 'project', 'memory'),
     ledgerFile: path.join(snapshotDir, 'project', '.verification.json'),
     targetStore: store,
-    files: files?.project,
+    files: files.project,
     overwrite,
   });
   let userRes = { imported: [], wikiImported: [], skipped: [], errors: [] };
   if (userStore) {
     const userMemDir = path.join(snapshotDir, 'user', 'memory');
-    const hasUser = files ? files.user.length > 0 : await fs.stat(userMemDir).then((s) => s.isDirectory(), () => false);
-    if (hasUser) {
+    if (files.user.length > 0) {
       userRes = await importBackupScope({
         srcMemoryDir: userMemDir,
         ledgerFile: path.join(snapshotDir, 'user', '.verification.json'),
         targetStore: userStore,
-        files: files?.user,
+        files: files.user,
         overwrite,
         prefix: 'user/',
       });

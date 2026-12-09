@@ -168,8 +168,7 @@ function emptyState() {
     // Per-session switches; only the off values are kept,
     // `{ [sessionId]: { learn?: false, isolate?: true } }`.
     // In memory only: they persist in `.session-flags.json` (see ProjectState),
-    // so resetting this file never drops a learn-off or isolate. An old state
-    // file may still carry them; they are moved over once.
+    // so resetting this file never drops a learn-off or isolate.
     sessionFlags: {},
     // Set when an unreadable state file was replaced by a fresh one:
     // `{ at, backup }` names the content-addressed copy of the old file.
@@ -289,9 +288,9 @@ function normalize(raw) {
   state.recallOutcomeReceipts = (Array.isArray(raw.recallOutcomeReceipts) ? raw.recallOutcomeReceipts : [])
     .filter((key) => typeof key === 'string').slice(-MAX_RECALL_RECEIPTS);
   // Avoid re-triggering a previously reviewed excerpt without counting it as full session coverage.
-  state.legacyDreamTriggerSeqs = Object.fromEntries(Object.entries(raw.legacyDreamTriggerSeqs ?? raw.microDreamSeqs ?? {})
+  state.legacyDreamTriggerSeqs = Object.fromEntries(Object.entries(raw.legacyDreamTriggerSeqs ?? {})
     .filter(([id, seq]) => id && Number.isSafeInteger(seq) && seq >= 0).slice(-MAX_SESSIONS));
-  state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt ?? state.lastDreamAt) || 0;
+  state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt) || 0;
   for (const key of [
     'lastDreamSummary',
     'lastError',
@@ -470,14 +469,12 @@ export class ProjectState {
   /** Read the authoritative state and session flags from disk (used by mutations and callers). */
   async read() {
     let raw;
-    let stateError;
     try {
       raw = await this._readForMutation();
-    } catch (error) {
-      stateError = error;
+    } catch {
       // Transient read error: keep the in-memory state (first writer wins).
     }
-    await this._refreshFlags(raw?.sessionFlags, stateError).catch(() => {});
+    await this._refreshFlags().catch(() => {});
     // Scheduling state does not own the independently persisted flags.
     if (raw !== undefined) this.state = { ...normalize(raw), sessionFlags: this.state.sessionFlags };
     this.loaded = true;
@@ -506,10 +503,9 @@ export class ProjectState {
     }
   }
 
-  async _writeState(state, { keepFlags = false } = {}) {
+  async _writeState(state) {
     const { sessionFlags, ...persisted } = state;
-    // Until the flags file holds them, an old state file's flags stay where they are.
-    await this._writeJson(this.stateFile, keepFlags ? state : persisted);
+    await this._writeJson(this.stateFile, persisted);
   }
 
   /** Mutate the latest persisted state under a cross-process lock. */
@@ -518,14 +514,9 @@ export class ProjectState {
       const raw = await this._readForMutation();
       const fresh = normalize(raw);
       // The flags are not part of this file; refresh them from their own file.
-      // An old state file's flags are moved over before this write drops them.
-      let flagsMoved = true;
-      fresh.sessionFlags = await this._refreshFlags(raw?.sessionFlags).catch(() => {
-        flagsMoved = false;
-        return normalizeSessionFlags(raw?.sessionFlags ?? this.state.sessionFlags);
-      });
+      fresh.sessionFlags = await this._refreshFlags().catch(() => this.state.sessionFlags);
       await mutator(fresh);
-      await this._writeState(fresh, { keepFlags: !flagsMoved });
+      await this._writeState(fresh);
       fresh.sessionFlags = this.state.sessionFlags;
       this.state = fresh;
       this.loaded = true;
@@ -587,16 +578,11 @@ export class ProjectState {
     return backup;
   }
 
-  /**
-   * The session flags to use. When the flags file is missing, the flags an
-   * older state file carried (`legacy`) are moved over once.
-   */
-  async _syncFlags(legacy, stateError) {
+  /** The session flags to use; a missing flags file means none are set. */
+  async _syncFlags() {
     let stored = await this._readFlags();
     if (stored === undefined) {
-      if (stateError) throw stateError;
-      const moved = normalizeSessionFlags(legacy);
-      stored = Object.keys(moved).length > 0 ? await this._mutateFlags(() => {}) : moved;
+      stored = {};
     } else if (!this.flagsMirrored) {
       const backup = await this._readFlagCopy(this.flagsBackupFile).catch(() => undefined);
       if (backup === undefined) stored = await this._mutateFlags(() => {});
@@ -605,10 +591,10 @@ export class ProjectState {
     return stored;
   }
 
-  async _refreshFlags(legacy, stateError) {
+  async _refreshFlags() {
     const revision = this.flagsRevision;
     try {
-      const flags = await this._syncFlags(legacy, stateError);
+      const flags = await this._syncFlags();
       // A local edit can finish while a read is still returning older bytes.
       if (this.flagsRevision === revision) {
         this.state.sessionFlags = flags;
@@ -625,10 +611,7 @@ export class ProjectState {
   /** Change the flags under their own cross-process lock; same discipline as the state file. */
   async _mutateFlags(mutator) {
     return withFileLock(this.flagsLockFile, async () => {
-      let flags = await this._readFlags();
-      if (flags === undefined) {
-        flags = normalizeSessionFlags((await this._readForMutation())?.sessionFlags);
-      }
+      let flags = await this._readFlags() ?? {};
       const before = { ...flags };
       mutator(flags);
       flags = normalizeSessionFlags(flags);
@@ -1130,9 +1113,7 @@ export class ProjectState {
 
   /** The flags on disk (fresh, for decisions that must not use a stale copy). */
   async readSessionFlags() {
-    let stateError;
-    const raw = await this._readForMutation().catch((error) => { stateError = error; });
-    return this._refreshFlags(raw?.sessionFlags, stateError);
+    return this._refreshFlags();
   }
 
   /** Whether this session is fully isolated from memory tools as well as automatic features. */

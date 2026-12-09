@@ -3,6 +3,7 @@
 - 版本 **0.34.0**（2026-12-07）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
+- 磁盘格式下限：**0.33.0**。0.33.0 之前的版本写下的项目目录布局、状态与账本文件、Dream 备份目录和 v1/v2 备份不再被读取，也不会被迁移；检测到旧目录时只给出提示（见 4.4 第 5 点）。
 
 ---
 
@@ -127,7 +128,6 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     │   └── ...
     ├── memory-rules.md                   # 可选：项目级注入规则覆盖
     ├── .memory-rules.log                 # rules 变更审计（scope/source/bytes/sha256）
-    ├── .project-root                     # 这个目录属于哪个项目根（迁移与冲突检查用，见 4.4）
     ├── .state.json                       # Dream 节奏、待审队列和成本摘要（不再含会话开关）
     ├── .session-flags.json               # 会话开关 learn/isolate（独立文件、独立锁，见第 16 节）
     ├── .metrics.json                     # 笔记使用计数（reads/recalls，跨进程合并）
@@ -282,7 +282,7 @@ Dream 在每轮独立的工作副本中生成改动。完成后只保留改动�
 2. 向上最多 30 层找 `.git`（目录或 worktree 的 `.git` 文件）；worktree 解析到共享主仓库，项目根归一化盘符大小写；没有则用工作目录本身。
 3. `projectDirNameOf(root)`（`src/paths.js`）先把根路径规范化（`realpath.native`、盘符大写；Windows/macOS 上路径解析不到时按小写折叠），再取 `projectSlug()` 的可读前缀（`--C-Users-me-repo-…`，与 `~/.dsh/sessions/<slug>` 同款）并追加规范化路径 sha1 的前 8 位，得到 `--C-Users-me-repo-1a2b3c4d--`。只靠 slug 会把 `my-app\api` 与 `my\app-api` 映射到同一目录，加哈希后两者分开；Windows/macOS 上 `Repo` 与 `repo` 仍归同一目录。显式 `projectId` 不加哈希。
 4. 记忆目录 = `<memoryRoot>/projects/<dir>/memory`；runtime 以最终的 **projectDir** 为缓存键，同仓库不同子目录共享 store/state。
-5. **旧目录迁移**在打开记忆文件前执行。插件按旧版算法定位目录，包括旧长度阈值和哈希后缀。没有归属标记时会检查现存的项目路径。发现多个匹配的根或无法完成检查时，旧目录留在原位，Memory 健康状态会提示归属待确认。迁移在同一旧目录的跨进程锁下进行。确认归属后先写 `.project-root`，再整体移动目录。改名失败时会告警，并继续使用已标记的旧目录。
+5. **0.33 之前的目录只检测、不迁移**。打开项目时（`src/project-dir.js` 的 `detectPre033Layout`），若当前目录不存在、而按 0.33 之前算法命名的目录（`legacyProjectSlug`，无哈希后缀）存在，插件不移动它，只在 `/status` 的 `warnings` 和控制台告警里提示：先安装 0.34、打开该项目一次完成迁移，再升级。
 
 ---
 
@@ -792,13 +792,13 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - `.state.json` 内容无法解析（空文件、截断、不是对象）时：把原文按内容命名备份为 `.state.json.corrupt-<sha256 前 12 位>`（`wx`，相同内容不重复备份），用全新状态继续，并在状态里记 `stateRecovery: {at, backup}`；控制台对每个损坏内容只告警一次。`/memory status` 的健康信息（`src/meta.js` 的 `buildHealth`）在 14 天内显示“状态文件曾损坏并被重置，旧文件保存在 …”。
 - 瞬时读错误（`EBUSY`/`EPERM`/`EACCES`）先重试 4 次，仍失败就抛出，**不写盘**：读不到不等于文件坏了，不能拿默认状态覆盖。
 - 状态和开关文件写入：临时文件 `open → write → fsync → close`，再 `renameWithRetry`，掉电后不会留下“改名了但内容没落盘”的文件。
-- 会话开关（`learn`/`isolate`）保存在独立加锁的 `.session-flags.json`，旧状态文件里的开关在首次读取时迁移。每次保存维护恢复副本。若写入中断，副本保留写入前和写入中的限制。主文件损坏时使用恢复副本，两份数据均无法确认时暂停受影响的记忆功能，并保留损坏文件供恢复。
+- 会话开关（`learn`/`isolate`）保存在独立加锁的 `.session-flags.json`。每次保存维护恢复副本。若写入中断，副本保留写入前和写入中的限制。主文件损坏时使用恢复副本，两份数据均无法确认时暂停受影响的记忆功能，并保留损坏文件供恢复。
 - `/memory session …` 在 `setSessionFlag` 抛错时返回明确的失败（“开关没有改变”）；`status.js` 里写笔记后的 `noteCorrected` 失败只告警，不再让保存报失败。
 - `scheduler.js`：自动抽取失败进入退避时，在退避结束处（+50ms）设一个 `unref` 的定时器重试，无需等下一个事件；关闭 runtime 时清除。定时器触发时先确认这条记录仍是当前的（没被新结果取代）。
 
-### 16.2 项目目录名与迁移
+### 16.2 项目目录名
 
-见 4.4 第 3–5 点（哈希目录名、`.project-root` 标记、迁移与失败回退）。`memory_save` 中带 `sources` 的 `type: user` 笔记留在项目里（来源只对这个项目有意义），回执说明“仍在项目、未进共享层”；真正写入用户层的保存会带上 `origin_project`（规范化的项目根）。
+见 4.4 第 3–5 点（哈希目录名、0.33 之前目录的检测）。`memory_save` 中带 `sources` 的 `type: user` 笔记留在项目里（来源只对这个项目有意义），回执说明“仍在项目、未进共享层”；真正写入用户层的保存会带上 `origin_project`（规范化的项目根）。
 
 ### 16.3 索引
 

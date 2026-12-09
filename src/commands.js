@@ -242,11 +242,11 @@ export function registerCommands(ctx, runtime) {
     return ok(lines.join('\n'));
   }
 
-  /** `/memory import [--format=auto|claude|full|legacy] [--overwrite] <path>`: import memory or a full plugin backup. */
+  /** `/memory import [--format=auto|claude|full] [--overwrite] <path>`: import memory or a full plugin backup. */
   async function memoryImport(invocation, sourceDir, flags) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full|legacy] [--overwrite] <path>');
+    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full] [--overwrite] <path>');
     const pctx = await requireProject(invocation);
     let result;
     try {

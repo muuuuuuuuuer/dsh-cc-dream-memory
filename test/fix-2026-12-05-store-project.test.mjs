@@ -3,15 +3,14 @@
  * project, project directory identity, user-layer routing and source recheck.
  */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ProjectState } from '../src/state.js';
-import { BACKUP_MANIFEST, exportFullBackup, importFullBackup, importLegacyProject } from '../src/import-export.js';
+import { BACKUP_MANIFEST, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { buildUserPaths, buildPaths, canonicalProjectRoot, projectDirNameOf, projectSlug } from '../src/paths.js';
-import { prepareProjectDir } from '../src/project-dir.js';
+import { detectPre033Layout } from '../src/project-dir.js';
 import { MemoryStore } from '../src/store.js';
 import { toolsEnv } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
@@ -125,138 +124,53 @@ test('on a case-insensitive platform one repository named in two cases has one d
   assert.equal(canonicalProjectRoot(path.join(tmp, 'x')).slice(0, 1), canonicalProjectRoot(path.join(tmp, 'x')).slice(0, 1).toUpperCase());
 });
 
-test('an explicit project id keeps naming the directory as before and needs no migration', async (t) => {
+test('an explicit project id keeps naming the directory as before and has no pre-0.33 layout', async (t) => {
   const tmp = await tmpDir(t);
   const paths = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: tmp, projectId: 'shared id' });
   assert.equal(paths.projectDirName, 'shared-id');
   assert.equal(paths.legacyProjectDirName, undefined);
-  assert.equal(await prepareProjectDir(paths), paths);
+  assert.equal(await detectPre033Layout(paths), paths);
 });
 
-test('the legacy-named directory is moved to the new name once, with its notes, and marked with the root', async (t) => {
+test('a pre-0.33 project directory is reported, not migrated, until the current directory exists', async (t) => {
   const tmp = await tmpDir(t);
   const memoryRoot = path.join(tmp, 'mem');
   const workspaceDir = path.join(tmp, 'ws');
   await fs.mkdir(workspaceDir, { recursive: true });
   const planned = buildPaths({ memoryRoot, workspaceDir });
-  const legacyDir = path.join(memoryRoot, 'projects', planned.legacyProjectDirName);
-  await fs.mkdir(path.join(legacyDir, 'memory'), { recursive: true });
-  await fs.writeFile(path.join(legacyDir, 'memory', 'project_old.md'), '---\nname: Old\ntype: project\n---\nBody\n');
-  const opened = await prepareProjectDir(planned);
-  assert.equal(opened.projectDir, planned.projectDir);
-  assert.notEqual(planned.projectDir, legacyDir);
-  await assert.rejects(fs.stat(legacyDir));
-  assert.match(await fs.readFile(path.join(planned.projectDir, 'memory', 'project_old.md'), 'utf8'), /Body/u);
-  assert.equal((await fs.readFile(path.join(planned.projectDir, '.project-root'), 'utf8')).trim(), planned.canonicalRoot);
-  // Opening again changes nothing.
-  assert.equal((await prepareProjectDir(planned)).projectDir, planned.projectDir);
-});
-
-test('a legacy directory marked as belonging to another root is not taken', async (t) => {
-  const tmp = await tmpDir(t);
-  const memoryRoot = path.join(tmp, 'mem');
-  const workspaceDir = path.join(tmp, 'ws');
-  await fs.mkdir(workspaceDir, { recursive: true });
-  const planned = buildPaths({ memoryRoot, workspaceDir });
-  const legacyDir = path.join(memoryRoot, 'projects', planned.legacyProjectDirName);
-  await fs.mkdir(legacyDir, { recursive: true });
-  await fs.writeFile(path.join(legacyDir, '.project-root'), path.join(tmp, 'another-root'));
-  await fs.writeFile(path.join(legacyDir, 'keep.txt'), 'x');
-  const opened = await prepareProjectDir(planned);
-  assert.equal(opened.projectDir, planned.projectDir);
-  await fs.stat(path.join(legacyDir, 'keep.txt'));
-  await assert.rejects(fs.stat(path.join(planned.projectDir, 'keep.txt')));
-});
-
-test('long and Unicode roots are migrated from the exact directory used by older releases', async (t) => {
-  const tmp = await tmpDir(t);
-  const memoryRoot = path.join(tmp, 'mem');
-  for (const parts of [['a'.repeat(32), 'b'.repeat(49)], ['项目'.repeat(31), 'c'.repeat(32)]]) {
-    const workspaceDir = path.join(tmp, ...parts);
-    await fs.mkdir(workspaceDir, { recursive: true });
-    const paths = buildPaths({ memoryRoot, workspaceDir });
-    const stem = paths.projectRoot.replace(/^([A-Za-z]):/, '$1').replace(/[\\/]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
-    const digest = createHash('sha1').update(paths.projectRoot).digest('hex').slice(0, 10);
-    const basename = '--' + (stem.length <= 120 ? stem : stem.slice(0, 109) + '-' + digest) + '--';
-    const legacy = path.join(memoryRoot, 'projects', basename);
-    await fs.mkdir(legacy, { recursive: true });
-    await fs.writeFile(path.join(legacy, 'old.txt'), 'existing memory');
-    const opened = await prepareProjectDir(paths);
-    assert.equal(opened.projectDir, paths.projectDir);
-    assert.equal(await fs.readFile(path.join(opened.projectDir, 'old.txt'), 'utf8'), 'existing memory');
-    await assert.rejects(fs.stat(legacy), { code: 'ENOENT' });
-  }
-});
-
-test('opening either project cannot claim an unmarked legacy directory shared by two roots', async (t) => {
-  const tmp = await tmpDir(t);
-  const memoryRoot = path.join(tmp, 'mem');
-  const projects = [path.join(tmp, 'app-api', 'src'), path.join(tmp, 'app', 'api-src')];
-  await Promise.all(projects.map((dir) => fs.mkdir(dir, { recursive: true })));
-  const planned = projects.map((workspaceDir) => buildPaths({ memoryRoot, workspaceDir }));
-  assert.equal(planned[0].legacyProjectDirName, planned[1].legacyProjectDirName);
-  const legacy = path.join(memoryRoot, 'projects', planned[0].legacyProjectDirName);
-  await fs.mkdir(legacy, { recursive: true });
-  await fs.writeFile(path.join(legacy, 'old.txt'), 'legacy memory with unknown ownership');
-  const opened = await Promise.all([prepareProjectDir(planned[1]), prepareProjectDir(planned[0])]);
-  for (const project of opened) {
-    assert.match(project.migrationWarning, /ambiguous project ownership/u);
-    await assert.rejects(fs.stat(path.join(project.projectDir, 'old.txt')), { code: 'ENOENT' });
-  }
-  assert.equal(await fs.readFile(path.join(legacy, 'old.txt'), 'utf8'), 'legacy memory with unknown ownership');
-});
-
-test('legacy collision inspection follows original ancestors even when their alias is not listed', async (t) => {
-  const tmp = await tmpDir(t);
-  const long = path.join(tmp, 'long-name');
-  const alias = path.join(tmp, 'short');
-  await fs.mkdir(path.join(long, 'app-api', 'src'), { recursive: true });
-  await fs.mkdir(path.join(long, 'app', 'api-src'), { recursive: true });
-  await fs.symlink(long, alias, 'junction');
-  const paths = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: path.join(alias, 'app-api', 'src') });
-  const legacy = path.join(paths.root, 'projects', paths.legacyProjectDirName);
-  await fs.mkdir(legacy, { recursive: true });
-  const readDir = fs.readdir.bind(fs);
-  t.mock.method(fs, 'readdir', async (dir, options) => {
-    const entries = await readDir(dir, options);
-    return dir === tmp ? entries.filter(({ name }) => name !== 'short') : entries;
-  });
-
-  assert.match((await prepareProjectDir(paths)).migrationWarning, /ambiguous project ownership/u);
-  assert.equal((await fs.stat(legacy)).isDirectory(), true);
-});
-
-test('a legacy directory that cannot be moved stays in use and the failure is reported', async (t) => {
-  const tmp = await tmpDir(t);
-  const memoryRoot = path.join(tmp, 'mem');
-  const workspaceDir = path.join(tmp, 'ws');
-  await fs.mkdir(workspaceDir, { recursive: true });
-  const planned = buildPaths({ memoryRoot, workspaceDir });
-  const legacyDir = path.join(memoryRoot, 'projects', planned.legacyProjectDirName);
-  await fs.mkdir(legacyDir, { recursive: true });
-  // A directory with the target name that is a file makes the rename fail.
-  await fs.mkdir(path.dirname(planned.projectDir), { recursive: true });
-  const rename = fs.rename;
-  const warnings = [];
+  assert.equal(await detectPre033Layout(planned), planned, 'nothing on disk: no message');
+  const oldDir = path.join(memoryRoot, 'projects', planned.legacyProjectDirName);
+  await fs.mkdir(path.join(oldDir, 'memory'), { recursive: true });
   const warn = console.warn;
-  fs.rename = async (from, to) => {
-    if (from === legacyDir) throw Object.assign(new Error('locked'), { code: 'EACCES' });
-    return rename(from, to);
-  };
-  console.warn = (...args) => warnings.push(args.join(' '));
-  t.after(() => { fs.rename = rename; console.warn = warn; });
-  const opened = await prepareProjectDir(planned);
-  fs.rename = rename;
-  console.warn = warn;
-  assert.equal(opened.projectDir, legacyDir);
-  assert.equal(opened.stateFile, path.join(legacyDir, '.state.json'));
-  assert.ok(warnings.some((line) => /using the old directory/u.test(line)), warnings.join('|'));
+  const logged = [];
+  console.warn = (...args) => logged.push(args.join(' '));
+  let opened;
+  try {
+    opened = await detectPre033Layout(planned);
+  } finally {
+    console.warn = warn;
+  }
+  assert.match(opened.pre033Warning, /written by a version before 0\.33\. Install 0\.34/u);
+  assert.ok(logged.some((line) => line.includes(opened.pre033Warning)), logged.join('|'));
+  assert.equal(opened.projectDir, planned.projectDir);
+  await fs.stat(oldDir);
+  await assert.rejects(fs.stat(planned.projectDir), { code: 'ENOENT' });
+  // Opening the project creates the current directory; the leftover old one still warns.
+  await fs.mkdir(planned.projectDir, { recursive: true });
+  console.warn = () => {};
+  try {
+    assert.match((await detectPre033Layout(planned)).pre033Warning, /before 0\.33/u);
+  } finally {
+    console.warn = warn;
+  }
+  // 0.34 moves the old directory when it migrates; then there is no message.
+  await fs.rm(oldDir, { recursive: true });
+  assert.equal(await detectPre033Layout(planned), planned, 'migrated: no message');
 });
 
-test('opening a project through the runtime migrates before any file is created in the new directory', async (t) => {
+test('opening a project through the runtime uses the hashed directory name', async (t) => {
   const env = await toolsEnv(t, {});
   assert.equal(env.pctx.paths.projectDirName, projectDirNameOf(env.pctx.paths.projectRoot));
-  assert.equal((await fs.readFile(path.join(env.pctx.paths.projectDir, '.project-root'), 'utf8')).trim(), env.pctx.paths.canonicalRoot);
 });
 
 // ------------------------------------------------ D: user layer and recheck --
@@ -350,7 +264,7 @@ test('full backup carries relevant project and profile revocations and preserves
   delete manifest.revokedSessions;
   await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: 2 }));
   const older = await storeIn(t);
-  assert.equal((await importFullBackup({ ...older, sourceDir: backup })).ok, true);
+  assert.equal((await importFullBackup({ ...older, sourceDir: backup })).error, 'invalid-backup-format', 'backup version 2 is no longer read');
 });
 
 test('restoring an index retains manual order and hooks while protecting existing destination entries', async (t) => {
@@ -374,33 +288,4 @@ test('restoring an index retains manual order and hooks while protecting existin
   const result = await importFullBackup({ ...mixed, sourceDir: backup });
   assert.ok(result.skipped.some((entry) => entry.file === 'project_alpha.md'));
   assert.deepEqual((await mixed.store.indexText()).trim().split('\n'), [local, beta]);
-});
-
-test('confirmed legacy ownership adopts an empty placeholder and merges safely into a populated store', async (t) => {
-  for (const populated of [false, true]) {
-    const env = await storeIn(t);
-    const { paths, store } = env;
-    const legacy = path.join(paths.root, 'projects', paths.legacyProjectDirName);
-    await fs.mkdir(path.join(legacy, 'memory'), { recursive: true });
-    for (const file of ['project_conflict.md', 'project_legacy.md']) {
-      await fs.writeFile(path.join(legacy, 'memory', file), '---\nname: Legacy\ntype: project\n---\nOriginal body.\n');
-    }
-    await fs.writeFile(path.join(paths.projectDir, '.project-root'), paths.canonicalRoot);
-    await fs.writeFile(path.join(legacy, '.project-root'), paths.canonicalRoot);
-    if (populated) await store.saveEntry({ type: 'project', name: 'conflict', description: 'local', content: 'Keep local' });
-    const opened = await prepareProjectDir(paths);
-    if (populated) {
-      assert.match(opened.migrationWarning, /--format=legacy/u);
-      const result = await importLegacyProject({ paths, store, sourceDir: legacy });
-      assert.deepEqual(result.imported, ['project_legacy.md']);
-      assert.ok(result.skipped.some((entry) => entry.file === 'project_conflict.md'));
-      assert.match((await store.readEntry('project_conflict.md')).body, /Keep local/u);
-      assert.ok((await fs.stat(legacy)).isDirectory());
-    } else {
-      assert.equal(opened.migrationWarning, undefined);
-      await assert.rejects(fs.stat(legacy), { code: 'ENOENT' });
-      assert.deepEqual((await fs.readdir(paths.root)).filter((f) => f.startsWith('.migration-')), []);
-    }
-    assert.match((await store.readEntry('project_legacy.md')).body, /Original body/u);
-  }
 });

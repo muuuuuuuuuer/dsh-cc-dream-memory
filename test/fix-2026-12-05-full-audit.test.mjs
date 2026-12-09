@@ -4,7 +4,6 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createMemoryPlugin } from '../index.js';
 import { buildPaths, projectDirNameOf, resolveProjectRoot, resolveWorkspaceRoot } from '../src/paths.js';
-import { prepareProjectDir } from '../src/project-dir.js';
 import { MemoryStore, slugify } from '../src/store.js';
 import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 import { composeCorrection } from '../src/write-review.js';
@@ -159,21 +158,6 @@ test('paths: resolveWorkspaceRoot keeps bare-repo worktree checkout distinct fro
   const built = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: wt });
   assert.equal(built.workspaceRoot, path.resolve(wt));
   assert.equal(built.projectDirName, projectDirNameOf(bare));
-});
-
-test('project-dir: concurrent migration fallback recognizes already-moved directory without recreating legacy dir', async (t) => {
-  const tmp = await makeTempDir(t);
-  const ws = path.join(tmp, 'repo');
-  await fs.mkdir(ws, { recursive: true });
-  const planned = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: ws });
-  const legacyDir = path.join(planned.root, 'projects', planned.legacyProjectDirName);
-  await fs.mkdir(path.join(legacyDir, 'memory'), { recursive: true });
-  await fs.writeFile(path.join(legacyDir, 'memory', 'MEMORY.md'), '- [A](project_a.md)\n', 'utf8');
-
-  const [a, b] = await Promise.all([prepareProjectDir(planned), prepareProjectDir(planned)]);
-  assert.equal(a.projectDir, planned.projectDir);
-  assert.equal(b.projectDir, planned.projectDir);
-  assert.equal(await fs.stat(legacyDir).then(() => true, () => false), false);
 });
 
 test('runtime: mid-session workingDirectory switch updates bySession and parent isolate/learn flags apply to subagents', async (t) => {

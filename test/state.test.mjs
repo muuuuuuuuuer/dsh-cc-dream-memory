@@ -52,10 +52,10 @@ test('load() on a corrupt state file falls back to defaults instead of throwing'
   assert.equal(state.snapshot().lastDreamAt, 0);
 });
 
-test('legacy excerpt watermarks suppress repeat triggers without claiming full Dream coverage', async (t) => {
+test('excerpt watermarks suppress repeat triggers without claiming full Dream coverage', async (t) => {
   const { state, paths } = await newState(t);
   await mkdir(path.dirname(paths.stateFile), { recursive: true });
-  await writeFile(paths.stateFile, JSON.stringify({ microDreamSeqs: { prior: 12, invalid: -1 } }));
+  await writeFile(paths.stateFile, JSON.stringify({ legacyDreamTriggerSeqs: { prior: 12, invalid: -1 } }));
   await state.load();
   await state.ensureSession('new');
   assert.deepEqual(state.snapshot().legacyDreamTriggerSeqs, { prior: 12 });

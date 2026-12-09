@@ -67,8 +67,8 @@ Enable the plugin, restart DeepSeek Harness and open a new chat.
 - Start `/memory dream run --focus "CI diagnosis and verification"`. Review the evidence and accept the changes you want in **Dream**. Open accepted guides in **Wiki**. Use `/memory undo` to roll back the last switch.
 - Use `/memory session isolate on` to turn off memory use, learning and memory tools for that chat.
 - Add your own guidance under **Memory → Settings → What to remember**, like a CLAUDE.md for memory. The built-in rules are always on, and you can read them there.
-- Run `/memory export <path> --format=full` to back up plugin data, then `/memory import <path>` to restore. New backups include the curated index and withdrawals for sessions referenced by exported notes. Older v1/v2 backups still restore but cannot supply withdrawals they never recorded. Use `/memory import ~/.claude/projects/<your-project>` to import a Claude Code memory folder.
-- When both the legacy and current project directories contain data, confirm the legacy `.project-root` and use the suggested `/memory import --format=legacy "<old directory>"` command. It skips existing notes by default and keeps the old directory.
+- Run `/memory export <path> --format=full` to back up plugin data, then `/memory import <path>` to restore. New backups include the curated index and withdrawals for sessions referenced by exported notes. Backups made before 0.33.0 (format v1/v2) cannot be restored. Use `/memory import ~/.claude/projects/<your-project>` to import a Claude Code memory folder.
+- Memory written by a version before 0.33.0 is not read or migrated. If the status warnings say so, install 0.34, open the project once so it migrates, then upgrade.
 
 Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, recall sends candidate text and Dream sends selected session and note text to the configured provider. Automatic Dream is off by default.
 

@@ -63,7 +63,7 @@ export async function buildHealth({ runtime, projectContext, rules, entries } = 
   }
   try {
     const snapshot = projectContext?.state?.snapshot() ?? {};
-    if (projectContext?.paths?.migrationWarning) warnings.push(projectContext.paths.migrationWarning);
+    if (projectContext?.paths?.pre033Warning) warnings.push(projectContext.paths.pre033Warning);
     if (projectContext?.state?.flagsUnavailable || runtime?.sourceState?.()?.flagsUnavailable) {
       warnings.push('session privacy settings could not be read; affected memory operations are paused');
     }
