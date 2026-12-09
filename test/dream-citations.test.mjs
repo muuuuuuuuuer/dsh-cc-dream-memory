@@ -53,6 +53,7 @@ test('a cited result carries only its linked command and uses exit codes as exit
   assert.match(unsupported(`| 1 | \`${command}\` | POLLEN_GATE_STALE | 42 |`)[0], /quote does not support: 42/u);
   // An adverb after "command is" is not the value; the quoted command is.
   assert.deepEqual(unsupported(`On staging POLLEN_GATE_STALE, check that the command is exactly \`${command}\`.`), []);
+  assert.deepEqual(unsupported('Staging POLLEN_GATE_STALE came from the fixture, not from the production CLI or API.'), []);
   for (const code of ['**17**', '_17_', '`17`']) {
     assert.deepEqual(unsupported(`Staging returned POLLEN_GATE_STALE with exit code ${code}.`), []);
   }

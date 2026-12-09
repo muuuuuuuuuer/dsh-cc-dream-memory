@@ -13,6 +13,7 @@
 - Dream citations: a number right after "step" ("continue to step 3", "steps 2 and 4", "第 3 步") is a reference into the note, not a value that needs a quote. Before, only a few verbs ("see", "repeat", "go to") were recognized, and a real-model correction was held for "continue to step 3"
 - Dream citations: in a table row, the leading row number is not a value, and a bare number that equals the exit code of a cited command written in the same row is supported. A real-model Dream note that listed its steps as a table was held for both
 - Dream citations: an adverb after "is" ("the command is exactly `…`") is not taken for the value. A real-model Dream note was held for "exactly"
+- Dream citations: generic acronyms (CLI, API, URL, JSON, HTTP and similar) are kinds of thing, not values that need a quote. A real-model Dream note was held for "production CLI"
 
 ## 0.34.0 (2026-12-07)
 

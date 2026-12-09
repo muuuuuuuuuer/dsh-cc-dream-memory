@@ -27,6 +27,8 @@ const OBSERVATION_WORDS = /\b(?:observed|recorded|returned|reported|printed|exit
 const DATE_RULE_WORDS = /\b(?:deadline|due date|scheduled|effective|expires?|freeze)\b|截止|生效|计划于|冻结/iu;
 
 const NON_VALUE_CAPITALIZED = new Set([
+  // Kinds of thing, not a particular one.
+  'cli', 'api', 'ui', 'url', 'uri', 'sdk', 'json', 'yaml', 'http', 'https', 'html', 'id', 'ci', 'os',
   'the', 'this', 'that', 'these', 'those', 'when', 'where', 'while', 'which', 'what',
   'for', 'from', 'with', 'without', 'into', 'onto', 'upon', 'about', 'after', 'before',
   'use', 'used', 'using', 'run', 'runs', 'running', 'set', 'sets', 'keep', 'keeps',
