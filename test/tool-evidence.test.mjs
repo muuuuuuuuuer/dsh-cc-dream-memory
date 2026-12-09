@@ -82,7 +82,7 @@ test('recall can recover Kestrel tool fields before Dream or note adoption', asy
   assert.match(priorDecision, /quoted user statement/u);
   assert.match(priorDecision, /还没决定，也没在 production 试过/u);
   assert.doesNotMatch(priorDecision, /只回复收到/u);
-  await pctx.state.setSessionFlag(agent.id, 'use', false);
+  await pctx.state.setSessionFlag(agent.id, 'isolate', true);
   assert.equal(await ask(questions.find(({ id }) => id === '08').prompt, 20), '');
 });
 

@@ -88,7 +88,7 @@ $DSH_HOME/cc-memory/
 - `/memory dream resume <runId> [--wait]` / `/memory dream cancel [runId]` — 从检查点继续暂停的运行，或中止运行中任务。
 - Dream 副本的审阅、应用（switch，先整目录备份，写 changelog；可用 `/memory undo` 退回）和暂缓（discard）只在 Web「Dream」页（及 `POST /dream`）进行，没有对应的斜杠命令；搜索用 `memory_search` 工具或面板搜索框。
 - `/memory undo` — 撤销最近一次切换（只还原被那次切换改过的笔记并把新建文件移入 `.trash/`，其余保持你的修改）。
-- `/memory session [status|use on|off|learn on|off]` — 控制当前对话是否加载/召回记忆（`use`）以及是否参与自动抽取和 Dream（`learn`）。
+- `/memory session [status|learn on|off|isolate on|off]` — `learn off`：当前对话不参与自动抽取和 Dream，并撤回它作为记忆来源，同时 `memory_save`、`memory_update`、`/remember` 会拒绝并且不写入；`isolate on`：当前对话不做自动注入/召回/抽取/Dream，也不能用记忆工具。
 - `/remember [--type=user|feedback|project|reference] [--force] <内容>` — 自动命名取正文首行前 32 个字符（支持中文，不互相覆盖，不在英文单词中间截断）。和已有记忆重复或矛盾时拒绝写入，加 `--force` 强制保存；会列出相关记忆供你核对。
 
 开关类设置（`enabled` / `autoMemoryEnabled` / `autoDreamEnabled` / `autoExtract`）可在 Web「设置」页顶部开关或 `POST /api/cc-memory/toggle` 实时切换（写入根目录 `.plugin-state.json` 运行时 override，立即生效，无需重启）。真正卸载/移除插件仍需 Plugin Manager 或 profile yml。

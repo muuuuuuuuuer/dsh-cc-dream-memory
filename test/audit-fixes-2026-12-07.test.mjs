@@ -111,7 +111,7 @@ test('import-export: overwrite restore does not leak overwritten provenance; leg
     scope: 'project', type: 'project', name: 'Secret', description: 'Revoked note', body: 'Secret body',
     source: { sessionId: 'sess-revoked', via: 'tool:memory_save' },
   });
-  await state.setSessionFlag('sess-revoked', 'revoke', true);
+  await state.setSessionFlag('sess-revoked', 'learn', false);
   const service = createStatusService(env.runtime);
   const exported = await service.exportMemory(env.pctx, { targetDir: claudeOut, format: 'claude' });
   assert.equal(exported.exportedFiles.includes('project_a.md'), true);

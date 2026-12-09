@@ -10,9 +10,9 @@ Run these in a DeepSeek Harness session. Run bare `/memory` to see the current s
 | `/memory` | Show status: plugin/auto-memory/auto-dream state, index size, entry count, per-conversation flags, pending Dream status, and health warnings |
 | `/memory status` | Same as bare `/memory` |
 | `/memory undo` | Undo the most recent applied Dream proposal (restoring touched notes and moving newly created notes to trash) |
-| `/memory session [status]` | Show whether this conversation loads memory (`use`) and is learned from (`learn`) |
-| `/memory session use on\|off` | `off`: this conversation loads no memory and recalls nothing |
-| `/memory session learn on\|off` | `off`: auto-extract skips this conversation and Dream leaves it out; `memory_save` still works |
+| `/memory session [status]` | Show whether this conversation is learned from (`learn`) and isolated from memory (`isolate`) |
+| `/memory session learn on\|off` | `off`: auto-extract skips this conversation, Dream leaves it out, it is withdrawn as a source, and `memory_save`, `memory_update` and `/remember` refuse and write nothing |
+| `/memory session isolate on\|off` | `on`: no automatic inject/recall/extract/Dream and no memory tools for this conversation |
 
 ## Moving memories
 

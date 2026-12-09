@@ -206,8 +206,13 @@ test('runtime: mid-session workingDirectory switch updates bySession and parent 
   const child = { id: 'sess-child', session: { header: { id: 'sess-child', parentSession: 'sess-main', cwd: repoB } } };
   const childFlags = runtime.sessionFlags(pctxB, child.id, child);
   assert.equal(childFlags.isolate, true);
-  assert.equal(childFlags.use, false);
   assert.equal(childFlags.learn, false);
+  // A child of a learn-off parent has learn off too, and is not isolated.
+  await pctxB.state.setSessionFlag('sess-main', 'isolate', false);
+  await pctxB.state.setSessionFlag('sess-main', 'learn', false);
+  const learnChild = runtime.sessionFlags(pctxB, child.id, child);
+  assert.equal(learnChild.learn, false);
+  assert.notEqual(learnChild.isolate, true);
 });
 
 test('dispose: aborts background Dream/extract BEFORE releasing subagent confinement', async (t) => {

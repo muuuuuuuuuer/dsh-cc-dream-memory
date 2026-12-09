@@ -1341,15 +1341,14 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const project = await runtime.forAgent(agent);
       if (!project?.store) return decision;
       const recallDisabled = (diag = {}) => {
-        const flags = runtime.sessionFlags?.(project, agent.id) ?? { use: true };
-        if (flags.use !== false) return false;
+        if (runtime.sessionFlags?.(project, agent.id)?.isolate !== true) return false;
         recordOutcome({
           offered: 0,
           totalCandidates: 0,
           omittedByBudget: 0,
           ...diag,
-          status: flags.isolate ? 'isolated' : 'disabled',
-          reason: flags.isolate ? 'session-isolated' : 'use-off',
+          status: 'isolated',
+          reason: 'session-isolated',
           attached: [],
         });
         return true;
@@ -1374,7 +1373,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         if (!observations || payload.signal?.aborted) return null;
         const current = config();
         if (current.enabled === false || current.autoMemoryEnabled === false || current.recallMode !== 'model' || current.recallToolEvidence === false
-          || runtime.sessionFlags?.(project, agent.id)?.use === false
+          || runtime.sessionFlags?.(project, agent.id)?.isolate === true
           || observations.delivered.some(({ sessionId }) => project.state?.flagsOf?.(sessionId)?.learn === false)) return null;
         return observations;
       };
@@ -1440,8 +1439,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       observations = await lookup;
       await project.state?.read?.();
       const freshEvidenceFlags = observations && await runtime.readEvidenceFlags?.(project);
-      if (observations?.delivered.some(({ sessionId }) => freshEvidenceFlags?.[sessionId]?.revoke
-        || freshEvidenceFlags?.[sessionId]?.learn === false || freshEvidenceFlags?.[sessionId]?.isolate)) observations = null;
+      if (observations?.delivered.some(({ sessionId }) => freshEvidenceFlags?.[sessionId]?.learn === false
+        || freshEvidenceFlags?.[sessionId]?.isolate)) observations = null;
       if (payload.signal?.aborted || recallDisabled()) return decision;
       let maxChars = failure ? Math.min(configuredChars, FAILURE_RECALL_MAX_CHARS)
         : configuredChars - (observations?.text.length ?? 0);

@@ -166,7 +166,7 @@ function emptyState() {
     // v0.24: why the last automatic Dream did not start ('no-focus', ...).
     lastDreamSkipReason: '',
     // Per-session switches; only the off values are kept,
-    // `{ [sessionId]: { use?: false, learn?: false, isolate?: true, revoke?: true } }`.
+    // `{ [sessionId]: { learn?: false, isolate?: true } }`.
     // In memory only: they persist in `.session-flags.json` (see ProjectState),
     // so resetting this file never drops a learn-off or isolate. An old state
     // file may still carry them; they are moved over once.
@@ -179,15 +179,17 @@ function emptyState() {
   };
 }
 
-/** Only the off values are kept; an id with no off value has no record. */
+/**
+ * Only the off values are kept; an id with no off value has no record. Old
+ * files are read once as the new switches: `revoke: true` is learn off and
+ * `use: false` is isolate on.
+ */
 function normalizeSessionFlags(value) {
   return Object.fromEntries(
     Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})
       .map(([id, flags]) => [id, {
-        ...(flags?.use === false ? { use: false } : {}),
-        ...(flags?.learn === false ? { learn: false } : {}),
-        ...(flags?.isolate === true ? { isolate: true } : {}),
-        ...(flags?.revoke === true ? { revoke: true } : {}),
+        ...(flags?.learn === false || flags?.revoke === true ? { learn: false } : {}),
+        ...(flags?.isolate === true || flags?.use === false ? { isolate: true } : {}),
       }])
       .filter(([id, flags]) => id !== '' && Object.keys(flags).length > 0),
   );
@@ -311,16 +313,7 @@ function normalize(raw) {
     .filter(([file, key]) => file.endsWith('.md') && typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key))
     .slice(-MAX_MAINTENANCE));
   state.lastDreamSkipReason = typeof raw.lastDreamSkipReason === 'string' ? raw.lastDreamSkipReason : '';
-  const allSessionFlags = normalizeSessionFlags(raw.sessionFlags);
-  const flagEntries = Object.entries(allSessionFlags);
-  if (flagEntries.length > 1000) {
-    // Always retain privacy-critical revoke/isolate entries plus the newest ordinary flags.
-    const critical = flagEntries.filter(([, value]) => value.revoke === true || value.isolate === true);
-    const ordinary = flagEntries.filter(([, value]) => value.revoke !== true && value.isolate !== true).slice(-500);
-    state.sessionFlags = Object.fromEntries([...critical, ...ordinary]);
-  } else {
-    state.sessionFlags = allSessionFlags;
-  }
+  state.sessionFlags = normalizeSessionFlags(raw.sessionFlags);
   state.stateRecovery = typeof raw.stateRecovery?.backup === 'string' && Number.isFinite(Number(raw.stateRecovery.at))
     ? { at: Number(raw.stateRecovery.at), backup: raw.stateRecovery.backup } : null;
   state.recallDismissals = Object.fromEntries(
@@ -1129,10 +1122,10 @@ export class ProjectState {
 
   /** The per-session switches of one session (`true` = on, the default). */
   flagsOf(sessionId) {
-    if (this.flagsUnavailable) return { use: false, learn: false, isolate: true };
+    if (this.flagsUnavailable) return { learn: false, isolate: true };
     const stored = this.state.sessionFlags?.[sessionId] ?? {};
-    if (stored.isolate === true) return { use: false, learn: false, isolate: true, ...(stored.revoke ? { revoke: true } : {}) };
-    return { use: stored.use !== false, learn: stored.learn !== false && stored.revoke !== true, ...(stored.revoke ? { revoke: true } : {}) };
+    if (stored.isolate === true) return { learn: false, isolate: true };
+    return { learn: stored.learn !== false };
   }
 
   /** The flags on disk (fresh, for decisions that must not use a stale copy). */
@@ -1147,19 +1140,13 @@ export class ProjectState {
     return this.flagsOf(sessionId).isolate === true;
   }
 
-  /** Switch one session's `use`, `learn`, or `isolate`; default values drop the record. */
+  /** Switch one session's `learn` or `isolate`; default values drop the record. */
   async setSessionFlag(sessionId, key, value) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !['use', 'learn', 'isolate', 'revoke'].includes(key)) return;
+    if (typeof sessionId !== 'string' || sessionId === '' || !['learn', 'isolate'].includes(key)) return;
     await this._mutateFlags((all) => {
       const flags = { ...(all[sessionId] ?? {}) };
-      if (key === 'isolate' || key === 'revoke') {
-        if (value === true) flags[key] = true;
-        else delete flags[key];
-      } else if (value === false) {
-        flags[key] = false;
-      } else {
-        delete flags[key];
-      }
+      if (value === (key === 'isolate')) flags[key] = value;
+      else delete flags[key];
       delete all[sessionId];
       if (Object.keys(flags).length > 0) all[sessionId] = flags;
     });
@@ -1169,7 +1156,7 @@ export class ProjectState {
     if (!ids.length) return;
     await this._mutateFlags((all) => {
       for (const id of ids) {
-        Object.defineProperty(all, id, { value: { ...all[id], revoke: true }, enumerable: true, configurable: true, writable: true });
+        Object.defineProperty(all, id, { value: { ...all[id], learn: false }, enumerable: true, configurable: true, writable: true });
       }
     });
   }

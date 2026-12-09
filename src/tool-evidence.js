@@ -86,7 +86,7 @@ function operationOf(command) {
   return digest(operation.trim().replace(/\s+/gu, ' ').toLowerCase());
 }
 
-const eligibleSource = (pctx, id, flags) => !flags?.[id]?.revoke && !flags?.[id]?.isolate && flags?.[id]?.learn !== false
+const eligibleSource = (pctx, id, flags) => !flags?.[id]?.isolate && flags?.[id]?.learn !== false
   && pctx.state?.flagsOf?.(id)?.learn !== false;
 
 function safeResult({ command, rawOutput }) {

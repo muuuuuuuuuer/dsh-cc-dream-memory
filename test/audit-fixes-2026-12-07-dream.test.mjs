@@ -55,7 +55,7 @@ test('dream_list_notes hides revoked-session notes from both list and include_bo
     scope: 'project', type: 'project', name: 'Revoked secret', description: 'RevokedMarker', body: 'RevokedMarker body text',
     source: { sessionId: 'sess-revoked', via: 'tool:memory_save' },
   });
-  await env.pctx.state.setSessionFlag('sess-revoked', 'revoke', true);
+  await env.pctx.state.setSessionFlag('sess-revoked', 'learn', false);
 
   let listPayload;
   let searchPayload;

@@ -116,10 +116,10 @@ test('a late attach re-checks the session switches and dismissals', async (t) =>
   await agentCtx.preStep(history, { turn: 1, step: 1 });
   gate.release();
   await sleep(20);
-  await env.pctx.state.setSessionFlag('session-1', 'use', false);
+  await env.pctx.state.setSessionFlag('session-1', 'isolate', true);
   assert.deepEqual(recallTexts(await agentCtx.preStep(history, { turn: 1, step: 2 })), []);
-  assert.equal(env.runtime.getLastRecall('session-1').status, 'disabled');
-  await env.pctx.state.setSessionFlag('session-1', 'use', true);
+  assert.equal(env.runtime.getLastRecall('session-1').status, 'isolated');
+  await env.pctx.state.setSessionFlag('session-1', 'isolate', false);
 
   // A dismissal made while the selector ran also holds.
   const history2 = [userMessage('Where do deploys run?', 'u2')];

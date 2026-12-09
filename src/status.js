@@ -1243,17 +1243,17 @@ export function createStatusService(runtime) {
     return { ok: true, dismissed: true, file, scope, sessionId };
   }
 
-  /** Switch one per-session flag: `use` (auto load/recall), `learn` (auto extract/Dream), or `isolate` (also blocks tools). */
+  /** Switch one per-session flag: `learn` (off: no auto extract/Dream and the session is withdrawn as a source) or `isolate` (blocks automatic memory and tools). */
   async function setSessionFlag(pctx, request = {}) {
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
     if (sessionId === '') throw coded('invalid-id', 'a session id is required');
-    if (!['use', 'learn', 'isolate', 'revoke'].includes(request.key)) throw coded('invalid-name', 'flag must be use, learn, isolate, or revoke');
+    if (!['learn', 'isolate'].includes(request.key)) throw coded('invalid-name', 'flag must be learn or isolate');
     if (typeof request.value !== 'boolean') throw coded('invalid-kind', 'value must be true or false');
-    if (request.key === 'revoke') await rt.sourceState?.().setSessionFlag(sessionId, 'revoke', request.value);
+    if (request.key === 'learn') await rt.sourceState?.().setSessionFlag(sessionId, 'learn', request.value);
     await pctx.state.setSessionFlag(sessionId, request.key, request.value);
     // A frozen snapshot only rebuilds on an explicit user action: this is one.
-    if (request.key === 'use' || request.key === 'isolate') await rt.invalidateInjection(sessionId, 'manual');
-    if (request.key === 'revoke') await rt.invalidateAllInjections?.('source-revocation');
+    if (request.key === 'isolate') await rt.invalidateInjection(sessionId, 'manual');
+    if (request.key === 'learn') await rt.invalidateAllInjections?.('source-revocation');
     return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
   }
 

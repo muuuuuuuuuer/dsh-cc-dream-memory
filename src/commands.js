@@ -15,7 +15,7 @@ const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference'])
 /** Fast membership check for the supported frontmatter types. */
 const TYPE_SET = new Set(MEMORY_TYPES);
 
-const MEMORY_HINT = '[dream [action] | undo | session [use|learn|isolate on|off | revoke on|off] | import <path> | export <path>]';
+const MEMORY_HINT = '[dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
 const DREAM_HINT = 'run|status|resume|cancel';
 /** Notes this similar to a /remember are listed for the user to compare. */
 const RELATED_SIMILARITY = 0.35;
@@ -400,7 +400,7 @@ export function registerCommands(ctx, runtime) {
     ];
     if (session) {
       const isolateText = session.isolate ? ', isolate ON (tools blocked)' : '';
-      lines.push(`this conversation: use ${session.use ? 'ON' : 'OFF'} (auto inject/recall), learn ${session.learn ? 'ON' : 'OFF'} (auto extract/Dream)${isolateText}`);
+      lines.push(`this conversation: learn ${session.learn ? 'ON' : 'OFF'} (auto extract/Dream)${isolateText}`);
       if (session.lastRecall) {
         const lr = session.lastRecall;
         const extra = [
@@ -597,6 +597,9 @@ usage: /memory dream ${DREAM_HINT}`);
       return fail(`remember: ${errorText(error)}`);
     }
     const config = runtime.config;
+    if (runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent)?.learn === false) {
+      return fail('remember: learning is off for this conversation, so nothing is saved; run `/memory session learn on` first');
+    }
     if (config.enabled === false) {
       return fail('remember: the memory plugin is disabled; enable it in the Memory panel (Settings) or plugin config');
     }
@@ -680,15 +683,15 @@ usage: /memory dream ${DREAM_HINT}`);
     }
   }
 
-  /** `/memory session [status | use on|off | learn on|off | isolate on|off | revoke on|off]`: per-conversation switches. */
+  /** `/memory session [status | learn on|off | isolate on|off]`: per-conversation switches. */
   async function memorySession(invocation, args) {
     const sessionId = invocation?.agent?.id;
     if (typeof sessionId !== 'string' || sessionId === '') return fail('session: there is no active conversation');
     const [sub = 'status', value] = args.map((item) => String(item).toLowerCase());
-    const usage = 'usage: /memory session [status | use on|off | learn on|off | isolate on|off | revoke on|off]';
+    const usage = 'usage: /memory session [status | learn on|off | isolate on|off]';
     const pctx = await requireProject(invocation);
     if (sub !== 'status') {
-      if (!['use', 'learn', 'isolate', 'revoke'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
+      if (!['learn', 'isolate'].includes(sub) || !['on', 'off'].includes(value)) return fail(usage);
       try {
         await service.setSessionFlag(pctx, { sessionId, key: sub, value: value === 'on' });
       } catch (error) {
@@ -699,14 +702,9 @@ usage: /memory dream ${DREAM_HINT}`);
     const flags = runtime.sessionFlags(pctx, sessionId);
     const isolated = flags.isolate === true;
     const lines = [
-      `use memory: ${flags.use ? 'ON' : 'OFF'}   (auto only: ON/OFF controls prompt index injection and automatic recall; agent tools stay available unless isolate is ON)`,
-      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (auto only: OFF stops auto-extract and Dream; memory_save still works unless isolate is ON)`,
+      `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (OFF: nothing from it is learned or saved: no auto-extract, Dream, memory_save, memory_update or /remember, and it is withdrawn as a source)`,
       `isolate this session: ${isolated ? 'ON' : 'OFF'}   (ON: blocks automatic inject/recall/extract/Dream AND blocks memory_read, memory_search, memory_save, memory_update tools)`,
     ];
-    lines.push('withdraw this session as a source: ' + (flags.revoke ? 'ON' : 'OFF'));
-    if (!flags.use && !flags.learn && !isolated) {
-      lines.push('note: auto-use and auto-learn are both OFF, but foreground memory tools remain enabled. Run `/memory session isolate on` for full memory isolation.');
-    }
     return ok(lines.join('\n'));
   }
 

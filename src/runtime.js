@@ -541,13 +541,13 @@ export class MemoryRuntime {
   async readEvidenceFlags(pctx) {
     const local = await pctx?.state?.readSessionFlags?.() ?? {};
     const profile = await this.sourceState().readSessionFlags();
-    return { ...local, ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value.revoke === true)
-      .map(([id]) => [id, { ...local[id], revoke: true }])) };
+    return { ...local, ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value.learn === false)
+      .map(([id]) => [id, { ...local[id], learn: false }])) };
   }
 
-  /** Per-session switches (`use` loads memory and recall, `learn` allows auto-extract and Dream, `isolate` also blocks tools). */
+  /** Per-session switches (`learn` allows auto-extract and Dream and keeps the session a source, `isolate` blocks automatic memory and tools). */
   sessionFlags(pctx, sessionId, agent) {
-    const own = pctx?.state?.flagsOf?.(sessionId) ?? { use: true, learn: true };
+    const own = pctx?.state?.flagsOf?.(sessionId) ?? { learn: true };
     const agents = this.ctx?.get?.('agents');
     const findAgent = (id) => agents?.get?.(id) ?? this.bySession.get(id)?.agent;
     const liveAgent = agent ?? (pctx?.agent?.id === sessionId ? pctx.agent : findAgent(sessionId));
@@ -559,9 +559,7 @@ export class MemoryRuntime {
       const parent = pctx?.state?.flagsOf?.(parentId);
       if (parent) {
         if (parent.isolate) flags.isolate = true;
-        if (parent.revoke) flags.revoke = true;
-        flags.use = !flags.isolate && !flags.revoke && flags.use !== false && parent.use !== false;
-        flags.learn = !flags.isolate && !flags.revoke && flags.learn !== false && parent.learn !== false;
+        flags.learn = !flags.isolate && flags.learn !== false && parent.learn !== false;
       }
       parentId = findAgent(parentId)?.session?.header?.parentSession;
     }

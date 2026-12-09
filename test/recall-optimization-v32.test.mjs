@@ -59,7 +59,7 @@ async function runPreStep({ store, paths, query, streamImpl, configOverrides = {
     },
     forAgent: async () => project,
     userContext: async () => null,
-    sessionFlags: () => ({ use: true }),
+    sessionFlags: () => ({ learn: true }),
     setLastRecall: (_id, info) => { lastRecall = info; },
     track: () => {},
   };
@@ -389,7 +389,7 @@ test('recall selector sends reasoningEffort off for DeepSeek routes and omits it
       },
       forAgent: async () => project,
       userContext: async () => null,
-      sessionFlags: () => ({ use: true }),
+      sessionFlags: () => ({ learn: true }),
       setLastRecall: () => {},
       track: () => {},
     };
@@ -471,7 +471,7 @@ test('empty-pool tool failure does not burn turn budget and tool-call arguments 
     },
     forAgent: async () => project,
     userContext: async () => null,
-    sessionFlags: () => ({ use: true }),
+    sessionFlags: () => ({ learn: true }),
     getLastRecall: () => lastRecall,
     setLastRecall: (_id, info) => { lastRecall = info; },
     track: () => {},
@@ -572,7 +572,7 @@ test('failure recall keeps multi-section procedure remedy when Applies-when head
     },
     forAgent: async () => project,
     userContext: async () => null,
-    sessionFlags: () => ({ use: true }),
+    sessionFlags: () => ({ learn: true }),
     getLastRecall: () => null,
     setLastRecall: () => {},
     track: () => {},
@@ -620,7 +620,7 @@ async function stagingFailureRecall(t, body) {
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-flash' }) };
       return undefined;
     } },
-    forAgent: async () => project, userContext: async () => null, sessionFlags: () => ({ use: true }),
+    forAgent: async () => project, userContext: async () => null, sessionFlags: () => ({ learn: true }),
     getLastRecall: () => null, setLastRecall: () => {}, track: () => {},
   };
   attachRecall({ agent, agentCtx, runtime, config: () => cfg });

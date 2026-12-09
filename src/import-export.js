@@ -389,7 +389,7 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
   const manifest = {
     format: BACKUP_FORMAT,
     version: 3,
-    revokedSessions: [...sourceIds].filter((id) => localFlags[id]?.revoke || profileFlags[id]?.revoke),
+    revokedSessions: [...sourceIds].filter((id) => localFlags[id]?.learn === false || profileFlags[id]?.learn === false),
     snapshot,
     files: { project: exported, user: userExported },
     exportedAt: new Date().toISOString(),

@@ -21,7 +21,6 @@ export function SettingsTab(props) {
   const session = status.session;
   const sessionSwitches = session
     ? [
-        ['use', 'settings.sessionUse', 'settings.sessionUseHint', session.use, session.isolate],
         ['learn', 'settings.sessionLearn', 'settings.sessionLearnHint', session.learn, session.isolate],
         ['isolate', 'settings.sessionIsolate', 'settings.sessionIsolateHint', session.isolate, false],
       ]

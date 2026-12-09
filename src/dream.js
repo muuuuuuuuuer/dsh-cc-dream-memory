@@ -305,7 +305,7 @@ export class DreamEngine {
         }
         for (const { file, sessionId, seq, quote, role } of refs) {
           const flags = freshFlags[sessionId];
-          if (flags?.revoke || flags?.isolate || flags?.learn === false) {
+          if (flags?.isolate || flags?.learn === false) {
             invalid.add(file);
             continue;
           }
@@ -321,7 +321,7 @@ export class DreamEngine {
         }
         const finalFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
         for (const { file, sessionId } of refs) {
-          if (finalFlags[sessionId]?.revoke || finalFlags[sessionId]?.isolate || finalFlags[sessionId]?.learn === false) invalid.add(file);
+          if (finalFlags[sessionId]?.isolate || finalFlags[sessionId]?.learn === false) invalid.add(file);
         }
         return [...invalid];
       },
@@ -345,7 +345,7 @@ export class DreamEngine {
             ]),
           ].filter(Boolean))];
           const flags = await this.runtime.readEvidenceFlags?.(pctx) ?? {};
-          if (sessionIds.some((id) => flags[id]?.revoke || flags[id]?.isolate || flags[id]?.learn === false)) {
+          if (sessionIds.some((id) => flags[id]?.isolate || flags[id]?.learn === false)) {
             throw new Error('A cited source was withdrawn during publication');
           }
           await state.settleShadowPending(pending.runId,

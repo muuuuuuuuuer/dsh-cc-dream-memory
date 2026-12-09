@@ -127,7 +127,7 @@ export function registerScheduler(ctx, runtime) {
     if (!exposures?.length || !Number.isSafeInteger(throughSeq)) return;
     await projectContext.state?.read?.().catch(() => {});
     const flags = runtime.sessionFlags?.(projectContext, sessionId) ?? projectContext.state.flagsOf(sessionId);
-    if (flags.learn === false || flags.use === false || flags.isolate === true || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
+    if (flags.learn === false || flags.isolate === true || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
     const sessionQuery = ctx.get?.('sessionQuery');
     if (typeof sessionQuery?.readSession !== 'function') return;
     try {

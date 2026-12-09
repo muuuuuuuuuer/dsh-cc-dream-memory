@@ -454,6 +454,13 @@ async function sessionIsolated(runtime, projectContext, exec) {
   return null;
 }
 
+/** Learn off: this conversation puts nothing into memory, so a write is refused rather than saved as a withdrawn note. */
+function learningOff(runtime, projectContext, exec) {
+  const sessionId = sessionIdOf(exec);
+  if (!sessionId || runtime.sessionFlags?.(projectContext, sessionId)?.learn !== false) return null;
+  return { ok: false, error: 'learn-off', message: 'learning is off for this conversation, so nothing is saved; run `/memory session learn on` first' };
+}
+
 function scopeNoticeFields(label, target) {
   const sharedAcrossProjects = label === 'user';
   const scopeDir = String(target?.paths?.memoryDir ?? '');
@@ -614,6 +621,8 @@ export function registerTools(ctx, runtime) {
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
+      const learnOff = learningOff(runtime, resolved.projectContext, exec);
+      if (learnOff) return learnOff;
       let projectContext = resolved.projectContext;
       const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       const projectRoot = projectContext.paths?.projectRoot ?? '';
@@ -767,6 +776,8 @@ export function registerTools(ctx, runtime) {
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
+      const learnOff = learningOff(runtime, resolved.projectContext, exec);
+      if (learnOff) return learnOff;
       let projectContext = resolved.projectContext;
       const projectRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       let scope = 'project';

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { exportClaudeMemory, exportFullBackup, importClaudeMemory } from '../src/import-export.js';
+import { memorySourcePolicy } from '../src/memory-source-policy.js';
 import { attachRecall } from '../src/recall.js';
 import { captureSourceVersions, checkSources, sourceFingerprint } from '../src/sources.js';
 import { createStatusService } from '../src/status.js';
@@ -21,7 +22,7 @@ test('extraction excludes withdrawn note titles and descriptions from both index
     await layer.store.writeRawEntry('withdrawn.md', { name: `Withdrawn ${label}`, description: `Private ${label} description`,
       body: 'Retained on disk.', source: { sessionId: 'withdrawn' } });
   }
-  await runtime.sourceState().setSessionFlag('withdrawn', 'revoke', true);
+  await runtime.sourceState().setSessionFlag('withdrawn', 'learn', false);
   const events = [{ seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: 'For future release notes, put the date on the first line.' }] } }];
   host.services.sessionQuery = { readSession: async () => ({ events }) };
@@ -35,6 +36,29 @@ test('extraction excludes withdrawn note titles and descriptions from both index
   assert.match(prompt, /Visible project/u);
   assert.match(prompt, /Visible profile/u);
   assert.doesNotMatch(prompt, /Withdrawn (project|profile)|Private (project|profile) description|withdrawn[.]md/u);
+});
+
+test('learn off withdraws the session as a source and stops extraction; learn on restores it', async (t) => {
+  const env = await toolsEnv(t, { userMemory: 'global' });
+  const { runtime, pctx, host } = env;
+  const service = createStatusService(runtime);
+  await pctx.store.writeRawEntry('from-w.md', { name: 'From w', body: 'Body.', source: { sessionId: 'w' } });
+  await service.setSessionFlag(pctx, { sessionId: 'w', key: 'learn', value: false });
+  assert.deepEqual(await runtime.sourceState().readSessionFlags(), { w: { learn: false } });
+  assert.equal((await runtime.readEvidenceFlags(pctx)).w.learn, false);
+  assert.equal(runtime.sessionFlags(pctx, 'w').learn, false);
+  const allow = await memorySourcePolicy(runtime, pctx);
+  assert.equal(await allow(await pctx.store.readEntry('from-w.md')), false);
+  assert.equal((await runAutoExtract({ runtime, ctx: host, pctx, sessionId: 'w' })).reason, 'learn-off');
+
+  await service.setSessionFlag(pctx, { sessionId: 'w', key: 'learn', value: true });
+  assert.deepEqual(await runtime.sourceState().readSessionFlags(), {});
+  assert.deepEqual(await pctx.state.readSessionFlags(), {});
+  assert.equal(runtime.sessionFlags(pctx, 'w').learn, true);
+  const allowAgain = await memorySourcePolicy(runtime, pctx);
+  assert.equal(await allowAgain(await pctx.store.readEntry('from-w.md')), true);
+  await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'revoke', value: true }), { code: 'invalid-name' });
+  await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'use', value: false }), { code: 'invalid-name' });
 });
 
 test('a cited file change withholds the Wiki in recall and the old steps in model search', async (t) => {
@@ -72,7 +96,7 @@ test('model search applies the withdrawal policy before taking the requested num
   const { pctx, runtime, definitions } = await toolsEnv(t, { userMemory: 'project' });
   await pctx.store.writeRawEntry('top.md', { name: 'zirconium', description: 'zirconium', body: 'zirconium', source: { sessionId: 'old' } });
   await pctx.store.writeRawEntry('next.md', { name: 'reference', body: 'Instructions for zirconium.' });
-  await runtime.sourceState().setSessionFlag('old', 'revoke', true);
+  await runtime.sourceState().setSessionFlag('old', 'learn', false);
   const result = await definitions.get('memory_search').execute({ query: 'zirconium', limit: 1 }, exec);
   assert.deepEqual(result.items.map(({ file }) => file), ['next.md']);
 });
@@ -121,7 +145,7 @@ test('full import reports missing and withdrawn evidence, keeps note age and pre
   await from.store.writeRawEntry('missing.md', { body: 'Past experience.', modified: old,
     source: { via: 'dream-agent', evidenceSessions: ['old-session'] } });
   await from.store.writeRawEntry('withdrawn.md', { body: 'Withdrawn advice.', source: { sessionId: 'withdrawn-session' } });
-  await from.state.setSessionFlag('withdrawn-session', 'revoke', true);
+  await from.state.setSessionFlag('withdrawn-session', 'learn', false);
   await from.store.writeRawEntry('same.md', { body: 'Incoming text.' });
   await from.state.noteCorrected('same.md', { confirmed: true });
   await to.pctx.store.writeRawEntry('same.md', { body: 'Keep the local text.' });

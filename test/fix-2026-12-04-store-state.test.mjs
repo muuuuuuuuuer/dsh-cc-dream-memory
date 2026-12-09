@@ -47,7 +47,7 @@ test('updateEntry keeps evidence sessions, and the source policy hides a note wi
   const read = await store.readEntry(saved.file);
   assert.deepEqual(read.frontmatter.evidence_sessions, ['s1', 's2']);
 
-  const policy = await memorySourcePolicy({ readEvidenceFlags: async () => ({ s2: { revoke: true } }) }, {});
+  const policy = await memorySourcePolicy({ readEvidenceFlags: async () => ({ s2: { learn: false } }) }, {});
   assert.equal(await policy(read), false);
   const clean = await memorySourcePolicy({ readEvidenceFlags: async () => ({}) }, {});
   assert.equal(await clean(read), true);

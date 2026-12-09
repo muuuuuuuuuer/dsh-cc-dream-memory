@@ -154,22 +154,42 @@ test('flags an older state file carried are moved to the flags file once', async
   assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).old, undefined);
 });
 
+test('old stored revoke and use are read as learn off and isolate on, and dropped on the next write', async (t) => {
+  const { stateFile, flagsFile } = await tmpState(t);
+  await fs.writeFile(flagsFile, JSON.stringify({ sessionFlags: {
+    withdrawn: { revoke: true }, quiet: { use: false }, plain: { use: true, revoke: false }, both: { learn: false, use: false },
+  } }));
+  const state = new ProjectState({ stateFile });
+  await state.read();
+  assert.deepEqual(state.flagsOf('withdrawn'), { learn: false });
+  assert.deepEqual(state.flagsOf('quiet'), { learn: false, isolate: true });
+  assert.deepEqual(state.flagsOf('plain'), { learn: true });
+  assert.deepEqual(await state.readSessionFlags(), { withdrawn: { learn: false }, quiet: { isolate: true }, both: { learn: false, isolate: true } });
+  await state.setSessionFlag('later', 'learn', false);
+  assert.deepEqual(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags,
+    { withdrawn: { learn: false }, quiet: { isolate: true }, both: { learn: false, isolate: true }, later: { learn: false } });
+  await state.setSessionFlag('plain', 'use', false);
+  await state.setSessionFlag('plain', 'revoke', true);
+  assert.equal(state.flagsOf('plain').learn, true);
+  assert.equal(state.flagsOf('plain').isolate, undefined);
+});
+
 test('a corrupt privacy file falls back to the latest restrictions and preserves them on the next edit', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
-  await state.setSessionFlag('withdrawn', 'revoke', true);
+  await state.setSessionFlag('withdrawn', 'learn', false);
   await state.setSessionFlag('isolated', 'isolate', true);
   await state.setSessionFlag('private', 'learn', false);
   await fs.writeFile(flagsFile, '{"version":');
 
   const restarted = new ProjectState({ stateFile });
   await restarted.read();
-  assert.equal(restarted.flagsOf('withdrawn').revoke, true);
-  assert.equal(restarted.flagsOf('isolated').use, false);
+  assert.equal(restarted.flagsOf('withdrawn').learn, false);
+  assert.equal(restarted.flagsOf('isolated').isolate, true);
   assert.equal(restarted.flagsOf('private').learn, false);
-  await restarted.setSessionFlag('unrelated', 'use', false);
+  await restarted.setSessionFlag('unrelated', 'learn', false);
   assert.deepEqual(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags, {
-    withdrawn: { revoke: true }, isolated: { isolate: true }, private: { learn: false }, unrelated: { use: false },
+    withdrawn: { learn: false }, isolated: { isolate: true }, private: { learn: false }, unrelated: { learn: false },
   });
 });
 
@@ -178,9 +198,9 @@ test('missing recovery data makes corrupt privacy settings fail closed', async (
   await fs.writeFile(flagsFile, '{"sessionFlags":[]}');
   const restarted = new ProjectState({ stateFile });
   await restarted.read();
-  assert.deepEqual(restarted.flagsOf('unknown'), { use: false, learn: false, isolate: true });
+  assert.deepEqual(restarted.flagsOf('unknown'), { learn: false, isolate: true });
   await assert.rejects(restarted.readSessionFlags(), { code: 'SESSION_FLAGS_CORRUPT' });
-  await assert.rejects(restarted.setSessionFlag('unrelated', 'use', false), { code: 'SESSION_FLAGS_CORRUPT' });
+  await assert.rejects(restarted.setSessionFlag('unrelated', 'learn', false), { code: 'SESSION_FLAGS_CORRUPT' });
   assert.equal(await fs.readFile(flagsFile, 'utf8'), '{"sessionFlags":[]}');
   const health = await buildHealth({ projectContext: { state: restarted } });
   assert.ok(health.warnings.some((line) => /privacy settings could not be read/u.test(line)));
@@ -189,15 +209,15 @@ test('missing recovery data makes corrupt privacy settings fail closed', async (
 test('an interrupted removal of a restriction leaves the recovery copy conservative', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
-  await state.setSessionFlag('s1', 'revoke', true);
+  await state.setSessionFlag('s1', 'learn', false);
   const write = state._writeJson.bind(state);
   state._writeJson = async (file, value) => {
     if (file === flagsFile) throw new Error('interrupted before primary replacement');
     await write(file, value);
   };
-  await assert.rejects(state.setSessionFlag('s1', 'revoke', false), /interrupted/u);
+  await assert.rejects(state.setSessionFlag('s1', 'learn', true), /interrupted/u);
   await fs.writeFile(flagsFile, '{damaged');
-  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).s1.revoke, true);
+  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).s1.learn, false);
 });
 
 test('a failing flag write returns a clear message from /memory session', async (t) => {
@@ -273,10 +293,10 @@ test('a failed extraction is retried once when its backoff ends, without another
 test('a well-formed JSON document with a mistyped consent flag recovers or fails closed', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
-  await state.setSessionFlag('withdrawn', 'revoke', true);
+  await state.setSessionFlag('withdrawn', 'learn', false);
   const malformed = JSON.stringify({ sessionFlags: { withdrawn: { revoke: 'true' } } });
   await fs.writeFile(flagsFile, malformed);
-  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).withdrawn.revoke, true);
+  assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).withdrawn.learn, false);
   await fs.writeFile(flagsFile + '.backup', malformed);
   await assert.rejects(new ProjectState({ stateFile }).readSessionFlags(), { code: 'SESSION_FLAGS_CORRUPT' });
 });

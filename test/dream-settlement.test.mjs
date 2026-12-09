@@ -176,7 +176,7 @@ test('a draft cannot publish after its cited session is withdrawn by another sta
   const { pctx, runtime, run } = await setup(t);
   const result = await run([read('s1'), write(release, 's1'), review('s1')], 'run-withdrawn-source');
   assert.equal(result.ready, true);
-  await runtime.sourceState().setSessionFlag('s1', 'revoke', true);
+  await runtime.sourceState().setSessionFlag('s1', 'learn', false);
   assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).error, 'evidence-required');
   await assert.rejects(pctx.store.readEntry(release), { code: 'NOT_FOUND' });
   assert.equal(pendingProposalViews(pctx.state.snapshot()).length, 1);
@@ -186,7 +186,7 @@ test('revoking a source blocks a previously published note from model-facing rea
   const { pctx, runtime, definitions, run } = await setup(t);
   const result = await run([read('s1'), write(release, 's1'), review('s1')], 'run-withdrawn-after-publish');
   assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).ok, true);
-  await runtime.sourceState().setSessionFlag('s1', 'revoke', true);
+  await runtime.sourceState().setSessionFlag('s1', 'learn', false);
   const response = await definitions.get('memory_read').execute({ file: release }, { agent: { id: 'reader' } });
   assert.equal(response.error, 'SOURCE_WITHDRAWN');
   assert.equal((await pctx.store.readEntry(release)).body, facts.s1);

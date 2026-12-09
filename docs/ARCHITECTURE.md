@@ -129,7 +129,7 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     ├── .memory-rules.log                 # rules 变更审计（scope/source/bytes/sha256）
     ├── .project-root                     # 这个目录属于哪个项目根（迁移与冲突检查用，见 4.4）
     ├── .state.json                       # Dream 节奏、待审队列和成本摘要（不再含会话开关）
-    ├── .session-flags.json               # 会话开关 use/learn/isolate/revoke（独立文件、独立锁，见第 16 节）
+    ├── .session-flags.json               # 会话开关 learn/isolate（独立文件、独立锁，见第 16 节）
     ├── .metrics.json                     # 笔记使用计数（reads/recalls，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
     ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
@@ -380,7 +380,7 @@ agent/pre-step（异步瀑布）
 
 - `.tool-observations/` 记录原生事件编号、索引水位、时间、环境、调用特征、退出状态及内容指纹。原文仍保留在 DSH。决定和尝试状态也按事件建立检索索引，输出时回读原文。
 - 历史查询有时限和来源数量上限。大项目先从宿主检索和轮转补扫中选出有限候选。查询最近成功时重新检查候选会话的水位，按环境与操作取符合条件的最新事件。若未核对完整范围，随结果显示覆盖不全。宿主工具错误排除出成功查询。
-- `/memory session learn off` 停止继续学习。`/memory session revoke on` 撤回该会话作为后续记忆来源，影响可追溯的已生效笔记、原始证据及待审提案。笔记文件继续留在本机供管理。旧 Dream 笔记可利用保留下来的采纳记录追溯来源。采纳前会复查原始引用。
+- `/memory session learn off` 停止继续学习，并撤回该会话作为后续记忆来源（没有单独的撤回开关），影响可追溯的已生效笔记、原始证据及待审提案。笔记文件继续留在本机供管理。旧 Dream 笔记可利用保留下来的采纳记录追溯来源。采纳前会复查原始引用。
 - `switch --defer` 保留当前待审版本。`discard` 丢弃该版本并保留来源供后续复查。普通备份或回收站还原与 Dream 切换使用同一恢复日志。
 - 原文片段占用 `autoRecallMaxChars` 的同一预算，上限 3,600 字符。诊断区分查无匹配、覆盖不全、宿主不可用和超时。实际执行仍需当前授权及验证。
 
@@ -417,7 +417,7 @@ agent/pre-step（异步瀑布）
   - 自动 Dream 焦点：`dream-focus.js` 按“被纠正 > 来源失效”选出维护目标（`buildFocus`），经 `startDream({trigger:'auto', focus, maintenance})` 交给 Dream；列表为空且没有待整理会话则不启动，`state.lastDreamSkipReason = 'no-focus'`。每次运行（含手动）由 `buildSuspects` 另外加上召回中被标“不相关”的笔记，写进 prompt 的可疑笔记清单。宿主不判断这些笔记对不对。
   - 来源：`sources.js` 只做文件读取（路径必须在项目根内，`path#symbol` 要求符号出现在文件文本里，超过 1 MiB 的文件记 `unknown`）；召回不附加来源失效的笔记，`memory_read` 带 `sourcesCheck`/`sourcesNote`，写入回执在 `warnings` 里提示。
   - 用户层：`runtime.userContext(pctx)` 返回全局唯一的一份用户库（第二个 `MemoryStore`）；`memory_read/update/search` 先项目后用户，召回候选带 `scope:'user'`（selector 里写作 `user/<file>`），注入多一个 `<user-index>`。
-  - 会话开关：只存关闭项（`use:false`、`learn:false`、`isolate`、`revoke`），不设会话数上限；存放在项目目录的 `.session-flags.json`（`ProjectState.readSessionFlags/setSessionFlag/flagsOf` 接口不变，`state.sessionFlags` 只是内存镜像），旧 `.state.json` 里的 `sessionFlags` 在首次读取时迁移过来；`use:false` 让该会话快照为空、召回为空；`learn:false` 让自动抽取跳过、Dream 候选会话排除。
+  - 会话开关：只存关闭项（`learn:false`、`isolate`），不设会话数上限；存放在项目目录的 `.session-flags.json`（`ProjectState.readSessionFlags/setSessionFlag/flagsOf` 接口不变，`state.sessionFlags` 只是内存镜像），旧 `.state.json` 里的 `sessionFlags` 在首次读取时迁移过来；`isolate` 让该会话快照为空、召回为空并禁用记忆工具；`learn:false` 让自动抽取跳过、Dream 候选会话排除，并同时写入用户级来源状态以撤回该会话。读取旧文件时，`revoke:true` 按 `learn:false`、`use:false` 按 `isolate:true` 处理，下次写入时旧键被丢弃。
   - 聊天里的召回行：`client.js` 用 `uiConversation.events.register` 认领 `source.kind === 'plugin:cc-memory-recall'` 的 `user/message`（`exclusive:true`），在 `conversation.chat.node` 槽里渲染；文件名从召回文本的 `## <scope>/<file>` 标题解析。「不相关」按会话 ID 和 `scope/file` 保存在项目 `.state.json` 的 `recallDismissals` 中，重开会话后仍生效。
   - 索引：`injectedIndex(scope,{usage})` 在超预算时把条目行按（读取+召回）次数重排后再截断，磁盘上的 `MEMORY.md` 不变。
 - 提示词始终包含 `MEMORY_INSTRUCTIONS`，说明四种类型、保存规则、Why/How、绝对日期和核验。
@@ -512,7 +512,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 - `enabled:false` 时仅 `/status`、`/toggle` 可用，其余返回 `{ok:false,error:'plugin-disabled'}`。
 - 备份/回收站（v7）：`GET /backups`、`GET /trash` → `{ok,items:[{id,at,files}]}`；`POST /restore {kind,id,file?}` → `{ok,restored,reconciled}`（只允许 `.dreams`/`.trash` 下单段路径，写入 changelog + reconcile）。
 - Dream 通过 `POST /dream` 操作。`estimate` 返回粗略的输入 token 估算。`start` 启动后台任务，`run` 等待结果，两者都支持 `focus` 和 `noSessions`。`status`、`cancel` 和 `resume` 按 `runId` 操作。只有仍然有效的检查点可以续跑，检查点冲突后需重新启动。`switch` 接受 `reject`、`defer`、`confirm` 进行逐页审阅，也可 `discard` 丢弃副本或 `undo` 撤销上次切换。
-- 召回“不相关”（v0.24）：`POST /recall-dismiss` 调用 `status.dismissRecall`。该会话此后不再附加该文件。`/status?sessionId=` 另带 `session:{id,use,learn}`、`userMemory:{mode,memoryDir,entries}`、`archive:{days,candidates}`。
+- 召回“不相关”（v0.24）：`POST /recall-dismiss` 调用 `status.dismissRecall`。该会话此后不再附加该文件。`/status?sessionId=` 另带 `session:{id,learn,isolate}`、`userMemory:{mode,memoryDir,entries}`、`archive:{days,candidates}`。
 
 | 方法 | 路径 | 入参 | 返回 |
 |---|---|---|
@@ -792,7 +792,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - `.state.json` 内容无法解析（空文件、截断、不是对象）时：把原文按内容命名备份为 `.state.json.corrupt-<sha256 前 12 位>`（`wx`，相同内容不重复备份），用全新状态继续，并在状态里记 `stateRecovery: {at, backup}`；控制台对每个损坏内容只告警一次。`/memory status` 的健康信息（`src/meta.js` 的 `buildHealth`）在 14 天内显示“状态文件曾损坏并被重置，旧文件保存在 …”。
 - 瞬时读错误（`EBUSY`/`EPERM`/`EACCES`）先重试 4 次，仍失败就抛出，**不写盘**：读不到不等于文件坏了，不能拿默认状态覆盖。
 - 状态和开关文件写入：临时文件 `open → write → fsync → close`，再 `renameWithRetry`，掉电后不会留下“改名了但内容没落盘”的文件。
-- 会话开关（`use`/`learn`/`isolate`/`revoke`）保存在独立加锁的 `.session-flags.json`，旧状态文件里的开关在首次读取时迁移。每次保存维护恢复副本。若写入中断，副本保留写入前和写入中的限制。主文件损坏时使用恢复副本，两份数据均无法确认时暂停受影响的记忆功能，并保留损坏文件供恢复。
+- 会话开关（`learn`/`isolate`）保存在独立加锁的 `.session-flags.json`，旧状态文件里的开关在首次读取时迁移。每次保存维护恢复副本。若写入中断，副本保留写入前和写入中的限制。主文件损坏时使用恢复副本，两份数据均无法确认时暂停受影响的记忆功能，并保留损坏文件供恢复。
 - `/memory session …` 在 `setSessionFlag` 抛错时返回明确的失败（“开关没有改变”）；`status.js` 里写笔记后的 `noteCorrected` 失败只告警，不再让保存报失败。
 - `scheduler.js`：自动抽取失败进入退避时，在退避结束处（+50ms）设一个 `unref` 的定时器重试，无需等下一个事件；关闭 runtime 时清除。定时器触发时先确认这条记录仍是当前的（没被新结果取代）。
 

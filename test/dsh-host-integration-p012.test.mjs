@@ -139,12 +139,12 @@ test('P0: inject uses agent.ctx.tools.restrict to hide memory_* tools from block
   await runtime.drain();
   assert.equal(restrictedCalls.length, 1);
 
-  // 3. Session `use: false` (without `isolate`) must keep memory tools available.
+  // 3. Session `learn: false` (without `isolate`) must keep memory tools available.
   const pctx = await runtime.forAgent(main);
-  await pctx.state.setSessionFlag('main-1', 'use', false);
+  await pctx.state.setSessionFlag('main-1', 'learn', false);
   runtime.invalidateInjection('main-1', 'manual');
   await runtime.drain();
-  assert.equal(restrictedCalls.length, 1, 'session use=false must NOT restrict memory tools');
+  assert.equal(restrictedCalls.length, 1, 'session learn=false must NOT restrict memory tools');
 
   // 4. Isolate main session -> rebuild restricts tools.
   await pctx.state.setSessionFlag('main-1', 'isolate', true);

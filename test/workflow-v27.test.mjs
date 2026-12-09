@@ -256,7 +256,7 @@ async function extractEnv(t, overrides, tool) {
   return env;
 }
 
-test('/memory session learn off stops auto-extract for that conversation; explicit saves still work', async (t) => {
+test('/memory session learn off stops auto-extract for that conversation and refuses explicit saves', async (t) => {
   const env = await extractEnv(t, {});
   const { invokeMemory } = await commandEnvOn(t, env);
   const off = await invokeMemory('session learn off', { id: 's1' });
@@ -266,10 +266,13 @@ test('/memory session learn off stops auto-extract for that conversation; explic
   await sleep(250);
   assert.equal(env.modelCalls ?? 0, 0);
   assert.deepEqual(await env.pctx.store.listEntries(), []);
-  const saved = await env.definitions.get('memory_save').execute({ name: 'manual', type: 'project', description: 'd', content: 'still saved' }, { agent: { id: 's1' }, sessionId: 's1' });
-  assert.equal(saved.ok, true);
+  const exec = { agent: { id: 's1' }, sessionId: 's1' };
+  const refused = await env.definitions.get('memory_save').execute({ name: 'manual', type: 'project', description: 'd', content: 'not saved' }, exec);
+  assert.equal(refused.error, 'learn-off');
+  assert.deepEqual(await env.pctx.store.listEntries(), []);
 
   assert.equal((await invokeMemory('session learn on', { id: 's1' })).kind, 'success');
+  assert.equal((await env.definitions.get('memory_save').execute({ name: 'manual', type: 'project', description: 'd', content: 'saved' }, exec)).ok, true);
   assert.deepEqual(env.pctx.state.snapshot().sessionFlags, {});
 });
 
@@ -299,7 +302,7 @@ test('autoExtractSkipExternal skips a window with mcp or web tool calls and move
   await waitFor(async () => (await plain.pctx.store.listEntries()).length === 1);
 });
 
-test('/memory session use off empties the injected snapshot and recall attaches nothing', async (t) => {
+test('/memory session isolate on empties the injected snapshot and recall attaches nothing', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project', recallMode: 'model' });
   await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'STATUS: current\nDeploys use make release.' });
   const { invokeMemory } = await commandEnvOn(t, env);
@@ -313,7 +316,7 @@ test('/memory session use off empties the injected snapshot and recall attaches 
   t.after(dispose);
   await waitFor(() => contextText().includes('how we deploy'));
 
-  assert.equal((await invokeMemory('session use off', agent)).kind, 'success');
+  assert.equal((await invokeMemory('session isolate on', agent)).kind, 'success');
   await waitFor(() => contextText() === '');
   env.runtime.forAgent = async () => env.pctx;
   env.host.services.llm.stream = () => { throw new Error('recall must not call the selector'); };
@@ -323,7 +326,7 @@ test('/memory session use off empties the injected snapshot and recall attaches 
   const decision = await recallCtx.handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
   assert.equal(decision.messages.length, 1);
 
-  assert.equal((await invokeMemory('session use on', agent)).kind, 'success');
+  assert.equal((await invokeMemory('session isolate off', agent)).kind, 'success');
   await waitFor(() => contextText().includes('how we deploy'));
   assert.equal((await invokeMemory('session bogus', agent)).kind, 'error');
 });
@@ -343,10 +346,10 @@ test('Dream leaves a learn-off conversation out of its candidate sessions', asyn
 
 test('the status payload carries the session switches of the active conversation', async (t) => {
   const env = await commandEnv(t, {});
-  await env.pctx.state.setSessionFlag('agent-1', 'use', false);
+  await env.pctx.state.setSessionFlag('agent-1', 'learn', false);
   const { createStatusService } = await import('../src/status.js');
   const payload = await createStatusService(env.runtime).status(env.pctx, { sessionId: 'agent-1' });
-  assert.deepEqual(payload.session, { id: 'agent-1', use: false, learn: true });
+  assert.deepEqual(payload.session, { id: 'agent-1', learn: false });
   assert.equal((await createStatusService(env.runtime).status(env.pctx)).session, undefined);
 });
 

@@ -208,10 +208,7 @@ export function registerInjection(ctx, runtime) {
     await projectContext.state?.read?.();
     const flags = runtime.sessionFlags?.(projectContext, agent.id, agent);
     const allowTools = flags?.isolate !== true;
-    if (effective.autoMemoryEnabled === false) return { text: '', allowTools };
-    // `/memory session use off`: this session loads no memory automatically,
-    // while memory tools remain available unless `isolate` is also on.
-    if (flags?.use === false) return { text: '', allowTools };
+    if (effective.autoMemoryEnabled === false || !allowTools) return { text: '', allowTools };
     const allowEntry = await memorySourcePolicy(runtime, projectContext).catch((error) => {
       warn('read source privacy settings', error);
       return null;

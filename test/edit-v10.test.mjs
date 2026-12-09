@@ -276,6 +276,6 @@ test('editing then merging a note keeps all sessions able to withdraw its conten
   assert.equal(page.frontmatter.source_session, 'merger');
   assert.deepEqual(page.frontmatter.evidence_sessions.sort(), ['editor', 'evidence', 'original', 'writer']);
   assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), true);
-  await state.setSessionFlag('original', 'revoke', true);
+  await state.setSessionFlag('original', 'learn', false);
   assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), false);
 });

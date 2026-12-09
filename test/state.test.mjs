@@ -91,16 +91,15 @@ test('session opt-outs survive more than 200 settings and reload without countin
   const { state, paths } = await newState(t);
   const { ProjectState } = await stateModule();
   await state.setSessionFlag('original', 'learn', false);
-  await state.setSessionFlag('original', 'use', false);
   await state.ensureSession('original');
   for (let index = 0; index < 200; index++) await state.setSessionFlag('session-' + index, 'learn', false);
   const reopened = new ProjectState(paths);
   await reopened.load();
-  assert.deepEqual(reopened.flagsOf('original'), { learn: false, use: false });
+  assert.deepEqual(reopened.flagsOf('original'), { learn: false });
   const config = { autoDreamEnabled: true, minSessions: 1 };
   assert.equal(dreamReadiness({ state: reopened }, { config }).gates.minSessions.current, 0);
   await reopened.setSessionFlag('original', 'learn', true);
-  assert.deepEqual(reopened.flagsOf('original'), { learn: true, use: false });
+  assert.deepEqual(reopened.flagsOf('original'), { learn: true });
   assert.equal(dreamReadiness({ state: reopened }, { config }).gates.minSessions.current, 1);
 });
 

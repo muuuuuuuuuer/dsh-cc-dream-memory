@@ -213,7 +213,7 @@ test('recall preserves direct note caveats omitted by Wiki, normalizes selector 
           state: { readRecallDismissals: async () => new Set(), snapshot: () => ({ wikiCorrections: {} }), noteRecallSourceCheck: async () => {} },
         }),
         userContext: async () => null,
-        sessionFlags: () => ({ use: true }),
+        sessionFlags: () => ({ learn: true }),
         setLastRecall: (_id, info) => { lastRecall = info; },
         track: () => {},
       },

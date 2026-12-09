@@ -327,9 +327,9 @@ test('full backup carries relevant project and profile revocations and preserves
   const to = await storeIn(t);
   const state = new ProjectState(from.paths);
   const profile = (env) => new ProjectState(buildUserPaths({ memoryRoot: env.memoryRoot }));
-  await state.setSessionFlag('local', 'revoke', true);
-  await profile(from).setSessionFlag('global', 'revoke', true);
-  await profile(from).setSessionFlag('unrelated', 'revoke', true);
+  await state.setSessionFlag('local', 'learn', false);
+  await profile(from).setSessionFlag('global', 'learn', false);
+  await profile(from).setSessionFlag('unrelated', 'learn', false);
   const target = new ProjectState(to.paths);
   await target.setSessionFlag('local', 'learn', false);
   const note = await from.store.saveEntry({ type: 'project', name: 'both', description: 'test', content: 'body',
@@ -344,8 +344,8 @@ test('full backup carries relevant project and profile revocations and preserves
   assert.equal((await to.store.listEntries()).length, 0);
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
   assert.equal((await importFullBackup({ ...to, sourceDir: backup })).ok, true);
-  assert.deepEqual((await target.readSessionFlags()).local, { learn: false, revoke: true });
-  assert.equal((await profile(to).readSessionFlags()).global.revoke, true);
+  assert.deepEqual((await target.readSessionFlags()).local, { learn: false });
+  assert.equal((await profile(to).readSessionFlags()).global.learn, false);
   assert.equal((await to.store.readEntry(note.file)).frontmatter.source_session, 'global');
   delete manifest.revokedSessions;
   await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: 2 }));

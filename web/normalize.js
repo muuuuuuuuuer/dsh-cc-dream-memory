@@ -337,7 +337,6 @@ export function normalizeStatus(raw) {
     session: record.session && typeof record.session === 'object' && typeof record.session.id === 'string'
       ? {
           id: record.session.id,
-          use: record.session.use !== false,
           learn: record.session.learn !== false,
           isolate: record.session.isolate === true,
           lastRecall: record.session.lastRecall && typeof record.session.lastRecall === 'object'

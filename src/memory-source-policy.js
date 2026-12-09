@@ -35,7 +35,7 @@ export async function memorySourceStatus(runtime, project, signal) {
   return async (entry) => {
     const data = entry.frontmatter ?? entry;
     const ids = await evidenceOf(entry);
-    const withdrawn = [...new Set([data.source_session ?? data.sourceSession, ...ids])].filter((id) => flags[id]?.revoke === true);
+    const withdrawn = [...new Set([data.source_session ?? data.sourceSession, ...ids])].filter((id) => flags[id]?.learn === false);
     if (withdrawn.length) return { reason: 'source-withdrawn', sessions: withdrawn };
     if (!ids.length) return {};
     const known = await sources();
