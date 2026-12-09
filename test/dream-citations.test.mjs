@@ -48,6 +48,9 @@ test('a cited result carries only its linked command and uses exit codes as exit
   assert.deepEqual(unsupported('Staging returned POLLEN_GATE_STALE and `[exit code: 17]`.'), []);
   assert.deepEqual(unsupported('3. Re-run the exact staging command when POLLEN_GATE_STALE appears.'), []);
   assert.deepEqual(unsupported('When the staging Pollen manifest is stale (POLLEN_GATE_STALE), continue to step 3.'), []);
+  // A table row: its index and an exit code beside its own command need no quote; another number does.
+  assert.deepEqual(unsupported(`| 1 | \`${command}\` | POLLEN_GATE_STALE | 17 |`), []);
+  assert.match(unsupported(`| 1 | \`${command}\` | POLLEN_GATE_STALE | 42 |`)[0], /quote does not support: 42/u);
   for (const code of ['**17**', '_17_', '`17`']) {
     assert.deepEqual(unsupported(`Staging returned POLLEN_GATE_STALE with exit code ${code}.`), []);
   }

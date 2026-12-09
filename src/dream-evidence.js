@@ -79,6 +79,8 @@ export function normalizeForMatch(value) {
 export function extractValueTokens(text) {
   const input = String(text ?? '')
     .replace(/^[ \t]*(?:>\s*)?(?:[-+*][ \t]+|\d{1,3}[.)][ \t]+|\d{1,3}、[ \t]*)/gmu, '')
+    // A table row's leading number is its row index, like an ordered list's.
+    .replace(/^[ \t]*\|[ \t]*\d{1,3}[ \t]*(?=\|)/gmu, '')
     .replace(/^[ \t]*(?:\*{1,2})?(?:targets?|root causes?|secondary failures?|verified(?: by)?|verification|observed|notes?|summary)(?:\*{1,2})?\s*[:：]\s*/gimu, '')
     .replace(/\[\[[^\]\n]+\]\]/gu, ' ')
     .replace(/\^\[[^\]\n]+\]/gu, ' ')
@@ -234,6 +236,8 @@ function quoteMatchesValue(evidence, token, claim) {
     if (evidence.verified === true && evidence.role === 'tool-result' && evidence.toolCommand) {
       const cmdNums = new Set(evidence.toolCommand.match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
       if (cmdNums.has(needle)) return true;
+      // A bare exit code beside the command it came from, e.g. a table's "Exit" column.
+      if (String(evidence.exitCode) === needle && String(claim ?? '').includes(evidence.toolCommand)) return true;
     }
     return false;
   }
