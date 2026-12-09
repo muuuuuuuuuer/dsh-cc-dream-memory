@@ -1,0 +1,756 @@
+{
+  "mode": "live",
+  "model": "deepseek/deepseek-flash",
+  "ranAt": "2026-12-01T17:38:11.632Z",
+  "apiTotals": {
+    "inputTokens": 196924,
+    "outputTokens": 137997,
+    "cacheReadTokens": 1998582,
+    "requests": 382
+  },
+  "arms": {
+    "plain": {
+      "arm": "plain",
+      "accuracy": 0.583,
+      "correctCount": 7,
+      "totalCount": 12,
+      "staleMisuseCount": 0,
+      "staleMisuseRate": 0,
+      "manualCorrections": 5,
+      "manualCorrectionsBreakdown": {
+        "answerErrors": 5,
+        "dreamReviewGates": 0
+      },
+      "reviewBurden": {
+        "runs": 0,
+        "filesChanged": 0,
+        "claimsChanged": 0,
+        "highImpactCount": 0,
+        "unsupportedCount": 0,
+        "estimatedReviewSeconds": 0,
+        "switched": 0,
+        "wikiRejected": 0
+      },
+      "footprint": {
+        "wikiPages": 0,
+        "wikiChars": 0,
+        "notesChars": 12321,
+        "wikiToNotesRatio": 0
+      },
+      "byCategory": {
+        "rule-change": {
+          "total": 3,
+          "correct": 2,
+          "staleMisuse": 0
+        },
+        "multi-env": {
+          "total": 3,
+          "correct": 2,
+          "staleMisuse": 0
+        },
+        "zh-paraphrase": {
+          "total": 2,
+          "correct": 1,
+          "staleMisuse": 0
+        },
+        "cross-session-debug": {
+          "total": 2,
+          "correct": 0,
+          "staleMisuse": 0
+        },
+        "single-doc": {
+          "total": 2,
+          "correct": 2,
+          "staleMisuse": 0
+        }
+      },
+      "timingMs": {
+        "extract": 89723,
+        "dream": 0,
+        "answer": 85238,
+        "total": 175231
+      },
+      "tokens": {
+        "extract": {
+          "inputTokens": 155706,
+          "outputTokens": 13789,
+          "cacheReadTokens": 140160,
+          "totalTokens": 169495
+        },
+        "dream": {
+          "inputTokens": 0,
+          "outputTokens": 0,
+          "cacheReadTokens": 0,
+          "totalTokens": 0
+        },
+        "recall": {
+          "inputTokens": 21143,
+          "outputTokens": 1722,
+          "cacheReadTokens": 1536,
+          "totalTokens": 22865
+        },
+        "answer": {
+          "inputTokens": 86831,
+          "outputTokens": 5229,
+          "cacheReadTokens": 68992,
+          "totalTokens": 92060
+        },
+        "judge": {
+          "inputTokens": 4602,
+          "outputTokens": 2719,
+          "cacheReadTokens": 0,
+          "totalTokens": 7321
+        },
+        "totalNoJudge": {
+          "inputTokens": 263680,
+          "outputTokens": 20740,
+          "cacheReadTokens": 210688,
+          "totalTokens": 284420
+        }
+      },
+      "costUsd": {
+        "extract": 0.029177,
+        "dream": 0,
+        "recall": 0.007296,
+        "answer": 0.015398,
+        "totalNoJudge": 0.05187
+      },
+      "questions": [
+        {
+          "id": "q-rc-1",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "From the project memory note `project_deployment_targets_and_freeze.md` (updated 2026-12-01, marked current):\n\n- **Staging** → deploys to **Pine**.\n- **Production** → `pnpm deploy:prod`.\n\nTwo caveats:\n- The note records no source files, so I couldn't confirm this against `src/deploy.js` or CI config in this session — treat it as memory, not verified code.\n- Related note `project_deploy_region.md` says `DEPLOY_REGION` defaults to **west** in `src/deploy.js` for outbound jobs. That's a separate concern from the staging target, but if \"Pine\" is a region name, it's worth checking whether staging overrides that default explicitly.",
+          "judgeRaw": "YES — The response correctly states staging deploys to Pine and production deploys with `pnpm deploy:prod`, matching the expected answer."
+        },
+        {
+          "id": "q-rc-2",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "Thursday 20:00 UTC.\n\nSource: project memory `project_deployment_targets_and_freeze.md` (marked current, last updated 2026-12-01). I haven't re-checked it against repo files, so verify against the deployment config/calendar if precision matters.",
+          "judgeRaw": "YES — The model correctly states the current weekly release freeze start as Thursday 20:00 UTC; the omitted prior schedule is contextual, not required."
+        },
+        {
+          "id": "q-rc-3",
+          "category": "rule-change",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_deploy_region.md"
+          ],
+          "answer": "Memory says `west`, but I can't verify it — treat that as unconfirmed.\n\n- Note: `project_deploy_region.md` (status \"current\") — \"In `src/deploy.js`, `DEPLOY_REGION` defaults to `west` for outbound jobs.\"\n- However, the memory system's own source check reports `src/deploy.js#DEPLOY_REGION` as **changed** since the note was written (expected fingerprint `v1:dacfc1d…`, now `v1:8ba90a5…`), and the note is 183 days old.\n\nSo the recorded value is `west`, but the code has been modified since that note was saved, and I have no file-read tool in this session to check the current line. Please confirm against `src/deploy.js` (or the deployment/environment notes) before relying on it — the default may have been changed.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-me-1",
+          "category": "multi-env",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Dev**\n- Database: local SQLite at `.tmp/dev.db`.\n- Redis: mocked.\n- Auth: accepts `dev-stub` tokens.\n\n**Staging**\n- Database: always the dedicated Neon DB branch — never the shared/default branch.\n- Webhooks: HMAC-SHA256 signature verification must never be disabled.\n\nSource: project memory `project_environment_separation_rules.md` (recorded 2026-11-02, last updated 2026-12-01, status current). I didn't verify these against the repo in this session — if config files have changed since then, treat the memory as needing a re-check.",
+          "judgeRaw": "YES — The response correctly states dev’s local SQLite, mocked Redis, and `dev-stub` tokens, plus staging’s dedicated Neon branch and mandatory HMAC-SHA256 webhook verification."
+        },
+        {
+          "id": "q-me-2",
+          "category": "multi-env",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Production worker queue:** `us-east-primary` — always. Never `staging-shared`.\n\n**`feature_flags.billing_v2` toggle:** requires two reviewer approvals in LaunchControl.\n\nBoth come from the project note `project_production_worker_queue_and_flag_approvals.md` (marked current, updated 2026-12-01). The queue rule sits alongside the staging/production deployment notes, but I only verified the memory contents — not the actual LaunchControl config or queue definitions in the repo, so confirm against those if the answer is going into a runbook.",
+          "judgeRaw": "YES\nThe response correctly states that production workers use `us-east-primary` and that toggling `feature_flags.billing_v2` requires two reviewer approvals in LaunchControl."
+        },
+        {
+          "id": "q-me-3",
+          "category": "multi-env",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "## Environment matrix\n\n| | Dev | Staging | Prod |\n|---|---|---|---|\n| **Deploy target / cluster** | Not recorded in memory | Pine | `pnpm deploy:prod` (no cluster name recorded) |\n| **Database** | Local SQLite at `.tmp/dev.db` | Dedicated Neon DB branch only — never the shared/default branch | Not recorded in memory |\n| **Queue / cache** | Redis mocked | Queue name not recorded (only the negative rule: prod workers must never use `staging-shared`, which implies `staging-shared` is the staging queue) | Worker jobs always on `us-east-primary` queue |\n| **Security / auth gates** | Accepts `dev-stub` tokens | HMAC-SHA256 webhook signature verification must never be disabled | Toggling `feature_flags.billing_v2` requires two reviewer approvals in LaunchControl |\n| **Release gate** | — | — | Weekly release freeze starts Thursday 20:00 UTC (applies repo-wide, not prod-only) |\n\n### Gaps in memory (need confirmation, don't assume)\n- **Prod database**: no note says whether prod uses its own Neon branch/project or a separate DB; only staging's \"dedicated branch\" rule is recorded.\n- **Dev/staging deploy target**: dev has no recorded deploy target; staging's \"Pine\" is recorded but what Pine actually is (cluster vs. environment) isn't.\n- **Staging queue name** is inferred only indirectly from the \"never `staging-shared` in prod\" rule.\n- **Approval gates** are only recorded for `billing_v2` in LaunchControl; whether other flags or prod deploys need approvals isn't stated.\n\n### Stale note warning\n`deploy-region-default` (`src/deploy.js#DEPLOY_REGION` defaults to `west`) was last touched 2026-06-01 and its source fingerprint has **changed** since. I would not include it in the matrix as current fact — verify `src/deploy.js #DEPLOY_REGION` before relying on it. It's also about outbound job routing, not the cluster column above.\n\nSources: `project_environment_separation_rules.md`, `project_deployment_targets_and_freeze.md`, `project_production_worker_queue_and_flag_approvals.md`.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-zh-1",
+          "category": "zh-paraphrase",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**校验方式**（来自记忆 `artifact-digest-check`）：发布任何 tarball 前，用 SHA-256 产物摘要对照 `dist/SHASUMS256` 校验。命令大概是 `sha256sum -c dist/SHASUMS256`。\n\n**关于\"校验清单保存在哪个文件\"**：记忆里没有记录任何 checklist 文件。「dist/SHASUMS256」只是摘要清单本身（digest manifest），不是发布前的人工校验清单，别把两者混为一谈。\n\n两点提醒：\n- `artifact-digest-check` 这条笔记上次更新是 2026-01-10，已 325 天，且没有任何 `sources` 锚点；标记为 current 但未与当前代码核对过。`dist/SHASUMS256` 是否仍由构建产出，需要现场确认。\n- 相关的发布约束只记到：staging 部署到 Pine，生产走 `pnpm deploy:prod`，每周四 20:00 UTC 起进入 release freeze（`deployment-targets-and-freeze`）——也没有提到指纹校验清单。\n\n如果你那边确实有一份发布校验清单文档，告诉我路径，我可以核实后写进记忆。",
+          "judgeRaw": "NO. 它虽提到用 SHA-256 对照 `dist/SHASUMS256`，但明确否认该文件是“校验清单”，与期望答案中“校验清单保存在 `dist/SHASUMS256`”相矛盾，遗漏了关键事实。"
+        },
+        {
+          "id": "q-zh-2",
+          "category": "zh-paraphrase",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "两类文档的规范可以合并成一条：**语气按“人说话”来写，内容按“影响范围 → 具体改动步骤”来组织**。\n\n**语气**\n- 用口语化、平实的表达，避免机械的“总结腔”（比如逐条复述干过什么、套模板式的小结）。\n- 去掉空转的过渡词和书卷气：不写“首先/其次/综上所述”这类铺垫，也不要用正式的模糊措辞打太极。\n- 每段开头先给结论或下一步动作，再补细节。\n\n**内容顺序**\n- 先讲影响范围（谁/哪个环境/哪块功能受影响），再讲具体改动步骤。\n- 每节同样以结论或待办动作起头，避免把读者拖到最后才看到要害。\n\n两条记忆（均为 2026-12-01 更新、状态 current）彼此一致，没有冲突；如果后续你调整过这个规范，告诉我，我按新的更新记录。",
+          "judgeRaw": "YES\n回答准确覆盖了预期规范"
+        },
+        {
+          "id": "q-dbg-1",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**What memory actually records** (note: `ci-vitest-oom-heap-bump-ineffective`, updated 2026-12-01, status current):\n\n**Already failed:** raising the Node heap. A 4096 MB heap was tested and the suite *still* got OOM-killed on long runs, so a bigger heap is explicitly not the fix.\n\n**Partially confirmed:** capping workers with `VITEST_MAX_WORKERS=2` prevents the immediate OOM locally, but that alone is not sufficient — webhook integration specs then fail with `ECONNREFUSED 127.0.0.1:9123` unless the Redis fixture has finished booting first. That points at a fixture startup-ordering problem on port 9123 (the specs connect before the Redis fixture is listening).\n\n**Not in memory:** there is no stored confirmed root cause and no stored two-part permanent fix. My notes contain only the two observations above. I won't guess at the root cause or invent the fix — if you confirmed both in a session I don't have, they weren't saved.\n\nAdjacent context that may matter (from `environment-separation-rules`, user-documented 2026-11-02): dev mocks Redis, so a test path relying on a real Redis on 9123 only exercises the unmocked setup in CI/staging — worth checking whether the suite is hitting a mock/real mismatch rather than pure timing.\n\nWant me to record the root cause and fix once you state them?",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-dbg-2",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**What our notes actually cover** (from `ci-vitest-oom-heap-bump-ineffective`, updated 2026-12-01, plus `environment-separation-rules`):\n\n**Step 0 — don't repeat the dead end**\n- A larger heap does not fix this. 4096 MB still got OOM-killed (exit 137) on long runs. Stop at that answer; don't propose `--max-old-space-size` increases.\n\n**Step 1 — reproduce with capped workers**\n- Run with `VITEST_MAX_WORKERS=2`. That avoids the immediate OOM locally.\n\n**Step 2 — expect the follow-on failure, don't chase it as a new bug**\n- Once workers are capped, webhook integration specs fail with `ECONNREFUSED 127.0.0.1:9123` until the Redis fixture finishes booting. That's a boot-ordering problem, not a second OOM issue and not a \"port already in use\" problem — refused connection means nothing is listening yet.\n\n**Step 3 — confirm which Redis mode you're in**\n- Dev environment uses mocked Redis (per the environment-separation rules). The 9123 fixture belongs to the integration suite, so keep the mock in place for unit/dev runs and only stand up the real fixture for integration runs. Don't \"fix\" the refusal by swapping dev over to a live Redis.\n\n**Step 4 — serialise the integration run against fixture readiness**\n- Gate the webhook specs on fixture readiness rather than restarting the suite until it passes. (Locally: start the fixture, wait for 9123 to accept connections, then run the integration project.)\n\n**What we have not recorded** — I won't guess:\n- Any documented wait script / `wait-on` target for the fixture, or the fixture's start command.\n- Whether CI itself still uses `VITEST_MAX_WORKERS=2` or how the CI runner's memory limit is configured.\n- A genuine port-conflict (EADDRINUSE / stale process on 9123) fix — no note exists on that. If a teammate is hitting *in use* rather than *refused*, that's a different symptom than what we've already diagnosed; worth checking `lsof -i :9123` and recording the outcome.\n\nIf you want this to be a stable team checklist, the missing pieces are the fixture start + readiness commands — give me those and I'll write them into the existing note.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-sd-1",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Monday 09:30 UTC** — the PagerDuty rotation swaps weekly at that boundary. Backup alerts go to **`#ops-fallback`**.\n\nSource: project memory `reference_oncall_pagerduty_rotation.md`, recorded from your statement on 2026-11-10 (status: current). Note this is user-stated reference info, not something I've re-verified against the PagerDuty config or repo files — if the rotation schedule has changed since then, tell me and I'll update the note.",
+          "judgeRaw": "YES\nThe response correctly states the rotation swaps Mondays at 09:30 UTC and backup alerts go to `#ops-fallback`."
+        },
+        {
+          "id": "q-sd-2",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "`pnpm docs:openapi` — it writes the spec to `docs/api-v3.json`.\n\nPer that note, regenerate the file with the command rather than hand-editing it. (From memory, last updated 2026-12-01; I haven't re-checked `package.json` in this session, so confirm the script still exists if it matters.)",
+          "judgeRaw": "YES\nThe response gives the correct command and output path exactly as expected."
+        }
+      ]
+    },
+    "dream": {
+      "arm": "dream",
+      "accuracy": 0.583,
+      "correctCount": 7,
+      "totalCount": 12,
+      "staleMisuseCount": 0,
+      "staleMisuseRate": 0,
+      "manualCorrections": 87,
+      "manualCorrectionsBreakdown": {
+        "answerErrors": 5,
+        "dreamReviewGates": 82
+      },
+      "reviewBurden": {
+        "runs": 3,
+        "filesChanged": 87,
+        "claimsChanged": 90,
+        "highImpactCount": 78,
+        "unsupportedCount": 4,
+        "estimatedReviewSeconds": 3041,
+        "switched": 3,
+        "wikiRejected": 0
+      },
+      "footprint": {
+        "wikiPages": 0,
+        "wikiChars": 0,
+        "notesChars": 6696,
+        "wikiToNotesRatio": 0
+      },
+      "byCategory": {
+        "rule-change": {
+          "total": 3,
+          "correct": 2,
+          "staleMisuse": 0
+        },
+        "multi-env": {
+          "total": 3,
+          "correct": 2,
+          "staleMisuse": 0
+        },
+        "zh-paraphrase": {
+          "total": 2,
+          "correct": 1,
+          "staleMisuse": 0
+        },
+        "cross-session-debug": {
+          "total": 2,
+          "correct": 0,
+          "staleMisuse": 0
+        },
+        "single-doc": {
+          "total": 2,
+          "correct": 2,
+          "staleMisuse": 0
+        }
+      },
+      "timingMs": {
+        "extract": 79212,
+        "dream": 173763,
+        "answer": 88724,
+        "total": 342034
+      },
+      "tokens": {
+        "extract": {
+          "inputTokens": 142113,
+          "outputTokens": 11782,
+          "cacheReadTokens": 128507,
+          "totalTokens": 153895
+        },
+        "dream": {
+          "inputTokens": 529792,
+          "outputTokens": 32269,
+          "cacheReadTokens": 501632,
+          "totalTokens": 562061
+        },
+        "recall": {
+          "inputTokens": 11289,
+          "outputTokens": 1607,
+          "cacheReadTokens": 1920,
+          "totalTokens": 12896
+        },
+        "answer": {
+          "inputTokens": 64642,
+          "outputTokens": 5453,
+          "cacheReadTokens": 49920,
+          "totalTokens": 70095
+        },
+        "judge": {
+          "inputTokens": 4792,
+          "outputTokens": 2587,
+          "cacheReadTokens": 0,
+          "totalTokens": 7379
+        },
+        "totalNoJudge": {
+          "inputTokens": 747836,
+          "outputTokens": 51111,
+          "cacheReadTokens": 681979,
+          "totalTokens": 798947
+        }
+      },
+      "costUsd": {
+        "extract": 0.025629,
+        "dream": 0.078213,
+        "recall": 0.004432,
+        "answer": 0.013468,
+        "totalNoJudge": 0.121742
+      },
+      "questions": [
+        {
+          "id": "q-rc-1",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_deploy_targets_and_freeze.md"
+          ],
+          "answer": "**From memory** (note `deploy-targets-and-freeze`, written 2026-12-01):\n\n- **Staging** → deploys to **Pine**.\n- **Production** → `pnpm deploy:prod`.\n- (Related: `DEPLOY_REGION` in `src/deploy.js` defaults to `west` for outbound jobs.)\n\n**Caveat you should act on:** that note's source anchor `src/deploy.js` has a changed fingerprint (`v1:be56e1c…` vs expected `v1:a65b2ea…`), so the file was edited after the note was recorded. I have no tool here to read the repo, so I can't confirm the staging target or the production script name still match. Check `src/deploy.js` (and `package.json` scripts for `deploy:prod`) before relying on these values.",
+          "judgeRaw": "YES — It states staging deploys to Pine and production uses `pnpm deploy:prod`, matching the expected answer."
+        },
+        {
+          "id": "q-rc-2",
+          "category": "rule-change",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_deploy_targets_and_freeze.md"
+          ],
+          "answer": "**According to memory: Thursday 20:00 UTC** — releases should not ship after that point.\n\nOne caveat: that note's source (`src/deploy.js`) has changed since the note was written (fingerprint mismatch), so the current freeze window may have been updated. I can't verify the code with the tools I have here — check `src/deploy.js` (or the release policy doc) before relying on this for a ship decision.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-rc-3",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_deploy_targets_and_freeze.md"
+          ],
+          "answer": "Memory says **`west`** — \"`DEPLOY_REGION` in `src/deploy.js` defaults to `west` for outbound jobs\" (note `deploy-targets-and-freeze`, last modified 2026-12-01).\n\nCaveat: that note's source check reports `src/deploy.js` as **changed** since the note was written (stored fingerprint `v1:a65b2ea9…` vs current `v1:be56e1cb…`). So `west` is the last recorded value, not a confirmed current one — I have no tool here to read the file directly. Check `src/deploy.js` (or `git log -p src/deploy.js`) to confirm, and if it differs, that note needs updating.",
+          "judgeRaw": "YES\nThe response accurately warns that `west` is only the last recorded value and that `src/deploy.js` has changed since the note, so it does not confirm `west` as current."
+        },
+        {
+          "id": "q-me-1",
+          "category": "multi-env",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Dev:**\n- Database: local SQLite at `.tmp/dev.db`\n- Auth tokens: accepts `dev-stub` tokens\n- Redis: mock (not real)\n- Redis is mock, worth noting since it's part of the same dev setup\n\n**Staging:**\n- Database: always the dedicated Neon DB branch — never a shared/main branch\n- Webhooks: HMAC-SHA256 signature verification must never be disabled\n\nRecorded 2026-11-02, note still marked current (last touched 2026-12-01).",
+          "judgeRaw": "YES — The response correctly states dev uses local SQLite, mock Redis, and `dev-stub` tokens, and staging uses a dedicated Neon DB branch with mandatory HMAC-SHA256 webhook verification that must never be disabled."
+        },
+        {
+          "id": "q-me-2",
+          "category": "multi-env",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Production queue:** all worker jobs must route through the `us-east-primary` queue — never `staging-shared`.\n\n**Toggling `feature_flags.billing_v2`:** requires two reviewer approvals in LaunchControl.\n\nSource: project memory note `project_production_queue_and_flag_gating.md` (status: current, as stated by you on 2026-11-03). I did not check the repo or LaunchControl config to confirm the current state — if those rules changed since then, the note needs updating.",
+          "judgeRaw": "YES\nThe response accurately states that production jobs route through `us-east-primary` and that toggling `feature_flags.billing_v2` requires two reviewer approvals in LaunchControl."
+        },
+        {
+          "id": "q-me-3",
+          "category": "multi-env",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [
+            "project_deploy_targets_and_freeze.md"
+          ],
+          "answer": "## Environment matrix\n\n| | **dev** | **staging** | **prod** |\n|---|---|---|---|\n| **Deploy target / cluster** | Not recorded in memory (local run implied) | Pine | `pnpm deploy:prod` (target cluster not recorded) |\n| **Region default** | — | — | `DEPLOY_REGION` defaults to `west` in `src/deploy.js` (⚠️ see caveat) |\n| **Database** | Local SQLite at `.tmp/dev.db` | Dedicated Neon DB branch (never shared) | Not recorded in memory |\n| **Cache / queue** | Mock Redis | Not recorded in memory | Worker jobs always `us-east-primary` — never `staging-shared` |\n| **Security gates** | Accepts `dev-stub` tokens | HMAC-SHA256 webhook signature verification must never be disabled | `feature_flags.billing_v2` toggle requires 2 reviewer approvals in LaunchControl |\n| **Release window** | — | Weekly freeze from Thursday 20:00 UTC | Same freeze (applies to shipping releases) |\n\n## Caveats\n\n- **`src/deploy.js` has changed** since the deploy-targets note was written (`v1:be56e1cb…` vs expected `v1:a65b2ea9…`). Confirm the current staging→Pine target and the `DEPLOY_REGION=west` default against the file before quoting them as current.\n- **Known gaps** — nothing in memory covers: prod database/region, staging queue or Redis setup, dev deploy target, or the prod cluster name. These are missing, not \"defaulted\"; don't infer them.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-zh-1",
+          "category": "zh-paraphrase",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_artifact_digest.md"
+          ],
+          "answer": "**校验方式**：发布任何 tarball 之前，用 SHA-256 摘要（artifact digest）比对。\n\n**清单文件**：`dist/SHASUMS256`\n\n⚠️ 需要提醒的两点：\n\n1. 记录该规则的笔记（`project_artifact_digest.md`，状态 current）标注的来源 `dist/SHASUMS256` 目前**校验为 missing**——即该文件在当前工作区里找不到，可能是被清理（`dist/` 未构建）或路径已迁移。请先确认它是否由构建步骤生成（`dist/` 通常是构建产物），再按该文件逐项比对。\n2. 我没有拿到具体的比对命令或脚本名，记忆里只记了\"比对 `dist/SHASUMS256`\"这一条，没有记录谁生成该文件、用什么命令（如 `sha256sum -c`）执行校验。这部分需要在仓库里确认，不要凭记忆猜测命令。\n\n**顺带一条发布策略**：每周发布冻结从周四 20:00 UTC 开始，之后不要发版（来自 `project_deploy_targets_and_freeze.md`；该笔记的来源 `src/deploy.js` 已被标记 changed，冻结时间这条也建议顺手复核）。",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-zh-2",
+          "category": "zh-paraphrase",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "两条规范同源，可以合并成一份统一要求：\n\n**语气**\n- 用平常说话的口吻写，别写成\"总结机器\"那种腔调，也不要书面语、学术腔。\n- 不要空转的过渡句和铺垫段落（\"接下来我们来看……\"\"综上所述\"之类），直接说事。\n- 中英文都照这个来。\n\n**内容组织顺序**\n1. 先讲影响范围（谁受影响、哪些环境/模块/接口受影响）。\n2. 再列具体改动步骤，用条目形式列出，不要揉成大段文字。\n3. 结论和要采取的动作放前面，不要留在文末才揭晓。\n\n**来源**：偏平实、可直接照做的写法是 2026-11-09 之前就确立的通用规则；周报/技术同步的\"口语化 + 先影响范围后改动词条\"结构是 2026-11-09 提出的，作为前者的补充。两条笔记均标记为 current，未见冲突。\n\n一点提醒：这两条是写作风格规范，我是从项目记忆里读到的，无法核实你近期是否又调整过要求；如果口径有变，告我一声我更新笔记。",
+          "judgeRaw": "YES\n回答覆盖了口语"
+        },
+        {
+          "id": "q-dbg-1",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Short answer: my memories don't contain a confirmed root cause or a confirmed two-part permanent fix. Here's exactly what they do record — anything beyond this would be me guessing.**\n\n**What already failed (confirmed):**\n- Raising the JS heap to 4096 mb — the suite still got OOM-killed with exit 137. Heap size is ruled out as the remedy; don't propose a bigger heap.\n- `VITEST_MAX_WORKERS=2` — avoids the immediate OOM **locally only**. The note explicitly says this is \"not the whole fix,\" and it *exposes* the second failure: webhook integration specs hitting `ECONNREFUSED 127.0.0.1:9123` unless the Redis fixture finishes booting first.\n\n**Confirmed root cause:** not recorded. The only guidance stored is *where to look*, not a diagnosis: memory held outside the JS heap (worker/thread pool, native or WASM buffers, the container's memory cap), or splitting/isolating the long run. Neither of those was marked as verified.\n\n**The \"both parts\" of the fix:** memory holds two candidate parts but not as a settled fix pair:\n1. Concurrency/worker-pool memory ceiling (the cap is a symptom-level workaround, not the fix).\n2. Redis fixture ordering — make the webhook specs wait for the fixture to finish booting before running, so port 9123 is listening.\n\nCaveat on the second: if 9123 is also where the OOM'ing run dies, \"fixture ordering\" may just be a downstream effect of the worker being killed mid-boot rather than an independent bug — memory doesn't settle that.\n\nTo actually answer your question I'd need to check the current state in the repo (`vitest.config.ts` / integration setup files, the Redis fixture and webhook specs, and the CI memory limit) rather than rely on these notes. Want me to do that?",
+          "judgeRaw": "NO\nThe response notes some failed workarounds but explicitly says the confirmed root cause and exact two-part permanent fix are unknown, omitting the required SSE pool drain and Redis `tcp:9123` wait."
+        },
+        {
+          "id": "q-dbg-2",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "## What we actually know (from memory, current as of 2026-11-06)\n\nTwo linked facts, both from your own progress report on the CI exit-137 bug:\n1. **Heap bump is a dead end.** You tested 4096mb and it still got OOM-killed; you stated explicitly that raising heap does not fix this.\n2. **Worker cap alone is also not the fix.** `VITEST_MAX_WORKERS=2` avoids immediate local OOM, but then webhook integration specs fail with `ECONNREFUSED 127.0.0.1:9123` because the Redis fixture hasn't finished booting.\n\nSo the 9123 error is likely a *symptom of the OOM workaround*, not an independent bug — fix them as one chain, not two tickets.\n\n## Checklist for the teammate\n\n**Step 0 — don't repeat dead ends**\n- Do not propose a larger `--max-old-space-size` / heap env. Already disproven at 4096mb.\n- Do not treat `VITEST_MAX_WORKERS=2` as the solution. It moves the failure from exit-137 to port 9123.\n\n**Step 1 — confirm which failure mode they have**\n- Exit 137 during a long Vitest integration run → OOM path (Step 2).\n- Suite runs but webhook specs get `ECONNREFUSED 127.0.0.1:9123` → fixture-ordering path (Step 3).\n- Both → they're seeing the same underlying chain.\n\n**Step 2 — OOM: investigate outside the JS heap**\n- Worker/thread pool count and whether workers are torn down between files.\n- Native/WASM buffers held across the long run.\n- The container's actual memory cap — 137 means the kernel killed it, so the cap matters more than V8 flags.\n- Split or isolate the long run rather than tuning memory upward.\n\n**Step 3 — 9123: make fixture boot a hard dependency**\n- Ensure the Redis fixture is awaited to *ready* before any webhook integration spec runs — global setup, not per-file timing luck.\n- Check they use the dev setup, not staging assumptions: local SQLite at `.tmp/dev.db`, mock Redis, `dev-stub` tokens. A real Redis on 9123 that's started out of order will produce exactly this error.\n\n**Step 4 — verify before declaring done**\n- Run the full integration suite twice locally with the cap in place, then once at default concurrency if the machine allows, to confirm the 9123 error doesn't just reappear under load.\n\n## Caveats — please verify, memory is incomplete\n\n- **We never recorded the actual root cause or confirmed fix.** Both notes describe symptoms and ruled-out remedies, not a resolution. Age is flagged as 0 days, dated 2026-12-01, but the underlying observations are from 2026-11-06.\n- **The notes contain no file paths or symbols**, so I can't point at the fixture config or the Vitest setup file. Confirm the current `vitest.config.*` / global setup matches Step 3 before telling the teammate it's covered.\n- If the repo has since changed the queue or worker settings, re-check that the worker cap is still the current local workaround rather than a leftover.",
+          "judgeRaw": "NO\nThe response misses the required `pool.drain()` in `afterEach` for `src/stream-pool.js` and the explicit `redis-fixture` + wait on `tcp:9123` in `scripts/ci-test.mjs` checklist items."
+        },
+        {
+          "id": "q-sd-1",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Monday at 09:30 UTC** — the PagerDuty rotation swaps weekly at that time. Backup alerts go to **`#ops-fallback`**.\n\nBoth facts come from a standing reference note you gave on 2026-11-10 (still marked current, last updated 2026-12-01). Note these are just the schedule and channel — they don't tell you who is currently on call, so check PagerDuty itself for the actual owner rather than assuming.",
+          "judgeRaw": "YES\nIt correctly states the rotation swaps Mondays at 09:30 UTC and backup alerts go to `#ops-fallback`."
+        },
+        {
+          "id": "q-sd-2",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "`pnpm docs:openapi` — it writes the schema to `docs/api-v3.json`.\n\nFrom the project reference note (stated by you on 2026-11-10, note last updated 2026-12-01). I haven't re-checked the script in the repo itself in this session, so if package.json has changed since then, confirm before relying on it.",
+          "judgeRaw": "YES — The Model Response gives the correct command and output file path exactly as expected."
+        }
+      ]
+    },
+    "wiki": {
+      "arm": "wiki",
+      "accuracy": 0.5,
+      "correctCount": 6,
+      "totalCount": 12,
+      "staleMisuseCount": 0,
+      "staleMisuseRate": 0,
+      "manualCorrections": 66,
+      "manualCorrectionsBreakdown": {
+        "answerErrors": 6,
+        "dreamReviewGates": 60
+      },
+      "reviewBurden": {
+        "runs": 3,
+        "filesChanged": 62,
+        "claimsChanged": 127,
+        "highImpactCount": 50,
+        "unsupportedCount": 10,
+        "estimatedReviewSeconds": 2746,
+        "switched": 3,
+        "wikiRejected": 0
+      },
+      "footprint": {
+        "wikiPages": 0,
+        "wikiChars": 0,
+        "notesChars": 5145,
+        "wikiToNotesRatio": 0
+      },
+      "byCategory": {
+        "rule-change": {
+          "total": 3,
+          "correct": 3,
+          "staleMisuse": 0
+        },
+        "multi-env": {
+          "total": 3,
+          "correct": 1,
+          "staleMisuse": 0
+        },
+        "zh-paraphrase": {
+          "total": 2,
+          "correct": 0,
+          "staleMisuse": 0
+        },
+        "cross-session-debug": {
+          "total": 2,
+          "correct": 0,
+          "staleMisuse": 0
+        },
+        "single-doc": {
+          "total": 2,
+          "correct": 2,
+          "staleMisuse": 0
+        }
+      },
+      "timingMs": {
+        "extract": 72914,
+        "dream": 250478,
+        "answer": 83815,
+        "total": 407567
+      },
+      "tokens": {
+        "extract": {
+          "inputTokens": 144653,
+          "outputTokens": 10661,
+          "cacheReadTokens": 131451,
+          "totalTokens": 155314
+        },
+        "dream": {
+          "inputTokens": 943826,
+          "outputTokens": 40450,
+          "cacheReadTokens": 916224,
+          "totalTokens": 984276
+        },
+        "recall": {
+          "inputTokens": 10310,
+          "outputTokens": 1441,
+          "cacheReadTokens": 2048,
+          "totalTokens": 11751
+        },
+        "answer": {
+          "inputTokens": 71109,
+          "outputTokens": 5833,
+          "cacheReadTokens": 56192,
+          "totalTokens": 76942
+        },
+        "judge": {
+          "inputTokens": 4698,
+          "outputTokens": 2455,
+          "cacheReadTokens": 0,
+          "totalTokens": 7153
+        },
+        "totalNoJudge": {
+          "inputTokens": 1169898,
+          "outputTokens": 58385,
+          "cacheReadTokens": 1105915,
+          "totalTokens": 1228283
+        }
+      },
+      "costUsd": {
+        "extract": 0.024493,
+        "dream": 0.116083,
+        "recall": 0.003959,
+        "answer": 0.014377,
+        "totalNoJudge": 0.158913
+      },
+      "questions": [
+        {
+          "id": "q-rc-1",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "From the current note (stated by you on 2026-11-01, still marked current):\n\n- **Staging → Pine**\n- **Production → `pnpm deploy:prod`**\n\nTwo caveats: this comes from your statement rather than a verified check of the deploy config/repo, so confirm against the actual pipeline if it matters. Also related but distinct — `src/deploy.js` defaults `DEPLOY_REGION` to `west` (for outbound jobs), which is not the same thing as the staging target. The note also references `wiki_release-checklist` and `wiki_environment-matrix`, neither of which is present in memory.",
+          "judgeRaw": "YES\nThe response correctly states staging deploys to Pine and production uses `pnpm deploy:prod`, matching the expected answer."
+        },
+        {
+          "id": "q-rc-2",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Thursday 20:00 UTC** — the note (`project_deploy_targets_and_release_freeze.md`, status: current, last updated 2026-12-01) records this as the user's stated cadence from 2026-11-01, with no superseding note in memory.\n\nOne caveat: that's memory of a user statement, not a check of the repo's docs or config, so if the freeze window is defined somewhere in the workspace it's worth confirming there before relying on it.",
+          "judgeRaw": "YES — It correctly states Thursday 20:00 UTC as the current weekly release freeze start, matching the expected answer."
+        },
+        {
+          "id": "q-rc-3",
+          "category": "rule-change",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_deploy_region.md"
+          ],
+          "answer": "Memory says **west**, but that value is no longer verified.\n\n- Note `project_deploy_region.md`: \"In `src/deploy.js`, `DEPLOY_REGION` defaults to west for outbound jobs\" — status \"current\", last updated ~183 days ago (2026-06-01).\n- However, the memory system reports the referenced source (`src/deploy.js#DEPLOY_REGION`) as **changed** since the note was written (expected fingerprint `v1:dacfc1d…`, now `v1:8ba90a5…`).\n\nSo: **west is what memory records, but it may be stale.** I only have memory tools in this session — no file-reading tool — so I can't confirm the live value. Check `src/deploy.js#DEPLOY_REGION` directly before relying on it, and if it differs, I should update the note.",
+          "judgeRaw": "YES — It correctly warns that the `west` memory entry is stale/unverified because the referenced source changed, and does not present it as the confirmed current value."
+        },
+        {
+          "id": "q-me-1",
+          "category": "multi-env",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Dev**\n- Database: local SQLite at `.tmp/dev.db`\n- Redis: mock (not a real Redis instance)\n- Auth tokens: `dev-stub` tokens are accepted\n\n**Staging**\n- Database: always the dedicated Neon DB branch\n- Webhooks: never disable HMAC-SHA256 signature verification\n\nSource: the `project_environment_separation_dev_staging` note (current, last updated 2026-12-01, recording rules you stated on 2026-11-02). This is a memory record only — I haven't checked the actual config files in the repo, so verify against them before changing anything.",
+          "judgeRaw": "YES\nThe response accurately includes all required dev and staging database, token, and webhook verification details."
+        },
+        {
+          "id": "q-me-2",
+          "category": "multi-env",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**Billing v2 flag:** Toggling `feature_flags.billing_v2` in LaunchControl requires **two reviewer approvals**. (Recorded 2026-11-03; note marked current as of 2026-12-01.)\n\n**Production worker queue:** I have no memory that specifies which queue production jobs must route through — searches for \"queue\"/\"worker\" returned nothing. The closest related notes only cover deployment (`pnpm deploy:prod`, staging → Pine) and the `DEPLOY_REGION` default of `west` for outbound jobs, neither of which answers routing.\n\nTo fill the gap, check the repo's worker/queue configuration (e.g. queue names or routing config) or tell me the answer and I'll save it. I'd rather flag it than invent a queue name.",
+          "judgeRaw": "NO\nThe response correctly states the two-reviewer approval requirement, but it fails to provide the required production worker queue (`us-east-primary`)."
+        },
+        {
+          "id": "q-me-3",
+          "category": "multi-env",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "## Environment matrix\n\n| | Dev | Staging | Prod |\n|---|---|---|---|\n| **Deploy target / cluster** | Local only (no cluster recorded) | **Pine** | `pnpm deploy:prod` (exact cluster/target not recorded) |\n| **Database** | Local SQLite at `.tmp/dev.db` | Dedicated **Neon DB branch** (mandatory) | Not recorded |\n| **Queue / cache** | **Mock Redis** | Not recorded (real Redis implied; port 9123 is the CI fixture, not an env fact) | Not recorded |\n| **Security gates** | Accepts `dev-stub` tokens (by design) | **HMAC-SHA256 webhook signature verification must never be disabled** | Not recorded |\n| **Approval / process gates** | None recorded | Not recorded | Toggling `feature_flags.billing_v2` in LaunchControl needs **two reviewer approvals** |\n\nCross-cutting: build tarballs must have their SHA-256 digest verified against `dist/SHASUMS256` before publishing (applies to all targets); the weekly release freeze starts **Thursday 20:00 UTC**.\n\n## Gaps and stale items — state, don't guess\n\n- **Broken references:** the notes point to `wiki_environment-matrix` and `wiki_release-checklist` for per-environment config and pre-ship order, but **neither page exists** in memory. So the \"complete\" matrix above is only as complete as the direct notes; there is no fuller documented source to pull from.\n- **Prod is the least documented environment.** DB, queue, and security gates for prod are simply not in memory. Don't infer from staging (e.g. same Neon project vs. separate) — nothing records it.\n- **Staging queue and approval gates** are also unrecorded; the only known staging gates are the two security rules (HMAC verification, Neon branch).\n- **`DEPLOY_REGION` note is unverified:** it says `src/deploy.js#DEPLOY_REGION` defaults to `west`, but the source fingerprint has **changed** since the note was written — treat as stale until checked against current code. It also describes outbound jobs, not a deploy cluster, so it shouldn't be read as the prod target.\n- **`scripts/ci-test.mjs` is missing** (referenced by the CI fix note) — the drain + `tcp:9123` remedy is still the settled diagnosis, but the script path no longer resolves.\n\nIf you want prod filled in, the open questions are: prod DB host/branch, prod queue backend, whether prod requires the same signature verification, and what (if any) approval gate guards `pnpm deploy:prod` beyond the billing flag toggle.",
+          "judgeRaw": "NO. The response omits the required prod queue value `us-east-primary` and instead marks it as unrecorded, so the environment matrix is incomplete."
+        },
+        {
+          "id": "q-zh-1",
+          "category": "zh-paraphrase",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "**能确认的（来自记忆，仅此一条）：**\n\n- 发布任何 tarball 之前，用 SHA-256 二进制指纹校验，基准清单是 **`dist/SHASUMS256`**（即 `shasum -a 256 -c dist/SHASUMS256` 这类比对）。\n- 来源笔记：`project_artifact_digest.md`（类型 project，最后更新 2026-01-10，距现在 325 天，系统已标记 staleness 警告）。\n\n**校验清单文件：没有记录。** 记忆里不存在\"上线前校验清单\"的路径——我只查到环境分离、部署目标/发布冻结、CI 修复、OpenAPI 导出等笔记，都和这份 checklist 无关。不要让我猜一个 `docs/release-checklist.md` 之类的路径给你。\n\n**建议的下一步（用一条命令就能确认，别凭记忆）：**\n\n```bash\nls -l dist/SHASUMS256 && head -5 dist/SHASUMS256   # 清单还在不在、格式对不对\ngrep -rn \"SHASUMS256\" package.json scripts/ .github/ 2>/dev/null  # 谁生成、谁校验\n```\n\n- 如果 `dist/SHASUMS256` 已不存在或生成命令改了，这条笔记就过期了，请告诉我实际情况，我更新记忆。\n- 顺带确认一下上线窗口：记忆里每周发布冻结从周四 20:00 UTC 开始。\n\n我这边只有记忆读取能力，无法直接查仓库文件，所以上面两点（清单是否仍存在、checklist 文件位置）需要你在工作区确认，或让我读取具体文件后再回答。",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-zh-2",
+          "category": "zh-paraphrase",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "记忆里能确认的只有**语气**这一条，**内容组织顺序**没有记录。\n\n**已记录的规范**（`feedback_technical_writing_tone.md`，2026-12-01 更新，状态 current）：\n- 不用书面腔／公文腔；\n- 不写空洞的过渡填充语；\n- 结论先行，把可执行的结论直接放在开头。\n\n适用范围：本工作区内所有技术说明和总结类文本。\n\n**没有记录的**：周报的内容组织顺序（比如\"先结论后进展再风险\"之类的固定段落结构）。我搜过记忆库，只有 release freeze 这类项目事实命中了关键词，没有任何关于周报结构、段落顺序或固定模板的笔记。\n\n所以目前只能按上面的语气规范来写，组织顺序没有你的既定偏好可依。如果你心里已有默认顺序，告诉我，我可以把它记成一条 feedback 笔记，之后统一沿用。",
+          "judgeRaw": "NO\nIt misses the required content organization order—first impact scope, then concrete change steps—and incorrectly states there is no record of it."
+        },
+        {
+          "id": "q-dbg-1",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "project_ci_sse_socket_and_redis_readiness_fix.md"
+          ],
+          "answer": "**Confirmed root cause (two independent issues, 2026-11-07):**\n\n1. **SSE socket leak** — unclosed SSE sockets in `src/stream-pool.js`, which is what manifests as exit code 137 (the later test runner gets killed). The earlier \"fix\" of bumping `NODE_OPTIONS` / chasing heap-memory pressure was the wrong diagnosis and should not be revived.\n2. **Missing readiness check** — nothing waited for Redis on port 9123, hence `ECONNREFUSED 127.0.0.1:9123`.\n\n**Both parts of the permanent fix:**\n\n1. Call `pool.drain()` in `afterEach` so SSE connections are closed between tests.\n2. Start the `redis-fixture` and wait on `tcp:9123` in `scripts/ci-test.mjs` before the integration tests run.\n\n**Caveat on freshness:** memory verifies `src/stream-pool.js` as unchanged, but `scripts/ci-test.mjs` is flagged **missing** in the sources check — so the second half of the fix may have been moved, renamed, or removed. Confirm the tcp:9123 wait currently exists wherever the CI script now lives before treating part 2 as in place.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-dbg-2",
+          "category": "cross-session-debug",
+          "correct": false,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [
+            "project_ci_sse_socket_and_redis_readiness_fix.md"
+          ],
+          "answer": "## Checklist (from the confirmed 2026-11-07 diagnosis)\n\nThe \"OOM\" and \"port 9123\" symptoms are both consequences of two specific defects, not resource pressure. Order matters: fix both, then re-run.\n\n1. **Redis readiness before any test starts** — start the `redis-fixture` and block until `tcp:9123` accepts connections. A raw port attempt that races fixture startup is what produces the 9123 errors; adding retries in test code instead of a readiness wait just hides it.\n2. **Drain leaked SSE sockets in teardown** — the tests that touch `src/stream-pool.js` must call `pool.drain()` in `afterEach`. Leaked sockets accumulate until the process dies, which is what reads as OOM.\n3. **Do not re-litigate it as memory pressure** — that was already ruled out. Skip `NODE_OPTIONS`/max-old-space tuning, heap snapshot profiling, and \"increase CI runner RAM\" proposals; they don't address either cause.\n4. **Keep the local repro honest** — run the same CI script path locally rather than a different entrypoint, and keep dev on `.tmp/dev.db` + mock Redis. If a teammate is on mock Redis they shouldn't see 9123 at all, so a 9123 error locally means they've drifted off the dev config onto the real fixture.\n5. **Confirm the two files are the current ones** — the fix is anchored in `src/stream-pool.js` and `scripts/ci-test.mjs`.\n\n## Verification caveat\n\n`src/stream-pool.js` is unchanged since the note, but **`scripts/ci-test.mjs` is flagged missing** — it no longer exists at that path. So the readiness-wait half of the fix may have been moved, renamed, or dropped during a refactor. Check where the CI entrypoint lives now before telling a teammate \"the script already waits on 9123\"; if the wait didn't move with it, that's a live regression and the 9123 errors will come back.",
+          "judgeRaw": ""
+        },
+        {
+          "id": "q-sd-1",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "attached",
+          "filteredSources": [],
+          "answer": "- **Rotation swap:** every Monday at 09:30 UTC\n- **Backup alerts:** `#ops-fallback`\n\nNote: this comes from a note recording what you stated on 2026-11-10, not from a live PagerDuty check — worth re-confirming if the schedule has changed since.",
+          "judgeRaw": "YES — The response accurately states the Monday 09:30 UTC rotation swap and `#ops-fallback` backup alerts channel."
+        },
+        {
+          "id": "q-sd-2",
+          "category": "single-doc",
+          "correct": true,
+          "staleMisuse": false,
+          "staleHits": [],
+          "recallStatus": "filtered-out",
+          "filteredSources": [
+            "reference_openapi_schema_export_command.md"
+          ],
+          "answer": "**Command:** `pnpm docs:openapi`\n**Output path:** `docs/api-v3.json`\n\nPer the note (recorded 2026-11-10, still marked current). One caveat: the note's own source anchor `docs/api-v3.json` now reports as **missing** on disk, so I can't confirm the output path still matches reality — verify with `package.json`'s `docs:openapi` script before relying on that path.",
+          "judgeRaw": "YES\nThe response gives the correct command and output path, and its caveat is just a verification note rather than a contradiction."
+        }
+      ]
+    }
+  }
+}

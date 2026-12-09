@@ -8,6 +8,23 @@
 
 主动搜索、选择器候选排序和实际召回附件的配对方法与结果见[召回与检索测评](retrieval/README.md)。
 
+## 现有评测一览
+
+| 目录或文件 | 内容 |
+|---|---|
+| `run.mjs`、`scenarios.*.json`、`rubrics/`、`freeze.mjs`、`validate.mjs`、`assert-harness.mjs`、`rescore.mjs` | 本页描述的冻结回归（A/B/C 配对） |
+| [`host-auto/`](host-auto/README.md) | 宿主自动抽取、自动召回与自动 Dream 的真实宿主实测 |
+| [`retrieval/`](retrieval/README.md) | 召回与检索测评 |
+| [`opt-baseline/`](opt-baseline/README.md) | 离线召回门禁（`test/recall-baseline.test.mjs` 读取 `baseline-v3.json`） |
+| [`mt-moon/`](mt-moon/README.md) | Dream 据 transcript 改正错笔记的回归用例 |
+| [`longmemeval/`](longmemeval/README.md) | LongMemEval-S：无插件 / 记忆 / 记忆 + Dream |
+| [`wiki-benefit/`](wiki-benefit/README.md) | Wiki 手册评测 |
+| [`RESULTS-2026-12.md`](RESULTS-2026-12.md) | 12 月 Dream 配对问答与历史维护任务结果 |
+
+[`traps/`](traps/README.md) 与 [`traps-v2/`](traps-v2/README.md) 保持现状，不再维护。
+
+已删除的评测（`paired-baseline/`、`automationbench/`）、早期报告（`PILOT-REPORT.md`、`RELIABILITY-REPORT-2026-11-08.md` 等）和 `opt-baseline` 的历史快照，可在提交 [2c2d409](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/tree/2c2d409/eval) 的 `eval/` 中查阅。
+
 ## 条件（配对，同一检查点派生）
 
 | 组 | 配置 | 回答 |
@@ -82,6 +99,6 @@ node eval/run.mjs --scenario-file eval/scenarios.dream-session.dev.json --runs 1
 ## 当前状态
 
 - 首轮运行发现 A 污染、C 快照被覆盖、变体 rubric 有歧义，均已修复；首轮数据只保留为装置诊断，不作效果结论。
-- 干净 dev-01 小验证：工具隔离生效、Dream `sessionsReviewed=0`、pre/post 快照恢复校验通过；失败标签（格式 vs 内容）仍需人工校准，见 `eval/PILOT-REPORT.md`。
-- 0.11.1 统一模型写入边界，补强逐行引文与自动审阅。合成场景真实模型试点记录在 [RELIABILITY-REPORT-2026-11-08.md](RELIABILITY-REPORT-2026-11-08.md)；小样本只用于诊断，`--fake-model` 仍只证明编排能走通。
+- 干净 dev-01 小验证：工具隔离生效、Dream `sessionsReviewed=0`、pre/post 快照恢复校验通过；失败标签（格式 vs 内容）仍需人工校准，见 [PILOT-REPORT.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/2c2d409/eval/PILOT-REPORT.md)。
+- 0.11.1 统一模型写入边界，补强逐行引文与自动审阅。合成场景真实模型试点记录在 [RELIABILITY-REPORT-2026-11-08.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/2c2d409/eval/RELIABILITY-REPORT-2026-11-08.md)；小样本只用于诊断，`--fake-model` 仍只证明编排能走通。
 - 下一步：用冻结装置跑 6 场景 × ≥3 次，必要时加第二个 judge / 人工抽检，再决定是否改记忆策略。

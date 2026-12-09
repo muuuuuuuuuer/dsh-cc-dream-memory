@@ -10,9 +10,9 @@
  * Usage:
  *   node eval/opt-baseline/run.mjs
  *   node eval/opt-baseline/run.mjs --live
- *   node eval/opt-baseline/run.mjs --live --save eval/opt-baseline/baseline-v0.31.0.json
- *   node eval/opt-baseline/run.mjs --compare eval/opt-baseline/baseline-v0.31.0.json
- *   node eval/opt-baseline/run.mjs --live --timeout=6000 --compare eval/opt-baseline/baseline-v0.31.0.json
+ *   node eval/opt-baseline/run.mjs --live --save eval/opt-baseline/baseline-next.json
+ *   node eval/opt-baseline/run.mjs --compare eval/opt-baseline/baseline-v3.json
+ *   node eval/opt-baseline/run.mjs --live --timeout=6000 --compare eval/opt-baseline/baseline-v3.json
  */
 
 import { execSync } from 'node:child_process';

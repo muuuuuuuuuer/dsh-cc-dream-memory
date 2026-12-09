@@ -15,7 +15,7 @@ On December 5, DeepSeek Flash answered 14 frozen synthetic cases under two condi
 
 Dream produced 73 proposals, applied 69 changes and held 4. These scores characterize answers to the supplied cases under the evaluation's adoption and scoring procedures. Repetitions reuse the same questions. The fixture contains 11 hard and 3 basic cases.
 
-With `DEEPSEEK_API_KEY` set, run `node eval/paired-baseline/run.mjs --mode both --tag reproduce --repeats 3`. The runner writes per-question results and reports beneath `eval/runs/paired-baseline/`.
+The runner, [`eval/paired-baseline/`](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/tree/2c2d409/eval/paired-baseline), has been removed from the working tree. To reproduce, check out commit 2c2d409, set `DEEPSEEK_API_KEY` and run `node eval/paired-baseline/run.mjs --mode both --tag reproduce --repeats 3`. The runner writes per-question results and reports beneath `eval/runs/paired-baseline/`.
 
 ## Historical maintenance
 

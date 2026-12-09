@@ -255,7 +255,7 @@ node eval/run.mjs --fake-model --only dev-02-correction --runs 1
 node eval/run.mjs --runs 1
 ```
 
-首轮开发试点读 [eval/PILOT-REPORT.md](../eval/PILOT-REPORT.md)，最近一次小型试点读 [eval/RELIABILITY-REPORT-2026-11-08.md](../eval/RELIABILITY-REPORT-2026-11-08.md)。两者都是诊断，**效果没有结论**。
+首轮开发试点读 [eval/PILOT-REPORT.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/2c2d409/eval/PILOT-REPORT.md)，最近一次小型试点读 [eval/RELIABILITY-REPORT-2026-11-08.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/2c2d409/eval/RELIABILITY-REPORT-2026-11-08.md)。两者都是诊断，**效果没有结论**。
 
 ## 配置（`cordis.patch.yml` 行 `cc-dream-memory`）
 
