@@ -31,15 +31,9 @@ The default `agent` mode gives the main model your rules and a short directory f
 
 The agent can use `memory_search({query: "error code", history: true})` for past tool results and decision excerpts, then `memory_read({file: "session-id#seq"})` for an individual record. Access is checked again on read. The automatic recall demos below use the compatibility setting `recallMode: model`.
 
-## What’s new in 0.33.0
+**Choose a retrieval mode in Memory → Settings.** On demand, Auto-attach and Index only apply across workspaces. Expand the opening preview to inspect project and personal directories separately.
 
-- **Fast recall for small memories.** With `autoRecallWholeStore` enabled and a 12,000-character budget, opening recall skips the selector when the current notes fit. Procedure notes with an `env` field or an `Applies when:` line wait for a matching task. Larger stores use model selection. Opening recall delivers whole notes or pointers.
-- **Stronger physical evidence in Dream notes.** Dream attaches verbatim host-verified quotes (`## Observed Evidence`) from tool results and user messages, tracks physical tool-event coverage, and includes separate Heron and Kestrel synthetic fixtures for evaluation.
-- **Dedicated memory tool rows in chat.** `memory_save`, `memory_update`, `memory_read`, and `memory_search` render compact native tool rows with streaming targets, expandable details, and trajectory inspect links.
-- **Global Settings tab and instant composer chip.** Configure all six memory switches and the Dream model under **Settings → Built-in plugins → Memory** even before opening a conversation. The composer Memory chip refreshes immediately after saves, toggles, or Dream reviews and jumps straight to the Memory tab when clicked.
-- **Deeper DSH host integration.** Isolated sessions, disabled plugins, and `subagentMemory: 'off'` subagents hide `memory_*` tools natively via `agent.ctx.tools.restrict`. Runtime toggles sync through `configEditor`, and Plugin Manager metadata includes `DETAIL.md` and a light/dark preview diagram.
-
-[0.33.0 changes and measured results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
+**Upgrading** · Back up your memory directory first. Some legacy formats are no longer read. See the [changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md).
 
 ### Execution-time recall in action
 
@@ -57,12 +51,12 @@ Run the following command if `dsh` is unavailable on your PATH.
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To pin the 0.33.0 release on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`.
+To pin the 0.35.0 release on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`.
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the GitHub release archive URL for 0.33.0.
+In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the GitHub release archive URL for 0.35.0.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/dsh-cc-dream-memory-0.35.0.tgz
 ```
 
 Enable the plugin, restart DeepSeek Harness and open a new chat.
@@ -118,7 +112,30 @@ Set these in the plugin's profile entry. Other values are internal and a profile
 
 ## Test results
 
-`npm test` passed **1,138 tests**, with **0 failures** and **1 existing skip**. The suite covers memory isolation, note and Wiki provenance, Dream review and undo, import and export, recall, and simulated DSH host integration. `npm run verify` checks the client bundle, repository structure, syntax and serial tests.
+### Cross-session questions with Dream
+
+On December 11, 2026, we reran two experiments with plugin 0.35.0 (`b273b7e`), DSH Desktop 0.2.2-rc.5 and `deepseek-flash` through DeepSeek’s API. Both used the same 12 synthetic Tideglass sessions, 16 scripted tool executions and previously reviewed Dream notes. Each question started a fresh session with learning disabled.
+
+**Default mode with on-demand retrieval.** The model could search and read notes. With Dream, fully correct answers rose from **8/10 to 9/10**, correct fields rose from **38/41 to 40/41**, and answering tokens fell from 384,324 to 270,902. The one missed field required a rejection code alone. The model returned the whole error message, including the correct code.
+
+**Compatibility mode with the original 45 fields.** With `recallMode: model`, the plugin attached material automatically and the model could not call tools while answering. Both memory groups received identical excerpts of past tool results. The Dream group also received all seven consolidated notes on every question.
+
+| Metric | No memory | Plain memory | Plain memory + Dream |
+|---|---:|---:|---:|
+| Fully correct answers | 0/10 | 2/10 | **10/10** |
+| Correct fields | 3/45 | 23/45 | **45/45** |
+| Field accuracy | 6.7% | 51.1% | **100%** |
+| Correct fields with known answers | 0/42 | 20/42 | **42/42** |
+| Unknowns correctly identified | 3/3 | 3/3 | 3/3 |
+| Answering tokens | 24,813 | 65,241 | 67,381 |
+
+Each group ran once. Token totals cover ten questions, including cache reads and excluding extraction and Dream consolidation. The two experiments used different questions and tool permissions. The perfect score applies only to this run with automatic attachments.
+
+[Methods and all four retrieval groups](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md) · [41-field answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/recall-arms-b273b7e.json) · [45-field answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-b273b7e.json) · [Original 0.34.1 experiment](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/TIDEGLASS.zh.md)
+
+### Regression tests and other evaluations
+
+`npm test` passed **1,122 tests**, with **0 failures** and **1 existing skip**. The suite covers memory isolation, note and Wiki provenance, Dream review and undo, import and export, recall, and simulated DSH host integration. `npm run verify` checks the client bundle, repository structure, syntax and serial tests.
 
 | Evaluation | Observed result |
 |---|---|

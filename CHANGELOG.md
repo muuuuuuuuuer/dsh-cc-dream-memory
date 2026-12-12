@@ -1,8 +1,8 @@
 # Changelog — dsh-cc-dream-memory
 
-## Unreleased
+## 0.35.0 (2026-12-11)
 
-### 0.35.0
+- Switch retrieval modes from either settings view and preview the filtered opening directories. Tool rows distinguish Wiki pages and historical evidence. Dream shows retries after malformed model responses.
 
 - Added compact, agent-directed recall with the existing four memory tools. The project and user indexes are bounded separately. Explicit `recallMode: model` retains automatic selection.
 - Explicit history searches support single-term lookup and `memory_read` accepts a session#seq evidence reference. The host rechecks the source project and privacy flags before returning a record.

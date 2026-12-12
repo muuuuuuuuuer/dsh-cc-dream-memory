@@ -64,7 +64,7 @@ function MemoryStatusChip(props) {
   }, [backend]);
 
   if (hidden || status === null) return null;
-  const on = status.config.enabled !== false && status.config.autoMemoryEnabled !== false;
+  const on = status.config.enabled !== false && status.config.autoMemoryEnabled !== false && !status.session?.isolate;
   const summary = loadSummary(status, t);
   const openView = typeof props.openView === 'function' ? props.openView : null;
   const title = status.needsReview ? t('chip.reviewTitle') : (summary?.text || t('chip.title'));

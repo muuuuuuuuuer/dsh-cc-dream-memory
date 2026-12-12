@@ -47,18 +47,6 @@ export function icon(name, size) {
   );
 }
 
-/** Index usage ratio and meter class for a budget. */
-export function budgetMeter(lines, bytes, maxLines, maxBytes, overflow) {
-  const ratio = Math.max(maxLines > 0 ? lines / maxLines : 0, maxBytes > 0 ? bytes / maxBytes : 0);
-  const over = overflow === true || ratio > 1;
-  return {
-    ratio,
-    over,
-    className: 'ccm-meter' + (over ? ' is-over' : ratio > 0.8 ? ' is-warn' : ''),
-    width: Math.min(100, Math.round(ratio * 100)) + '%',
-  };
-}
-
 /** Two-step button: the first click arms it, the second confirms. */
 export function ConfirmButton(props) {
   const [armed, setArmed] = React.useState(false);

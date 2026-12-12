@@ -71,6 +71,43 @@ test('independent runtime toggles retain both updates on disk and on the next ed
   assert.deepEqual(await disk(), { enabled: false, autoDreamEnabled: false, autoMemoryEnabled: false });
 });
 
+test('retrieval mode persists, changes both opening directories and respects withdrawal and isolation', async (t) => {
+  const env = await httpEnv(t, { recallMode: 'agent', userMemory: 'global' });
+  const get = async view => (await callHttp(env, { token: env.token, path: '/status?sessionId=s1&view=' + view })).json();
+  const toggle = async body => (await callHttp(env, { token: env.token, path: '/toggle', method: 'POST', body })).json();
+  const note = { type: 'project', description: 'public cue', content: 'Private note body.' };
+  for (let i = 0; i < 20; i++) await env.pctx.store.saveEntry({ ...note, name: 'Step ' + i });
+  await env.pctx.store.saveEntry({ ...note, name: 'Withdrawn', source: { sessionId: 'hidden', via: 'tool:memory_save' } });
+  await env.pctx.state.setSessionFlag('hidden', 'learn', false);
+  const user = await env.runtime.userContext(env.pctx);
+  await user.store.saveEntry({ ...note, name: 'Language', type: 'user' });
+  const { opening } = await get('opening');
+  assert.equal(opening.index.maxBytes, 3072);
+  assert.equal(opening.index.maxLines, 16);
+  assert.ok(opening.index.truncated && opening.index.lines <= 16);
+  assert.equal(opening.userIndex.maxLines, 16);
+  assert.match(opening.userIndex.text, /Language/i);
+  assert.doesNotMatch(JSON.stringify(opening), /Private note body/);
+  assert.equal((await get('global')).config.recallSettings, true);
+  for (const recallMode of ['model', 'off', 'agent']) {
+    assert.equal((await toggle({ recallMode })).config.recallMode, recallMode);
+    assert.equal((await get('chip')).config.recallMode, recallMode);
+    assert.equal(JSON.parse(await readFile(env.runtime.overrideFile, 'utf8')).recallMode, recallMode);
+    const next = (await get('opening')).opening;
+    assert.equal(next.recallMode, recallMode);
+    assert.equal(next.index.truncated, recallMode === 'agent');
+    assert.doesNotMatch(next.index.text, /Withdrawn/i);
+  }
+  assert.equal((await toggle({ recallMode: true, enabled: false })).ok, false);
+  assert.equal(env.runtime.config.enabled, true);
+  await env.pctx.state.setSessionFlag('s1', 'isolate', true);
+  assert.equal((await get('opening')).opening, null);
+  assert.equal((await get('chip')).session.isolate, true);
+  await env.pctx.state.setSessionFlag('s1', 'isolate', false);
+  await toggle({ autoMemoryEnabled: false });
+  assert.equal((await get('opening')).opening, null);
+});
+
 test('compact status uses the requested project and returns only composer data', async (t) => {
   const env = await httpEnv(t);
   await env.runtime.storeFor(path.join(env.tmp, 'other-project'));

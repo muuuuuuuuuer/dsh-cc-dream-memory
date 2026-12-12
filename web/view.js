@@ -197,14 +197,7 @@ function MemoryView(props) {
             'div',
             { className: 'ccm-load', 'data-tone': summary.tone },
             icon(summary.icon, 14),
-            h(
-              'span',
-              null,
-              summary.text,
-              summary.tone !== 'warn' && status.injection.recallMode === 'model'
-                ? h('span', { className: 'ccm-load-extra' }, ' ' + t('load.recall'))
-                : null,
-            ),
+            h('span', null, summary.text),
           )
         : null,
     ),

@@ -214,6 +214,7 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     decision: manifest.decision,
     error: interrupted && !resumable && !manifest.error ? 'stopped before finishing (the host process ended); run Dream again' : manifest.error,
     ...(manifest.errorDetail ? { errorDetail: manifest.errorDetail } : {}),
+    ...(manifest.retryReason === 'MALFORMED_RESPONSE' ? { retryReason: manifest.retryReason } : {}),
     blockedReason: manifest.blockedReason,
     skipReason: manifest.skipReason,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,

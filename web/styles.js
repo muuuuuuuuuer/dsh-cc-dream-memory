@@ -46,7 +46,6 @@ export const CSS = `
 .ccm-load{display:flex;align-items:center;gap:7px;margin-top:5px;font-size:12.5px;color:var(--ccm-fg2)}
 .ccm-load>svg{flex:none;color:var(--ccm-fg3)}
 .ccm-load[data-tone=warn]>svg{color:var(--ccm-warn)}
-.ccm-load-extra{color:var(--ccm-fg3)}
 .ccm-tabs{display:flex;gap:2px;margin:8px -4px 0;overflow-x:auto;scrollbar-width:none}
 .ccm-tabs::-webkit-scrollbar{display:none}
 .ccm-tab{position:relative;flex:none;display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 12px;border:0;background:transparent;
@@ -139,6 +138,18 @@ export const CSS = `
   color:var(--ccm-fg2);font-size:12px;cursor:pointer;white-space:nowrap}
 .ccm-seg button[aria-pressed=true]{background:var(--ccm-surface);color:var(--ccm-fg);box-shadow:0 0 0 1px var(--ccm-line)}
 .ccm-seg-n{font-variant-numeric:tabular-nums;color:var(--ccm-fg3)}
+.ccm-recall-settings{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);font-size:12.5px;color:var(--ccm-fg2)}
+.ccm-recall-settings .ccm-seg{width:min(100%,430px);gap:2px}
+.ccm-recall-settings .ccm-seg button{height:30px;justify-content:center;flex:1 1 auto;font-weight:550}
+.ccm-recall-settings .ccm-seg button:hover:not(:disabled,[aria-pressed=true]){background:var(--ccm-hover)}
+.ccm-recall-settings .ccm-seg button:disabled{cursor:default;opacity:.65}
+.ccm-recall-hint{line-height:1.6}
+.ccm-preview{border-block:1px solid var(--ccm-line);padding:10px 0}
+.ccm-preview summary{cursor:pointer;font-weight:550;color:var(--ccm-fg)}
+.ccm-preview summary:focus-visible{outline:2px solid var(--ccm-accent);outline-offset:2px}
+.ccm-directory{margin-top:12px}
+.ccm-directory-head{display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.ccm-directory pre{background:var(--ccm-hover);border-radius:7px;padding:10px;margin:6px 0;max-height:15em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
 
 .ccm-split{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 .ccm-split.has-detail{grid-template-columns:minmax(260px,.85fr) minmax(0,1.35fr)}
@@ -309,10 +320,6 @@ export const CSS = `
 .ccm-kv{display:grid;grid-template-columns:minmax(120px,max-content) minmax(0,1fr);gap:10px 18px;padding:2px 16px 16px;font-size:12.5px}
 .ccm-kv dt{color:var(--ccm-fg3);font-weight:600}
 .ccm-kv dd{margin:0;color:var(--ccm-fg);min-width:0}
-.ccm-meter{height:6px;margin-top:6px;border-radius:99px;background:var(--ccm-hover);overflow:hidden}
-.ccm-meter>span{display:block;height:100%;border-radius:inherit;background:var(--ccm-accent);transition:width .3s}
-.ccm-meter.is-warn>span{background:var(--ccm-warn)}
-.ccm-meter.is-over>span{background:var(--ccm-danger)}
 .ccm-hist{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--ccm-line)}
 .ccm-tasks-bar{display:flex;gap:2px;height:10px;margin:0 16px;border-radius:99px;overflow:hidden;background:var(--ccm-line)}
 .ccm-task-seg{flex-basis:0;min-width:4px}

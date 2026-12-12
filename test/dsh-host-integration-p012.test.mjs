@@ -173,6 +173,7 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
   const edits = [];
   const entry = { id: 'cc-memory-entry' };
   let dream = false;
+  let mode = 'agent';
   let fail = false;
   const ctx = { fiber: { entry }, get: (name) => name === 'configEditor' ? {
     async edit(target, updater) {
@@ -181,13 +182,16 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
       const next = updater({ enabled: true });
       edits.push(next);
       dream = next.autoDreamEnabled;
+      mode = next.recallMode;
     },
   } : undefined };
-  const rawConfig = { memoryRoot: dir, autoDreamEnabled: { get: () => dream } };
+  const rawConfig = { memoryRoot: dir, autoDreamEnabled: { get: () => dream }, recallMode: { get: () => mode } };
   const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
 
-  await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false });
-  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true }]);
+  await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false, recallMode: 'model' });
+  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true, recallMode: 'model' }]);
+  assert.equal(runtime.config.recallMode, 'model');
+  assert.equal(runtime.overrides().recallMode, undefined);
   assert.equal(runtime.config.autoDreamEnabled, true);
   assert.equal(runtime.config.autoExtract, false);
 
@@ -325,6 +329,15 @@ test('P2: client.js registers tool.call.toolview for all 4 memory tools, setting
   assert.equal(search.title, 'tool.search');
   assert.equal(search.target, 'user/port');
   assert.equal(search.meta, 'tool.matches:{"n":2}');
+
+  const summary = (toolName, args, result) => internals.summarizeMemoryToolCall({ toolName, block: { args, result } }, t);
+  const history = summary('memory_search', { query: 'ci', history: true }, { history: '' });
+  assert.equal(history.title, 'tool.searchHistory');
+  assert.equal(history.meta, 'tool.matches:{"n":0}');
+  const evidence = summary('memory_read', { file: 'session-a#9' }, { evidence: { exitCode: 0 } });
+  assert.equal(evidence.title, 'tool.readEvidence');
+  assert.equal(evidence.meta, 'tool.exitCode:{"code":0}');
+  assert.equal(summary('memory_read', { file: 'wiki_ci.md' }).title, 'tool.readWiki');
 
   // Verify chip-bus pub/sub
   const received = [];

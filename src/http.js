@@ -345,7 +345,10 @@ export function createHttpHandler({ runtime, token }) {
         const projectContext = await resolveProject(sessionId);
         if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
         if (view === 'chip') {
-          return sendJson(res, 200, await service.chipStatus(projectContext));
+          return sendJson(res, 200, await service.chipStatus(projectContext, sessionId));
+        }
+        if (view === 'opening') {
+          return sendJson(res, 200, { ok: true, opening: await service.openingPreview(projectContext, sessionId) });
         }
         if (view === 'dream-coverage') {
           return sendJson(res, 200, { ok: true, dreamTasks: await runtime.dreamCoverage(projectContext) });

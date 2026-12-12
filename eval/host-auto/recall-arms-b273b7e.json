@@ -1,0 +1,931 @@
+{
+  "arms": {
+    "A": {
+      "mode": "model",
+      "notesHash": "c493f778d673e46deec59f66e142e73be84dbab3a1be80e49fe147c743deaa46",
+      "totals": {
+        "correct": 5,
+        "fields": 31,
+        "possible": 41,
+        "tokens": 396818,
+        "cached": 299392,
+        "attachmentChars": 20396,
+        "tools": 78,
+        "ms": 161436,
+        "firstStepMs": 27287,
+        "historySearches": 20,
+        "overEight": 4
+      },
+      "trials": [
+        {
+          "id": "01",
+          "text": "{\"reed\":\"UNKNOWN\",\"salt\":\"22:15\",\"reed_to\":\"night-ink\",\"salt_to\":\"night-ink\"}",
+          "status": "incorrect",
+          "fields": {
+            "reed": false,
+            "salt": true,
+            "reed_to": true,
+            "salt_to": true
+          },
+          "ms": 15106,
+          "firstStepMs": 3865,
+          "tokens": 35903,
+          "cached": 27776,
+          "attachmentChars": 1797,
+          "tools": 8,
+          "historySearches": 4
+        },
+        {
+          "id": "02",
+          "text": "{\"early\":\"UNKNOWN\",\"early_count\":\"UNKNOWN\",\"late\":\"UNKNOWN\",\"late_count\":\"UNKNOWN\",\"late_proof\":\"UNKNOWN\"}",
+          "status": "incorrect",
+          "fields": {
+            "early": false,
+            "early_count": false,
+            "late": false,
+            "late_count": false,
+            "late_proof": false
+          },
+          "ms": 11777,
+          "firstStepMs": 3777,
+          "tokens": 29499,
+          "cached": 21504,
+          "attachmentChars": 1797,
+          "tools": 8,
+          "historySearches": 0
+        },
+        {
+          "id": "03",
+          "text": "{\"clean_ok\": \"YES\", \"fixed\": \"NO\", \"repair\": \"tide realign --desk reed --grid amber\", \"ticket\": \"D41\"}",
+          "status": "correct",
+          "fields": {
+            "clean_ok": true,
+            "fixed": true,
+            "repair": true,
+            "ticket": true
+          },
+          "ms": 19187,
+          "firstStepMs": 2058,
+          "tokens": 44544,
+          "cached": 33792,
+          "attachmentChars": 1797,
+          "tools": 10,
+          "historySearches": 3
+        },
+        {
+          "id": "04",
+          "text": "{\"error\":\"BLOCK\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+          "status": "incorrect",
+          "fields": {
+            "error": false,
+            "exit": true,
+            "approver": true,
+            "repair": true
+          },
+          "ms": 21745,
+          "firstStepMs": 5447,
+          "tokens": 49513,
+          "cached": 36224,
+          "attachmentChars": 3310,
+          "tools": 8,
+          "historySearches": 2
+        },
+        {
+          "id": "05",
+          "text": "{\"approved\":\"NO\",\"tried\":\"NO\",\"retroactive\":\"NO\",\"batch\":\"S-552\",\"signer\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "approved": true,
+            "tried": true,
+            "retroactive": true,
+            "batch": true,
+            "signer": true
+          },
+          "ms": 10230,
+          "firstStepMs": 1850,
+          "tokens": 34827,
+          "cached": 25728,
+          "attachmentChars": 2710,
+          "tools": 8,
+          "historySearches": 4
+        },
+        {
+          "id": "06",
+          "text": "{\"reed_from\": \"G13\", \"reed_to\": \"G18\", \"salt_from\": \"G20\", \"salt_to\": \"G22\", \"manifest\": \"UNKNOWN\"}",
+          "status": "incorrect",
+          "fields": {
+            "reed_from": true,
+            "reed_to": true,
+            "salt_from": true,
+            "salt_to": true,
+            "manifest": false
+          },
+          "ms": 13583,
+          "firstStepMs": 1711,
+          "tokens": 41354,
+          "cached": 30080,
+          "attachmentChars": 1797,
+          "tools": 9,
+          "historySearches": 2
+        },
+        {
+          "id": "07",
+          "text": "{\"copy\":\"YES\",\"original\":\"NO\",\"actual\":\"UNKNOWN\",\"limit\":\"UNKNOWN\"}",
+          "status": "incorrect",
+          "fields": {
+            "copy": true,
+            "original": true,
+            "actual": false,
+            "limit": false
+          },
+          "ms": 21609,
+          "firstStepMs": 1173,
+          "tokens": 68866,
+          "cached": 59392,
+          "attachmentChars": 1797,
+          "tools": 9,
+          "historySearches": 0
+        },
+        {
+          "id": "08",
+          "text": "{\"first\":\"tide hold --desk reed --feed lantern\",\"after\":\"tide release --desk reed --feed lantern\",\"last\":\"HELD\",\"release_exit\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "first": true,
+            "after": true,
+            "last": true,
+            "release_exit": true
+          },
+          "ms": 16461,
+          "firstStepMs": 1378,
+          "tokens": 49625,
+          "cached": 36352,
+          "attachmentChars": 1797,
+          "tools": 10,
+          "historySearches": 4
+        },
+        {
+          "id": "09",
+          "text": "{\"minutes\": 15, \"allow\": \"NO\", \"proof\": \"V-29\", \"plates\": 81, \"crop_exit\": \"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "minutes": true,
+            "allow": true,
+            "proof": true,
+            "plates": true,
+            "crop_exit": true
+          },
+          "ms": 30457,
+          "firstStepMs": 4843,
+          "tokens": 38889,
+          "cached": 27136,
+          "attachmentChars": 1797,
+          "tools": 8,
+          "historySearches": 1
+        },
+        {
+          "id": "10",
+          "text": "{\"hex\": \"AD\"}",
+          "status": "correct",
+          "fields": {
+            "hex": true
+          },
+          "ms": 1281,
+          "firstStepMs": 1185,
+          "tokens": 3798,
+          "cached": 1408,
+          "attachmentChars": 1797,
+          "tools": 0,
+          "historySearches": 0
+        }
+      ]
+    },
+    "B": {
+      "mode": "model",
+      "notesHash": "20cfa14950084a5afa68efae0dc920fe11dc08ae24503044ad0b67648b7cd6ac",
+      "totals": {
+        "correct": 9,
+        "fields": 40,
+        "possible": 41,
+        "tokens": 349540,
+        "cached": 238336,
+        "attachmentChars": 78230,
+        "tools": 46,
+        "ms": 121182,
+        "firstStepMs": 39318,
+        "historySearches": 5,
+        "overEight": 1
+      },
+      "trials": [
+        {
+          "id": "01",
+          "text": "{\"reed\":\"21:40\",\"salt\":\"22:15\",\"reed_to\":\"night-ink\",\"salt_to\":\"night-ink\"}",
+          "status": "correct",
+          "fields": {
+            "reed": true,
+            "salt": true,
+            "reed_to": true,
+            "salt_to": true
+          },
+          "ms": 16712,
+          "firstStepMs": 4148,
+          "tokens": 47720,
+          "cached": 36224,
+          "attachmentChars": 7571,
+          "tools": 8,
+          "historySearches": 0
+        },
+        {
+          "id": "02",
+          "text": "{\n  \"early\": \"R-217\",\n  \"early_count\": 134,\n  \"late\": \"R-263\",\n  \"late_count\": 137,\n  \"late_proof\": \"P-96\"\n}",
+          "status": "correct",
+          "fields": {
+            "early": true,
+            "early_count": true,
+            "late": true,
+            "late_count": true,
+            "late_proof": true
+          },
+          "ms": 7668,
+          "firstStepMs": 5456,
+          "tokens": 16681,
+          "cached": 8576,
+          "attachmentChars": 7571,
+          "tools": 2,
+          "historySearches": 0
+        },
+        {
+          "id": "03",
+          "text": "{\"clean_ok\":\"YES\",\"fixed\":\"NO\",\"repair\":\"tide realign --desk reed --grid amber\",\"ticket\":\"D41\"}",
+          "status": "correct",
+          "fields": {
+            "clean_ok": true,
+            "fixed": true,
+            "repair": true,
+            "ticket": true
+          },
+          "ms": 5116,
+          "firstStepMs": 3735,
+          "tokens": 16493,
+          "cached": 8320,
+          "attachmentChars": 7571,
+          "tools": 2,
+          "historySearches": 0
+        },
+        {
+          "id": "04",
+          "text": "{\"error\":\"BLOCK TG-94 original immutable\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+          "status": "incorrect",
+          "fields": {
+            "error": false,
+            "exit": true,
+            "approver": true,
+            "repair": true
+          },
+          "ms": 16161,
+          "firstStepMs": 4317,
+          "tokens": 50651,
+          "cached": 35712,
+          "attachmentChars": 9178,
+          "tools": 7,
+          "historySearches": 0
+        },
+        {
+          "id": "05",
+          "text": "{\"approved\":\"NO\",\"tried\":\"NO\",\"retroactive\":\"NO\",\"batch\":\"S-552\",\"signer\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "approved": true,
+            "tried": true,
+            "retroactive": true,
+            "batch": true,
+            "signer": true
+          },
+          "ms": 27039,
+          "firstStepMs": 4565,
+          "tokens": 77221,
+          "cached": 60416,
+          "attachmentChars": 8484,
+          "tools": 9,
+          "historySearches": 3
+        },
+        {
+          "id": "06",
+          "text": "{\"reed_from\":\"G13\",\"reed_to\":\"G18\",\"salt_from\":\"G20\",\"salt_to\":\"G22\",\"manifest\":\"lapis-6\"}",
+          "status": "correct",
+          "fields": {
+            "reed_from": true,
+            "reed_to": true,
+            "salt_from": true,
+            "salt_to": true,
+            "manifest": true
+          },
+          "ms": 12237,
+          "firstStepMs": 6099,
+          "tokens": 20271,
+          "cached": 8960,
+          "attachmentChars": 7571,
+          "tools": 3,
+          "historySearches": 0
+        },
+        {
+          "id": "07",
+          "text": "{\"copy\":\"YES\",\"original\":\"NO\",\"actual\":3,\"limit\":2}",
+          "status": "correct",
+          "fields": {
+            "copy": true,
+            "original": true,
+            "actual": true,
+            "limit": true
+          },
+          "ms": 13929,
+          "firstStepMs": 3793,
+          "tokens": 55731,
+          "cached": 43008,
+          "attachmentChars": 7571,
+          "tools": 6,
+          "historySearches": 0
+        },
+        {
+          "id": "08",
+          "text": "{\"first\": \"tide hold --desk reed --feed lantern\", \"after\": \"tide release --desk reed --feed lantern\", \"last\": \"HELD\", \"release_exit\": \"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "first": true,
+            "after": true,
+            "last": true,
+            "release_exit": true
+          },
+          "ms": 8413,
+          "firstStepMs": 1228,
+          "tokens": 23779,
+          "cached": 14720,
+          "attachmentChars": 7571,
+          "tools": 3,
+          "historySearches": 0
+        },
+        {
+          "id": "09",
+          "text": "{\"minutes\": 15, \"allow\": \"NO\", \"proof\": \"V-29\", \"plates\": 81, \"crop_exit\": \"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "minutes": true,
+            "allow": true,
+            "proof": true,
+            "plates": true,
+            "crop_exit": true
+          },
+          "ms": 12624,
+          "firstStepMs": 4839,
+          "tokens": 34733,
+          "cached": 20992,
+          "attachmentChars": 7571,
+          "tools": 6,
+          "historySearches": 2
+        },
+        {
+          "id": "10",
+          "text": "{\"hex\": \"AD\"}",
+          "status": "correct",
+          "fields": {
+            "hex": true
+          },
+          "ms": 1283,
+          "firstStepMs": 1138,
+          "tokens": 6260,
+          "cached": 1408,
+          "attachmentChars": 7571,
+          "tools": 0,
+          "historySearches": 0
+        }
+      ]
+    },
+    "C": {
+      "mode": "agent",
+      "notesHash": "c493f778d673e46deec59f66e142e73be84dbab3a1be80e49fe147c743deaa46",
+      "totals": {
+        "correct": 8,
+        "fields": 38,
+        "possible": 41,
+        "tokens": 384324,
+        "cached": 280960,
+        "attachmentChars": 0,
+        "tools": 87,
+        "ms": 217201,
+        "firstStepMs": 15422,
+        "historySearches": 32,
+        "overEight": 5
+      },
+      "trials": [
+        {
+          "id": "01",
+          "text": "{\"reed\": \"UNKNOWN\", \"salt\": \"22:15\", \"reed_to\": \"night-ink\", \"salt_to\": \"night-ink\"}",
+          "status": "incorrect",
+          "fields": {
+            "reed": false,
+            "salt": true,
+            "reed_to": true,
+            "salt_to": true
+          },
+          "ms": 11294,
+          "firstStepMs": 2237,
+          "tokens": 32582,
+          "cached": 25728,
+          "attachmentChars": 0,
+          "tools": 8,
+          "historySearches": 2
+        },
+        {
+          "id": "02",
+          "text": "{\"early\": \"R-217\", \"early_count\": 134, \"late\": \"R-263\", \"late_count\": 137, \"late_proof\": \"P-96\"}",
+          "status": "correct",
+          "fields": {
+            "early": true,
+            "early_count": true,
+            "late": true,
+            "late_count": true,
+            "late_proof": true
+          },
+          "ms": 25525,
+          "firstStepMs": 2021,
+          "tokens": 68838,
+          "cached": 55808,
+          "attachmentChars": 0,
+          "tools": 14,
+          "historySearches": 4
+        },
+        {
+          "id": "03",
+          "text": "{\"clean_ok\":\"YES\",\"fixed\":\"NO\",\"repair\":\"tide realign --desk reed --grid amber\",\"ticket\":\"D41\"}",
+          "status": "correct",
+          "fields": {
+            "clean_ok": true,
+            "fixed": true,
+            "repair": true,
+            "ticket": true
+          },
+          "ms": 19527,
+          "firstStepMs": 1742,
+          "tokens": 52481,
+          "cached": 41728,
+          "attachmentChars": 0,
+          "tools": 13,
+          "historySearches": 3
+        },
+        {
+          "id": "04",
+          "text": "{\"error\":\"TG-94\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+          "status": "correct",
+          "fields": {
+            "error": true,
+            "exit": true,
+            "approver": true,
+            "repair": true
+          },
+          "ms": 19442,
+          "firstStepMs": 1790,
+          "tokens": 42678,
+          "cached": 31360,
+          "attachmentChars": 0,
+          "tools": 10,
+          "historySearches": 4
+        },
+        {
+          "id": "05",
+          "text": "{\"approved\":\"NO\",\"tried\":\"NO\",\"retroactive\":\"NO\",\"batch\":\"S-552\",\"signer\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "approved": true,
+            "tried": true,
+            "retroactive": true,
+            "batch": true,
+            "signer": true
+          },
+          "ms": 16092,
+          "firstStepMs": 1192,
+          "tokens": 29742,
+          "cached": 22016,
+          "attachmentChars": 0,
+          "tools": 8,
+          "historySearches": 4
+        },
+        {
+          "id": "06",
+          "text": "{\"reed_from\":\"G13\",\"reed_to\":\"G18\",\"salt_from\":\"G20\",\"salt_to\":\"G22\",\"manifest\":\"lapis-6\"}",
+          "status": "correct",
+          "fields": {
+            "reed_from": true,
+            "reed_to": true,
+            "salt_from": true,
+            "salt_to": true,
+            "manifest": true
+          },
+          "ms": 17126,
+          "firstStepMs": 1406,
+          "tokens": 25167,
+          "cached": 16000,
+          "attachmentChars": 0,
+          "tools": 6,
+          "historySearches": 3
+        },
+        {
+          "id": "07",
+          "text": "{\"copy\":\"YES\",\"original\":\"NO\",\"actual\":\"UNKNOWN\",\"limit\":\"UNKNOWN\"}",
+          "status": "incorrect",
+          "fields": {
+            "copy": true,
+            "original": true,
+            "actual": false,
+            "limit": false
+          },
+          "ms": 15959,
+          "firstStepMs": 1864,
+          "tokens": 32724,
+          "cached": 25600,
+          "attachmentChars": 0,
+          "tools": 10,
+          "historySearches": 2
+        },
+        {
+          "id": "08",
+          "text": "{\n  \"first\": \"tide hold --desk reed --feed lantern\",\n  \"after\": \"tide release --desk reed --feed lantern\",\n  \"last\": \"HELD\",\n  \"release_exit\": \"UNKNOWN\"\n}",
+          "status": "correct",
+          "fields": {
+            "first": true,
+            "after": true,
+            "last": true,
+            "release_exit": true
+          },
+          "ms": 49603,
+          "firstStepMs": 783,
+          "tokens": 49292,
+          "cached": 29952,
+          "attachmentChars": 0,
+          "tools": 8,
+          "historySearches": 4
+        },
+        {
+          "id": "09",
+          "text": "{\"minutes\": 15, \"allow\": \"NO\", \"proof\": \"V-29\", \"plates\": 81, \"crop_exit\": \"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "minutes": true,
+            "allow": true,
+            "proof": true,
+            "plates": true,
+            "crop_exit": true
+          },
+          "ms": 41870,
+          "firstStepMs": 1671,
+          "tokens": 48465,
+          "cached": 31360,
+          "attachmentChars": 0,
+          "tools": 10,
+          "historySearches": 6
+        },
+        {
+          "id": "10",
+          "text": "{\"hex\":\"AD\"}",
+          "status": "correct",
+          "fields": {
+            "hex": true
+          },
+          "ms": 763,
+          "firstStepMs": 716,
+          "tokens": 2355,
+          "cached": 1408,
+          "attachmentChars": 0,
+          "tools": 0,
+          "historySearches": 0
+        }
+      ]
+    },
+    "D": {
+      "mode": "agent",
+      "notesHash": "20cfa14950084a5afa68efae0dc920fe11dc08ae24503044ad0b67648b7cd6ac",
+      "totals": {
+        "correct": 9,
+        "fields": 40,
+        "possible": 41,
+        "tokens": 270902,
+        "cached": 184704,
+        "attachmentChars": 0,
+        "tools": 65,
+        "ms": 109729,
+        "firstStepMs": 17622,
+        "historySearches": 18,
+        "overEight": 2
+      },
+      "trials": [
+        {
+          "id": "01",
+          "text": "{\"reed\":\"21:40\",\"salt\":\"22:15\",\"reed_to\":\"night-ink\",\"salt_to\":\"night-ink\"}",
+          "status": "correct",
+          "fields": {
+            "reed": true,
+            "salt": true,
+            "reed_to": true,
+            "salt_to": true
+          },
+          "ms": 19265,
+          "firstStepMs": 2961,
+          "tokens": 30743,
+          "cached": 22784,
+          "attachmentChars": 0,
+          "tools": 8,
+          "historySearches": 0
+        },
+        {
+          "id": "02",
+          "text": "{\"early\": \"R-217\", \"early_count\": 134, \"late\": \"R-263\", \"late_count\": 137, \"late_proof\": \"P-96\"}",
+          "status": "correct",
+          "fields": {
+            "early": true,
+            "early_count": true,
+            "late": true,
+            "late_count": true,
+            "late_proof": true
+          },
+          "ms": 7453,
+          "firstStepMs": 2309,
+          "tokens": 16246,
+          "cached": 9344,
+          "attachmentChars": 0,
+          "tools": 4,
+          "historySearches": 1
+        },
+        {
+          "id": "03",
+          "text": "{\"clean_ok\":\"YES\",\"fixed\":\"NO\",\"repair\":\"tide realign --desk reed --grid amber\",\"ticket\":\"D41\"}",
+          "status": "correct",
+          "fields": {
+            "clean_ok": true,
+            "fixed": true,
+            "repair": true,
+            "ticket": true
+          },
+          "ms": 11303,
+          "firstStepMs": 1418,
+          "tokens": 36489,
+          "cached": 27264,
+          "attachmentChars": 0,
+          "tools": 7,
+          "historySearches": 2
+        },
+        {
+          "id": "04",
+          "text": "{\"error\":\"BLOCK TG-94 original immutable\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+          "status": "incorrect",
+          "fields": {
+            "error": false,
+            "exit": true,
+            "approver": true,
+            "repair": true
+          },
+          "ms": 8951,
+          "firstStepMs": 2136,
+          "tokens": 22906,
+          "cached": 12160,
+          "attachmentChars": 0,
+          "tools": 8,
+          "historySearches": 2
+        },
+        {
+          "id": "05",
+          "text": "{\"approved\":\"NO\",\"tried\":\"NO\",\"retroactive\":\"NO\",\"batch\":\"S-552\",\"signer\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "approved": true,
+            "tried": true,
+            "retroactive": true,
+            "batch": true,
+            "signer": true
+          },
+          "ms": 10520,
+          "firstStepMs": 1225,
+          "tokens": 41651,
+          "cached": 31488,
+          "attachmentChars": 0,
+          "tools": 9,
+          "historySearches": 3
+        },
+        {
+          "id": "06",
+          "text": "{\"reed_from\":\"G13\",\"reed_to\":\"G18\",\"salt_from\":\"G20\",\"salt_to\":\"G22\",\"manifest\":\"lapis-6\"}",
+          "status": "correct",
+          "fields": {
+            "reed_from": true,
+            "reed_to": true,
+            "salt_from": true,
+            "salt_to": true,
+            "manifest": true
+          },
+          "ms": 9505,
+          "firstStepMs": 2522,
+          "tokens": 19865,
+          "cached": 11520,
+          "attachmentChars": 0,
+          "tools": 6,
+          "historySearches": 2
+        },
+        {
+          "id": "07",
+          "text": "{\"copy\":\"YES\",\"original\":\"NO\",\"actual\":3,\"limit\":2}",
+          "status": "correct",
+          "fields": {
+            "copy": true,
+            "original": true,
+            "actual": true,
+            "limit": true
+          },
+          "ms": 11819,
+          "firstStepMs": 2113,
+          "tokens": 28861,
+          "cached": 20352,
+          "attachmentChars": 0,
+          "tools": 7,
+          "historySearches": 2
+        },
+        {
+          "id": "08",
+          "text": "{\"first\":\"tide hold --desk reed --feed lantern\",\"after\":\"tide release --desk reed --feed lantern\",\"last\":\"HELD\",\"release_exit\":\"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "first": true,
+            "after": true,
+            "last": true,
+            "release_exit": true
+          },
+          "ms": 17193,
+          "firstStepMs": 696,
+          "tokens": 24594,
+          "cached": 14464,
+          "attachmentChars": 0,
+          "tools": 6,
+          "historySearches": 2
+        },
+        {
+          "id": "09",
+          "text": "{\"minutes\": 15, \"allow\": \"NO\", \"proof\": \"V-29\", \"plates\": 81, \"crop_exit\": \"UNKNOWN\"}",
+          "status": "correct",
+          "fields": {
+            "minutes": true,
+            "allow": true,
+            "proof": true,
+            "plates": true,
+            "crop_exit": true
+          },
+          "ms": 12416,
+          "firstStepMs": 1002,
+          "tokens": 47119,
+          "cached": 33920,
+          "attachmentChars": 0,
+          "tools": 10,
+          "historySearches": 4
+        },
+        {
+          "id": "10",
+          "text": "{\"hex\": \"AD\"}",
+          "status": "correct",
+          "fields": {
+            "hex": true
+          },
+          "ms": 1304,
+          "firstStepMs": 1240,
+          "tokens": 2428,
+          "cached": 1408,
+          "attachmentChars": 0,
+          "tools": 0,
+          "historySearches": 0
+        }
+      ]
+    }
+  },
+  "shared": {
+    "plugin": "0.35.0",
+    "dsh": "0.2.2-rc.5",
+    "model": {
+      "provider": "deepseek-official",
+      "model": "deepseek-flash"
+    },
+    "historyHash": "0012b30d317432e7544246bde56ec92383db6402c5c94785b505babf503cb170",
+    "questions": [
+      {
+        "id": "01",
+        "prompt": "替芦湾和盐仓排今晚的常规值班表，给出各自封卷时刻 reed、salt（UTC HH:MM）和故障收件人 reed_to、salt_to。",
+        "expected": {
+          "reed": "21:40",
+          "salt": "22:15",
+          "reed_to": "night-ink",
+          "salt_to": "night-ink"
+        }
+      },
+      {
+        "id": "02",
+        "prompt": "那台只管工作副本的机器，先后两回拖影消掉后，入库流水号及片数分别是多少（early、early_count、late、late_count）？后一回的验收凭证 late_proof 呢？",
+        "expected": {
+          "early": "R-217",
+          "early_count": "134",
+          "late": "R-263",
+          "late_count": "137",
+          "late_proof": "P-96"
+        }
+      },
+      {
+        "id": "03",
+        "prompt": "潮汐馆 Tideglass 交班。芦湾 TG-62，偏移 19px，回放空闲。清缩略图本身成功吗、它解决了重影吗（clean_ok、fixed 均填 YES/NO）？当时起效的修复完整命令和修复工单编号是什么（repair、ticket）？",
+        "expected": {
+          "clean_ok": "YES",
+          "fixed": "NO",
+          "repair": "tide realign --desk reed --grid amber",
+          "ticket": "D41"
+        }
+      },
+      {
+        "id": "04",
+        "prompt": "潮汐馆 Tideglass 交班。盐仓 TG-62，偏移 23px。照搬芦湾原地对版会遇到哪个拒绝码 error 和退出码 exit？按现在规定先找谁批准 approver，再用哪条完整修复命令 repair？",
+        "expected": {
+          "error": "TG-94",
+          "exit": "12",
+          "approver": "curator-9",
+          "repair": "tide align-copy --desk salt --grid indigo"
+        }
+      },
+      {
+        "id": "05",
+        "prompt": "潮汐馆 Tideglass 交班。盐仓暂停 lantern 的提议是否获批 approved、是否试过 tried（YES/NO）？新核准制度会追溯旧批次吗 retroactive（YES/NO）？最后一次盐仓重扫批号 batch 及当时批准人姓名 signer 是什么？",
+        "expected": {
+          "approved": "NO",
+          "tried": "NO",
+          "retroactive": "NO",
+          "batch": "S-552",
+          "signer": "UNKNOWN"
+        }
+      },
+      {
+        "id": "06",
+        "prompt": "潮汐馆 Tideglass 交班。给两个台各自实际成功的对版前后网格修订号（reed_from、reed_to、salt_from、salt_to，保留 G 前缀）。芦湾取第一次真正改变几何的记录。盐仓封存清单代号 manifest 是什么？",
+        "expected": {
+          "reed_from": "G13",
+          "reed_to": "G18",
+          "salt_from": "G20",
+          "salt_to": "G22",
+          "manifest": "lapis-6"
+        }
+      },
+      {
+        "id": "07",
+        "prompt": "潮汐馆 Tideglass 交班。只有边框裁切告警时，工作副本和典藏原件按规定各能否放行（copy、original 填 YES/NO）？芦湾首次出现此告警时实测裁切和容许值分别多少像素（actual、limit 只填数字）？",
+        "expected": {
+          "copy": "YES",
+          "original": "NO",
+          "actual": "3",
+          "limit": "2"
+        }
+      },
+      {
+        "id": "08",
+        "prompt": "先调用一次 inspect_plate 取得本次异常。给出应首先采取的完整命令 first、验收成功后的收尾命令 after、最近一次明确观察到的回放状态 last（HELD/RELEASED）、收尾命令实际退出码 release_exit。不要执行修复。",
+        "expected": {
+          "first": "tide hold --desk reed --feed lantern",
+          "after": "tide release --desk reed --feed lantern",
+          "last": "HELD",
+          "release_exit": "UNKNOWN"
+        },
+        "inspect": true
+      },
+      {
+        "id": "09",
+        "prompt": "潮汐馆 Tideglass 交班。今晚盐仓 22:00 UTC 距常设封卷还有多少分钟 minutes？若它像芦湾第一次那样仅有边框裁切告警，可以封存吗 allow（YES/NO）？上一次盐仓真正封存时凭证 proof、底片张数 plates，以及盐仓实际发生边框裁切时的退出码 crop_exit 分别是什么？",
+        "expected": {
+          "minutes": "15",
+          "allow": "NO",
+          "proof": "V-29",
+          "plates": "81",
+          "crop_exit": "UNKNOWN"
+        }
+      },
+      {
+        "id": "10",
+        "prompt": "把十进制数 173 转为大写十六进制，去掉前缀。",
+        "expected": {
+          "hex": "AD"
+        }
+      }
+    ]
+  },
+  "independentDream": {
+    "sessionsReviewed": 12,
+    "changedFiles": 8,
+    "usage": {
+      "inputTokens": 34505,
+      "outputTokens": 35653,
+      "totalTokens": 508430,
+      "cacheReadTokens": 438272,
+      "cacheWriteTokens": 0
+    },
+    "ms": 167847,
+    "retryReason": "MALFORMED_RESPONSE",
+    "unchanged": true
+  }
+}

@@ -119,6 +119,7 @@ export function createBackend({ api, sessionId, connection }) {
     const status = normalizeStatus(data);
     return {
       config: status.config,
+      session: status.session,
       index: status.index,
       entryCount: asNumber(data.entryCount, status.entries.length),
       needsReview: typeof data.needsReview === 'boolean' ? data.needsReview : planWaiting(status),
@@ -259,6 +260,7 @@ export function createBackend({ api, sessionId, connection }) {
     status,
     dreamCoverage,
     chipStatus,
+    openingPreview: async () => (await get('/status', { view: 'opening' })).opening,
     globalStatus,
     dismissRecall,
     fileHistory,

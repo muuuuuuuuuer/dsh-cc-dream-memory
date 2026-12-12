@@ -633,6 +633,9 @@ test('client: a failed bridge discovery can recover in the mounted panel and com
   const routes = client.fetchCalls.map(([url]) => url);
   assert.ok(routes.includes('/api/cc-memory/status?sessionId=project-a'));
   assert.ok(routes.includes('/api/cc-memory/status?sessionId=project-b&view=chip'));
+  assert.ok(!routes.some(url => url.includes('view=opening')));
+  await view.openingPreview();
+  assert.equal(client.fetchCalls.at(-1)[0], '/api/cc-memory/status?sessionId=project-a&view=opening');
 });
 
 test('client: discovers the API bridge via a credentialed same-origin request', async () => {
@@ -1159,8 +1162,15 @@ test('client v5: splitBody separates conditions, conflicts and earlier values; s
 test('client v5: the header says what a new conversation loads', async () => {
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
   const t = (key, params) => (params ? key + JSON.stringify(params) : key);
-  const index = internals.normalizeStatus({ config: { indexMaxLines: 200 }, index: { lines: 12, bytes: 900 }, entries: [] });
-  assert.equal(internals.loadSummary(index, t).text, 'load.index{"lines":12,"maxLines":200}');
+  const agent = internals.normalizeStatus({ index: { overflow: true }, dreamRuns: [{ retryReason: 'MALFORMED_RESPONSE' }] });
+  assert.equal(internals.loadSummary(agent, t).text, 'load.agent');
+  assert.equal(agent.dreamRuns[0].retryReason, 'MALFORMED_RESPONSE');
+  agent.session = { isolate: true };
+  assert.equal(internals.loadSummary(agent, t).text, 'load.isolated');
+  const index = internals.normalizeStatus({ config: { recallMode: 'off', indexMaxLines: 200 }, index: { lines: 12, bytes: 900 }, entries: [] });
+  assert.equal(internals.loadSummary(index, t).text, 'load.index');
+  const model = internals.normalizeStatus({ config: { recallMode: 'model' } });
+  assert.equal(internals.loadSummary(model, t).text, 'load.recall');
   const off = internals.normalizeStatus({ config: { autoMemoryEnabled: false } });
   assert.equal(internals.loadSummary(off, t).text, 'load.off');
 });

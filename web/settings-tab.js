@@ -1,7 +1,8 @@
-import { ConfirmButton, Switch, budgetMeter, icon } from './ui.js';
+import { ConfirmButton, Switch, icon } from './ui.js';
+import { RecallSettings } from './recall-settings.js';
 import { React, h } from './react.js';
 import { errorText } from './model.js';
-import { formatBytes, formatError, formatTime } from './format.js';
+import { formatError, formatTime } from './format.js';
 import { DreamModelSettings } from './dream-model-settings.js';
 
 export function SettingsTab(props) {
@@ -163,51 +164,10 @@ export function SettingsTab(props) {
     );
   };
 
-  // ---- what new conversations load (read-only facts) ---------------------
-  const maxLines = config.indexMaxLines || 200;
-  const maxBytes = config.indexMaxBytes || 25600;
-  const meter = budgetMeter(status.index.lines, status.index.bytes, maxLines, maxBytes, status.index.overflow);
-  const loadingCard = h(
-    'section',
-    { className: 'ccm-card' },
-    h(
-      'div',
-      { className: 'ccm-card-head' },
-      h('span', { className: 'ccm-card-title' }, t('settings.loading')),
-      h('span', { className: 'ccm-card-sub' }, t('settings.loadingHint')),
-    ),
-    h(
-      'dl',
-      { className: 'ccm-kv' },
-      h('dt', null, t('settings.mode')),
-      h('dd', null, t('settings.modeIndex')),
-      h('dt', null, t('settings.recall')),
-      h(
-        'dd',
-        null,
-        config.recallMode === 'agent' ? t('settings.recallAgent') :
-          config.recallMode === 'model' ? t('settings.recallModel') : t('settings.recallNone'),
-      ),
-      h('dt', null, t('settings.perAgent')),
-      h(
-        'dd',
-        null,
-        config.subagentMemory === 'shared' ? t('settings.perAgentShared') : t('settings.perAgentOff'),
-      ),
-      h('dt', null, t('settings.indexBudget')),
-      h(
-        'dd',
-        null,
-        t('tidy.indexMeta', { lines: status.index.lines, maxLines, bytes: formatBytes(status.index.bytes), maxBytes: formatBytes(maxBytes) }),
-        h('div', { className: meter.className }, h('span', { style: { width: meter.width } })),
-        meter.over ? h('div', { className: 'ccm-help', style: { marginTop: 4 } }, t('settings.indexOver')) : null,
-      ),
-    ),
-  );
-
   return h(
     React.Fragment,
     null,
+    h(RecallSettings, { status, config, backend, t, run, idle, readOnly }),
     h(
       'div',
       { className: 'ccm-section' },
@@ -273,7 +233,6 @@ export function SettingsTab(props) {
           ),
         )
       : null,
-    loadingCard,
     h(
       'section',
       { className: 'ccm-card' },

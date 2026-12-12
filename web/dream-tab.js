@@ -294,6 +294,8 @@ export function DreamTab(props) {
           h('span', { className: 'ccm-card-title' }, t('tidy.runTitle')),
           h('span', { className: 'ccm-pill' + runTone }, t(shownRun.decision ? 'tidy.decision.' + shownRun.decision : 'tidy.runState.' + runStatus)),
         ),
+        shownRun.retryReason === 'MALFORMED_RESPONSE'
+          ? h('p', { className: 'ccm-card-text' }, t('tidy.runRetry')) : null,
         // The internal stage name (agent/done) means nothing to a reader; say the outcome.
         runStatus === 'done' && shownRun.skipReason === 'nothing-new'
           ? h('p', { className: 'ccm-card-text' }, t('tidy.runNoChanges', {

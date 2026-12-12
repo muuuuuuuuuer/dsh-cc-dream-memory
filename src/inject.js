@@ -178,6 +178,27 @@ export function buildInjectionText(input = {}) {
   return lines.join('\n');
 }
 
+/** Build the same filtered, ranked directories for prompt injection and its on-demand preview. */
+export async function openingDirectories(runtime, projectContext, recallMode) {
+  const allowEntry = await memorySourcePolicy(runtime, projectContext).catch((error) => {
+    warn('read source privacy settings', error);
+    return null;
+  });
+  if (!allowEntry) return null;
+  const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot;
+  const head = async ({ store, paths, state }) => {
+    const { entries } = await readMetrics(paths);
+    const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
+    return store.injectedIndex('project', {
+      usage, allowEntry, sourceRoot, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {},
+      compact: recallMode === 'agent',
+    });
+  };
+  const index = await head(projectContext);
+  const user = await runtime.userContext?.(projectContext);
+  return { index, userIndex: user ? await head(user) : undefined, recallMode };
+}
+
 /**
  * Register the memory prompt context for every existing agent and every agent
  * created while this plugin is loaded.
@@ -203,14 +224,6 @@ export function registerInjection(ctx, runtime) {
 
   const agentsService = () => ctx.get('agents');
 
-  /** The injected index head; an over-budget index keeps its most used entries (reads + recalls) first. */
-  const injectedHead = async ({ store, paths, state }, allowEntry, sourceRoot) => {
-    const { entries } = await readMetrics(paths);
-    const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
-    return store.injectedIndex('project', { usage, allowEntry, sourceRoot, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {},
-      compact: configNow().recallMode === 'agent' });
-  };
-
   /** Build one agent's injected text from the current store contents. */
   const buildSnapshot = async (agent) => {
     const effective = configNow();
@@ -222,14 +235,9 @@ export function registerInjection(ctx, runtime) {
     const flags = runtime.sessionFlags?.(projectContext, agent.id, agent);
     const allowTools = flags?.isolate !== true;
     if (effective.autoMemoryEnabled === false || !allowTools) return { text: '', allowTools };
-    const allowEntry = await memorySourcePolicy(runtime, projectContext).catch((error) => {
-      warn('read source privacy settings', error);
-      return null;
-    });
-    if (!allowEntry) return { text: '', allowTools: false };
-    const index = await injectedHead(projectContext, allowEntry, projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot);
-    const user = await runtime.userContext?.(projectContext);
-    const userIndex = user ? await injectedHead(user, allowEntry, projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot) : undefined;
+    const opening = await openingDirectories(runtime, projectContext, effective.recallMode);
+    if (!opening) return { text: '', allowTools: false };
+    const { index, userIndex } = opening;
     const rules = runtime.rulesFor(projectContext);
     const text = buildInjectionText({
       index,

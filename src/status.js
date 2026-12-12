@@ -24,7 +24,8 @@ import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeM
 import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
 import { bodyLineChanges } from './dream-evidence.js';
-import { memoryInstructions } from './inject.js';
+import { memoryInstructions, openingDirectories } from './inject.js';
+import { RECALL_MODES } from './config.js';
 import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
 import { mergeIndexText, recoverDreamSwitch, shadowPathsOf, startRestoreJournal } from './dream-shadow.js';
 import { pendingDreamTarget, pendingProposalViews } from './dream-proposals.js';
@@ -1142,7 +1143,7 @@ export function createStatusService(runtime) {
         memoryDir: String(pctx?.paths?.memoryDir ?? ''),
         projectId: String(pctx?.paths?.projectId ?? pctx?.identity?.projectId ?? ''),
       },
-      config: pick(config, CONFIG_FIELDS),
+      config: { ...pick(config, CONFIG_FIELDS), recallSettings: true },
       overrides: overridesOf(),
       index: {
         text: index.text,
@@ -1183,14 +1184,23 @@ export function createStatusService(runtime) {
     };
   }
 
-  async function chipStatus(pctx) {
-    const config = pick(configOf(), ['enabled', 'autoMemoryEnabled', 'indexMaxLines']);
+  async function openingPreview(pctx, sessionId) {
+    const config = configOf();
+    if (!config.enabled || !config.autoMemoryEnabled) return null;
+    await pctx.state?.read?.();
+    if (pctx.state?.flagsUnavailable || (sessionId && rt.sessionFlags(pctx, sessionId).isolate)) return null;
+    return openingDirectories(rt, pctx, config.recallMode);
+  }
+
+  async function chipStatus(pctx, sessionId) {
+    const config = pick(configOf(), ['enabled', 'autoMemoryEnabled', 'indexMaxLines', 'recallMode']);
     const store = requireStore(pctx);
     const [index, entries] = await Promise.all([store.injectedIndex('project'), store.listEntries('project')]);
     return {
       ok: true,
       config,
       index: pick(index, ['lines', 'overflow']),
+      ...(sessionId ? { session: { id: sessionId, isolate: !!rt.sessionFlags(pctx, sessionId).isolate } } : {}),
       entryCount: entries.length,
       needsReview: Boolean(pctx.state?.snapshot()?.dreamPending?.length),
     };
@@ -1206,7 +1216,7 @@ export function createStatusService(runtime) {
       version: VERSION,
       uiApi: UI_API,
       build: buildIdentity(),
-      config: pick(configOf(), CONFIG_FIELDS),
+      config: { ...pick(configOf(), CONFIG_FIELDS), recallSettings: true },
       overrides: overridesOf(),
       effectiveEnabled: rt.effectiveEnabled(),
       projectCount: typeof rt.projects === 'function' ? rt.projects().length : 0,
@@ -1292,21 +1302,25 @@ export function createStatusService(runtime) {
   }
 
   /**
-   * Merge boolean runtime overrides and report the effective config.
+   * Merge live switches and the retrieval mode, then report the effective config.
    * @param {object} targetRuntime runtime to mutate (defaults to the service's).
-   * @param {{enabled?:boolean,autoMemoryEnabled?:boolean,autoDreamEnabled?:boolean}} patch
+   * @param {{enabled?:boolean,autoMemoryEnabled?:boolean,autoDreamEnabled?:boolean,autoExtract?:boolean,recallMode?:string}} patch
    */
   async function toggle(targetRuntime, patch) {
     const target = targetRuntime && typeof targetRuntime === 'object' ? targetRuntime : rt;
     const clean = {};
+    if (Object.hasOwn(patch ?? {}, 'recallMode')) {
+      if (!RECALL_MODES.includes(patch.recallMode)) throw coded('no-toggle-field', 'invalid recall mode');
+      clean.recallMode = patch.recallMode;
+    }
     for (const key of TOGGLE_FIELDS) {
       if (patch && typeof patch[key] === 'boolean') clean[key] = patch[key];
     }
     if (Object.keys(clean).length === 0) {
-      throw coded('no-toggle-field', `patch must set one of ${TOGGLE_FIELDS.join(', ')}`);
+      throw coded('no-toggle-field', `patch must set one of ${TOGGLE_FIELDS.join(', ')}, recallMode`);
     }
     const overrides = await target.setOverrides(clean);
-    return { overrides, config: pick(target.config, TOGGLE_FIELDS) };
+    return { overrides, config: pick(target.config, [...TOGGLE_FIELDS, 'recallMode']) };
   }
 
   async function dreamModels() {
@@ -1560,6 +1574,7 @@ export function createStatusService(runtime) {
   return {
     status,
     chipStatus,
+    openingPreview,
     globalStatus,
     dismissRecall,
     setSessionFlag,

@@ -22,7 +22,7 @@ import { mergeRecallExposures } from './recall-ledger.js';
 import { ProjectState } from './state.js';
 import { withFileLock } from './lock.js';
 import { loadRules, saveRulesFile } from './rules.js';
-import { isAutoMemoryDisabledByEnv, resolveConfig } from './config.js';
+import { isAutoMemoryDisabledByEnv, RECALL_MODES, resolveConfig } from './config.js';
 import { warn } from './log.js';
 
 /** Case-folded canonical path key on Windows/macOS so differing path casing shares one cache entry. */
@@ -48,6 +48,7 @@ const OVERRIDE_KEYS = [
 
 function runtimeOverrides(data) {
   const clean = {};
+  if (RECALL_MODES.includes(data?.recallMode)) clean.recallMode = data.recallMode;
   for (const key of OVERRIDE_KEYS) {
     if (typeof data?.[key] === 'boolean') clean[key] = data[key];
   }

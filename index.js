@@ -32,7 +32,7 @@ export const Config = Schema.object({
   autoMemoryEnabled: Schema.boolean().default(DEFAULTS.autoMemoryEnabled).description('Enable automatic index injection, recall, and learning.').volatile(),
   memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
   projectId: Schema.string().default(DEFAULTS.projectId).description('Optional explicit project identity; empty uses the workspace marker or git root.'),
-  recallMode: Schema.union(['agent', 'model', 'off']).default(DEFAULTS.recallMode).description('Compact on-demand recall, automatic selection, or original index without selection.'),
+  recallMode: Schema.union(['agent', 'model', 'off']).default(DEFAULTS.recallMode).description('Compact on-demand recall, automatic selection, or original index without selection.').volatile(),
   recallWaitMs: Schema.number().min(0).max(120_000).default(DEFAULTS.recallWaitMs).description('How long a new message waits for recall before the turn goes on (0 waits for the whole selection).'),
   recallProvider: Schema.string().default(DEFAULTS.recallProvider).description('Optional provider for recall and extraction; set together with recallModel.'),
   recallModel: Schema.string().default(DEFAULTS.recallModel).description('Optional model for recall and extraction; set together with recallProvider.'),

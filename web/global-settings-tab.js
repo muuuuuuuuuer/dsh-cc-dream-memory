@@ -1,6 +1,7 @@
 import { Banner, Switch, icon } from './ui.js';
 import { CSS } from './styles.js';
 import { DreamModelSettings } from './dream-model-settings.js';
+import { RecallSettings } from './recall-settings.js';
 import { React, ViewBoundary, h } from './react.js';
 import { errorInfo } from './model.js';
 import { notifyMemoryStatusChanged } from './chip-bus.js';
@@ -166,6 +167,7 @@ function GlobalSettingsTab(props) {
                   ),
                 ),
               ),
+              h(RecallSettings, { config, backend, t, run, idle, readOnly }),
               config.dreamModelSettings && config.enabled && !readOnly
                 ? h(DreamModelSettings, { config, backend, t, run, idle })
                 : null,

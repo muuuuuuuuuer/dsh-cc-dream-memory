@@ -746,6 +746,7 @@ export function MemoriesTab(props) {
   }
 
   const recallNotice = (() => {
+    if (status.config?.recallMode !== 'model' || status.session?.isolate) return null;
     const lr = status.session?.lastRecall;
     if (!lr) return null;
     const evidenceStatus = lr.evidenceLookup?.status;

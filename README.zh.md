@@ -29,19 +29,13 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 `memory_search({query: "错误码", history: true})` 可查本项目中符合条件的历史工具结果和决定摘录。用 `memory_read({file: "会话ID#序号"})` 复核具体证据。已撤回、隔离或其他项目的历史不可用。
 
-显式配置 `recallMode: model` 可保留旧版自动附加和执行期补充召回。`off` 保留原有索引和工具，关闭自动选择。下方 0.33.0 的自动召回演示对应 `model`。
+显式配置 `recallMode: model` 可保留旧版自动附加和执行期补充召回。`off` 保留原有索引和工具，关闭自动选择。下方的自动召回演示对应 `model`。
 
 [四组真实模型对照与局限](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RECALL-ARMS.zh.md)
 
-## 0.33.0 更新
+**在「记忆 → 设置」切换检索方式。** 按需检索、自动附加、仅索引三种模式对所有工作区生效。展开开场目录预览，可以分别查看项目记忆和个人记忆。
 
-- **小库快速召回与 12 KB 预算。** 默认开启 `autoRecallWholeStore`，当前有效笔记能装进 12,000 字符预算时跳过选择器。带 `env` 字段或 `Applies when:` 行的程序笔记等到当前任务命中再附带。超出预算后由模型挑选，开场召回按整篇笔记或指引交付。
-- **Dream 保留原始证据。** Dream 把经过宿主核验的工具输出与用户原话作为 `## Observed Evidence` 随笔记保存，并统计工具事件覆盖情况。Heron 和 Kestrel 是两个独立的合成评测夹具。
-- **聊天流专用记忆工具行。** `memory_save`、`memory_update`、`memory_read`、`memory_search` 拥有紧凑的专用工具卡片，支持流式参数展示、展开查看结果与轨迹跳转。
-- **全局设置页与即时同步状态角标。** 无需先打开会话，即可在「设置 → 内置插件 → 记忆」统一管理全部 6 个全局开关与 Dream 模型。输入框旁的记忆角标在写入、切换开关、Dream 审阅或忽略召回后立即刷新，点击可直接打开记忆标签页。
-- **更深度的 DSH 宿主集成。** 关闭插件、隔离会话与 `subagentMemory: 'off'` 子代理会通过 `agent.ctx.tools.restrict` 原生隐藏 `memory_*` 工具；开关状态同步写回 `configEditor`；插件市场与管理器补齐中英文详情页与自适应深浅色预览图。
-
-[0.33.0 的版本差异与实测结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md#0330-2026-12-07)
+**升级提示**　从旧版升级前请备份记忆目录。部分旧格式已不再读取，详见[版本记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)。
 
 ### 执行期召回演示
 
@@ -59,12 +53,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-要从 npm 固定安装0.33.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.33.0`。
+要从 npm 固定安装 0.35.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`。
 
-桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.33.0 GitHub 发布包地址。
+桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.35.0 GitHub 发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/dsh-cc-dream-memory-0.33.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/dsh-cc-dream-memory-0.35.0.tgz
 ```
 
 启用插件，重启 DeepSeek Harness，然后新建会话。
@@ -99,7 +93,30 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/ds
 
 ## 测试结果
 
-`npm test` 共 **1,138 项通过，0 项失败，1 项原有用例跳过**。回归覆盖会话隔离、笔记与 Wiki 来源、Dream 审阅和撤销、导入导出、召回及模拟 DSH 宿主集成。`npm run verify` 检查客户端产物、仓库结构、语法及串行测试。
+### Dream 跨会话问答实测
+
+2026-12-11，在插件 0.35.0（`b273b7e`）上用 DeepSeek 官方 API（`deepseek-flash`）和真实 DSH Desktop 0.2.2-rc.5 宿主重跑。两套实验复用潮汐馆底片修复项目的 12 段合成历史、16 次脚本化业务工具执行记录和此前审阅采纳的 Dream 笔记。每题开新会话，关闭学习。
+
+**默认模式，主模型按需检索。** 允许模型搜索和阅读记忆。采纳 Dream 后，整题全对从 **8/10 提升到 9/10**，知识点从 **38/41 提升到 40/41**，前台 Token 从 384,324 降至 270,902。唯一扣分项要求单独返回拒绝码，模型给出了包含正确代码的整段报错。
+
+**兼容模式，重跑原来的 45 个知识点。** 使用 `recallMode: model` 自动附加资料，答题时关闭工具调用。普通记忆和 Dream 两组收到相同的历史工具证据片段，Dream 组每题还收到全部 7 篇整理后的笔记。
+
+| 指标 | 无记忆 | 普通记忆 | 普通记忆 + Dream |
+|---|---:|---:|---:|
+| 整题完全正确 | 0/10 | 2/10 | **10/10** |
+| 知识点正确 | 3/45 | 23/45 | **45/45** |
+| 知识点正确率 | 6.7% | 51.1% | **100%** |
+| 有确定答案的知识点答对 | 0/42 | 20/42 | **42/42** |
+| 正确判断未知信息 | 3/3 | 3/3 | 3/3 |
+| 答题阶段 Token | 24,813 | 65,241 | 67,381 |
+
+每组只跑一轮。Token 是 10 题前台合计，含缓存读取，不含记忆抽取和 Dream 整理。两套题和工具权限不同。满分仅适用于本轮自动附加资料的实验。
+
+[本轮方法与四组结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md) · [41 项原答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/recall-arms-b273b7e.json) · [45 项原答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-b273b7e.json) · [0.34.1 原始实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/TIDEGLASS.zh.md)
+
+### 回归测试与其他评测
+
+`npm test` 共 **1,122 项通过，0 项失败，1 项原有用例跳过**。回归覆盖会话隔离、笔记与 Wiki 来源、Dream 审阅和撤销、导入导出、召回及模拟 DSH 宿主集成。`npm run verify` 检查客户端产物、仓库结构、语法及串行测试。
 
 | 评测 | 实际结果 |
 |---|---|

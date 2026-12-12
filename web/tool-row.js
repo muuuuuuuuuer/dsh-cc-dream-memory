@@ -194,17 +194,26 @@ export function summarizeMemoryToolCall(props, t) {
     titleKey = remove ? 'tool.delete' : 'tool.update';
     target = settledFile || name;
   } else if (toolName === 'memory_search') {
-    titleKey = 'tool.search';
+    const history = readArg(block, 'history') === true || typeof resultObj?.history === 'string';
+    titleKey = history ? 'tool.searchHistory' : 'tool.search';
     target = query;
     const count = Array.isArray(resultObj?.items)
       ? resultObj.items.length
       : (Number.isFinite(Number(resultObj?.total)) ? Number(resultObj.total) : null);
-    if (phase === 'result' && count !== null) {
+    if (history && resultObj?.history === '') {
+      meta = t('tool.matches', { n: 0 });
+    } else if (phase === 'result' && count !== null) {
       meta = t('tool.matches', { n: count });
     }
   } else if (toolName === 'memory_read') {
-    titleKey = 'tool.read';
-    target = settledFile || 'MEMORY.md';
+    const evidence = resultObj?.evidence;
+    target = settledFile || evidence?.reference || 'MEMORY.md';
+    if (/#\d+$/.test(target)) {
+      titleKey = 'tool.readEvidence';
+      if (Number.isInteger(evidence?.exitCode)) meta = t('tool.exitCode', { code: evidence.exitCode });
+    } else if (target.startsWith('wiki_')) {
+      titleKey = 'tool.readWiki';
+    }
   }
 
   if (scope === 'user' && target && !target.startsWith('user/')) {

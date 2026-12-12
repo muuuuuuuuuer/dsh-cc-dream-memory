@@ -1,3 +1,5 @@
+export const RECALL_MODES = Object.freeze(['agent', 'model', 'off']);
+
 /**
  * The settings a profile can set. The schema in index.js and the settings
  * table in README.md list exactly these keys (test/config.test.mjs checks it).
@@ -170,7 +172,7 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     autoMemoryEnabled: offByEnv ? false : bool(input.autoMemoryEnabled, DEFAULTS.autoMemoryEnabled),
     memoryRoot: text(input.memoryRoot, DEFAULTS.memoryRoot).trim(),
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
-    recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, ['off', 'model', 'agent']),
+    recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, RECALL_MODES),
     recallWaitMs: integer(input.recallWaitMs, DEFAULTS.recallWaitMs, { min: 0, max: 120_000 }),
     recallProvider: recallPair ? recallProvider : '',
     recallModel: recallPair ? recallModel : '',

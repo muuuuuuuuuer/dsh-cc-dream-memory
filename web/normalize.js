@@ -246,6 +246,7 @@ export function normalizeDreamTasks(raw) {
 export function normalizeStatus(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
   const config = record.config && typeof record.config === 'object' ? record.config : {};
+  const recallMode = ['off', 'model', 'agent'].includes(config.recallMode) ? config.recallMode : 'agent';
   const stateRecord = record.state && typeof record.state === 'object' ? record.state : {};
   const entries = Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [];
   return {
@@ -255,6 +256,7 @@ export function normalizeStatus(raw) {
       autoMemoryEnabled: config.autoMemoryEnabled !== false,
       autoDreamEnabled: Boolean(config.autoDreamEnabled),
       dreamModelSettings: typeof config.dreamAnalyzerModel === 'string',
+      recallSettings: config.recallSettings === true,
       dreamAnalyzerProvider: typeof config.dreamAnalyzerProvider === 'string' ? config.dreamAnalyzerProvider : '',
       dreamAnalyzerModel: typeof config.dreamAnalyzerModel === 'string' ? config.dreamAnalyzerModel : '',
       indexMaxLines: asNumber(config.indexMaxLines, 0),
@@ -262,7 +264,7 @@ export function normalizeStatus(raw) {
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
-      recallMode: ['off', 'model', 'agent'].includes(config.recallMode) ? config.recallMode : 'agent',
+      recallMode,
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
@@ -289,6 +291,7 @@ export function normalizeStatus(raw) {
             decision: typeof run.decision === 'string' ? run.decision : '',
             error: typeof run.error === 'string' ? run.error : '',
             skipReason: typeof run.skipReason === 'string' ? run.skipReason : '',
+            retryReason: run.retryReason === 'MALFORMED_RESPONSE' ? run.retryReason : '',
             resumable: run.resumable === true,
             checkpointed: asNumber(run.checkpointed, 0),
             sessionsReviewed: asNumber(run.sessionsReviewed, 0),
@@ -301,7 +304,7 @@ export function normalizeStatus(raw) {
     injection: (() => {
       const injection = record.injection && typeof record.injection === 'object' ? record.injection : {};
       return {
-        recallMode: ['off', 'model', 'agent'].includes(injection.recallMode) ? injection.recallMode : 'agent',
+        recallMode: ['off', 'model', 'agent'].includes(injection.recallMode) ? injection.recallMode : recallMode,
         autoExtract: injection.autoExtract === undefined ? config.autoExtract === true : injection.autoExtract === true,
         subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
       };

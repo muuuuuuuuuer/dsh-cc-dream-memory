@@ -219,11 +219,9 @@ export function loadSummary(status, t) {
   if (!status) return null;
   const config = status.config;
   if (!config.enabled || !config.autoMemoryEnabled) return { tone: 'warn', icon: 'alert', text: t('load.off') };
-  const maxLines = config.indexMaxLines || 200;
-  if (status.index.overflow || status.index.lines > maxLines) {
-    return { tone: 'warn', icon: 'alert', text: t('load.indexOver') };
-  }
-  return { tone: 'index', icon: 'book', text: t('load.index', { lines: status.index.lines, maxLines }) };
+  if (status.session?.isolate) return { tone: 'warn', icon: 'alert', text: t('load.isolated') };
+  if (config.recallMode === 'agent') return { tone: 'index', icon: 'search', text: t('load.agent') };
+  return { tone: 'index', icon: 'book', text: t(config.recallMode === 'model' ? 'load.recall' : 'load.index') };
 }
 
 /** Friendly provenance: who wrote this memory. */
