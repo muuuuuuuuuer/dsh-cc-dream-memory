@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="330" viewBox="0 0 920 330" role="img" aria-labelledby="title desc">
+  <title id="title">两次重扫，验收凭证对应哪一批？</title>
+  <desc id="desc">潮汐馆第六题，自动附加模式。普通记忆组五项均答未知。采纳 Dream 后答出首批 R-217 共 134 张，第二批 R-263 共 137 张，第二批验收凭证 P-96。</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#192D50"/><stop offset="1" stop-color="#0C162B"/>
+    </linearGradient>
+  </defs>
+  <rect width="920" height="330" rx="22" fill="url(#sky)"/>
+  <path d="M59 27a21 21 0 1 0 17 29A22 22 0 0 1 59 27Z" fill="#FFD08A"/>
+  <path fill="#FFE6B6" d="m72 25 2.5 7.5L82 35l-7.5 2.5L72 45l-2.5-7.5L62 35l7.5-2.5Z"/>
+  <g font-family="Segoe UI, Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <text x="97" y="58" fill="#FFFFFF" font-size="30" font-weight="700" text-anchor="start">两次重扫，验收凭证对应哪一批？</text>
+  <text x="881" y="55" fill="#ABC3E9" font-size="16" font-weight="600" text-anchor="end" font-family="Consolas, DejaVu Sans Mono, monospace">TIDEGLASS  /  06</text>
+  <path d="M32 88H888" stroke="#385176"/>
+  <rect x="24" y="217" width="872" height="61" rx="10" fill="#163C45"/>
+  <path d="M202 110V267 M468 110V267 M736 110V267" stroke="#405675"/>
+  <text x="338" y="122" fill="#DCE9FF" font-size="18" font-weight="600" text-anchor="middle">首次重扫</text>
+  <text x="598" y="122" fill="#DCE9FF" font-size="18" font-weight="600" text-anchor="middle">第二次重扫</text>
+  <text x="823" y="122" fill="#DCE9FF" font-size="18" font-weight="600" text-anchor="middle">验收凭证</text>
+  <text x="276" y="148" fill="#A7BCDD" font-size="16" font-weight="500" text-anchor="middle">批号</text>
+  <text x="400" y="148" fill="#A7BCDD" font-size="16" font-weight="500" text-anchor="middle">张数</text>
+  <text x="536" y="148" fill="#A7BCDD" font-size="16" font-weight="500" text-anchor="middle">批号</text>
+  <text x="660" y="148" fill="#A7BCDD" font-size="16" font-weight="500" text-anchor="middle">张数</text>
+  <text x="823" y="148" fill="#A7BCDD" font-size="16" font-weight="500" text-anchor="middle">第二次重扫</text>
+  <text x="40" y="193" fill="#D2DEF2" font-size="20" font-weight="600" text-anchor="start">普通记忆</text>
+  <text x="276" y="192" fill="#A5B6D1" font-size="19" font-weight="500" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">UNKNOWN</text>
+  <text x="400" y="192" fill="#A5B6D1" font-size="19" font-weight="500" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">UNKNOWN</text>
+  <text x="536" y="192" fill="#A5B6D1" font-size="19" font-weight="500" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">UNKNOWN</text>
+  <text x="660" y="192" fill="#A5B6D1" font-size="19" font-weight="500" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">UNKNOWN</text>
+  <text x="823" y="192" fill="#A5B6D1" font-size="19" font-weight="500" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">UNKNOWN</text>
+  <text x="40" y="255" fill="#8CF1CD" font-size="20" font-weight="700" text-anchor="start">采纳 Dream 后</text>
+  <text x="276" y="256" fill="#9FFADD" font-size="26" font-weight="700" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">R-217</text>
+  <text x="400" y="256" fill="#9FFADD" font-size="26" font-weight="700" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">134</text>
+  <text x="536" y="256" fill="#9FFADD" font-size="26" font-weight="700" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">R-263</text>
+  <text x="660" y="256" fill="#9FFADD" font-size="26" font-weight="700" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">137</text>
+  <text x="823" y="256" fill="#9FFADD" font-size="26" font-weight="700" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace">P-96</text>
+  <text x="40" y="309" fill="#ABC3E9" font-size="16" font-weight="500" text-anchor="start">自动附加模式    /    一道合成题    /    五个字段</text>
+  <text x="881" y="309" fill="#ABC3E9" font-size="16" font-weight="500" text-anchor="end" font-family="Consolas, DejaVu Sans Mono, monospace">deepseek-flash</text>
+  </g>
+</svg>

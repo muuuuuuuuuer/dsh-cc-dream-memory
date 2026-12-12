@@ -4,6 +4,9 @@ import { createStatusService, recordUserConfirmedSave } from './status.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { loadPolicyEntries, policyCandidate } from './tools.js';
 import { warn } from './log.js';
+import { memorySourcePolicy } from './memory-source-policy.js';
+import { openingFact, openingPins } from './opening-pins.js';
+import { readLedger, setOpeningPin } from './verification-ledger.js';
 
 const MEMORY_NAME = 'memory';
 const REMEMBER_NAME = 'remember';
@@ -11,7 +14,7 @@ const REMEMBER_NAME = 'remember';
 /** Supported frontmatter types for a hand-written memory note. */
 const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference']);
 
-const MEMORY_HINT = '[dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
+const MEMORY_HINT = '[pin [file] | unpin <file> | dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
 const DREAM_ACTIONS = Object.freeze(['run', 'status', 'resume', 'cancel']);
 const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>';
 
@@ -101,7 +104,7 @@ function measureLines({ repeatedCorrections, blocks, positive, funnel, dream, wi
   const errors = Object.entries(dream.errors).map(([code, count]) => `${code} x${count}`).join(', ');
   return [
     `repeated corrections: ${repeatedCorrections}`,
-    `rule blocks: ${blocks.denied} blocked, ${blocks.rerouted} rerouted, ${blocks.recovered} recovered, ${blocks.stillFailing} rerouted but still failing, ${blocks.wrong} wrong, ${blocks.held} held`,
+    `rule blocks: ${blocks.denied} blocked, ${blocks.rerouted} rerouted, ${blocks.recovered} recovered, ${blocks.stillFailing} rerouted but still failing, unchanged retries: ${blocks.wrong} succeeded, ${blocks.held} failed`,
     `reuse: followed and passed ${positive.followedAndPassed} (${positive.followedAfterEarlierFailure} after an earlier failure of that check), original check recovered ${positive.originalCheckRecovered}`,
     `recall funnel: ${funnel.recalled} recalled, ${funnel.acted} acted on, ${funnel.passed} passed, ${funnel.failed} failed`,
     `Dream: ${dream.succeeded}/${dream.runs} recent runs succeeded${errors ? `; errors: ${errors}` : ''}`,
@@ -507,6 +510,34 @@ export function registerCommands(ctx, runtime) {
     ].join('\n'));
   }
 
+  async function memoryPin(invocation, verb, args) {
+    const blocked = subagentGuard(invocation);
+    if (blocked) return blocked;
+    const pctx = await requireProject(invocation);
+    const flags = runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent);
+    if (runtime.config.enabled === false || flags?.flagsUnavailable || flags?.isolate || flags?.learn === false) {
+      return fail('Opening pins are unavailable in this session.');
+    }
+    if (args.length > 1 || (verb === 'unpin' && !args.length)) return fail(`usage: /memory ${verb} [user/]<file.md>`);
+    const [file] = args;
+    let hash;
+    let stale;
+    if (verb === 'pin') {
+      const user = await runtime.userContext?.(pctx);
+      const allowed = await memorySourcePolicy(runtime, pctx);
+      const { pins = [] } = await readLedger(pctx.store);
+      const active = await openingPins(pctx, user, allowed, pins);
+      if (!file) return ok(active.map(pin => pin.file).join('\n') || 'No active pins. Use /memory pin <file>.');
+      stale = pins.filter(pin => !active.some(item => item.file === pin.file));
+      const fact = await openingFact(pctx, user, allowed, file);
+      if (!fact) return fail('Pin a current, accessible, unscoped fact on one line of at most 180 characters.');
+      hash = fact.hash;
+    }
+    await setOpeningPin(pctx.store, file, hash, stale);
+    await runtime.invalidateAllInjections?.('manual');
+    return ok(`${hash ? 'Pinned this version' : 'Unpinned'} for this project: ${file}`);
+  }
+
   async function handleMemory(invocation) {
     try {
       const { positional, flags } = parseArgs(invocation?.rawInput);
@@ -518,6 +549,9 @@ export function registerCommands(ctx, runtime) {
           return await memoryStatus(invocation);
         case 'dream':
           return await memoryDream(invocation, args, flags);
+        case 'pin':
+        case 'unpin':
+          return await memoryPin(invocation, verb, args);
         case 'undo':
           return args.length ? fail('usage: /memory undo') : await memoryUndo(invocation);
         case 'session':

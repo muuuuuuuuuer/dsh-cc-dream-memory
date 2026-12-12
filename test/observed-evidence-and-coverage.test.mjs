@@ -5,6 +5,7 @@ import { collectToolObservations, toolCoverageGaps } from '../src/dream-agent.js
 import { analyzeClaimSupport } from '../src/dream-evidence.js';
 import { currentBody, mergeObservedEvidence, stripObservedEvidence } from '../src/memory-body.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { physicalToolResults } from '../src/dream-coverage.js';
 
 const mkCall = (seq, id, command, name = 'shell') => ({
   seq,
@@ -18,6 +19,17 @@ const mkRes = (seq, id, text, exitCode, time = Date.UTC(2026, 11, 3, 10, seq)) =
   type: 'tool/result',
   time,
   data: { message: { toolCallId: id, content: [{ type: 'text', text: `${text}\n[exit code: ${exitCode}]` }] } },
+});
+
+test('Dream only infers an absent zero marker on a completed host shell call', () => {
+  const collect = (name, value, text = 'queued') => physicalToolResults([mkCall(1, 'id', 'check', name),
+    { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'id', value, content: [{ type: 'text', text }] } } }]);
+  assert.deepEqual(collect('business'), []);
+  assert.deepEqual(collect('bash', { kind: 'background' }), []);
+  assert.deepEqual(collect('pwsh', { kind: 'foreground', timedOut: true, exitCode: 0 }), []);
+  assert.deepEqual(collect('shell', undefined, '[killed by signal: SIGINT]'), []);
+  assert.equal(collect('bash', undefined, 'done')[0].exitCode, 0);
+  assert.equal(collect('business', undefined, '[exit code: 5]')[0].exitCode, 5);
 });
 
 test('citation extracts lossless observedOutput and formats single-line Observed Evidence without secrets', async () => {

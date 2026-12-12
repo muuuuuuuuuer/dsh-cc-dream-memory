@@ -6,7 +6,7 @@ import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
 import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
 import { projectSessions } from './dream-agent.js';
 import { isInjectedEvent } from './citation.js';
-import { indexToolEvidence, isDecisionEvidenceEvent } from './tool-evidence.js';
+import { indexToolEvidence } from './tool-evidence.js';
 import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
 import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
@@ -54,22 +54,18 @@ export function registerScheduler(ctx, runtime) {
       if (memoryReads.size > 1024) memoryReads.delete(memoryReads.values().next().value);
       return;
     }
-    if (event.type === 'tool/result') {
-      // A command that passed leaves no exit marker, so any tool result is worth indexing at turn end: the history needs the passes too.
+    if (event.type === 'tool/result' || event.type === 'user/message') {
+      // Index turns for search independently of whether any fact is saved.
       if (Number.isSafeInteger(event.seq)) {
         observed.set(sessionId, event.seq);
         if (observed.size > 1024) observed.delete(observed.keys().next().value);
       }
-      return;
+      if (event.type === 'tool/result') return;
     }
     clearTimeout(idle.get(sessionId));
     idle.delete(sessionId);
     activity.delete(sessionId);
     if (event.type === 'user/message') {
-      if (Number.isSafeInteger(event.seq) && isDecisionEvidenceEvent(event)) {
-        observed.set(sessionId, event.seq);
-        if (observed.size > 1024) observed.delete(observed.keys().next().value);
-      }
       if (runtime.config.autoExtract && isDirectMemoryEvent(event)) {
         direct.add(sessionId);
         if (direct.size > 1024) direct.delete(direct.values().next().value);
@@ -246,7 +242,7 @@ export function registerScheduler(ctx, runtime) {
     if (scanReady || focusInputs.get(key) !== inputs) {
       focusInputs.set(key, inputs);
       await projectContext.state.noteScan();
-      focus = await buildFocus(projectContext, { onUse: true });
+      focus = await buildFocus(projectContext, { onUse: true, runtime });
     }
     const correctionPrefix = sessionId + ':';
     const settledCorrections = new Set(snapshot.settledCorrections.filter(({ id }) => id.startsWith(correctionPrefix))

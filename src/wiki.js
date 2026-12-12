@@ -14,7 +14,6 @@
 import { TUNING } from './config.js';
 import { currentBody, currentFactsInContext, isCurrentPage, memoryBodyLines } from './memory-body.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
-import { bodyHashOf } from './verification-ledger.js';
 import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile, mapNoteFiles, wikiCategoryGroups } from './store.js';
 
 /** Days after the last cited update before a page is marked `stale`. */
@@ -97,8 +96,9 @@ export function wikiUsageLine(usage, config) {
 }
 
 /** New guides earn their place by saving repeated work on a particular task. */
-export function wikiCreationGuidance({ automatic = false } = {}) {
-  return 'Create a new Wiki guide only when answering a recurring task needs several sources (notes, chapters or sessions) joined; a question one source answers gets no page. Name the task and explain which decisions, lookups, or checks the guide will save in rationale. A few related notes can justify a guide. Keep isolated facts, preferences, and one-off fixes in direct notes.'
+export function wikiCreationGuidance({ automatic = false, wikiOnly = false } = {}) {
+  return 'Create a new Wiki guide only when answering a recurring task needs several sources joined. A few related notes can justify a guide when each contributes a decision, and a question one source answers gets no page. Name the task and the lookup saved in rationale.'
+    + (wikiOnly ? ' Skip isolated facts.' : ' Keep isolated facts, preferences, and one-off fixes in direct notes.')
     + (automatic ? ' A new automatic guide needs a rationale and verified citations from at least two distinct sessions or notes.' : '');
 }
 
@@ -293,19 +293,10 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   const { page: pageMaxChars, total: totalMaxChars } = wikiLimits(config);
   const listed = (await store.indexText('project')).split('\n')
     .map((line) => LINKED_FILE_RE.exec(line)?.[1] ?? '').filter((file) => isWikiFile(file));
-  const bodyHashes = new Map();
-  for (const [file, body] of usage.bodies) {
-    if (typeof body === 'string') bodyHashes.set(file, bodyHashOf(body));
-  }
   const modifiedSources = new Map();
   for (const page of pages) {
     if (!page.citedVersions) continue;
-    const changed = [];
-    for (const noteFile of wikiNoteSources(page.cited)) {
-      const expected = page.citedVersions[noteFile];
-      const actual = bodyHashes.get(noteFile) ?? await store.entryBodyHash(noteFile, 'project').catch(() => '');
-      if (expected && actual && expected !== actual) changed.push(noteFile);
-    }
+    const changed = await store.wikiModifiedSources(page.cited, page.citedVersions, undefined, page.citedQuotes);
     if (changed.length > 0) modifiedSources.set(page.file, changed);
   }
   const reviewPages = await mapNoteFiles(pages, async (page) => (!modifiedSources.has(page.file)

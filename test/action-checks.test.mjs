@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { outcomeRecordText } from '../src/recall-outcomes.js';
+import { pendingCounterexamples, visibleFeedback } from '../src/recall-outcomes.js';
 import { exitStatusOf, registerActionChecks } from '../src/action-checks.js';
 import { recordVerification, ruleHashOf } from '../src/verification-ledger.js';
 import { runtimeEnv } from './v10-helpers.mjs';
@@ -23,12 +23,12 @@ async function checksEnv(t) {
     const post = await handlers.get('tools/post-execute')(exec, result, async () => ({ kind: 'accept' }));
     return { decision, notes: (post.additionalContexts ?? []).map((item) => item.content[0].text) };
   };
-  const note = async (name, use, { user = true, content = 'Rule.' } = {}) => {
-    const saved = await env.pctx.store.saveEntry({ name, type: 'feedback', description: name, content, use });
+  const note = async (name, use, { user = true, content = 'Rule.', source = 'user-explicit', sessionId } = {}) => {
+    const saved = await env.pctx.store.saveEntry({ name, type: 'feedback', description: name, content, use, source: { sessionId } });
     if (user) {
       const read = await env.pctx.store.readEntry(saved.file);
       await recordVerification({ store: env.pctx.store, file: saved.file, name: read.frontmatter.name,
-        description: read.frontmatter.description, body: read.body, date: '2026-12-01', source: 'user-explicit',
+        description: read.frontmatter.description, body: read.body, date: '2026-12-01', source,
         ...(user === 'text' ? {} : { rulesHash: ruleHashOf(read.frontmatter) }) });
     }
     return saved.file;
@@ -53,22 +53,35 @@ test('a user-written avoid rule blocks once; the same command sent again runs, a
   assert.equal(first.decision.kind, 'deny');
   assert.match(first.decision.reason, new RegExp(`${file}.*avoid \`git push --force\`.*2026-12-01.*again unchanged`, 'u'));
   assert.equal((await run('bash', { command: 'git status' })).decision.kind, 'allow');
-  // Unchanged apart from a leading cd: it passes; exit 0 means the block was wrong.
+  // The successful retry is an execution result. Only a user can retract the rule.
   const again = await run('bash', { command: 'cd repo && git push --force origin main' });
   assert.equal(again.decision.kind, 'allow');
   const stats = await counters();
   assert.deepEqual([stats.blockDenied, stats.blockRerouted, stats.blockWrong], [1, 1, 1]);
   const row = env.pctx.state.snapshot().recallOutcomes[file];
-  assert.equal(row.contradicted, 1);
-  assert.match(row.observations[0].block, /git push --force/u);
-  // The record says what ran, not that a person corrected the note.
-  const record = outcomeRecordText(row, row.revision);
-  assert.match(record, /wrong block of a note rule.*blocked .*git push --force.*ran unchanged and exited 0/u);
-  assert.match(record, /corrected by the user in 0, blocked and then run unchanged with exit 0 in 1\./u);
-  assert.doesNotMatch(record, /user corrected/u);
+  assert.equal(row?.contradicted ?? 0, 0);
+  const legacy = { revision: 'r', contradicted: 1, observations: [
+    { revision: 'r', kind: 'contradicted', block: 'make archive', sessionId: 'past', seq: 7 },
+  ] };
+  assert.deepEqual(pendingCounterexamples(legacy, 'r'), []);
+  assert.equal(visibleFeedback({ recallOutcomes: { [file]: legacy } }).recallOutcomes[file].contradicted, 0);
 });
 
-test('a resend that fails means the rule held; another command that works is a reroute, and the original check going green is recovery', async (t) => {
+test('a citation only advises, revoked notes stay hidden and host decisions take priority', async t => {
+  const { env, handlers, note, run } = await checksEnv(t);
+  const file = await note('Archive', { avoid: ['make archive'] }, { source: 'user-citation' });
+  const cited = await run('bash', { command: 'make archive' });
+  assert.equal(cited.decision.kind, 'allow');
+  assert.ok(cited.notes[0].includes(file));
+  await note('Save', { avoid: ['make save'] }, { sessionId: 'private' });
+  const exec = { name: 'bash', arguments: { command: 'make save' }, agent: { id: 'session-1' }, callId: 'pending' };
+  const ask = { kind: 'ask' };
+  assert.equal(await handlers.get('tools/pre-execute')(exec, async () => ask), ask);
+  await env.pctx.state.setSessionFlag('private', 'learn', false);
+  assert.deepEqual(await run('bash', exec.arguments), { decision: { kind: 'allow' }, notes: [] });
+});
+
+test('a failed retry, reroute and recovery are counted separately', async (t) => {
   const { run, note, counters } = await checksEnv(t);
   await note('No force push', { avoid: ['git push --force'] });
   await run('bash', { command: 'npm test' }, { code: 1 });

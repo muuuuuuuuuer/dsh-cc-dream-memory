@@ -14,7 +14,7 @@
 import { currentBody, stripObservedEvidence, stripVerification } from './memory-body.js';
 import { editPath, localDate } from './dream-session-text.js';
 import { memoryHash, replacePassage } from './write-review.js';
-import { memoryUseRules, useLine } from './memory-applicability.js';
+import { memoryUseRules, useLine, useOf } from './memory-applicability.js';
 
 export const ENV_PATTERNS = [
   /\b(?:production|prod)\b|生产(?:环境)?/iu,
@@ -254,6 +254,12 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [], befo
   }
   for (let i = 0; i < added.length; i += 1) {
     if (!usedAdded.has(i)) items.push({ kind: 'added', claim: added[i].text.trim() });
+  }
+  // A lookup hint can introduce a new claim, but never changes the scope
+  // of an existing command. Evaluate each hint against its own evidence.
+  const priorHints = useOf(beforeUse).lookup ?? [];
+  for (const claim of useOf(afterUse).lookup ?? []) {
+    if (!priorHints.includes(claim)) items.push({ kind: 'added', claim });
   }
   const useBefore = beforeUse ? useLine(memoryUseRules('', beforeUse)) : '';
   const useAfter = afterUse ? useLine(memoryUseRules('', afterUse)) : '';

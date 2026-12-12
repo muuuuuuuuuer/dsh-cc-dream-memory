@@ -1,6 +1,6 @@
 # dsh-cc-dream-memory 架构与 DSH 集成手册
 
-- 版本 **0.35.0**（2026-12-11）
+- 版本 **0.36.0**（2026-12-12）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
 - 磁盘格式：只读当前版本写下的格式，没有任何迁移或兼容读取。读不懂的文件一律按同一条规则处理：忽略或重建，不迁移、不崩溃（例如版本不符的工具历史索引会被重建）。
@@ -8,6 +8,8 @@
 ---
 
 ## 1. 架构总览
+
+Memory 记录事实和出处。Wiki 把事实组织成任务经验，按分支保留适用条件。Dream 从历史中提炼候选经验，保留反例和未确定的原因。宿主检查来源、版本、权限和写入完整性。模型结合当前任务判断哪些经验适用、还缺什么证据、下一步做什么。
 
 ```
 ┌────────────────────────────── DSH Host (Cordis) ──────────────────────────────┐
@@ -360,11 +362,35 @@ DSH 创建 agent
 
 ### 5.5 按需召回和自动召回
 
-0.35.0 默认使用 `agent`。工作记忆由宿主上下文提供。用户资料按配置分作用域。当前事实和纠正沿用现有笔记，过程经验保存在带来源的 Wiki，历史依据从宿主会话重读。Dream 在后台提出改动，继续走审阅、采纳和撤销流程。
+从 0.35.0 起默认使用 `agent`。工作记忆由宿主上下文提供。用户资料按配置分作用域。当前事实和纠正沿用现有笔记，过程经验保存在带来源的 Wiki，历史依据从宿主会话重读。Dream 在后台提出改动，继续走审阅、采纳和撤销流程。
 
 开场保留自定义规则和两个独立的短索引，每个上限 16 行、3,072 字节。索引过滤撤回和失效 Wiki 后，将最多四条偏好和纠正入口前置，保留 Wiki 和最近或常用笔记。磁盘上的目录不变。主模型可以不查、按需查或连续追问。自动选择器、整库附加、失败后自动追加和主动历史匹配只在兼容模式 `model` 工作。
 
-`memory_search(history: true)` 查可访问的历史工具结果和决定，显式搜索允许一个有效关键词命中。`memory_read` 可用 `session#seq` 读取一条记录，重新检查项目、会话权限、继承边界和敏感内容，返回至多 6,000 字符工具输出。成功的普通笔记阅读进入反馈台账，只允许后续执行和验证产生结果。读取本身不代表修复有效。
+在 `agent` 模式下，`/memory pin [user/]文件名.md` 将当前版本的简短事实加入开场。每个项目最多三条，每条限一行、180 字符。无参数时列出生效的置顶，`/memory unpin [user/]文件名.md` 取消。项目核验账本的独立 `pins` 区只存文件引用和版本摘要，置顶不改变核验状态。开场和设置页预览都重新检查内容版本、来源权限、当前状态及未处理反例。带使用条件或文件依赖的笔记及 Wiki 仍需按需读。正文已展示的置顶项不会重复占用目录行。
+
+主模型搜索笔记和 Wiki 时保留中文分词、标识符、词形及跨语言匹配。同一语言内的换词交给模型。Dream 在整理时保留能把用户描述和工具标识符联系起来的原始用语。兼容模式保留原有别名和自动选择策略。
+
+`memory_search(history: true)` 用同一组查询词检索用户消息和工具结果，不推断意图、成功状态或目标环境来排除历史。第四版历史索引在回合结束时增量更新，旧版随搜索按需重建。用户消息索引保存词项摘要、事件摘要和定位元数据。已建立索引的会话可以从整个可访问项目中命中，未建索引的会话分批回查。覆盖不完整或片段被截短时，不能据此认定某事没有发生。
+
+`memory_read` 可用 `session#seq` 读取一条记录，重新检查项目、会话权限、继承边界和敏感内容。每条可读用户消息至多 6,000 字符，长篇粘贴材料不作用户原话。工具输出超过 6,000 字符时标记截断。`nearby: true` 还可在同一会话前后各 12 个事件内取至多两条可见消息，保留时间和事件引用。助手发言仅作为上下文。读取普通笔记进入反馈台账，实际执行和验收才产生结果。
+
+读取流程笔记时，模型可以在 `memory_read.context` 传入当前任务已知的目标环境。环境未明确且笔记有环境限制时，`verify-first` 会指出待确认的范围。已核实、适用条件一致的稳定事实可以直接复用。来源变化、当前状态、冲突和必要的验收仍需分别检查。
+
+一份参考笔记可以同时包含稳定事实和一次具体执行的步骤。模型写入的 `reference` 流程笔记在目标环境未知、环境标签仅见于元数据、没有其他限制或核验记录时，`memory_read` 可返回 `reference-only`。模型可以用有独立依据且适用于本次任务的事实。执行原流程仍须匹配环境。此次读取不为原流程累计执行反馈。明确的环境冲突、排除条件、失效来源和未处理的反例仍按原规则提示。
+
+笔记正文先写有依据的结论、来源和适用范围。`memory_read` 的 `textEvidence` 区分用户确认过这版文字、找到过用户原话、检查后文字有改动。没有记录时省略该字段。引用只能证明用户说过相关的话。文件来源的 `sourcesCheck` 区分版本匹配、仅确认存在和来源异常。这些证据都不代替适用性判断。
+
+流程笔记把可复用动作写入 `use.run`，把结果验收写入 `use.verify`。只有缺失的信息可能改变决策时，才在 `use.lookup` 中写明触发条件、缺什么、去哪查。最多三条，每条一行。读取时对应 `frontmatter.lookup`。例如，协议规定哑光纸用 P31，只有订单注明替换却缺少新编号时，才查该订单的补充单。订单已给出新编号就直接使用。两种情况都要验收实际印刷结果。模型决定是否补查，宿主不自动执行，旧笔记也不自动补写。
+
+补查提示中的精确路径和命令用 Markdown 行内代码标明，便于与引文比对。需要跟踪版本的仓库文件还要列入 `sources`。宿主不会推断自然语言中每个文件名的含义，也不会把一条提示视为已经验证的事实。
+
+记录时区分一次运行所处的环境与流程适用范围。具体案例和例行成功留在会话中。Dream 在已有整理任务里抽查多次使用的流程，提示模型回查环境标签和步骤的依据。Wiki 把补查条件放在对应的分支，写清什么时候已有信息足够。这个提示不触发额外整理，也不会直接清除旧笔记中的限制。
+
+常规执行结果留在会话历史。只把读到的正文原样写回时，`memory_update` 返回 `unchanged`，保留原修改时间。前台向已有 `procedure` 末尾追加段落时，如果没有提交 `use` 或核实到用户原话，需要在 `why` 简述后续决策的变化或用户要求记录的原因。缺少说明时返回 `PROCEDURE_APPEND`，不写文件。直接纠正旧值不需要该字段。Dream 整理笔记和 Wiki 时应保留可选步骤的触发条件，不能仅凭重复执行认定用户要求每次执行。
+
+Wiki 逐条列出所引用笔记的环境、适用条件和快照限制。一个分支不适用时，模型仍可判断其他分支。来源版本同时记录正文和使用条件。只有条件未变、每条引文都仍在当前正文时，引用才可以跨过无关编辑继续使用。旧版只存正文指纹的引用遇到带条件的来源时会提示复核。历史段落不能证明旧结论仍然有效。
+
+已撤回会话写入的笔记和引用它的指南会退出模型可见范围。目录、记忆工具、执行时提示、Dream 的维护清单都要检查来源。文件本身保留，用户可在管理界面处理。
 
 以下为旧模式的自动召回路径。
 
@@ -722,7 +748,7 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 
 ## 13. 版本、测试与验证
 
-- 版本：`package.json` **0.35.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
+- 当前版本以 `package.json` **0.36.0** 为准，变更记录见 `CHANGELOG.md`。
 - 测试：`test/*.test.mjs` 当前 **1065 个测试 / 118 个文件**（`npm test` 的 `tests` 计数，不是断言数），`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
 - **0.11.0 待真机确认（历史，当时的版本）**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
 - 覆盖率（v7 前基线）：all files ≈ 79% line / 62% branch / 82% funcs；v7 起 `client.js` 已有入库测试（vm + React shim），scheduler/commands/tools 分支覆盖仍偏低。
@@ -782,7 +808,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 1. **永久薄内核（Permanent Thin Kernel — 守物理事实与权限边界）**
    - 存储与并发：`store.js`、`lock.js`、`paths.js`、`frontmatter.js`、`memory-body.js`、`state.js`、`import-export.js`、`identity.js`
    - 安全与隔离：`secrets.js`、`git-ignored.js`、`session-kind.js`、`http.js`
-   - 适用性：`memory-applicability.js`。程序和快照的适用环境、命令、核验和改动文件写在 frontmatter（`kind`、`env`、`not_env`、`run`、`verify`、`edit`），宿主只做集合运算，不解析正文里的否定或环境词。任务一侧仍按词识别环境。
+   - `memory-applicability.js` 管理流程和快照的适用环境、命令、补查提示、核验和改动文件（`kind`、`env`、`not_env`、`run`、`lookup`、`verify`、`edit`、`avoid`）。宿主按环境集合判断范围，任务一侧仍按词识别环境。`lookup` 只供模型参考。
    - 外部真相与审计：`sources.js`（工作区代码文件 SHA-256 漂移校验）、`citation.js`（物理引用存在性与角色核验）、`dream-shadow.js` / `dream-proposals.js` / `dream.js`（隔离草稿、连通分量打包、基线复核、显式采纳与原子 Undo）、`verification-ledger.js`、`recall-ledger.js`（真实工具退出码与复检结果账本）
 2. **透明表计（Transparent Meters — 内核观测面，模型越强杠杆越大）**
    - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
@@ -817,7 +843,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ### 16.3 索引
 
-- `injectedIndex` 保留每条笔记原有的索引行，并在有来源（`sources`）、有证据会话（`evidence_sessions`）或是历史观察（snapshot）时追加一个简短标记（`(source-linked: …)`、`(evidence-linked: …)`、`(historical observation: …)`）。以前这类笔记的描述不出现在注入的索引里（见 `test/recall-optimization-v32.test.mjs` 和 `test/audit-v29-verification-sources.test.mjs` 改动前的断言），模型无从判断是否要读它。
+- `injectedIndex` 保留笔记的索引行，优先标注历史观察，其次标注文件来源，最后标注会话证据。`evidence-linked` 只表示保留了出处。`memory_read` 检查文件变化并提示需要核实的部分。
 - 超预算截断前的排序（`orderByUsage`）：wiki 行先，然后交替取“使用最多”和“最近修改”，去重；磁盘上的 `MEMORY.md` 不变。
 - 用户层笔记的 `origin_project` 随笔记保存（`_composeFrontmatter`，之后的写入若不传该字段则保留）、出现在解析结果（`originProject`）里，并随完整备份导出/导入；记忆详情页显示“共享笔记，最初保存于项目 …”。
 
@@ -850,12 +876,16 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ### 16.9 行动时检查（`src/action-checks.js`）
 
-- 经 `mount('action checks', …)` 挂载 `session/event`、`tools/pre-execute`、`tools/post-execute` 三个监听；`pre-execute` 始终先 `next()`，下游已 `deny`/`cancel` 就原样返回，否则才可能把 `allow`/`ask` 换成自己的 `deny`（此时用户不会被询问）。`post-execute` 学宿主 `repeat-tool-reminder`：`const downstream = await next(); return {...downstream, additionalContexts: [...]}`。
-- 拒绝只来自项目内、账本里 `source: user-explicit` 且指纹仍匹配的笔记；`not_env` 只管该笔记自己的 `run` 命令（或其 `avoid` 项），`avoid` 按命令词前缀匹配。环境未知、用户层笔记、非用户写下的笔记、超过 3 次后的命中都只附一行。无 `exec.agent`、Dream 子会话（`runtime.forAgent` 返回空）、`isolate` 会话一律跳过；`learn: false` 的会话照常检查，但不回写结果。
-- 回写：误拦 → `recordRecallOutcomeSignal(…, 'contradicted', {record:{block}})`（走既有降级与 Dream 复查）；其余结果只累计到 `state.counters.block*`，“原检查恢复”另记 `recovered` 计数。`/memory status` 的 6 项由 `statusMeasures()` 从既有数据汇总，不新增存储。
+- `tools/pre-execute` 先取得宿主决定。只有 `allow` 才进入规则检查，`ask`、`deny` 和 `cancel` 原样返回。`tools/post-execute` 仅追加附注，保留下游返回内容。
+- 仅项目内经用户明确确认的限制可触发一次拦截。需要台账为 `user-explicit`，内容和规则指纹匹配，版本仍然有效且来源可用。`user-citation` 只说明引文存在。模型提炼的规则、共享层笔记和环境不明的限制仅作提示。`not_env` 限于该笔记列出的命令，`avoid` 按命令词前缀匹配。`isolate` 会话跳过检查，`learn: false` 会话不回写结果。
+- 原样重试的成功和失败只计入执行统计。历史字段 `blockWrong` 和 `blockHeld` 分别保留这两个计数。旧记录中的 `block` 不参与纠正计数、降权或 Dream 反例复查。原检查恢复时另记 `recovered`。
 - 用户纠正：`memory_update` 在引用用户原话时写入后记 `state.lastCorrection`（文件与写入后哈希），`/memory undo` 先取它，用 `store.restoreFromHistory()` 从 `.history` 最新快照还原（文件已变则不动）；`superseded_by` 把旧笔记置为 `status: superseded` 并保留正文。
 
 ### 开场召回后的验收与复查
+
+通过 `memory_read` 得到的经验只参与读取完成以后的行动归因。读到历史快照、失效内容或与环境冲突的笔记时，执行结果不计入这条经验。指定目标环境后，读取得到的反馈计数只包含能归到这个环境的观察。
+
+前台命令优先使用宿主给出的结构化退出码。旧会话中，仅已知的宿主 shell 调用可按无退出标记代表零的约定解释。后台任务、超时、中断以及没有退出状态的普通业务工具不能据此算作通过。工具结果仍可作为原始观察引用，成功执行和独立验收分别记录。
 
 一次用户请求可以有多次失败。运行时和状态文件都用 `mergeRecallExposures` 把迟到的开场笔记补到这次请求的每条失败记录，保留笔记最早送达的步骤。下一轮用户纠正时，归因会同时检查上一轮所有候选，指向多条笔记的纠正不会算给其中某一条。
 

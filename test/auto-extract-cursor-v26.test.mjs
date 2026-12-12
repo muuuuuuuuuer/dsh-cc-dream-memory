@@ -62,6 +62,19 @@ test('a single-use override advances the cursor without becoming a standing rule
   assert.ok(calls() > 0, 'a standing change in the same message still reaches the extractor');
 });
 
+test('a temporary instruction cannot hide an unrelated fact in the same user turn', async t => {
+  const fact = '纸张供应商已经换成北海。';
+  const env = await extractEnv(t, [userEvent(1, '仅这一次用 B31。' + fact)]);
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_save', arguments: { name: 'paper', type: 'project',
+    description: '纸张供应商', content: fact, citations: [{ seq: 1, quote: fact }] } }] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  const [entry] = await env.pctx.store.listEntries();
+  const note = await env.pctx.store.readEntry(entry.file);
+  assert.equal(note.body.trim(), fact);
+  assert.doesNotMatch(note.raw, /B31/);
+});
+
 test('a competing host lock leaves extraction retryable without writing through Dream', async (t) => {
   const text = 'Our release queue is evergreen-28.';
   const env = await extractEnv(t, [userEvent(1, text)]);

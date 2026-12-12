@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>校样室的 30 天 · Dream Memory</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#132e2d;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{width:min(1080px,95%);margin:28px auto 64px}header{border-top:6px solid #152e2d;padding:20px 0 12px}h1{font-size:clamp(26px,4vw,48px);letter-spacing:-.03em;line-height:1.2;margin:14px 0 8px}h2{font-size:21px;margin:0 0 8px}small,.sub{font-size:13px;color:#546860}section{background:white;border:1px solid #dde3de;border-radius:16px;padding:clamp(12px,3vw,26px);margin:14px 0}p{margin:6px 0}label,button,select{font:inherit}select{background:#f7f8f5;border:1px solid #c8d1cc;border-radius:7px;padding:6px;color:#123}button{cursor:pointer;border:0;border-radius:4px;color:#123;background:#ecefeb}button.on{outline:3px solid #102a2a;outline-offset:1px}button:focus-visible{outline:3px dashed tomato}b{font-weight:700}.row{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.legend{display:flex;gap:23px;flex-wrap:wrap;font-size:14px}.legend span:before{content:'';display:inline-block;width:12px;height:12px;background:var(--c);border-radius:4px;margin-right:7px}.scroll{overflow-x:auto;padding:4px}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right}th,td{border-bottom:1px solid #e5ebe7;padding:10px 9px}th{color:#53665f;font-size:13px}td:first-child,th:first-child{text-align:left}.grid{display:grid;grid-template-columns:40px repeat(30,minmax(21px,1fr));min-width:850px;gap:5px;align-items:center;text-align:center}button{height:34px;padding:0}button.hit{color:white;background:#00836a}button.miss{color:#fff;background:#bb4b35}.inspect{margin-top:18px;background:#f5f7f4;padding:16px;border-radius:10px}.trace{border-left:4px solid var(--c);padding:4px 12px;margin-top:12px;overflow-wrap:anywhere}code{font-family:Consolas,monospace;font-size:14px}svg{width:100%;min-width:660px;display:block}details{margin-top:8px}summary{cursor:pointer}footer{color:#546860;font-size:13px;padding:10px 4px}.kicker{font-weight:700;letter-spacing:2px;color:#007962}a{color:#007962}
+</style>
+<main><header><div class="row"><div class="kicker">DREAM MEMORY　/　实测 035</div><small>DSH Desktop 0.2.2-rc.5　·　DeepSeek Flash</small></div>
+<h1>校样室的 30 天</h1><p>每天换一个新会话。三组接相同的工单，看谁还得翻手册、谁记住了改动、谁用的工具更少。</p>
+<small>30 个模拟工作日 × 3 组独立历史。真实模型与插件，本地模拟交付。每组只运行一次。</small></header>
+<section><div class="row"><h2>每五天，看看变化</h2><label>指标　<select id="metric"><option value="unaided">免查手册且一次交付</option><option value="first">首次草稿正确并交付</option><option value="pass">最终交付</option><option value="tools">平均工具调用</option><option value="ms">平均前台秒数</option><option value="frontTokens">平均前台 Token</option></select></label></div>
+<div id="legend" class="legend"></div><div class="scroll" id="chart"></div><p class="sub">每段包含相同的 5 类订单，次序不同。虚线表示 C 组尝试启动 Dream。每段仅 5 天，单日相当于 20 个百分点。</p></section>
+<section><h2>30 天总账</h2><div class="scroll" id="stats"></div><p class="sub">业务、记忆均为前台工具。总 Token 按宿主实际报告统计，含后台、缓存读取及 Dream，未返回用量的调用不估算。独立闭卷诊断另计。</p></section>
+<section><h2>逐日查验</h2><p class="sub">点击日期或任意格查看实际命令。✓ 免查一次通过　查 查手册后一次通过　改 首次未通过　× 未交付</p>
+<div class="scroll"><div class="grid" id="days"></div></div><div class="inspect" id="detail"></div></section>
+<section><h2>Dream 的实际改动</h2><div id="dreams"></div>
+<h2 style="margin-top:24px">相同历史，整理前后闭卷复查</h2><div class="scroll" id="pairs"></div>
+<p class="sub">每个快照给模型所有有效笔记，每次一口气填 8 组长期参数，其中 3 组从未下单。禁用手册与工具，不写回实验。这里检验笔记里的信息是否够用，实际会话还需要查到并采用它。</p></section>
+<section id="extra"><h2>追加诊断 · 如果展示第 15 天的草稿呢？</h2>
+<div class="scroll" id="first"></div><p class="sub">每个条件 8 次单独请求。直接提供笔记全文并要求选一条业务命令。没有执行命令，也没改变 DSH 记忆。这项探索只观察首个选择，不代表交付成功率。</p></section>
+<footer>第 11、21 天永久改规，第 14、24 天为单次例外。21 个普通复用日排除入职 5 天和这 4 天。允许查手册，免查仍可使用记忆工具。分组独立生成历史，组间差异不能全部归因于 Dream。</footer></main>
+<script type="application/json" id="data">DATA_GOES_HERE</script><script>
+const d=JSON.parse(document.getElementById('data').textContent), el=id=>document.getElementById(id), names=['无记忆','普通记忆','普通记忆 + Dream'],cols=['#69758f','#1961bf','#00846a'],abc=Object.keys(d.arms),arms=Object.values(d.arms), fmt=n=>n.toLocaleString('en-US'),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+el('legend').innerHTML=names.map((n,i)=>'<span style="--c:'+cols[i]+'">'+abc[i]+' '+n+'</span>').join('');
+function chart(){
+ const k=el('metric').value, pct=['first','pass','unaided'].includes(k),v=arms.map(a=>a.blocks.map(b=>b[k]/5*(pct?100:k==='ms'?.001:1)));
+ const top=pct?100:Math.ceil(Math.max(...v.flat())*1.12),x=j=>104+j*155,y=n=>288-238*n/top;
+ let s='<svg viewBox="0 0 960 347" aria-label="每五天指标趋势" font-size="15" fill="#546860">';
+ for(let j=0;j<=5;j++){let n=top*j/5;s+='<path stroke="#e8ebe9" d="M68 '+y(n)+'H930"/><text x="60" y="'+(y(n)+5)+'" text-anchor="end">'+(+n.toFixed(1))+(pct?'%':'')+'</text>'}
+ for(let j=0;j<6;j++){s+='<text x="'+x(j)+'" y="327" text-anchor="middle">'+(j*5+1)+'–'+(j*5+5)+' 天</text>';if(j%2===0)s+='<path d="M'+(x(j)+77)+' 37v257" stroke-dasharray="4 4" stroke="#96b7ad"/><text x="'+(x(j)+77)+'" y="22" text-anchor="middle">Dream</text>'}
+ v.forEach((a,i)=>{const X=j=>x(j)+(i-1)*12;s+='<polyline points="'+a.map((n,j)=>X(j)+','+y(n)).join(' ')+'" fill="none" stroke="'+cols[i]+'" stroke-width="3" stroke-linejoin="round"/>';
+ a.forEach((n,j)=>{s+='<circle cx="'+X(j)+'" cy="'+y(n)+'" r="5.5" fill="'+cols[i]+'" stroke="white" stroke-width="1.5"><title>'+names[i]+' · '+(+n.toFixed(2))+(pct?'%':'')+'</title></circle>'})});
+ el('chart').innerHTML=s+'</svg>';
+}el('metric').onchange=chart;chart();
+function table(id,heads,rows){el(id).innerHTML='<table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+table('stats',['组别','交付','一次通过','免查一次','复用日免查','业务','记忆','平均前台','总 Token'],arms.map(({all:a,reuse:r,totalTokens},i)=>[abc[i]+' '+names[i],a.pass,a.first,a.unaided,r.unaided+'/21',a.actions,a.memoryCalls,(a.ms/30000).toFixed(1)+' s',fmt(totalTokens)]));
+const hit=r=>r.unaided?'✓':r.first?'查':r.pass?'改':'×';
+el('days').innerHTML='<b>日</b>'+d.tasks.map(t=>'<button data-q="'+t.q+'">'+t.q+'</button>').join('')+arms.map((a,i)=>'<b>'+abc[i]+'</b>'+a.rows.map(r=>'<button data-q="'+r.day+'" class="'+(r.unaided?'hit':r.first?'':'miss')+'" aria-label="'+abc[i]+' 第'+r.day+'天">'+hit(r)+'</button>').join('')).join('');
+function show(q){
+ document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',+b.dataset.q===q));
+ const t=d.tasks[q-1];el('detail').innerHTML='<b>'+t.label+'　'+esc(t.prompt.split('用 proof_line')[0])+'</b><br>标准参数　<code>'+t.expected+'</code>'+arms.map((a,i)=>{const r=a.rows[q-1];return '<div class="trace" style="--c:'+cols[i]+'"><b>'+names[i]+'</b>　'+(r.ms/1000).toFixed(1)+' s　'+r.memoryCalls+' 次记忆调用　'+fmt(r.frontTokens)+' 前台 Token<br><code>'+esc(r.commands.join(' → '))+'</code><details><summary>调用顺序和模型回复</summary><code>'+esc(r.trace.join(' → '))+'</code><p>'+esc(r.answer)+'</p></details></div>'}).join('')}
+el('days').onclick=e=>{if(e.target.dataset.q)show(+e.target.dataset.q)};show(11);
+el('dreams').innerHTML=arms[2].dreams.map(r=>'<div class="trace" style="--c:#00846a"><b>第 '+r.day+' 天　'+esc(r.status)+'　'+r.changed.length+' 项实际变更</b>　'+fmt(r.tokens)+' Token · '+(r.ms/1000).toFixed(1)+' 秒<br>'+esc(r.review?.reason||r.error||'没有提案')+(r.rejected?.length?' 关联审阅后实际拒绝 '+r.rejected.length+' 项。':'')+'</div>').join('');
+const score=r=>r.correct.filter(Boolean).length+'/8';
+if(d.firstStep.length)table('first',['提供的资料','直接选对','查手册','其他'],['original','wikiOnly','allDrafts'].map((id,i)=>{
+ const rows=d.firstStep.filter(r=>r.id===id),n=rows.filter(r=>r.correct).length,m=rows.filter(r=>r.command==='manual').length;
+ return [['原笔记','原笔记加 Wiki','完整草稿'][i],n,m,8-n-m];
+}));else el('extra').hidden=true;
+table('pairs',['检查点','B 普通记忆','C 整理前','C 整理后','C 前后资料一致'],d.checkpoints.map(q=>{let [b,c,f]=d.pairs.filter(r=>r.day===q);return ['第 '+q+' 天',score(b),score(c),score(f),c.sha===f.sha?'是':'否']}));
+</script></html>

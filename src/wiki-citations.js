@@ -1,14 +1,22 @@
-/** Source locations stored in a Wiki page's existing cited list. */
-export function parseWikiCitation(item) {
-  const value = String(item ?? '').trim();
-  const session = /^session:(.+?)(?:#(\d+))?$/u.exec(value);
-  if (session) return { kind: 'session', id: session[1], ...(session[2] === undefined ? {} : { seq: Number(session[2]) }), value };
-  const agent = /^agent:(.+)$/u.exec(value);
-  if (agent) return { kind: 'agent', name: agent[1], value };
-  const correctedNote = /^(.+\.md)#([a-f0-9-]{36})$/u.exec(value);
-  return correctedNote
-    ? { kind: 'note', file: correctedNote[1], correction: correctedNote[2], value }
-    : { kind: 'note', file: value, value };
+import { memoryUseRules, useOf } from './memory-applicability.js';
+import { bodyHashOf } from './verification-ledger.js';
+import { parseWikiCitation } from './wiki-reference.js';
+
+export { parseWikiCitation };
+
+// Keep old body-only versions for plain notes. A matching quote cannot make
+// a procedure portable across a change of scope, actions or verification.
+export function wikiSourceVersion(body, data = {}) {
+  const rules = memoryUseRules(body, data);
+  const { lookup } = useOf(data);
+  if (lookup) rules.lookup = lookup;
+  if (data.valid_from) rules.validFrom = data.valid_from;
+  const text = bodyHashOf(body);
+  return Object.keys(rules).length ? `${text}:${bodyHashOf(JSON.stringify(rules))}` : text;
+}
+
+export function sameWikiConditions(before, after) {
+  return before.split(':')[1] === after.split(':')[1];
 }
 
 /** Ordinary notes that supply evidence, independent of navigation links. */

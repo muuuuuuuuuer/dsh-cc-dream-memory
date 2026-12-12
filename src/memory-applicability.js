@@ -3,27 +3,25 @@ import { currentBody, memoryBodyLines } from './memory-body.js';
 
 export const STAGING = 1;
 export const PRODUCTION = 2;
-export const UNRESTRICTED = STAGING | PRODUCTION;
 const PREVIEW = 4;
 const LOCAL = 8;
+export const UNRESTRICTED = STAGING | PRODUCTION | PREVIEW | LOCAL;
 
 // Task side only: the environment a command, a tool output or the user's words name.
 export function environmentsIn(text) {
   const value = String(text ?? '');
   const staging = /\b(?:staging|pre[- ]?prod(?:uction)?|stage environment)\b|预发布|预生产|預發佈|預生產/iu.test(value);
   const production = /(?<!(?:non|pre)[- ])\b(?:production|prod)\b|(?<![预預非])生产|(?<![预預非])生產|(?<!非)线上|(?<!非)線上/iu.test(value);
-  return (staging ? STAGING : 0) | (production ? PRODUCTION : 0);
+  const preview = /(?<![\\/])\bpreview\b(?![\\/])|预览环境|預覽環境/iu.test(value);
+  const local = /(?<![\\/])\blocal(?:host| development| environment)?\b(?![\\/])|本地/iu.test(value);
+  return (staging ? STAGING : 0) | (production ? PRODUCTION : 0) | (preview ? PREVIEW : 0) | (local ? LOCAL : 0);
 }
 
 export function environmentConflict(scope, candidate) {
   return scope !== 0 && candidate !== 0 && (scope & candidate) === 0;
 }
 
-export function declaredEnvironments(text) {
-  return environmentsIn(text)
-    | (/\bpreview\b|预览环境|預覽環境/iu.test(text) ? PREVIEW : 0)
-    | (/\blocal(?:host| development| environment)?\b|本地/iu.test(text) ? LOCAL : 0);
-}
+export const declaredEnvironments = environmentsIn;
 
 export function environmentName(scope) {
   return ({ [STAGING]: 'staging', [PRODUCTION]: 'production', [PREVIEW]: 'preview', [LOCAL]: 'local' })[scope] ?? '';
@@ -37,6 +35,7 @@ export function environmentName(scope) {
  *   env      environments it applies in (absent: any)
  *   not_env  environments it must not be used in
  *   run      actions to take: a shell command as written, or `<tool> <action>`
+ *   lookup   optional guidance: when a fact is missing, which source can resolve it
  *   verify   checks that show it worked
  *   edit     repo-relative files the remedy changes
  *   avoid    commands the user ruled out, as written; only the user's words may fill it
@@ -44,7 +43,7 @@ export function environmentName(scope) {
 export const USE_KINDS = Object.freeze(['procedure', 'snapshot']);
 export const USE_ENVIRONMENTS = Object.freeze(['staging', 'production', 'preview', 'local']);
 const ENV_BITS = { staging: STAGING, production: PRODUCTION, preview: PREVIEW, local: LOCAL };
-const USE_LISTS = Object.freeze({ env: 4, not_env: 4, run: 12, verify: 4, edit: 10, avoid: 8 });
+const USE_LISTS = Object.freeze({ env: 4, not_env: 4, run: 12, lookup: 3, verify: 4, edit: 10, avoid: 8 });
 export const USE_FIELDS = Object.freeze(['kind', ...Object.keys(USE_LISTS)]);
 const MAX_ITEM_CHARS = 300;
 
@@ -102,6 +101,9 @@ export function normalizeUse(value) {
     if (list.length > max) throw invalidUse(`use.${key} takes at most ${max} entries`);
     if (list.length > 0) use[key] = list;
   }
+  if (use.env?.some(name => use.not_env?.includes(name))) {
+    throw invalidUse('An environment cannot appear in both use.env and use.not_env');
+  }
   return use;
 }
 
@@ -111,6 +113,18 @@ export function environmentBits(names) {
 
 const APPLIES_WHEN = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:Applies when|适用条件)(?:\*\*)?\s*[:：]\s*(.+)$/iu;
 export const isMemorySnapshot = (rules) => rules?.kind === 'snapshot';
+
+// A model can copy the environment of an example into the procedure's env
+// field. Flag this for review only when the tag stands entirely on its own.
+// Absence of corroboration does not establish that the procedure works elsewhere.
+export function isolatedProcedureScope({ frontmatter: data, body }) {
+  if (data?.kind !== 'procedure' || !data.env?.length || data.not_env?.length || data.avoid?.length
+    || data.edit?.length || data.sources?.length || !['tool:memory_save', 'tool:memory_update', 'dream-agent'].includes(data.via)) return false;
+  const rules = memoryUseRules(body, data);
+  if (rules.appliesWhen) return false;
+  const context = [data.name, data.description, currentBody(body), ...(rules.run ?? []), ...(rules.verify ?? [])];
+  return !declaredEnvironments(context.join('\n'));
+}
 
 /**
  * How a note may be used: its frontmatter fields, plus the first `Applies when:`
@@ -161,12 +175,13 @@ export function evaluateApplicability(rules = {}, { query = '', observedEnvironm
   const env = environmentBits(rules?.env);
   const notEnv = environmentBits(rules?.notEnv);
   const observed = observedEnvironment ?? declaredEnvironments(query);
+  if (env & notEnv) return result('verify-first', 'The note both includes and excludes the same environment. Resolve the conflict before use.');
   if (observed && notEnv && (observed & ~notEnv) === 0) return result('scope-mismatch', 'The note excludes the requested environment.');
   if (observed && env && (observed & env) === 0) return result('scope-mismatch', 'The requested environment differs from the stated applicability.');
-  if (!USE_KINDS.includes(rules?.kind)) return result('usable');
-  if (rules.kind === 'snapshot') return result('verify-first', 'Historical observation. Check current state before reuse.');
+  if (rules?.kind === 'snapshot') return result('verify-first', 'Historical observation. Check current state before reuse.');
   if ((env && (!observed || (observed & ~env))) || (notEnv && (!observed || (observed & notEnv)))) {
-    return result('verify-first', 'Confirm the environment before reuse.');
+    const scope = [env && `Use only in ${rules.env.join(', ')}.`, notEnv && `Exclude ${rules.notEnv.join(', ')}.`].filter(Boolean).join(' ');
+    return result('verify-first', `Confirm the target environment from the task or current evidence before using this note. ${scope}`);
   }
   return result('usable');
 }

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { contentToText, editedPaths, editPath, isErrorResult, isMemoryToolName, isReadOnlyExplorationTool, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
-import { declaredEnvironments, environmentConflict, environmentName, environmentsIn } from './memory-applicability.js';
+import { declaredEnvironments, environmentBits, environmentConflict, environmentName, environmentsIn } from './memory-applicability.js';
+import { isCurrentPage } from './memory-body.js';
 import { scanSecrets } from './secrets.js';
 
 const CORRECTION = /^\s*(?:no[,!:]|actually\b|correction\b|that(?:'s| is) (?:wrong|incorrect)\b|(?:不对|错了|更正|纠正一下)[\s，、。:：！!])/iu;
@@ -41,10 +42,8 @@ function toolCall(event) {
 
 function resultOutcome(event, call) {
   const text = contentToText(event.data?.message?.content);
-  // Cancelled, denied or timed-out work does not test the recalled procedure.
-  if (/\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(text)) return null;
-  if (isErrorResult(event)) return call?.command ? { kind: 'failed', code: null, text } : null;
-  const code = toolResultExitCode(event, { ran: Boolean(call?.command) });
+  // A denied or incomplete call does not test the recalled procedure.
+  const code = toolResultExitCode(event, { commandTool: call?.command && call.name });
   return code === undefined ? null : { kind: code === 0 ? 'ok' : 'failed', code, text };
 }
 
@@ -126,15 +125,25 @@ function recordStep(call, outcome) {
  */
 export function recalledEvidence({ item, text, mode }) {
   if (mode === 'pointer' || !item?.revision || !text) return null;
+  if (!isCurrentPage(item) || item.frontmatter?.kind === 'snapshot'
+    || ['stale', 'scope-mismatch', 'reference-only'].includes(item.applicability?.verdict)) return null;
   const list = (value, limit) => [...new Set((Array.isArray(value) ? value : []).map(normalize)
     .filter((entry) => entry !== '' && entry.length <= 300))].slice(0, limit);
   const commands = list(item.frontmatter?.run, 12);
   const verify = list(item.frontmatter?.verify, 4);
   const edits = list(item.frontmatter?.edit, 10).map(editPath);
   const correctionAnchors = [...text.matchAll(DISTINCT)].map((match) => match[0]);
+  const env = environmentBits(item.frontmatter?.env);
+  const excluded = environmentBits(item.frontmatter?.not_env);
   return { file: item.file, scope: item.scope, revision: item.revision, commands,
+    ...(env ? { env } : {}), ...(excluded ? { excluded } : {}),
     ...(verify.length ? { verify } : {}), ...(edits.length ? { edits } : {}),
     correctionAnchors: [...new Set(correctionAnchors)].slice(0, 12) };
+}
+
+function matchesScope(note, scope) {
+  if (!scope) return !note.env && !note.excluded;
+  return Boolean(environmentName(scope)) && (!note.env || (scope & note.env) !== 0) && !(scope & note.excluded);
 }
 
 // A completed foreground read makes a procedure available from the next
@@ -154,7 +163,7 @@ export function readExposure(events) {
     try { item = JSON.parse(contentToText(event.data?.message?.content)); } catch { continue; }
     if (item?.ok !== true || item.scope !== 'project' || !item.file || !item.body || item.wikiNeedsReview) continue;
     const note = recalledEvidence({ item, text: item.body, mode: 'full' });
-    if (note) opening.push({ ...note, afterSeq: event.seq,
+    if (note && !opening.some(n => n.file === note.file && n.revision === note.revision)) opening.push({ ...note, afterSeq: event.seq,
       ...(Number.isSafeInteger(event.data.step) ? { step: event.data.step + 1 } : {}) });
   }
   const user = events[start];
@@ -209,14 +218,16 @@ function openingFeedback(events, exposure) {
   const outcome = result && resultOutcome(result, first);
   if (outcome?.kind !== 'failed' || !first.command) return null;
   const asked = eventText(user);
+  const scope = declaredEnvironments(first.command) | declaredEnvironments(asked);
   // Run because of the note: delivered before this step, and not a command the user gave.
-  const matched = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step)
+  const matched = notes.filter((note) => !(first.seq <= note.afterSeq) && matchesScope(note, scope)
+    && !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step)
     && note.commands.some((command) => runsNoteCommand(first, command) && !asked.includes(command)));
   if (matched.length !== 1) return null;
   const [note] = matched;
   // An error the note names is one it expects; the failure path handles its remedy.
   if (note.correctionAnchors.some((anchor) => outcome.text.includes(anchor))) return null;
-  const environment = environmentName(declaredEnvironments(first.command) || declaredEnvironments(asked));
+  const environment = environmentName(scope);
   return { ...note, kind: 'failed', seq: result.seq, receipt: 'opening:' + first.seq, environment,
     record: { action: recordStep(first, outcome) } };
 }
@@ -241,7 +252,9 @@ function noteExecutionFeedback(events, { failure, ...exposure }, note) {
   const baselineOutcome = baseline && resultOutcome(baseline, original);
   if (!original || baselineOutcome?.kind !== 'failed'
     || events.some((e) => e.seq > failure.seq && e.type === 'user/message' && !isInjectedEvent(e))) return null;
-  const environment = environmentName(declaredEnvironments(original.command) || failure.scope);
+  const scope = declaredEnvironments(original.command) | failure.scope;
+  if (!matchesScope(note, scope)) return null;
+  const environment = environmentName(scope);
   // The original check, or a check the note's `verify` field names, run in the same environment.
   const verifies = (call) => sameCheck(call, original) || ((note.verify ?? []).some((command) => runsNoteCommand(call, command, runsCheckAsWritten))
     && !environmentConflict(failure.scope, environmentsIn(call.command)));
@@ -257,6 +270,10 @@ function noteExecutionFeedback(events, { failure, ...exposure }, note) {
       if (!call || (Number.isSafeInteger(event.data?.step) && Number.isSafeInteger(failure.step) && event.data.step < failure.step)) continue;
       if (touchesTests(call, note)) testEdited = true;
       if (interveningWork) continue;
+      if (!matchesScope(note, scope | declaredEnvironments(call.command))) {
+        if (tried) interveningWork = true;
+        continue;
+      }
       if (executionResult && verifies(call)) {
         pending.set(call.id, { stage: 'verification', call });
       } else if (matchesAction(call, original, note, failure.scope) || editsNamedFiles(call, note)) {
@@ -321,7 +338,7 @@ export function procedureOutcomes(events, exposure) {
       for (const note of live) if (touchesTests(call, note)) changedTests.add(note);
       if (action && live.includes(action.note) && action.note.verify.some((check) => runsNoteCommand(call, check, runsCheckAsWritten))) {
         const scope = declaredEnvironments(call.command) | action.scope;
-        if ((!scope || environmentName(scope)) && !environmentConflict(asked, scope)
+        if (matchesScope(action.note, scope || asked) && !environmentConflict(asked, scope)
           && (!action.call.command || (action.call.args.workdir ?? '') === (call.args.workdir ?? ''))) {
           pending.set(call.id, { stage: 'verify', note: action.note, call, step: action.step, environment: environmentName(scope || asked) });
         }
@@ -388,7 +405,7 @@ export function correctionFeedback(events, exposure, event) {
 }
 
 export function isRecallCorrection(event) {
-  return eventRole(event) === 'user' && CORRECTION.test(eventText(event));
+  return !isInjectedEvent(event) && eventRole(event) === 'user' && CORRECTION.test(eventText(event));
 }
 
 /** Reduce one ordered host turn to signals before consulting the live store.

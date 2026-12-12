@@ -67,7 +67,8 @@ test('Dream is shown the shared user notes under a prefix and may read them', as
   assert.equal(result.ok, true, result.error);
   const prompt = env.starts[0].prompt[0].text;
   assert.ok(prompt.includes(SHADOW_NAME), 'the user note is listed with its prefix');
-  assert.match(prompt, /Notes named user-layer--<file> are the shared user notes/u);
+  assert.match(prompt, /Shared user-layer--<file> notes are read-only/u);
+  assert.match(prompt, /only ordinary project notes may cite them/u);
   assert.match(read, /Rust engineer/u);
 });
 

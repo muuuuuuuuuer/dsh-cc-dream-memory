@@ -44,6 +44,7 @@ export const FRONTMATTER_FIELDS = Object.freeze([
   'env',
   'not_env',
   'run',
+  'lookup',
   'verify',
   'edit',
   'avoid',
@@ -106,7 +107,7 @@ function decodeScalar(raw) {
 
 /** List-valued fields: repo-relative anchors, their recorded fingerprints, wiki citations, and how a note is used. */
 const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions', 'cited_quotes', 'evidence_sessions',
-  'env', 'not_env', 'run', 'verify', 'edit', 'avoid']);
+  'env', 'not_env', 'run', 'lookup', 'verify', 'edit', 'avoid']);
 
 /** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {

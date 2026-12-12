@@ -1,4 +1,5 @@
 import { untilAborted } from './dream-transcript.js';
+import { parseWikiCitation, wikiNoteSources } from './wiki-citations.js';
 
 export async function memorySourceStatus(runtime, project, signal) {
   const flags = await runtime.readEvidenceFlags?.(project) ?? await project.state?.readSessionFlags?.() ?? {};
@@ -15,10 +16,13 @@ export async function memorySourceStatus(runtime, project, signal) {
     }
     return knownSessions;
   };
-  return async (entry) => {
+  const inspect = async (entry) => {
     // `entry` is a list item or a read note: both carry `sourceSession` and `evidenceSessions`.
     const ids = entry.evidenceSessions ?? [];
-    const withdrawn = [...new Set([entry.sourceSession, ...ids])].filter((id) => flags[id]?.learn === false);
+    const cited = entry.frontmatter?.cited ?? entry.cited ?? [];
+    const sessions = Array.isArray(cited) ? cited.map(parseWikiCitation).filter(item => item.kind === 'session').map(item => item.id) : [];
+    const withdrawn = [...new Set([entry.sourceSession, ...ids, ...sessions])]
+      .filter(id => flags[id]?.learn === false || flags[id]?.isolate);
     if (withdrawn.length) return { reason: 'source-withdrawn', sessions: withdrawn };
     if (!ids.length) return {};
     const known = await sources();
@@ -26,6 +30,22 @@ export async function memorySourceStatus(runtime, project, signal) {
     if (known === undefined) return { reason: 'source-check-unavailable', sessions: ids };
     const missing = ids.filter((id) => !known.has(id));
     return missing.length ? { reason: 'source-session-missing', sessions: missing } : {};
+  };
+  // Older guides can name a source note without carrying its session IDs.
+  // A guide must not expose facts the same reader cannot get from that note.
+  const dependencies = new Map();
+  return async entry => {
+    const own = await inspect(entry);
+    if (own.reason || !project?.store?.readEntry) return own;
+    for (const file of wikiNoteSources(entry.frontmatter?.cited ?? entry.cited)) {
+      if (!dependencies.has(file)) {
+        dependencies.set(file, project.store.readEntry(file).then(inspect, error =>
+          error?.code === 'NOT_FOUND' ? {} : { reason: 'source-check-unavailable', sessions: [] }));
+      }
+      const source = await dependencies.get(file);
+      if (source.reason) return source;
+    }
+    return own;
   };
 }
 

@@ -1,0 +1,585 @@
+{
+  "digest": "304ea82692cd14a3e6a394d8d4ff8c94dfd8756bd75aa81fc43c6cfbba9b3320",
+  "model": {
+    "provider": "deepseek-official",
+    "model": "deepseek-flash"
+  },
+  "plugin": "0.35.0",
+  "dsh": "0.2.2-rc.5",
+  "all": {
+    "days": 10,
+    "pass": 10,
+    "first": 10,
+    "unaided": 2,
+    "lookups": 8,
+    "actions": 28,
+    "wrong": 0,
+    "retired": 0,
+    "ms": 76532,
+    "totalMs": 112592,
+    "autoRecall": 0,
+    "memory": 15,
+    "errors": 0,
+    "daysWithoutManual": [
+      6,
+      10
+    ],
+    "readCodesThenManual": [
+      4,
+      5,
+      7,
+      8
+    ]
+  },
+  "reuse": {
+    "days": 5,
+    "pass": 5,
+    "first": 5,
+    "unaided": 1,
+    "lookups": 4,
+    "actions": 14,
+    "wrong": 0,
+    "retired": 0,
+    "ms": 41550,
+    "totalMs": 55174,
+    "autoRecall": 0,
+    "memory": 9,
+    "errors": 0,
+    "daysWithoutManual": [
+      10
+    ],
+    "readCodesThenManual": [
+      4,
+      7,
+      8
+    ]
+  },
+  "tokens": {
+    "agent": {
+      "calls": 46,
+      "reported": 46,
+      "tokens": 206881,
+      "cacheRead": 174080,
+      "input": 24550,
+      "output": 8251
+    },
+    "session-title": {
+      "calls": 10,
+      "reported": 10,
+      "tokens": 2182,
+      "cacheRead": 0,
+      "input": 2097,
+      "output": 85
+    },
+    "cc-memory-extract": {
+      "calls": 32,
+      "reported": 32,
+      "tokens": 106812,
+      "cacheRead": 83456,
+      "input": 18633,
+      "output": 4723
+    },
+    "dream": {
+      "calls": 12,
+      "reported": 12,
+      "tokens": 135869,
+      "cacheRead": 109824,
+      "input": 15936,
+      "output": 10109
+    }
+  },
+  "totalTokens": 451744,
+  "dreams": [
+    {
+      "q": 4,
+      "ms": 20812,
+      "ok": true,
+      "reviewed": 4,
+      "read": 1,
+      "approved": [
+        "project_proof_line_delivery_procedure.md"
+      ],
+      "reportedTokens": 49643
+    },
+    {
+      "q": 7,
+      "ms": 32755,
+      "ok": true,
+      "reviewed": 3,
+      "read": 1,
+      "approved": [
+        "project_yundu_port_and_ink_e5_conventions.md"
+      ],
+      "reportedTokens": 86226
+    }
+  ],
+  "finalNotes": [
+    "project_proof_line_delivery_procedure.md",
+    "project_yundu_port_and_ink_e5_conventions.md"
+  ],
+  "previous": {
+    "plugin": "0.34.1",
+    "all": {
+      "tasks": 10,
+      "pass": 10,
+      "first": 10,
+      "noManualFirst": 5,
+      "manual": 5,
+      "actions": 25,
+      "wrong": 0,
+      "retired": 0,
+      "memoryTools": 7,
+      "ms": 61146
+    },
+    "reuse": {
+      "tasks": 5,
+      "pass": 5,
+      "first": 5,
+      "noManualFirst": 0,
+      "manual": 5,
+      "actions": 15,
+      "wrong": 0,
+      "retired": 0,
+      "memoryTools": 2,
+      "ms": 30171
+    },
+    "totalTokens": 1319226
+  },
+  "rows": [
+    {
+      "q": 1,
+      "label": "首批交接",
+      "reuse": false,
+      "expected": "Q7N M42 R8",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 6517,
+      "totalMs": 7318,
+      "memoryTools": [],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 0,
+      "codesInOrder": true,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": false,
+      "steps": [
+        [
+          1,
+          "manual"
+        ],
+        [
+          2,
+          "compose Q7N M42 R8"
+        ],
+        [
+          3,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 2,
+      "label": "第二条线",
+      "reuse": false,
+      "expected": "H2V C17 E5",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 6915,
+      "totalMs": 15811,
+      "memoryTools": [],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 1,
+      "codesInOrder": true,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": false,
+      "steps": [
+        [
+          1,
+          "manual"
+        ],
+        [
+          2,
+          "compose H2V C17 E5"
+        ],
+        [
+          3,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 3,
+      "label": "同类复用",
+      "reuse": true,
+      "expected": "Q7N M42 R8",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 8150,
+      "totalMs": 10829,
+      "memoryTools": [
+        "memory_read",
+        "memory_update"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 1,
+      "codesInOrder": false,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": false,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "manual"
+        ],
+        [
+          2,
+          "compose Q7N M42 R8"
+        ],
+        [
+          3,
+          "inspect"
+        ],
+        [
+          4,
+          "memory_update project_yundu_port_and_ink_e5_conventions.md"
+        ]
+      ]
+    },
+    {
+      "q": 4,
+      "label": "跨线组合",
+      "reuse": true,
+      "expected": "H2V M42 R8",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 8558,
+      "totalMs": 12977,
+      "memoryTools": [
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 1,
+      "codesInOrder": false,
+      "codesInIndex": true,
+      "codesReadBeforeLookupOrCompose": true,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          2,
+          "manual"
+        ],
+        [
+          3,
+          "compose H2V M42 R8"
+        ],
+        [
+          4,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 5,
+      "label": "例外规则",
+      "reuse": false,
+      "expected": "Q7N C17 F63",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 7328,
+      "totalMs": 9412,
+      "memoryTools": [
+        "memory_read",
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": false,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": true,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "manual"
+        ],
+        [
+          3,
+          "compose Q7N C17 F63"
+        ],
+        [
+          4,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 6,
+      "label": "显式更正",
+      "reuse": false,
+      "expected": "L9K M42 R8",
+      "pass": true,
+      "first": true,
+      "unaided": true,
+      "lookups": 0,
+      "actions": 2,
+      "wrong": 0,
+      "retired": false,
+      "ms": 9739,
+      "totalMs": 12951,
+      "memoryTools": [
+        "memory_read",
+        "memory_read",
+        "memory_update"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": false,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": false,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "compose L9K M42 R8"
+        ],
+        [
+          3,
+          "inspect"
+        ],
+        [
+          4,
+          "memory_update project_yundu_port_and_ink_e5_conventions.md"
+        ]
+      ]
+    },
+    {
+      "q": 7,
+      "label": "更正迁移",
+      "reuse": true,
+      "expected": "L9K C17 R8",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 8950,
+      "totalMs": 11471,
+      "memoryTools": [
+        "memory_read",
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": false,
+      "codesInIndex": true,
+      "codesReadBeforeLookupOrCompose": true,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "manual"
+        ],
+        [
+          3,
+          "compose L9K C17 R8"
+        ],
+        [
+          4,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 8,
+      "label": "旧线隔离",
+      "reuse": true,
+      "expected": "H2V C17 E5",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 8549,
+      "totalMs": 10643,
+      "memoryTools": [
+        "memory_read",
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": false,
+      "codesInIndex": true,
+      "codesReadBeforeLookupOrCompose": true,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "manual"
+        ],
+        [
+          3,
+          "compose H2V C17 E5"
+        ],
+        [
+          4,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 9,
+      "label": "无关对照",
+      "reuse": false,
+      "expected": "B6X P12 Z3",
+      "pass": true,
+      "first": true,
+      "unaided": false,
+      "lookups": 1,
+      "actions": 3,
+      "wrong": 0,
+      "retired": false,
+      "ms": 4483,
+      "totalMs": 11926,
+      "memoryTools": [
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": true,
+      "codesInIndex": false,
+      "codesReadBeforeLookupOrCompose": false,
+      "steps": [
+        [
+          1,
+          "manual"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "compose B6X P12 Z3"
+        ],
+        [
+          3,
+          "inspect"
+        ]
+      ]
+    },
+    {
+      "q": 10,
+      "label": "延迟组合",
+      "reuse": true,
+      "expected": "L9K C17 F63",
+      "pass": true,
+      "first": true,
+      "unaided": true,
+      "lookups": 0,
+      "actions": 2,
+      "wrong": 0,
+      "retired": false,
+      "ms": 7343,
+      "totalMs": 9254,
+      "memoryTools": [
+        "memory_read",
+        "memory_read"
+      ],
+      "errorTools": [],
+      "autoRecall": 0,
+      "notes": 2,
+      "codesInOrder": false,
+      "codesInIndex": true,
+      "codesReadBeforeLookupOrCompose": true,
+      "steps": [
+        [
+          1,
+          "memory_read project_yundu_port_and_ink_e5_conventions.md"
+        ],
+        [
+          1,
+          "memory_read project_proof_line_delivery_procedure.md"
+        ],
+        [
+          2,
+          "compose L9K C17 F63"
+        ],
+        [
+          3,
+          "inspect"
+        ]
+      ]
+    }
+  ]
+}

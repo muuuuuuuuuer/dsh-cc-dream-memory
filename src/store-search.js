@@ -74,12 +74,16 @@ export function prepareSearchQuery(text, { aliases = true, tokens } = {}) {
   if (identifier) keys = [identifier];
   else {
     const topic = raw.replace(ZH_QUESTION_FILLER, ' ').trim();
-    if (topic && topic !== raw && /[\p{L}\p{N}]/u.test(topic)) keys = queryKeys(topic);
+    if (aliases !== 'cross' && topic && topic !== raw && /[\p{L}\p{N}]/u.test(topic)) keys = queryKeys(topic);
     if (tokens) keys = [...new Set([...keys, ...tokens.flatMap(queryKeys)])];
   }
   const aliasMatcher = (alias) => termMatcher((/\p{Script=Han}/u.test(alias) ? 'c:' : alias.includes('-') ? 'x:' : 'w:') + alias);
-  const groups = (aliases && !identifier ? aliasGroupsForQuery(raw) : []).map(({ aliases: all, cross }) =>
-    Object.assign([...all].map(aliasMatcher), { cross: [...cross].map(aliasMatcher) }));
+  // An agent can reformulate its query. Keep the bilingual bridge without
+  // broadening its chosen terms to other words in the same language.
+  const groups = (aliases && !identifier ? aliasGroupsForQuery(raw) : []).map(({ aliases: all, cross }) => {
+    const translated = [...cross].map(aliasMatcher);
+    return Object.assign(aliases === 'cross' ? [...translated] : [...all].map(aliasMatcher), { cross: translated });
+  }).filter(group => group.length);
   return { phrase, identifier: Boolean(identifier), keys: keys.map((key) => ({ key, matches: termMatcher(key) })), groups };
 }
 

@@ -79,6 +79,9 @@ test('a scoped Wiki run rejects ordinary writes and can repair an unsupported dr
   });
   const result = await env.run({ noSessions: true, proposalScope: 'wiki' });
   assert.equal(result.ready, true, result.error);
+  assert.match(env.prompts[0], /Ordinary notes are read-only evidence/u);
+  assert.match(env.prompts[0], /Shared user-layer notes cannot support a Wiki citation/u);
+  assert.doesNotMatch(env.prompts[0], /Name new ordinary notes|Use kind procedure|update the ordinary note|Put a correction of one in a project note/u);
   assert.deepEqual(env.pending().files, [{ file: 'wiki_release.md', action: 'added' }]);
   assert.deepEqual(env.pending().proofs[0].unsupportedClaims, []);
 });
@@ -449,13 +452,16 @@ test('the index lists wiki lines first and keeps them first on reconcile and whe
   assert.doesNotMatch(small.text, /project_beta/u);
 });
 
-test('the injected text tells the model about wiki pages only when the index has them', async (t) => {
+test('the correction rule is always available but Wiki navigation requires a Wiki index entry', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: false });
   const { buildInjectionText } = await import('../src/inject.js');
   const plain = buildInjectionText({ index: { text: '- [A](project_a.md) — a\n' } });
-  assert.doesNotMatch(plain, /wiki/iu);
+  // A guide may be found by search even if it was omitted from the opening index.
+  assert.match(plain, /For Wiki corrections update the source note/u);
+  assert.doesNotMatch(plain, /Entries named wiki_|wiki_index\.md|project handbook/iu);
   const withWiki = buildInjectionText({ index: { text: '- [W](wiki_w.md) — w\n- [A](project_a.md) — a\n' } });
   assert.match(withWiki, /Entries named wiki_\* lead the index/u);
+  assert.match(withWiki, /wiki_index\.md lists all guides/u);
   assert.ok(env);
 });
 

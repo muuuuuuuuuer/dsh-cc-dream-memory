@@ -12,12 +12,15 @@ const pkg = JSON.parse(await read('package.json'));
 const en = JSON.parse(await read('locale/en.json'));
 const zh = JSON.parse(await read('locale/zh.json'));
 
-test('package.json carries the public identity', () => {
+test('package.json carries the public identity', async () => {
   assert.equal(pkg.name, 'dsh-cc-dream-memory');
-  assert.equal(pkg.version, '0.35.0');
+  assert.equal(pkg.version, '0.36.0');
+  const lock = JSON.parse(await read('package-lock.json'));
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(
     pkg.description,
-    'Claude Code-style auto memory for DeepSeek Harness: remembers decisions and fixes across chats, with reviewable Dream consolidation, a sourced project Wiki and Claude Code memory import. Community plugin, not affiliated with Anthropic.',
+    'Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Local Markdown with Claude Code memory import.',
   );
   for (const keyword of ['dsh-plugin', 'deepseek-harness', 'claude-code', 'claude-code-memory', 'dream']) {
     assert.ok(pkg.keywords.includes(keyword), keyword);

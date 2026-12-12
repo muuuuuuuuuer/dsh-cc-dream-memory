@@ -8,6 +8,9 @@ import { checkSources } from './sources.js';
 import { readMetrics } from './metrics.js';
 import { isWikiFile, mapNoteFiles } from './store.js';
 import { isCurrentPage } from './memory-body.js';
+import { memorySourcePolicy } from './memory-source-policy.js';
+import { isolatedProcedureScope } from './memory-applicability.js';
+import { readLedger } from './verification-ledger.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { memoryHash, splitMemoryBody } from './write-review.js';
 import { scanSecrets } from './secrets.js';
@@ -20,12 +23,21 @@ const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedb
 /** Notes whose sources are checked per focus build. */
 const MAX_SOURCE_CHECKS = 50;
 
+// Filter before generating reasons, excerpts or sibling names for the prompt.
+async function focusInputs(pctx, runtime = {}) {
+  const [all, metrics, allow] = await Promise.all([
+    pctx.store.listEntries('project'), readMetrics(pctx.paths), memorySourcePolicy(runtime, pctx),
+  ]);
+  const entries = await mapNoteFiles(all, async entry => await allow(entry) ? entry : null);
+  return { entries, metrics, snapshot: visibleFeedback(pctx.state.snapshot()) };
+}
+
 /** Select maintenance targets whose current inputs have not been reviewed. */
 export async function buildFocus(pctx, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const wikiOnly = opts.wikiOnly === true;
-  const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
-  return focusFrom(pctx, entries, metrics, visibleFeedback(pctx.state.snapshot()), wikiOnly, opts.onUse === true);
+  const { entries, metrics, snapshot } = await focusInputs(pctx, opts.runtime);
+  return focusFrom(pctx, entries, metrics, snapshot, wikiOnly, opts.onUse === true);
 }
 
 async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onUse = false) {
@@ -38,7 +50,9 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     return row?.lastRecallAt > snapshot.lastDreamAt ? row.recalls : 0;
   };
   const byRecall = (a, b) => recentRecalls(b) - recentRecalls(a);
-  const active = !wikiOnly && corrected.size > 0 ? await pctx.store.listEntries('project', { currentOnly: true }) : [];
+  const knownFiles = new Set(entries.map(({ file }) => file));
+  const active = !wikiOnly && corrected.size > 0
+    ? (await pctx.store.listEntries('project', { currentOnly: true })).filter(entry => knownFiles.has(entry.file)) : [];
   const correctedTargets = await mapNoteFiles(wikiOnly ? [] : entries.filter(({ file }) => corrected.has(file)).sort(byRecall), async (entry) => {
     const currentVersion = snapshot.correctionVersions?.[entry.file];
     const confirmedCurrent = Boolean(currentVersion && snapshot.wikiCorrections?.[entry.file] === currentVersion);
@@ -61,7 +75,6 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     const check = await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions });
     return check.broken.length ? { entry, check, reason: 'broken' } : undefined;
   });
-  const knownFiles = new Set(entries.map(({ file }) => file));
   const revisions = new Map(entries.map(({ file, revision }) => [file, revision]));
   // Unreviewed failures of a cited note, as "file (session S, seq N)".
   const failedUse = (name) => pendingCounterexamples(snapshot.recallOutcomes?.[name], revisions.get(name))
@@ -211,7 +224,7 @@ function verifiedProcedureTargets(entries, snapshot, pctx, awaiting, alreadyTarg
     || a.entry.file.localeCompare(b.entry.file));
 }
 
-const SUSPECT_LIMITS = { dismissed: 8 };
+const SUSPECT_LIMITS = { dismissed: 8, procedure: 3 };
 
 /**
  * The notes Dream is told to look at first, from signals the host has: a user
@@ -221,9 +234,8 @@ const SUSPECT_LIMITS = { dismissed: 8 };
  * listed and which session the note came from, if it names one.
  * @returns {Promise<Array<{file:string, reasons:string[], sourceSession:string}>>}
  */
-export async function buildSuspects(pctx, { onUse = false } = {}) {
-  const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
-  const snapshot = pctx.state.snapshot();
+export async function buildSuspects(pctx, { onUse = false, runtime } = {}) {
+  const { entries, metrics, snapshot } = await focusInputs(pctx, runtime);
   const focus = await focusFrom(pctx, entries, metrics, snapshot, false, onUse);
   const byFile = new Map(entries.map((entry) => [entry.file, entry]));
   const suspects = new Map();
@@ -244,6 +256,21 @@ export async function buildSuspects(pctx, { onUse = false } = {}) {
   const dismissed = new Set(Object.values(snapshot.recallDismissals ?? {}).flat()
     .filter((ref) => typeof ref === 'string' && ref.startsWith('project/')).map((ref) => ref.slice('project/'.length)));
   [...dismissed].slice(-SUSPECT_LIMITS.dismissed).forEach((file) => add(file, 'the user dismissed it in recall as not relevant'));
+  // Use an existing Dream pass. A metadata-only scope is a question for
+  // the reviewer, never a reason to schedule a run or clear the field.
+  const procedures = entries.filter(entry => isCurrentPage(entry) && entry.kind === 'procedure'
+    && entry.env?.length && entry.evidenceSessions?.length && !entry.not_env?.length && !entry.avoid?.length)
+    .sort((a, b) => b.evidenceSessions.length - a.evidenceSessions.length).slice(0, SUSPECT_LIMITS.procedure);
+  if (procedures.length) {
+    const ledger = await readLedger(pctx.store);
+    for (const { file, revision } of procedures) {
+      if (ledger.entries[file]) continue;
+      const note = await pctx.store.readEntry(file).catch(() => null);
+      if (note && note.revision === revision && isolatedProcedureScope(note)) {
+        add(file, 'environment appears only in metadata. Check the original basis for the limit and which recorded actions were optional');
+      }
+    }
+  }
   return [...suspects].map(([file, reasons]) => ({ file, reasons, sourceSession: byFile.get(file).sourceSession || '',
     ...(reviewedSources.has(file) ? { reviewSessions: reviewedSources.get(file) } : {}) }));
 }

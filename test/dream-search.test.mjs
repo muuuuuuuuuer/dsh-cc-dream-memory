@@ -405,6 +405,46 @@ test('auto-extract and Dream carry the same recording standard', async (t) => {
   await dream.run();
   assert.ok(dream.prompts[0].includes(MEMORY_SELECTION), 'Dream states the same standard');
   assert.match(dream.prompts[0], /Lessons that span sessions/u);
+  assert.match(MEMORY_SELECTION, /Keep optional steps optional/u);
+  assert.match(MEMORY_SELECTION, /missing fact could change a future decision/u);
+  assert.match(MEMORY_SELECTION, /source and duration of an exception/u);
+  assert.match(dream.prompts[0], /Audit inherited steps and scope against original sources/u);
+  assert.match(dream.prompts[0], /Keep exploratory lookups out of the standard sequence/u);
+  assert.match(dream.prompts[0], /Say when the known rule suffices/u);
+});
+
+test('Dream preserves conditional lookups separately from the normal action and outcome check', async t => {
+  const env = await setup(t);
+  const file = 'project_stock.md';
+  const body = '哑光纸用 P31，替换单缺编号时会报 STOCK-731。';
+  const use = { kind: 'procedure', run: ['press print'], verify: ['press inspect'],
+    lookup: ['If the substitution code is missing, read the order amendment for that code.'] };
+  const quote = [body, use.lookup[0], 'Run press print and check with press inspect.'].join(' ');
+  env.sessions.s1.events = [text(0, 'user', quote)];
+  let submitted, page;
+  env.child(async invoke => {
+    await readAll(invoke);
+    const change = { file, op: 'write', name: 'Stock', type: 'project', body, use,
+      citations: [{ session_id: 's1', seq: 0, quote }] };
+    submitted = await invoke('dream_submit', { changes: [change], done: false });
+    page = await invoke('dream_read_note', { file });
+    await invoke('dream_submit', { changes: [], done: true });
+  });
+  const run = await env.run();
+  assert.match(submitted, /^WROTE project_stock\.md/u);
+  assert.deepEqual(JSON.parse(page.split('\n')[0]).use, use);
+  assert.ok((await readShadowNote(env, file)).includes(use.lookup[0]));
+  assert.match(env.prompts[0], /user's wording alongside exact error signatures/);
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'reader' };
+  const find = query => env.definitions.get('memory_search').execute({ query }, exec);
+  assert.equal((await find('STOCK-731')).count, 0);
+  const applied = await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [file] });
+  assert.ok(applied.ok, JSON.stringify(applied));
+  for (const query of ['哑光纸', 'STOCK-731']) assert.equal((await find(query)).items[0]?.file, file);
+  const note = await env.definitions.get('memory_read').execute({ file }, exec);
+  assert.deepEqual(note.frontmatter.lookup, use.lookup);
+  assert.deepEqual(note.applicability.verify, use.verify);
+  assert.equal(note.textEvidence, 'user-quote-found');
 });
 
 test('a Dream change can point at repository files with sources; a bad path is refused', async (t) => {

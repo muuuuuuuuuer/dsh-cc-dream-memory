@@ -1,4 +1,4 @@
-import { declaredEnvironments, environmentName, evaluateApplicability } from './memory-applicability.js';
+import { declaredEnvironments, environmentName, evaluateApplicability, useLine } from './memory-applicability.js';
 import { runsCheckAsWritten } from './recall-events.js';
 
 /**
@@ -7,9 +7,9 @@ import { runsCheckAsWritten } from './recall-events.js';
  * Do not rewrite the durable ledger or award a bonus from a hidden observation.
  */
 export function visibleFeedback(snapshot = {}) {
-  const flags = snapshot.sessionFlags;
-  if (!flags || !Object.keys(flags).length) return snapshot;
-  const allowed = ({ sessionId }) => !flags[sessionId]?.isolate && flags[sessionId]?.learn !== false;
+  const flags = snapshot.sessionFlags ?? {};
+  // Legacy blocks recorded an exit code, not a correction by the user.
+  const allowed = ({ sessionId, block }) => !block && !flags[sessionId]?.isolate && flags[sessionId]?.learn !== false;
   const rows = { ...snapshot.recallOutcomes };
   for (const [file, row] of Object.entries(rows)) {
     const evidence = recallOutcomeEvidence(row);
@@ -33,8 +33,13 @@ export function verifyFailedBefore(row, command, revision, environment) {
 }
 
 /** Current-revision totals shared by the panel and explicit reads. */
-export function outcomeTotals(row, revision) {
+export function outcomeTotals(row, revision, context) {
   if (!revision || row?.revision !== revision) return null;
+  if (context?.observedEnvironment) {
+    if (!row.observations?.length) return null;
+    const scoped = recallOutcomesForContext(row, revision, context);
+    return scoped.helped || scoped.failed || scoped.contradicted ? scoped : null;
+  }
   const { helped = 0, executed = 0, failed = 0, contradicted = 0 } = row;
   return helped || executed || failed || contradicted ? { helped, executed, failed, contradicted } : null;
 }
@@ -46,7 +51,7 @@ function currentObservations(row) {
 
 function countsBySession(observations) {
   return Object.fromEntries(['helped', 'failed', 'contradicted'].map((kind) => [kind,
-    new Set(observations.filter((item) => item.kind === kind).map(({ sessionId }) => sessionId)).size]));
+    new Set(observations.filter((item) => !item.block && item.kind === kind).map(({ sessionId }) => sessionId)).size]));
 }
 
 export function recallOutcomesForContext(row, revision, { query = '', observedEnvironment } = {}) {
@@ -97,7 +102,7 @@ export function recallOutcomeEvidence(row) {
  */
 export function pendingCounterexamples(row, revision) {
   if (!row?.revision || !revision) return [];
-  return recallOutcomeEvidence(row).filter((item) => item.kind !== 'helped' && !item.reviewed)
+  return recallOutcomeEvidence(row).filter((item) => !item.block && item.kind !== 'helped' && !item.reviewed)
     .map((item) => ({ ...item, earlier: (item.revision ?? row.revision) !== revision }));
 }
 
@@ -106,7 +111,7 @@ export function unresolvedOutcome(snapshot, file, revision, environment) {
   const row = snapshot?.recallOutcomes?.[file];
   if (!revision || !row) return null;
   return recallOutcomeEvidence(row).findLast((item) => {
-    if (item.kind === 'helped' || (item.revision ?? row.revision) !== revision) return false;
+    if (item.block || item.kind === 'helped' || (item.revision ?? row.revision) !== revision) return false;
     if (environment !== undefined && (item.environment ?? '') !== environment) return false;
     if (!item.reviewed) return true;
     return snapshot.dreamPending?.some((batch) => batch.maintenance?.some((target) =>
@@ -120,9 +125,27 @@ export function unresolvedOutcome(snapshot, file, revision, environment) {
  * win. A dispute replaces the instructions in automatic recall; explicit reads
  * keep the original text available for inspection.
  */
-export function evaluateRecallUse(rules, context, entry, snapshot, revisions) {
+export function evaluateRecallUse(rules, context, entry, snapshot, revisions, citedRules) {
   const use = evaluateApplicability(rules, context);
   if (entry.scope !== 'project' || !['usable', 'verify-first'].includes(use.verdict)) return use;
+  // Each branch retains its own conditions. A restriction in one source
+  // does not make a multi-branch guide inapplicable as a whole.
+  for (const file of entry.citedNotes ?? []) {
+    const source = citedRules?.get(file);
+    if (!source) continue;
+    const { env, notEnv, appliesWhen, kind } = source;
+    const longCondition = appliesWhen?.length > 300;
+    const conditions = useLine({ env, notEnv, appliesWhen: longCondition ? 'read the full condition in this note' : appliesWhen,
+      kind: kind === 'snapshot' ? kind : undefined });
+    if (!conditions) continue;
+    const result = evaluateApplicability(source, context);
+    const verdict = longCondition && result.verdict === 'usable' ? 'verify-first' : result.verdict;
+    (use.sourceConditions ??= []).push(`${file} (${verdict}) ${conditions}`);
+    if (verdict !== 'usable' && use.verdict === 'usable') {
+      use.verdict = 'verify-first';
+      use.reason = 'Use only the parts of this guide whose source conditions match the task.';
+    }
+  }
   const scope = context.observedEnvironment ?? declaredEnvironments(context.query);
   const environment = environmentName(scope);
   if (!environment && scope) return use;
@@ -132,8 +155,7 @@ export function evaluateRecallUse(rules, context, entry, snapshot, revisions) {
     if (!failed) continue;
     const step = failed.verification ?? failed.action;
     const source = file === entry.file ? 'this note' : 'cited note ' + file;
-    const problem = failed.block ? 'was blocked, then the unchanged command passed (exit 0)'
-      : failed.kind === 'contradicted' ? 'was corrected by the user' : 'failed';
+    const problem = failed.kind === 'contradicted' ? 'was corrected by the user' : 'failed';
     const detail = step ? `: ${JSON.stringify(step.command)}${Number.isSafeInteger(step.exitCode) ? ` exited ${step.exitCode}` : ''}` : '';
     const reason = `A recalled step of ${source} ${problem} in ${environment || 'an unconfirmed environment'}${detail}. Check that it applies before you rely on it.`;
     return { ...use, verdict: 'verify-first', reason, disputed: true };
@@ -162,7 +184,7 @@ function describeObservation({ kind, environment, sessionId, seq, earlier, basel
     action && `ran ${quoteStep(action)}`,
     verification && `then ${baseline && runsCheckAsWritten(baseline.command, verification.command) ? 'reran' : 'ran'} the check ${quoteStep(verification)}`,
   ].filter(Boolean);
-  return `${block ? 'wrong block of a note rule' : label[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq}`
+  return `${block ? 'unchanged retry succeeded' : label[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq}`
     + `${earlier ? ', on an earlier version of this note' : ''})${steps.length ? ': ' + steps.join(', ') : ''}`;
 }
 

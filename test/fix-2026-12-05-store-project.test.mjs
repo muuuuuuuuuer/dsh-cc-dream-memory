@@ -51,8 +51,8 @@ test('a source-, evidence- or snapshot-linked note keeps its own index line plus
   const head = await store.injectedIndex('project');
   const lines = head.text.trim().split('\n');
   const line = (file) => lines.find((item) => item.includes(`(${file})`));
-  assert.equal(line('project_deploy.md'), '- [Deploy](project_deploy.md) — Production deploys run make release (source-linked: check the current source before use)');
-  assert.match(line('project_audit.md'), /^- \[Audit\]\(project_audit\.md\) — Audit finding on the login flow \(evidence-linked: inspect its sources before use\)$/u);
+  assert.equal(line('project_deploy.md'), '- [Deploy](project_deploy.md) — Production deploys run make release (source-linked: memory_read checks for changes)');
+  assert.match(line('project_audit.md'), /^- \[Audit\]\(project_audit\.md\) — Audit finding on the login flow \(evidence-linked\)$/u);
   assert.match(line('project_build.md'), /Preview build 8812 \(historical observation: verify the current state before use\)$/u);
   assert.match(line('project_plain.md'), /A plain note$/u);
   assert.doesNotMatch(head.text, /Source-linked note|Evidence-linked note/u);
@@ -169,6 +169,8 @@ test('recheckSources re-records the fingerprints after the model verified a chan
   const read = () => env.definitions.get('memory_read').execute({ file: saved.file }, exec);
   const first = await read();
   assert.deepEqual(first.sourcesCheck.map((item) => item.status), ['changed']);
+  assert.equal(first.sourcesCheck[0].basis, undefined);
+  assert.equal(first.applicability.verdict, 'stale');
   assert.match(first.sourcesNote, /memory_update with recheckSources: true/u);
   const before = (await env.pctx.store.readEntry(saved.file)).frontmatter.source_versions;
   const result = await env.definitions.get('memory_update').execute({ file: saved.file, recheckSources: true, expectedHash: first.hash }, exec);
@@ -176,7 +178,11 @@ test('recheckSources re-records the fingerprints after the model verified a chan
   assert.notDeepEqual((await env.pctx.store.readEntry(saved.file)).frontmatter.source_versions, before);
   const after = await read();
   assert.deepEqual(after.sourcesCheck.map((item) => item.status), ['ok']);
+  assert.equal(after.sourcesCheck[0].basis, 'matches-recorded-version');
   assert.equal(after.sourcesNote, undefined);
+  await env.pctx.store.writeRawEntry('project_old.md', { type: 'project', body: 'Uses a.txt.', sources: ['a.txt'] });
+  const old = await env.definitions.get('memory_read').execute({ file: 'project_old.md' }, exec);
+  assert.equal(old.sourcesCheck[0].basis, 'present-only');
 });
 
 test('recheckSources fails clearly and writes nothing when a source is unavailable', async (t) => {

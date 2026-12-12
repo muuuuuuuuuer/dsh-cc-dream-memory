@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { correctionFeedback, executionFeedback, procedureOutcomes, recalledEvidence } from '../src/recall-events.js';
+import { correctionFeedback, executionFeedback, procedureOutcomes, readExposure, recalledEvidence } from '../src/recall-events.js';
 import { recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall, rankForQuery } from '../src/recall.js';
@@ -273,6 +273,24 @@ test('a unique remedy in opening recall still earns a receipt after the observed
   host.emit('session/event', session, ev(7, 'turn/end', {}));
   await runtime.drain();
   assert.equal(pctx.state.snapshot().recallOutcomes[file]?.helped, 1);
+});
+
+test('feedback excludes earlier failures, stale reads and out-of-scope checks', () => {
+  const item = { ok: true, file, scope: 'project', revision: 'v1', body: 'Instructions.',
+    frontmatter: { run: [repair], verify: [original], env: ['staging'] } };
+  const events = value => [attempted[0], call(1, 'before', repair), result(2, 'before', 7),
+    ev(3, 'tool/call', { name: 'memory_read', callId: 'read', arguments: { file } }),
+    ev(4, 'tool/result', { message: { toolCallId: 'read', content: [{ type: 'text', text: JSON.stringify(value) }] } }),
+    call(5, 'fix', repair), result(6, 'fix', 0), call(7, 'check', original), result(8, 'check', 3)];
+  const run = events(item);
+  const opened = readExposure(run);
+  assert.equal(executionFeedback(run, opened), null);
+  assert.equal(procedureOutcomes(run, opened)[0].kind, 'failed');
+  for (const verdict of ['stale', 'scope-mismatch', 'reference-only']) {
+    assert.equal(readExposure(events({ ...item, applicability: { verdict } })), null);
+  }
+  const other = events({ ...item, frontmatter: { ...item.frontmatter, env: ['production'] } });
+  assert.deepEqual(procedureOutcomes(other, readExposure(other)), []);
 });
 
 test('a foreground read earns feedback only for later actions and checks', async t => {

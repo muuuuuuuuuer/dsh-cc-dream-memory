@@ -1,5 +1,13 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.36.0 (2026-12-12)
+
+- Pin up to three short facts per project with `/memory pin`. The opening preview shows the selected revision. Editing the note retires that pin until you pin it again.
+- Look up user messages and tool results together with `memory_search` and `history: true`. Open a hit with `memory_read` and `nearby: true` to see surrounding events. Reads recheck access and flag incomplete evidence.
+- Give the conversation model more control over search terms and follow-up checks. Keep Chinese and identifier search, the four memory tools and the optional auto-attach mode.
+- Keep the scope, original evidence and unresolved questions with Dream proposals and Wiki procedures. Separate a successful command from a verified repair.
+- Add bilingual examples, the Tideglass 45-field replay and continuous-task reports. The replay uses previously reviewed notes. It measures answer quality with automatic attachments.
+
 ## 0.35.0 (2026-12-11)
 
 - Switch retrieval modes from either settings view and preview the filtered opening directories. Tool rows distinguish Wiki pages and historical evidence. Dream shows retries after malformed model responses.

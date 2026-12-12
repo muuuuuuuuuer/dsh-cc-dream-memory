@@ -1,142 +1,193 @@
-# dsh-cc-dream-memory
+# Dream Memory · 让 DeepSeek Harness 记住项目经验
 
-**让 DeepSeek Harness 记住上次怎么解决这个问题。**
+[English](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md) · [看一段故障修复演示](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4) · [试用示例项目](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.zh.md) · [查看 30 份原始回答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json)
 
-带来 Claude Code 式自动记忆和 Dream。用可编辑的 Markdown 保存项目记忆，审阅 Dream 从历史会话整理的经验，在 Wiki 查阅带来源的排障和发布指南。
+[![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![MIT](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
 
-[![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![downloads](https://img.shields.io/npm/dm/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![license](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE) · [English](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md)
+**「这个问题上周修过。哪一步真正起了作用？当时怎么验收的？」**
 
-- **跨会话记得。** 决定、偏好和管用的修法存成 Markdown 笔记。主模型根据简短目录按需查阅，也能回查历史证据。
-- **不会偷偷改。** Dream 读历史会话，提出合并和更正，由你挑选采纳；`/memory undo` 可以回滚。
-- **旧记忆先提醒。** 笔记引用的文件变了，聊天会在它影响回答之前提示你。
-- **Claude Code 记忆直接带过来。** `/memory import ~/.claude/projects/<项目>` 读取已有的 Claude Code 记忆文件夹。
+换个会话，直接问。模型可以翻到上次的修复记录，核对当时的工具输出，再判断这次能不能沿用。
 
-## 约一分钟，试一次跨会话召回
+`dsh-cc-dream-memory` 把项目决定和修复经验保存在本地 Markdown 里。你可以直接改笔记，也可以让 Dream 把散落在几段会话里的证据整理成一篇 Wiki，审阅后再采纳。
 
-DSH 桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`。DSH Web 使用下列命令。
+[<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/tideglass-q6.zh.svg" width="920" alt="潮汐馆第 6 题。普通记忆组五项均答未知。采纳 Dream 后，模型准确还原了首批 R-217 共 134 张，第二批 R-263 共 137 张，第二批验收凭证 P-96。">](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json)
+
+*图中是[潮汐馆复测](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md)的一道题，采用自动附加模式。插件默认由主模型决定读哪些资料。*
+
+## 安装
+
+**DSH 桌面版**　打开「插件 → 添加插件」，输入 `dsh-cc-dream-memory`。
+
+**DSH Web**　在终端运行下面的命令。
 
 ```sh
 dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-安装后，把两条有冲突的 Cedar CI 记录导入示例工作区，在新会话里问「上次怎么修的？」DSH 会找回现行修法、验证命令和事故复盘原文。[下载示例工作区](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [试用步骤](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.zh.md)
+启用插件，重启 DSH，打开新会话。需要 DSH 0.2.2-rc.1 或更高版本。Web 命令行需要 Node.js 22 或更高版本。
 
-可以查看 Cedar 示例在 DSH Web 和 DeepSeek Flash 上的实际运行过程。[首次召回录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
+<details>
+<summary>使用 npx、安装旧版或升级前备份</summary>
 
-## 0.35.0 按需召回
-
-默认 `recallMode: agent`。主模型看到用户自定义规则、简短的项目目录和可用的用户目录。每个目录最多 16 行、3,072 字节。优先展示部分用户偏好和纠正的索引行，正文按需读。即使笔记未在目录中显示，也可以用 `memory_search` 搜索。必须始终遵守的约束请放入项目的记忆规则，普通笔记可能漏读。
-
-`memory_search({query: "错误码", history: true})` 可查本项目中符合条件的历史工具结果和决定摘录。用 `memory_read({file: "会话ID#序号"})` 复核具体证据。已撤回、隔离或其他项目的历史不可用。
-
-显式配置 `recallMode: model` 可保留旧版自动附加和执行期补充召回。`off` 保留原有索引和工具，关闭自动选择。下方的自动召回演示对应 `model`。
-
-[四组真实模型对照与局限](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RECALL-ARMS.zh.md)
-
-**在「记忆 → 设置」切换检索方式。** 按需检索、自动附加、仅索引三种模式对所有工作区生效。展开开场目录预览，可以分别查看项目记忆和个人记忆。
-
-**升级提示**　从旧版升级前请备份记忆目录。部分旧格式已不再读取，详见[版本记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)。
-
-### 执行期召回演示
-
-这段演示基于 DSH 上的合成发布故障。staging 遇到 `HERON-503` 后，代理用已采纳的修法恢复。生产环境遇到同一错误时，召回遵守环境范围。[查看 MP4](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4) · [复现实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
-
-<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/execution-recall-demo.gif" alt="22 秒执行期召回演示，对比 staging 的无效重试和召回修法，并展示生产环境隔离">
-
-## 安装
-
-需要 DeepSeek Harness 0.2.2-rc.1 或更新版本。使用 Web 命令行时需要 Node 22 或更新版本。
-
-如果 `dsh` 不在 PATH 中，可以用 `npx` 安装。
+如果终端找不到 `dsh`，可以用 npx 安装。
 
 ```sh
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-要从 npm 固定安装 0.35.0，可以使用 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`。
+上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.36.0**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
-桌面版打开 **插件 → 添加插件**，输入 `dsh-cc-dream-memory`，也可以粘贴下方的 0.35.0 GitHub 发布包地址。
+如需复现上个发布版本，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`，或在桌面版粘贴对应的发布包地址。
 
 ```text
 https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/dsh-cc-dream-memory-0.35.0.tgz
 ```
 
-启用插件，重启 DeepSeek Harness，然后新建会话。
+</details>
 
-## 如何使用
+**谁会记住这次修好的办法？** 主模型验收过新修法后，可以调用 `memory_save` 保存，或用 `memory_update` 更新已有笔记。后台抽取只从你的话里记录决定、偏好和纠正。自动 Dream 默认关闭，日常记忆可以独立工作。
 
-- 用 `/remember --type=project 发布说明在 docs/releases.md` 保存一条项目记忆。在 **记忆** 里查看和编辑，聊天里可查看本轮附带的笔记。
-- 用 `/memory dream run --focus "CI 故障排查与验证"` 整理指定任务。在 **Dream** 查看证据并采纳所选改动，在 **Wiki** 打开已采纳的指南。用 `/memory undo` 撤销上次采纳。
-- 用 `/memory session isolate on` 关闭本会话的记忆使用、学习和记忆工具。
-- 在 **记忆 → 设置 → 记忆规则** 写你自己的补充，相当于记忆版的 CLAUDE.md。内置规则始终生效，同一张卡片里可以展开查看。
-- 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
-- 本版本只读自己写下的格式：没有迁移，也没有兼容读取；读不懂的文件会被忽略或重建。
+## 换个会话试一次
 
-记忆保存在本机的 `$DSH_HOME/cc-memory/`。主模型能看到目录、规则以及查到的笔记和证据。兼容模式的选择器会接收候选片段，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
+**第一步，在一个临时项目里记下一条决定。** 把这行粘贴到 DSH 对话框。
 
-### 查看 Dream 维护状态
+```text
+/remember --type=project Cedar CI 的工作进程关闭前必须等待 queue.drain() 完成。用 node --test ci-queue.test.mjs 验收。
+```
 
-- 在「记忆 → 设置 → Dream 模型」可以跟随会话模型，也可以为 Dream 指定 DSH 已配置的模型和该模型支持的推理深度。设置保存后用于所有项目新启动的手动和自动 Dream。
-- 在 **Dream** 或 `/memory status` 查看最近结清的更正和待处理项。新值落盘、旧值归档后，插件会在启动复查前确认是否还有现行笔记在同一环境中使用旧值。
-- 一轮对话选中某条记忆或 Wiki 指南时，自动召回会核对它记录的依据。依据变化或无法确认时，聊天会提示先核对。长期没用过的记忆在符合当前任务时仍可召回。
-- 启用自动 Dream 后，出现有工具结果支持的恢复或显式纠错，可在该轮结束时立即启动 Dream。Dream 可以结合相关会话，提出一条包含适用条件、踩过的坑、操作步骤和验证结果的项目记忆。采纳后，相似任务可以自动召回它。
+**第二步，在同一个项目里新建会话。** 这次不告诉它答案。
 
-## 常见问题
+```text
+Cedar CI 的工作进程关闭前要做什么？给我准确的验收命令和你参考的笔记名。先别执行。
+```
 
-**笔记存在哪？什么会离开本机？** 笔记是 `$DSH_HOME/cc-memory/` 下的纯 Markdown，一条一个文件，外加 `MEMORY.md` 索引。召回会把候选片段发给你在 DSH 里配置的模型服务，Dream 会发送它读取的会话和笔记。自动 Dream 默认关闭。
+看看回答里有没有 `queue.drain()` 和 `node --test ci-queue.test.mjs`，再到记忆面板核对笔记原文。如果模型漏读了，可以让它用 `Cedar CI` 搜项目记忆。
 
-**和 Claude Code 是什么关系？** 沿用 Claude Code 自动记忆的结构：`MEMORY.md` 索引、一条笔记一个 Markdown 文件、同样的四种类型（user、feedback、project、reference）。它运行在 DeepSeek Harness 里，不在 Claude Code 里，可以导入 Claude Code 的记忆文件夹。
+**第三步，试一次更正。** 在面板里改掉验收命令，再开一个会话问同样的问题。想试试新旧记录互相冲突的情况，可以[下载 Cedar 示例项目](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true)，按[中文演示步骤](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.zh.md)操作。
 
-**「记忆规则」为什么默认是空的？** 这个框只放你自己的补充。内置规则始终发送，在同一张卡片里展开 **内置规则** 即可查看。
+## 新会话怎么接上旧任务
 
-**某个会话不想用记忆怎么办？** 在该会话运行 `/memory session isolate on`，只对这个会话关闭召回、后台保存和记忆工具。
+| 模块 | 记下来什么 | 你能核对什么 |
+|---|---|---|
+| **Memory** | 事实、决定、更正和验收过的修法 | 谁说的、适用于哪里、现在还算不算数 |
+| **Wiki** | 能复用的经验，连同条件和例外 | 这次该走哪一步，怎样判断成功 |
+| **Dream** | 跨会话整理出的修改建议 | 采纳前看差异、来源和仍待确认的问题 |
+
+默认开场只给主模型规则、置顶事实和短目录。依据充分就直接用，缺少会改变决定的信息再查。遇到矛盾，可以回到原始记录。证据不足就保留未知。宿主检查权限、来源和版本，模型决定下一步做什么。
+
+### 0.36.0 的三个变化
+
+- **重要事实可以置顶。** 用 `/remember` 返回的文件名运行 `/memory pin <文件名.md>`。每个项目最多置顶三条，每条一行、最多 180 个字符。笔记一改，旧置顶就失效。核对新版后可以重新置顶。
+- **可以追问原始证据。** 比如「上次真的恢复回放了吗，还是工具只告诉了我们恢复命令？」模型可以搜索用户原话和工具回执，再读命中位置前后的记录。历史覆盖不完整时，没搜到仍然可能是未知。
+- **经验保留适用条件。** 有前提、依赖文件的笔记和 Wiki 需要读正文。Dream 整理时可以保留反例，分清命令执行成功和故障真正排除。
+
+<details>
+<summary>展开查看四个记忆工具</summary>
+
+项目和个人目录分别最多 16 行、3,072 字节。目录没列出的笔记仍可搜索，支持中文和标识符。默认按需检索无需额外配置召回模型或向量数据库。
+
+| 工具 | 用途 |
+|---|---|
+| `memory_search` | 查笔记和 Wiki。传入 `history: true` 可查用户消息和工具结果 |
+| `memory_read` | 读笔记，或用搜索返回的 `session-id#seq` 读原始记录。`nearby: true` 带回附近上下文 |
+| `memory_save` | 保存新事实，或记下通过验收的修法及适用条件 |
+| `memory_update` | 纠正已有笔记，保留被替代的旧值作为历史 |
+
+附近的助手发言只供理解上下文。每次回读都要重新检查来源权限。[架构与证据处理](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/ARCHITECTURE.md)
+
+</details>
+
+## 让 Dream 整理一次
+
+积累几段相关会话后，可以指定一个问题让 Dream 回看。
+
+```text
+/memory dream run --focus "哪些 CI 修法通过了验收？各自适用于什么环境？"
+```
+
+到「记忆 → Dream」查看修改前后的差异与来源。可以采纳，也可以暂缓。相互依赖的文件可能需要一起审阅。采纳后的指南会出现在 Wiki 里。平时模型保存或更新普通笔记，走的是独立的写入流程。
+
+| 我想做什么 | 命令 |
+|---|---|
+| 查看项目和插件状态 | `/memory status` |
+| 查看或取消置顶 | `/memory pin` · `/memory unpin <文件名.md>` |
+| 看整理进度，或撤销上次采纳 | `/memory dream status` · `/memory undo` |
+| 让本次会话与记忆隔离 | `/memory session isolate on` |
+| 导入 Claude Code 记忆 | `/memory import ~/.claude/projects/<项目目录>` |
+| 完整备份项目记忆 | `/memory export --format=full <路径>` |
+
+[命令与恢复说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [查看演示，同一个错误在测试和生产环境里如何处理](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4)
 
 ## 测试结果
 
-### Dream 跨会话问答实测
+两轮实验均于 2026 年 12 月 12 日在真实 DSH Desktop 0.2.2-rc.5 和 DeepSeek `deepseek-flash` 上完成。使用升版前的本地工作区代码，日志中的版本号仍为 0.35.0。工单和档案项目为合成场景。
 
-2026-12-11，在插件 0.35.0（`b273b7e`）上用 DeepSeek 官方 API（`deepseek-flash`）和真实 DSH Desktop 0.2.2-rc.5 宿主重跑。两套实验复用潮汐馆底片修复项目的 12 段合成历史、16 次脚本化业务工具执行记录和此前审阅采纳的 Dream 笔记。每题开新会话，关闭学习。
+### 模型会自己复用经验吗？默认按需检索
 
-**默认模式，主模型按需检索。** 允许模型搜索和阅读记忆。采纳 Dream 后，整题全对从 **8/10 提升到 9/10**，知识点从 **38/41 提升到 40/41**，前台 Token 从 384,324 降至 270,902。唯一扣分项要求单独返回拒绝码，模型给出了包含正确代码的整段报错。
+同一个项目，10 个模拟工作日，每天开新会话，期间审阅了两轮 Dream。**10 单全部首次通过验收**。预先选定的 5 道复用题都没给参数，只有 **1 道**没查手册。另有 3 道，模型已经从记忆读到全部正确参数，依然查了手册。
 
-**兼容模式，重跑原来的 45 个知识点。** 使用 `recallMode: model` 自动附加资料，答题时关闭工具调用。普通记忆和 Dream 两组收到相同的历史工具证据片段，Dream 组每题还收到全部 7 篇整理后的笔记。
+第 10 天，它把永久更换的新端口和此前的加急例外组合起来，也没沿用前一天的临时参数。[看逐日工具调用](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/press-tools-2026-12-12.json) · [此前的 30 天模拟实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/month-035/README.zh.md)
 
-| 指标 | 无记忆 | 普通记忆 | 普通记忆 + Dream |
+### Dream 整理过的笔记有多大帮助？自动附加模式
+
+潮汐馆的 12 段历史会话包含 16 次脚本化业务工具执行。每组回答相同的 10 道题，各跑一轮。每题新开会话，关闭学习和答题工具。
+
+| 潮汐馆复测 | 无记忆 | 普通记忆 | 普通记忆 + Dream |
 |---|---:|---:|---:|
-| 整题完全正确 | 0/10 | 2/10 | **10/10** |
-| 知识点正确 | 3/45 | 23/45 | **45/45** |
-| 知识点正确率 | 6.7% | 51.1% | **100%** |
-| 有确定答案的知识点答对 | 0/42 | 20/42 | **42/42** |
-| 正确判断未知信息 | 3/3 | 3/3 | 3/3 |
-| 答题阶段 Token | 24,813 | 65,241 | 67,381 |
+| 整题完全正确 | 0/10 | 0/10 | **10/10** |
+| 知识点正确 | 3/45 | 20/45 | **45/45** |
+| 有确定答案的知识点 | 0/42 | 17/42 | **42/42** |
+| 正确判断未知 | 3/3 | 3/3 | 3/3 |
+| 答题阶段 Token | 24,955 | 48,239 | 70,972 |
 
-每组只跑一轮。Token 是 10 题前台合计，含缓存读取，不含记忆抽取和 Dream 整理。两套题和工具权限不同。满分仅适用于本轮自动附加资料的实验。
+Dream 组多答对 **25 个知识点**，答题多用 **22,733 Token**。普通组每题收到全部 6 篇笔记，Dream 组每题收到此前审阅采纳后的全部 7 篇笔记。统计含缓存读取，不含抽取与 Dream 整理。满分只代表这次自动附加资料后的问答表现，默认模式下模型能否主动找到资料需要另测。
 
-[本轮方法与四组结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md) · [41 项原答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/recall-arms-b273b7e.json) · [45 项原答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-b273b7e.json) · [0.34.1 原始实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/TIDEGLASS.zh.md)
+[实验方法与边界](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md) · [逐题原答](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json) · [此前的 41 项按需检索对照](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md)
 
-### 回归测试与其他评测
+<details>
+<summary>更多评测</summary>
 
-`npm test` 共 **1,122 项通过，0 项失败，1 项原有用例跳过**。回归覆盖会话隔离、笔记与 Wiki 来源、Dream 审阅和撤销、导入导出、召回及模拟 DSH 宿主集成。`npm run verify` 检查客户端产物、仓库结构、语法及串行测试。
+[搜索与召回检查](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) · [历史 Dream 问答，14 个冻结合成用例，各跑 3 轮，以及维护任务](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md) · [复现实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
 
-| 评测 | 实际结果 |
-|---|---|
-| 搜索与开场召回 · 57 篇笔记、20 个诊断查询 | 有答案查询的搜索首条命中 **9/14 → 14/14**。两轮真实模型召回首个附件命中 **18/28 → 28/28**，无答案查询两版均为 **0/12** 附件。[方法与结果](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) |
-| Wiki 检索 · 中英混写笔记与留出题 | 23 个留出正例在用于调参前，搜索首条命中 **16/23 → 21/23**，选择器首候选命中 **17/23 → 20/23**。原确定性召回门禁均为 **40/40**，独立真实模型正例均为 **27/30**。[Wiki 检索与对照](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md#wiki-层题集2026-12-06) |
-| Dream 问答 · 14 个冻结合成用例，各跑 3 轮 | 高难题普通记忆 **12/33**，Dream **32/33**。基础题均为 **9/9**。单题全链路平均 token 从 **4,211 增至 49,526**，含 Dream 与评分。[配对实验详情](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md#dream-qa) |
-| 历史维护 · 6 项任务，各条件跑 2 次 | 无记忆、自动记忆、自动记忆加审阅后的 Dream，原始通过数分别为 **8/12、9/12、7/12**，功能复核均为 **10/12**。这组样本未观察到完成率提升。[范围与判分](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md#historical-maintenance) |
-| 真实 DSH 宿主 · 合成工作流 | Heron 在 staging 通过失败后召回恢复并验证退出码为 0，production 未收到 staging 修法。Pollen 复测覆盖宿主重启后恢复提案、显式采纳以及新会话召回。[宿主结果与复现](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#执行期失败召回对照) |
+</details>
 
-检索和附件指标衡量证据送达。Dream 问答使用冻结夹具，历史维护使用节选材料回放。任务完成率以对应任务实验为准。
+## 设置与隐私
 
-[评测命令与历史报告](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/README.md) · [历次 Wiki 采纳检查](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
+「记忆 → 设置 → 记忆检索」对各工作区生效。可选择「按需检索」「自动附加」或「仅索引」，也可以预览新会话会看到哪些内容。
 
-## 更多
+笔记保存在 `$DSH_HOME/cc-memory/` 下，每条一个 Markdown 文件，另有 `MEMORY.md` 索引。个人笔记默认在本机各项目间共享，项目决定请用 `--type=project`。对话、抽取和 Dream 可能把笔记、消息与工具输出发送给你在 DSH 中配置的模型服务，后台任务可能产生费用。[安全说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md)
 
-[命令参考](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [使用手册](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/manual.zh.md) · [安全说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md) · [MIT 许可证](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
+<details>
+<summary>全部 14 项配置与默认值</summary>
+
+| 配置 | 默认值 | 用途 |
+|---|---|---|
+| `enabled` | `true` | 启用插件记忆功能 |
+| `autoMemoryEnabled` | `true` | 开启自动记忆。`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 可关闭 |
+| `memoryRoot` | `''` | 自定义记忆目录 |
+| `projectId` | `''` | 手动指定项目标识，留空按项目标记、Git 根目录、工作区顺序识别 |
+| `recallMode` | `agent` | 按需检索 `agent`，自动附加 `model`，仅索引 `off` |
+| `recallWaitMs` | `2500` | 自动选择等待毫秒数，设为 0 等待完成 |
+| `recallProvider` | `''` | 与 `recallModel` 配对，供自动筛选和后台抽取使用 |
+| `recallModel` | `''` | 留空沿用对话模型 |
+| `autoExtract` | `true` | 在后台抽取用户明确说过的长期信息 |
+| `userMemory` | `global` | 本机共享个人笔记，设为 `project` 后各项目独立 |
+| `subagentMemory` | `off` | 设为 `shared` 后子代理可读写项目笔记 |
+| `autoDreamEnabled` | `false` | 自动启动 Dream，提案仍需审阅 |
+| `dreamAnalyzerProvider` | `''` | 与 `dreamAnalyzerModel` 配对指定 Dream 服务 |
+| `dreamAnalyzerModel` | `''` | Dream 使用的模型，留空沿用对话模型 |
+
+</details>
+
+## 贡献一个真实案例
+
+如果模型沿用了过期修法、漏掉你的更正，或已经知道答案却反复查询，欢迎[提交一个脱敏案例](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/issues/new/choose)。写清检索模式、两次会话之间改了什么、你期望它怎么做就够了。请移除私人日志和密钥。
+
+[参与贡献](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CONTRIBUTING.md) · [变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md) · [MIT 许可证](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
 
 ## 贡献者
 
-- [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — 维护者。
-- [Claude](https://github.com/claude) — 通过 Claude Code 提供 AI 编码协助。
+- [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — 项目维护
+- [Claude](https://github.com/claude) — 通过 Claude Code 辅助编程
 
-这是一个独立的社区插件，与 Anthropic 或 DeepSeek 无关。Claude Code 是 Anthropic 的产品。
+本项目由社区独立维护，与 Anthropic 和 DeepSeek 无关。Claude Code 是 Anthropic 的产品。

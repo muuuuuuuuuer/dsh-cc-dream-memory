@@ -49,7 +49,7 @@ export function physicalToolResults(events, { minSeq = 0, createdAt = 0 } = {}) 
     const call = calls.get(toolCallIdOf(event));
     const { name, command, key } = invocationOf(call?.seq < event.seq ? call : undefined);
     if (isMemoryToolName(name)) continue;
-    const code = toolResultExitCode(event, { ran: Boolean(command) });
+    const code = toolResultExitCode(event, { commandTool: command && name });
     const failed = isErrorResult(event) || (Number.isSafeInteger(code) && code !== 0);
     if (!failed && !Number.isSafeInteger(code)) continue;
     const exitCode = Number.isSafeInteger(code) ? code : null;

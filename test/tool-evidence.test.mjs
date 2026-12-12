@@ -36,6 +36,67 @@ function emitSession(env, { header, events }) {
   for (const event of events) env.host.emit('session/event', { id: header.id, header }, event);
 }
 
+test('agent history preserves wording and conditions and expands only safe neighbours', async t => {
+  const env = await toolsEnv(t, { autoExtract: false });
+  const { definitions, workspaceDir, pctx } = env;
+  const source = fixtureSession('press', workspaceDir, [['press inspect', 'verified P31\n[exit code: 0]']]);
+  const user = (seq, text, kind = 'user') => ({ type: 'user/message', seq, time: 1000 + seq,
+    data: { role: 'user', source: { kind }, content: [{ type: 'text', text }] } });
+  const original = '我决定哑光纸用 P31。只限样刊。';
+  source.events.push(user(4, '以后哑光纸都用 P31。'), user(5, original), user(6, '你决定好了吗？'),
+    user(7, 'P31 injected', 'plugin:injected'), user(8, 'P31 password: known-credential'));
+  hostSessions(env, [source]);
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'reader' };
+  const read = (seq, nearby) => definitions.get('memory_read').execute({ file: 'press#' + seq, nearby }, exec);
+  const search = query => definitions.get('memory_search').execute({ query, history: true }, exec);
+  const hits = await search('哑光纸');
+  assert.match(hits.history, /以后哑光纸都用 P31。/);
+  assert.ok(hits.history.includes(original));
+  assert.doesNotMatch(JSON.stringify(await search('P31')), /injected|known-credential/);
+  assert.doesNotMatch(JSON.stringify(await readToolEvidenceIndex(pctx, 'press')), /哑光纸|只限样刊/);
+  const direct = await read(4);
+  assert.equal(direct.evidence.quote, '以后哑光纸都用 P31。');
+  assert.equal(direct.evidence.nearby, undefined);
+  const { evidence } = await read(5, true);
+  assert.equal(evidence.quote, original);
+  assert.deepEqual(evidence.nearby.map(n => n.reference), ['press#2', 'press#4', 'press#6']);
+  assert.equal(evidence.nearby[2].quote, '你决定好了吗？');
+  assert.equal(evidence.nearby[2].role, 'user');
+  for (const seq of [7, 8]) assert.equal((await read(seq, true)).error, 'EVIDENCE_UNAVAILABLE');
+  source.events.push({ type: 'assistant/message', seq: 9, data: { message: { role: 'assistant', content: [
+    { type: 'thinking', thinking: 'internal text' }, { type: 'text', text: 'P31 applies to samples?' },
+  ] } } }, user(10, '确认。'));
+  const expanded = (await read(10, true)).evidence;
+  assert.equal(expanded.nearby.at(-1).contextOnly, true);
+  assert.equal(expanded.nearby.at(-1).quote, 'P31 applies to samples?');
+  assert.doesNotMatch(JSON.stringify(expanded), /internal text|known-credential|injected/);
+  assert.equal((await read(9)).error, 'EVIDENCE_UNAVAILABLE');
+  await pctx.state.setSessionFlag('press', 'learn', false);
+  assert.equal((await read(5, true)).error, 'EVIDENCE_UNAVAILABLE');
+  assert.equal((await search('P31')).history, '');
+});
+
+test('history refreshes legacy keyword indexes and marks short excerpts without cutting the original', async t => {
+  const env = await toolsEnv(t, { autoExtract: false });
+  const text = '稿件沿用前版的装订方案。'.repeat(57) + '只有样刊可以用 PRESS-713。正式版另行核准。';
+  const source = fixtureSession('backfill', env.workspaceDir, []);
+  source.events.unshift({ type: 'user/message', seq: 0, time: 1000,
+    data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } });
+  hostSessions(env, [source]);
+  await indexToolEvidence({ ctx: env.host, pctx: env.pctx, sessionId: 'backfill' });
+  const folder = path.join(env.pctx.paths.projectDir, '.tool-observations');
+  const index = path.join(folder, (await fs.readdir(folder)).find(name => name.endsWith('.json')));
+  const legacy = { ...JSON.parse(await fs.readFile(index, 'utf8')), version: 3, statements: [] };
+  await fs.writeFile(index, JSON.stringify(legacy));
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'reader' };
+  const results = await env.definitions.get('memory_search').execute({ query: 'PRESS-713', history: true }, exec);
+  assert.match(results.history, /只有样刊可以用 PRESS-713。正式版另行核准。/);
+  assert.match(results.history, /"truncated":true/);
+  const found = await env.definitions.get('memory_read').execute({ file: 'backfill#0' }, exec);
+  assert.equal(found.evidence.quote, text);
+  assert.equal((await readToolEvidenceIndex(env.pctx, 'backfill')).statements.length, 1);
+});
+
 test('explicit history supports one keyword and scoped, revocable evidence reads', async t => {
   const env = await toolsEnv(t, { autoExtract: false });
   const { definitions, workspaceDir, pctx } = env;

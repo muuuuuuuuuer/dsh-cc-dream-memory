@@ -146,7 +146,7 @@ export function toolCallIdOf(event) {
 /** A stored tool result failed in the tool itself: the host's `isError`, or an `error` beside the message. */
 export function isErrorResult(event) {
   const data = event?.data ?? {};
-  return data.message?.isError === true || data.error != null;
+  return data.message?.isError === true || data.message?.error != null || data.error != null;
 }
 
 const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]\s*$/u;
@@ -158,18 +158,20 @@ const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]\s*$/u;
  */
 export function exitCodeOf(result) {
   const value = result?.value;
+  if (value?.kind === 'background' || value?.timedOut || value?.aborted || value?.signal) return undefined;
   if (value?.kind === 'foreground') return Number.isSafeInteger(value.exitCode) ? value.exitCode : undefined;
   const marker = contentToText(result?.content).match(HOST_EXIT_MARKER);
   return marker ? Number(marker[1]) : undefined;
 }
 
-/**
- * The exit status of a stored tool result. `ran` says the call was a command run: the host writes no
- * marker for exit 0, so a command that ended with no marker and no error passed. An error is never a status.
- */
-export function toolResultExitCode(event, { ran = false } = {}) {
+export const isShellTool = name => ['bash', 'pwsh', 'powershell', 'shell'].includes(name);
+
+/** Only a completed host shell call can imply zero from a missing exit marker. */
+export function toolResultExitCode(event, { commandTool } = {}) {
   if (isErrorResult(event)) return undefined;
-  return exitCodeOf(event?.data?.message) ?? (ran ? 0 : undefined);
+  const message = event?.data?.message;
+  if (!message || /\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(contentToText(message.content))) return undefined;
+  return exitCodeOf(message) ?? (message.value == null && message.content != null && isShellTool(commandTool) ? 0 : undefined);
 }
 
 /** Whether a tool result reports an error or a non-zero exit status. */

@@ -1,6 +1,6 @@
 # 使用手册
 
-这是完整的中文手册，安装和入门请看 [README.zh.md](../README.zh.md)。架构和 DSH 集成机制见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+安装、当前默认设置和入门示例见 [中文首页](../README.zh.md)。命令见[速查表](commands.md)。下文保留早期版本的实现记录，当前检索方式以 [架构手册第 5.5 节](ARCHITECTURE.md#55-按需召回和自动召回) 为准。
 
 Dream 副本就绪后，点文件名展开对照。索引 `MEMORY.md` 也可在切换前查看。
 
@@ -25,14 +25,14 @@ $DSH_HOME/cc-memory/
 
 ## 模型侧工具
 
-模型侧**只有 4 个工具**（描述 + JSON Schema 总预算 ≤3000 字符）：
+主模型可以使用四个记忆工具。
 
 | 工具 | 作用 |
 |---|---|
 | `memory_save` | 新增一条记忆（name/type/description/content）；可带 `citations`（本会话里的原话，宿主核验；含用户亲手写的原话时记为「你确认过」）；几乎重复或同主题反义只在回执里附 `advisory`，仍会写入，由模型决定是否合并 |
 | `memory_update` | 更新正文/描述；`old_text`+`content` 只替换一段，旧段落进 `## History`；同款 `advisory`；传 `name` 改名（保留 created/provenance，旧文件进回收站）；传 `delete:true` 软删除（进回收站，可恢复） |
-| `memory_read` | 读取一条记忆的当前内容（已退休/被替换的旧值不返回），附 `ageDays`；满 30 天再加 `staleness`，提醒先核实再引用 |
-| `memory_search` | 相关度排序检索（name/desc/body 权重 + phrase + recency + type/limit，返回 score/snippets） |
+| `memory_read` | 读取笔记及其适用条件，或用搜索返回的 `session-id#seq` 读取历史事件。传入 `nearby: true` 可读附近上下文 |
+| `memory_search` | 按相关度搜索记忆和 Wiki。传入 `history: true` 可查用户消息和工具回执，结果会提示覆盖或截断限制 |
 
 人类操作面（不占模型工具预算）：`/memory [status]`、`/memory dream`、`/memory undo`、`/memory session`、`/remember`、Web「记忆 / Dream / 设置」页与 HTTP API。
 
@@ -40,21 +40,21 @@ $DSH_HOME/cc-memory/
 
 ## 与 Claude Code auto memory 的对齐
 
-本项目把「日常记忆」按 Claude Code 的 auto memory 语义实现：存储布局、索引预算、项目/worktree 共享与类型体系对齐；v23 起**默认用模型 selector 召回**，**默认开启 5-turn 自动抽取**，子代理独立目录可选，但团队与 Dream 形态仍有差距。完整对照（2026-11-13 基线）见 [ARCHITECTURE §5.6](ARCHITECTURE.md#56-与-claude-code-auto-memory-的对照)。
+本项目沿用 Claude Code 的 Markdown 笔记布局和四种基础笔记类型。0.36.0 默认由主模型按需检索。可在「记忆 → 设置 → 记忆检索」改为自动附加或仅索引。
 
-**一致的默认行为**
+**当前默认行为**
 
 | 方面 | 行为 |
 |---|---|
-| 入口 | 首轮把 `MEMORY.md` **原文**注入上下文（前 200 行 / 25KB）；topic 文件不预载，每轮 selector 最多挑 5 条，实际附加受 `autoRecallMaxFiles`（默认 3）约束 |
-| 上限 | 只读前 200 行或 25KB（先到为准），超出部分不加载；写索引后若超限，写入仍成功但回执带 error，要求重写索引；索引行超过约 200 字符会截断 hook，详情留在 topic 文件 |
+| 入口 | 首轮提供规则、当前有效的置顶事实和短目录。由主模型决定是否读取正文、Wiki 或原始历史 |
+| 上限 | 项目目录和共享目录分别最多 16 行、3,072 字节。未列出的笔记仍可搜索 |
 | 位置 | 一个项目一份记忆，共用同一 git 根（含 worktree）；默认 `$DSH_HOME/cc-memory/projects/<slug>/memory/`（官方是 `~/.claude/projects/<project>/memory/`，布局同构） |
 | 格式 | `- [Title](file.md) — one-line hook`；无描述就是裸指针；`modified` 为 ISO 8601 |
 | 类型 | `user` / `feedback` / `project` / `reference` 四类 |
 | 开关 | `enabled` / `autoMemoryEnabled` 控制；`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 直接关闭 |
 | 不记什么 | 代码库能读到的（架构、路径、修 bug 过程）、一次性任务、密钥，以及 `memory-rules.md` 已写的 |
 
-**主要差异**
+**历史对照（v23，供查阅）**
 
 | 维度 | 官方（2026-11） | 本插件（v23） |
 |---|---|---|
@@ -79,6 +79,8 @@ $DSH_HOME/cc-memory/
 **写入与提示词**：`memory_save`/`memory_update` 直接落盘、无待审队列，与官方一致；默认开启的自动抽取也只走这条写入门，不另建暂存路径。提示词是 19 行紧凑手册，覆盖了官方的写入质量规则，但不是完整 auto-memory 段的等价实现。
 
 ## 斜杠命令
+
+在按需检索模式下，使用 `/memory pin <文件名.md>` 置顶一条简短事实，`/memory pin` 查看生效列表，`/memory unpin <文件名.md>` 取消置顶。共享笔记文件名前加 `user/`。每个项目最多三条，每条一行、最多 180 个字符。编辑后需重新确认并置顶。
 
 日常与排障使用精简后的命令集合，浏览、编辑、删除、规则与恢复操作收拢在 Web「记忆」面板和 HTTP API 中：
 

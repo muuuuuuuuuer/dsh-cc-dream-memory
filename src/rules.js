@@ -18,14 +18,23 @@ export const DEFAULT_RULES = '';
  * The one recording standard, shared by the main agent, the turn extractor and
  * the Dream worker: what memory is for, said once.
  */
-export const MEMORY_SELECTION = 'Record what a future session cannot recover from the repository, its history or its instruction files (or, in non-code workspaces, from existing workspace documents). When a fact lives in a repository or workspace file, record why it matters and point to the file with the note\'s `sources` field (path or path#symbol) instead of copying the value. Keep a fact when it will change a later answer or action: an explicit standing preference, style or workflow constraint, correction, dated change of state, continuing goal, decision, or useful external reference. Preserve who, when, and whether something was planned or actually happened. A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Skip facts already recorded with the same meaning.';
+export const DECISION_GUIDANCE = 'Start a note with the supported answer, source and scope. Record a lookup only when a missing fact could change a future decision. State the trigger. Name the fact and a source that can resolve it. Put literal paths and commands in backticks.';
+
+export const MEMORY_SELECTION = [
+  DECISION_GUIDANCE,
+  'Record what a future session cannot recover from the repository, its history or its instruction files (or, in non-code workspaces, from existing workspace documents). When a fact lives in a repository or workspace file, record why it matters and point to the file with the note\'s `sources` field (path or path#symbol) instead of copying the value.',
+  'Keep a fact when it will change a later answer or action: an explicit standing preference, style or workflow constraint, correction, dated change of state, continuing goal, decision, or useful external reference. Preserve who, when, and whether something was planned or actually happened.',
+  'A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Repeated actions alone establish no requirement. Keep optional steps optional, including in titles, descriptions and checklists.',
+  'Set env only for an evidenced limit stated in the note. A successful run in one environment does not imply exclusivity. Keep optional lookups and case-specific commands out of run. Distinguish the source of a standing rule from the source and duration of an exception.',
+  'Skip facts already recorded with the same meaning. A routine success that changes no future decision needs no new entry or appended example.',
+].join(' ');
 
 /**
  * For the main agent only: it saw the failure and the check that passed. The
  * turn extractor may cite only the user's words, and Dream has its own
  * recovery guidance, so neither gets this line.
  */
-export const VERIFIED_FIX_RULE = 'After a fix is verified by a passing test, a command result or another check you ran, save a procedure note: the failure signature (the error or symptom as it appeared), the action that worked, when it applies and when it does not, and how it was verified. Put the environments, the actions as run, the checks and any files the fix changed in its use fields (kind procedure); the host decides where it applies from those fields alone. When the action differs between environments, save one note per environment. A fix that was only attempted or only claimed is not a procedure.';
+export const VERIFIED_FIX_RULE = 'After a fix is verified by a check you ran, save or update a procedure only if the remedy or its conditions teach something new. Keep the failure signature, what worked, when it applies and how it was verified. Use kind procedure with reusable actions, checks, changed files and evidenced environment limits. Separate remedies that differ by environment. A fix that was only attempted or only claimed is not a procedure.';
 
 /** Upper bound accepted for one rules override (characters). */
 export const RULES_MAX_CHARS = 8000;

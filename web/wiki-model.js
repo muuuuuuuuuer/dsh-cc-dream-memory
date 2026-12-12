@@ -1,6 +1,6 @@
 // Pure Wiki helpers. normalize.js calls normalizeWiki.
 
-import { parseWikiCitation } from '../src/wiki-citations.js';
+import { parseWikiCitation } from '../src/wiki-reference.js';
 
 export const WIKI_INDEX_FILE = 'wiki_index.md';
 export const WIKI_HEALTH_KINDS = ['needs-review', 'broken-link', 'orphan', 'stale', 'unverified'];

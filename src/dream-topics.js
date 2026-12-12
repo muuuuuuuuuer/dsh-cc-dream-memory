@@ -104,7 +104,7 @@ export function dreamTopicSignals(events, dismissals, after = -1, { lookback = f
       const { command, name, directory } = call;
       // An exit status or host error is evidence. A tool call alone only records intent.
       const failed = countFailedToolResults([event]) > 0;
-      if (!failed && toolResultExitCode(event, { ran: true }) !== 0) continue;
+      if (!failed && toolResultExitCode(event, { commandTool: name }) !== 0) continue;
       const specific = !GENERIC.test(command);
       const files = (command.match(PATH) ?? []).map((file) => file.replaceAll('\\', '/'));
       if (newEvent) {

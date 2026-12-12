@@ -164,6 +164,12 @@ test('use fields of a new note are checked like added lines; edited files and ev
     .unsupportedClaims.join(), /heron rebuild --force/u);
   assert.ok(review({ before: 'Rebuild the manifest.', after: 'Rebuild the manifest.', beforeUse: { env: ['staging'] },
     afterUse: { env: ['production'] } }).impactKinds.includes('scope-change'));
+  // Literal identifiers in free text use the same Markdown convention as the body.
+  const lookup = ['If the build ID is missing, read `reports/latest.json`.'];
+  const hint = review({ beforeUse: { env: ['staging'] }, afterUse: { env: ['staging'], lookup } });
+  assert.deepEqual(hint.impactKinds, []);
+  assert.match(hint.unsupportedClaims.join(), /reports\/latest\.json/u);
+  assert.deepEqual(review({ afterUse: { lookup }, quotes: [{ quote: 'The build ID is in reports/latest.json.' }] }).unsupportedClaims, []);
   assert.deepEqual(review({ after: 'The 2026-12-02 run rebuilt the manifest.' }).unsupportedClaims, []);
 });
 

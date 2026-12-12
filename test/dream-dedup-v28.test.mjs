@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isLowSignalAutoExtracted } from '../src/dream-agent.js';
+import { dreamWorkerTools } from '../src/dream-subagent.js';
 import { buildFocus, buildSuspects } from '../src/dream-focus.js';
 import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage, messageOf } from '../src/dream-session-text.js';
 import { MEMORY_SELECTION } from '../src/rules.js';
@@ -103,6 +104,23 @@ async function dreamEnv(t, config = {}, sessionMap = null) {
 
 // ------------------------------------------------ 1. Clear role boundary
 
+test('Dream advertises only the current scope without changing the next worker', () => {
+  const schema = options => dreamWorkerTools(options).find(tool => tool.name === 'dream_submit')
+    .parameters.properties.changes;
+  const notes = schema({ scope: 'notes', allowDelete: false, retry: true });
+  assert.equal(notes.maxItems, 1);
+  assert.equal(notes.items.properties.type.enum.includes('wiki'), false);
+  assert.equal(notes.items.properties.op.enum.includes('delete'), false);
+  assert.equal(notes.items.properties.hub, undefined);
+  const wiki = schema({ scope: 'wiki' });
+  assert.deepEqual(wiki.items.properties.type.enum, ['wiki']);
+  assert.equal(wiki.items.properties.use, undefined);
+  const mixed = schema({});
+  assert.ok(mixed.items.properties.use && mixed.items.properties.hub);
+  assert.ok(mixed.items.properties.op.enum.includes('delete'));
+  assert.equal(mixed.maxItems, undefined);
+});
+
 test('role boundary: auto-extract, Dream (autoExtract on vs off), and focus prompts', async (t) => {
   const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1, autoDreamEnabled: false });
   const requests = [];
@@ -122,6 +140,15 @@ test('role boundary: auto-extract, Dream (autoExtract on vs off), and focus prom
   assert.match(req.system, /Corrections first:.*memory_update.*smallest unique text.*old_text/u);
   assert.match(req.system, /Omit correction dates and old values/u);
   assert.match(req.system, /Leave unverified troubleshooting lessons and assistant "fixed"\/"done" claims to Dream/u);
+  assert.match(req.system, /Preloaded current notes count as read/u);
+  assert.doesNotMatch(req.messages[0].content[0].text, /read a note before editing it/u);
+  const update = req.tools.find(tool => tool.name === 'memory_update');
+  assert.ok(update.parameters.required.includes('citations'));
+  assert.doesNotMatch(update.description, /delete/u);
+  for (const field of ['why', 'delete', 'expectedHash', 'recheckSources']) {
+    assert.equal(update.parameters.properties[field], undefined);
+    assert.ok(env.definitions.get('memory_update').parameters.properties[field], 'foreground retains ' + field);
+  }
 
   // Dream prompt with autoExtract: true vs false
   const d1 = await dreamEnv(t, { autoExtract: true });
@@ -129,15 +156,18 @@ test('role boundary: auto-extract, Dream (autoExtract on vs off), and focus prom
   assert.equal(d1.prompts.length, 1);
   assert.ok(d1.prompts[0].includes(MEMORY_SELECTION));
   assert.match(d1.prompts[0], /Lessons that span sessions/u);
-  assert.match(d1.prompts[0], /Each change may include a short rationale stating what future mistake it prevents or what repeated investigation it saves/u);
-  assert.match(d1.prompts[0], /Auto-extract already captures explicit single-session preferences, commands, decisions and references during the conversation\./u);
-  assert.match(d1.prompts[0], /ask what future mistake it prevents or what repeated investigation it saves, and state that briefly in rationale/u);
+  assert.match(d1.prompts[0], /Give each change a short rationale stating what future mistake it prevents or what repeated investigation it saves/u);
+  assert.doesNotMatch(d1.prompts[0], /may include a short rationale/u);
+  assert.match(d1.prompts[0], /already auto-extracted.*Repair missed corrections/u);
+  assert.match(d1.prompts[0], /Only an explicit restriction justifies a prohibition/u);
+  assert.match(d1.prompts[0], /Call structured_output .*only when the host asks/u);
 
   const d2 = await dreamEnv(t, { autoExtract: false });
-  await d2.run();
+  await d2.run({ proposalScope: 'notes' });
   assert.equal(d2.prompts.length, 1);
   assert.match(d2.prompts[0], /Auto-extract is off, so also preserve durable single-session facts that will change future answers or actions\./u);
-  assert.doesNotMatch(d2.prompts[0], /Auto-extract already captures/u);
+  assert.match(d2.prompts[0], /may propose ordinary notes only/u);
+  assert.doesNotMatch(d2.prompts[0], /already auto-extracted|Create a new Wiki guide|Name pages wiki_/u);
 
   // dream-focus prompt removes redundant durable-new-facts sentence
   await d1.pctx.store.writeRawEntry('project_port.md', { name: 'Port', type: 'project', body: 'Use port 4000.' });

@@ -281,6 +281,7 @@ test('the first turn states that memory exists', async (t) => {
   await waitFor(() => /<instructions>/.test(agentText(agent)));
   const text = agentText(agent);
   assert.match(text, /You have a persistent memory directory for this project\./, 'the model is told memory exists');
-  assert.match(text, /Do not save secrets, one-off tasks/, 'the save/skip rule travels with it');
+  assert.match(text, /Skip secrets and one-off overrides/, 'the save/skip rule travels with it');
+  assert.match(text, /update that note now with memory_update/, 'corrections target the existing note');
 });
 

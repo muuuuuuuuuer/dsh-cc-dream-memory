@@ -33,7 +33,7 @@ import { retrievalTokens } from './retrieval-terms.js';
 import { buildSearchIdf, buildSearchSnippets, prepareSearchQuery, scoreSearchEntry, searchSnippets, searchTokens } from './store-search.js';
 import { readMetrics } from './metrics.js';
 import { normalizeForMatch } from './dream-evidence.js';
-import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
+import { parseWikiCitation, sameWikiConditions, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
 import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
 import { bodyHashOf } from './verification-ledger.js';
 import { withFileLock } from './lock.js';
@@ -300,7 +300,7 @@ function sourcesOf(data) {
 
 /** The strings of a write's `use`, appended to the text the secret scan reads. */
 function useText(use) {
-  return use ? `\n${[...(use.run ?? []), ...(use.verify ?? []), ...(use.edit ?? []), ...(use.avoid ?? [])].join('\n')}` : '';
+  return use ? `\n${[...(use.run ?? []), ...(use.lookup ?? []), ...(use.verify ?? []), ...(use.edit ?? []), ...(use.avoid ?? [])].join('\n')}` : '';
 }
 
 /** The source-check fields of a list item (camelCase) in frontmatter form, for `checkEntrySources`. */
@@ -436,10 +436,10 @@ function referencedFile(line) {
   return match[1].trim();
 }
 
-/** What the injected index appends to the line of a note that needs a check before use. */
+/** Provenance alone is not a warning. Snapshots and live files have priority. */
 const INDEX_MARKERS = Object.freeze({
-  sources: ' (source-linked: check the current source before use)',
-  evidence: ' (evidence-linked: inspect its sources before use)',
+  sources: ' (source-linked: memory_read checks for changes)',
+  evidence: ' (evidence-linked)',
   snapshot: ' (historical observation: verify the current state before use)',
 });
 
@@ -1307,10 +1307,11 @@ export class MemoryStore {
     const modified = new Map();
     const preferences = new Set();
     const replacements = new Map(await mapNoteFiles(files, async (file) => {
+      if (limits.compact && limits.pinned?.has(file)) return [file, ''];
       const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
       if (!entry) return undefined;
       modified.set(file, entry.modified);
-      if (entry.historical || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
+      if (!isCurrentPage(entry) || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
       if (limits.compact && ['feedback', 'user'].includes(entry.type)) preferences.add(file);
       if (isWikiFile(file) && limits.wikiCorrections !== undefined
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions, { sourceRoot: limits.sourceRoot, citedQuotes: entry.citedQuotes })) return [file, ''];
@@ -1318,9 +1319,9 @@ export class MemoryStore {
       // agent and the recall selector rely on); a short marker is appended.
       // The prompt index is cached for the session, while source files can
       // change independently, so memory_read does the actual check.
-      if (entry.evidenceSessions?.length) return [file, { suffix: INDEX_MARKERS.evidence }];
       if (entry.snapshot) return [file, { suffix: INDEX_MARKERS.snapshot }];
-      return entry.sources?.length > 0 ? [file, { suffix: INDEX_MARKERS.sources }] : undefined;
+      if (entry.sources?.length) return [file, { suffix: INDEX_MARKERS.sources }];
+      return entry.evidenceSessions?.length ? [file, { suffix: INDEX_MARKERS.evidence }] : undefined;
     }));
     if (replacements.size > 0) {
       text = lines.flatMap((line) => {
@@ -1351,13 +1352,13 @@ export class MemoryStore {
     const { target } = await this._canonicalTarget(file, normalized);
     const raw = await this._readContent(target);
     if (raw === undefined) return '';
-    return bodyHashOf(parseFrontmatter(raw).body);
+    const { body, data } = parseFrontmatter(raw);
+    return wikiSourceVersion(body, data);
   }
 
   /**
-   * Cited notes whose body changed since the page was written. A note that changed but still holds every
-   * sentence the page quoted from it (checked locally, no model) counts as unchanged; only a note that lost
-   * a quoted sentence is returned. `citedQuotes` is the page's `file=quote` list.
+   * A changed source needs review unless the conditions still match and every
+   * quoted sentence remains in the current text. History does not count.
    */
   async wikiModifiedSources(cited, citedVersions, knownHashes, citedQuotes) {
     const expected = Array.isArray(citedVersions) ? parseSourceVersions(citedVersions) : (citedVersions ?? {});
@@ -1371,7 +1372,7 @@ export class MemoryStore {
         ? knownHashes.get(file)
         : await this.entryBodyHash(file, 'project').catch(() => '');
       if (!currentHash || currentHash === version) continue;
-      if (await this.wikiMissingQuotes(file, citedQuotes).then((missing) => missing === 0)) continue;
+      if (sameWikiConditions(version, currentHash) && await this.wikiMissingQuotes(file, citedQuotes) === 0) continue;
       modified.push(file);
     }
     return modified;
@@ -1386,7 +1387,7 @@ export class MemoryStore {
     if (quotes.length === 0) return -1;
     const entry = await this.readEntry(file, 'project').catch(() => null);
     if (!entry) return -1;
-    const text = normalizeForMatch(entry.body);
+    const text = normalizeForMatch(currentBody(entry.body));
     return quotes.filter((quote) => !text.includes(normalizeForMatch(quote))).length;
   }
 
@@ -1402,7 +1403,7 @@ export class MemoryStore {
       try {
         const { name, target } = await this._canonicalTarget(file, 'project');
         const note = await this._loadMeta(name, target, false);
-        if (!note || note.historical) return file;
+        if (!note || !isCurrentPage(note)) return file;
         return (await this.checkEntrySources(sourceFieldsOf(note), { sourceRoot })).needsReview ? file : undefined;
       } catch {
         return file;
@@ -2185,7 +2186,8 @@ export class MemoryStore {
             const noteTarget = path.join(this._scopeDir(scope), noteFile);
             const noteRaw = await this._readText(noteTarget);
             if (noteRaw === undefined) return '';
-            const hash = bodyHashOf(parseFrontmatter(noteRaw).body);
+            const parsed = parseFrontmatter(noteRaw);
+            const hash = wikiSourceVersion(parsed.body, parsed.data);
             return hash ? `${noteFile}=${hash}` : '';
           }));
           const citedVersions = pairs.filter(Boolean);
@@ -2539,7 +2541,7 @@ export class MemoryStore {
     const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.trunc(offsetValue)) : 0;
     const typeFilter = MEMORY_TYPES.includes(options.type) ? options.type : '';
     const currentOnly = options.currentOnly === true;
-    const searchQuery = prepareSearchQuery(text);
+    const searchQuery = prepareSearchQuery(text, { aliases: options.aliases });
     const now = Date.now();
     const dir = this._scopeDir(scope);
     const entries = await this.listEntries(scope);

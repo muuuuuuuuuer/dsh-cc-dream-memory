@@ -113,7 +113,9 @@ async function parseLedgerFile(store, scope, { strict = false } = {}) {
   for (const [file, record] of Object.entries(parsed?.entries ?? {})) {
     if (isFieldRecord(record)) entries[file] = record;
   }
-  return { version: LEDGER_VERSION, entries };
+  const pins = Array.isArray(parsed?.pins) ? parsed.pins.filter(pin =>
+    typeof pin?.file === 'string' && typeof pin.hash === 'string').slice(0, 3) : [];
+  return { version: LEDGER_VERSION, entries, ...(pins.length ? { pins } : {}) };
 }
 
 /** Read the ledger; a missing or unreadable file means "nothing verified". */
@@ -122,7 +124,25 @@ export async function readLedger(store, scope = 'project') {
 }
 
 async function writeLedger(store, scope, ledger) {
-  await store._atomicWrite(ledgerPath(store, scope), `${JSON.stringify({ version: LEDGER_VERSION, entries: ledger.entries }, null, 2)}\n`);
+  await store._atomicWrite(ledgerPath(store, scope), `${JSON.stringify(ledger, null, 2)}\n`);
+}
+
+// Human-selected opening references are project-local and separate from
+// verification. A pin grants neither trust nor authority over tool calls.
+export async function setOpeningPin(store, file, hash, stale = []) {
+  const key = ledgerPath(store, 'project');
+  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
+    const ledger = await parseLedgerFile(store, 'project', { strict: true });
+    const pins = (ledger.pins ?? []).filter(pin => pin.file !== file
+      && !stale.some(old => old.file === pin.file && old.hash === pin.hash));
+    if (hash) {
+      if (pins.length >= 3) throw new Error('Three pins already set. Unpin one with /memory unpin <file>.');
+      pins.push({ file, hash });
+    }
+    if (pins.length) ledger.pins = pins;
+    else delete ledger.pins;
+    await writeLedger(store, 'project', ledger);
+  }, { strict: true, reclaimDeadOwner: true }));
 }
 
 /**

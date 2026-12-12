@@ -44,6 +44,10 @@ function OpeningPreview({ backend, mode, t }) {
   h('summary', null, t('settings.preview')),
   open && !data ? h('p', { role: 'status' }, t(data === null ? 'settings.previewFailed' : 'detail.loading')) : null,
   data ? h(React.Fragment, null,
+    data.pins?.length ? h('div', { className: 'ccm-directory' },
+      h('strong', null, t('settings.pinnedFacts')),
+      h('pre', { className: 'ccm-mono' }, data.pins.map(pin => `${pin.file} · ${pin.text}`).join('\n')),
+    ) : null,
     h(Directory, { index: data.index, title: t('settings.projectIndex'), t }),
     h(Directory, { index: data.userIndex, title: t('settings.userIndex'), t }),
   ) : null);

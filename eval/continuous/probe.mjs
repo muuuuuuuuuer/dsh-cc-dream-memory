@@ -3,7 +3,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createMemoryPlugin } from '../../index.js';
 import { VERSION } from '../../src/meta.js';
-import { tasks, checkpoints, digest, lineFor } from './series.mjs';
+const month = process.env.CC_PRESS_MONTH === '1';
+const { tasks, checkpoints, digest, lineFor } = await import(month ? './month.mjs' : './series.mjs');
 
 export const inject = ['tools','systemPrompt','sessionController','sessionQuery','agents','agentDefaultModel'];
 const root = process.env.CC_HOST_AUTO_ROOT;
@@ -70,7 +71,7 @@ async function main(ctx) {
     phase='dream-'+q;
     const {id,agent}=await open([]);
     await project.state.setSessionFlag(id,'learn',false);
-    const ids=report.trials.slice(q===4?0:4).map(r=>r.id);
+    const ids=report.trials.slice(report.dreams.at(-1)?.q ?? 0).map(r=>r.id);
     const start=Date.now();
     progress('starting Dream '+q);
     const run=await rt.startDream(project,{agent,sessionId:id,trigger:'manual',reviewSessionIds:ids});
@@ -108,7 +109,7 @@ async function main(ctx) {
     const {id}=await open(allowed);
     progress('starting '+phase);
     const started=Date.now();
-    await ctrl.prompt({sessionId:id,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:task.prompt}]},AbortSignal.timeout(30000));
+    await ctrl.prompt({sessionId:id,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:task.prompt}]},AbortSignal.timeout(month?120000:30000));
     let events=[], end;
     while(Date.now()-started<180000) {
       events=(await query.readSession(id))?.events ?? [];

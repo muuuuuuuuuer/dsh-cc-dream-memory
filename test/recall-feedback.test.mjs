@@ -101,6 +101,8 @@ test('memory_read warns about the same failed check for a guide and its note wit
     assert.match(reply.body, /Build with make/);
     assert.equal((await read(name, 'Build on production')).applicability.verdict, 'usable');
   }
+  assert.equal((await read(file, 'Build on production')).outcomes, undefined);
+  assert.equal((await read(file, 'Build on staging')).outcomes.failed, 1);
   await pctx.state.setSessionFlag('failed', 'learn', false);
   assert.equal((await read(guide, 'Build on staging')).applicability.verdict, 'usable');
   assert.equal((await read(file, 'Build on staging')).outcomes, undefined);

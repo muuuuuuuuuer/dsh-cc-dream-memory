@@ -133,8 +133,9 @@ test('applicability is set operations on the use fields; prose is not read for e
   assert.equal(verdict(notProd, 'deploy the release'), 'verify-first');
   assert.equal(verdict(staging, '预发布失败'), 'usable');
   assert.equal(verdict(notProd, 'run in staging'), 'usable');
-  // A plain fact with an environment is filtered but never held for verification.
-  assert.equal(verdict({ env: ['staging'] }, 'deploy the release'), 'usable');
+  // A fact carries its declared scope even without a procedure or a command.
+  assert.equal(verdict({ env: ['staging'] }, 'deploy the release'), 'verify-first');
+  assert.equal(verdict({ env: ['staging'] }, 'deploy to staging'), 'usable');
   assert.equal(verdict({ env: ['staging'] }, 'deploy to production'), 'scope-mismatch');
   // Words in the body no longer decide anything: neither negations nor environments.
   assert.equal(verdict({ kind: 'procedure' }, 'deploy to production', 'Applies when: staging only, not production'), 'usable');

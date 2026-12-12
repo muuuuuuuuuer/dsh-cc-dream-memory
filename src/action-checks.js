@@ -12,10 +12,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isInjectedEvent } from './citation.js';
-import { contentToText, EDIT_TOOL_RE, editedPaths, editPath, exitCodeOf, toolCommandOf } from './dream-session-text.js';
-import { environmentBits, environmentName, environmentsIn, useLine } from './memory-applicability.js';
+import { EDIT_TOOL_RE, editedPaths, editPath, isShellTool, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { declaredEnvironments, environmentBits, environmentName, useLine } from './memory-applicability.js';
 import { isCurrentPage } from './memory-body.js';
-import { commandKey, recordText } from './recall-events.js';
+import { memorySourcePolicy } from './memory-source-policy.js';
+import { commandKey } from './recall-events.js';
 import { unresolvedOutcome, visibleFeedback } from './recall-outcomes.js';
 import { matchesRecord, readLedger, ruleHashOf } from './verification-ledger.js';
 import { warn } from './log.js';
@@ -30,6 +31,7 @@ const oneLine = (value, limit = 160) => String(value ?? '').replace(/\s+/gu, ' '
 
 /** The shell command of a call, when it has one. */
 function commandOf(exec) {
+  if (!isShellTool(exec?.name)) return '';
   const args = exec?.arguments;
   const command = typeof args === 'object' ? toolCommandOf(args) : '';
   return command.trim() !== '' && command.length <= 4_000 ? command.trim() : '';
@@ -48,17 +50,10 @@ function filesOf(exec) {
  * trailing `[exit code: N]` of the rendered text (no marker means 0). A call the tool itself failed or
  * a background job tells nothing about the command: null.
  */
-export function exitStatusOf(result) {
+export function exitStatusOf(result, commandTool = 'shell') {
   if (!result || result.isError === true || result.error != null) return null;
-  const value = result.value;
-  if (value?.kind === 'background') return null;
-  const reported = exitCodeOf(result);
-  if (value?.kind === 'foreground') {
-    const code = reported ?? null;
-    return { code, ok: code === 0 && !value.timedOut && !value.aborted };
-  }
-  if (/\[killed by signal:/iu.test(contentToText(result.content))) return { code: null, ok: false };
-  const code = reported ?? 0;
+  if (result.value?.kind === 'background') return null;
+  const code = toolResultExitCode({ data: { message: result } }, { commandTool }) ?? null;
   return { code, ok: code === 0 };
 }
 
@@ -109,16 +104,18 @@ export function registerActionChecks(ctx, runtime) {
   }
 
   async function notesOf(layer) {
-    return (await layer.store.listEntries('project').catch(() => [])).filter((entry) => entry.type !== WIKI_TYPE && isCurrentPage(entry));
+    return (await layer.store.listEntries('project').catch(() => []))
+      .filter(entry => entry.type !== WIKI_TYPE && !entry.snapshot && isCurrentPage(entry));
   }
 
   /** The date a note's words were written or confirmed by the user, when its present text is what they held. */
   async function userWrittenOn(project, entry) {
     const record = (await readLedger(project.store, 'project')).entries[entry.file];
-    if (!['user-explicit', 'user-citation'].includes(record?.source)) return null;
+    if (record?.source !== 'user-explicit') return null;
     const read = await project.store.readEntry(entry.file).catch(() => null);
+    if (!read || read.revision !== entry.revision || (await project.store.checkEntrySources(read.frontmatter)).needsReview) return null;
     // The proof covers the rule fields too; a record made before they were hashed proves only the text.
-    return read && record.rulesHash === ruleHashOf(read.frontmatter) && matchesRecord(record, { name: read.frontmatter?.name, description: read.frontmatter?.description, body: read.body })
+    return record.rulesHash === ruleHashOf(read.frontmatter) && matchesRecord(record, { name: read.frontmatter?.name, description: read.frontmatter?.description, body: read.body })
       ? String(record.date ?? '') || 'an earlier day' : null;
   }
 
@@ -128,19 +125,24 @@ export function registerActionChecks(ctx, runtime) {
    * limited to environments is only an annotation.
    */
   async function rulesMet(project, command) {
-    const named = environmentsIn(command);
+    const named = declaredEnvironments(command);
     const layers = [{ layer: project, scope: 'project' }];
     const user = await runtime.userContext?.(project);
     if (user?.store) layers.push({ layer: user, scope: 'user' });
     const met = [];
     for (const { layer, scope } of layers) {
       for (const entry of await notesOf(layer)) {
+        if (!entry.avoid?.length && !entry.not_env?.length) continue;
         const env = environmentBits(entry.env);
         const notEnv = environmentBits(entry.not_env);
         const avoided = (entry.avoid ?? []).find((rule) => startsWith(command, rule));
         const own = avoided || (entry.run ?? []).some((rule) => startsWith(command, rule));
-        if (notEnv && named && (named & ~notEnv) === 0 && own) {
+        if (own && (env & notEnv)) {
+          met.push({ entry, scope, hard: false, rule: 'conflicting environment limits; check the source' });
+        } else if (notEnv && named && (named & ~notEnv) === 0 && own) {
           met.push({ entry, scope, hard: scope === 'project', rule: `not for ${entry.not_env.join('/')}` });
+        } else if (own && notEnv && !named) {
+          met.push({ entry, scope, hard: false, rule: `not for ${entry.not_env.join('/')}; the environment of this command is not known` });
         } else if (avoided && (!env || (named && (named & ~env) === 0))) {
           met.push({ entry, scope, hard: scope === 'project', rule: `avoid \`${avoided}\`` });
         } else if (avoided && env && !named) {
@@ -159,17 +161,19 @@ export function registerActionChecks(ctx, runtime) {
     const { project, session } = ready;
     const { met, named } = await rulesMet(project, command);
     if (met.length === 0) return null;
+    const allowed = await memorySourcePolicy(runtime, project);
     const key = commandKey(command);
     const callId = exec.callId;
     const notes = [];
     let denial = null;
     for (const item of met) {
+      if (!await allowed(item.entry)) continue;
       const date = item.hard ? await userWrittenOn(project, item.entry) : null;
       if (date && !denial) denial = { ...item, date };
       else notes.push(`${item.entry.file}: ${item.rule}${item.scope === 'user' ? ' (your notes for all projects)' : ''}`);
     }
     if (denial && session.denied.has(key)) {
-      // The same command again, unchanged: it runs, and how it ends says whether the rule was right.
+      // A successful retry does not establish that the user changed their mind.
       session.resends.set(callId, session.denied.get(key));
       return null;
     }
@@ -180,7 +184,7 @@ export function registerActionChecks(ctx, runtime) {
         original: session.lastFail, rule: denial.rule };
       session.denied.set(key, info);
       session.open = { ...info, rerouted: '', recovered: false };
-      void project.state?.countBlock?.('blockDenied').catch(() => {});
+      if (ready.learn) void project.state?.countBlock?.('blockDenied').catch(() => {});
       return `Blocked by memory note ${denial.entry.file} (${denial.rule}), which you wrote on ${denial.date}. `
         + 'If this command really must run, send it again unchanged.';
     }
@@ -203,17 +207,13 @@ export function registerActionChecks(ctx, runtime) {
   async function writeback(ready, exec, status) {
     const { project, session, learn } = ready;
     const key = commandKey(commandOf(exec));
-    const count = (kind) => project.state?.countBlock?.(kind).catch(() => {});
+    const count = (kind) => learn && project.state?.countBlock?.(kind).catch(() => {});
     const resent = session.resends.get(exec.callId);
     if (resent) {
       session.resends.delete(exec.callId);
       session.open = null;
-      if (status.ok) {
-        await count('blockWrong');
-        if (learn) await record(ready, resent, 'contradicted', { record: { block: recordText(resent.command) } });
-      } else {
-        await count('blockHeld');
-      }
+      // Keep the existing counter keys for stored statistics only.
+      await count(status.ok ? 'blockWrong' : 'blockHeld');
       return;
     }
     const open = session.open;
@@ -231,18 +231,21 @@ export function registerActionChecks(ctx, runtime) {
   function anchorLines(ready, project, files) {
     const lines = [];
     const snapshot = visibleFeedback(project.state?.snapshot?.());
-    return notesOf(project).then((notes) => {
+    return notesOf(project).then(async (notes) => {
+      let allowed;
       for (const entry of notes) {
         if (lines.length >= MAX_ANNOTATED || ready.session.anchored.has(entry.file)) continue;
         const wanted = [...(entry.edit ?? []), ...(entry.sources ?? [])];
         const file = files.find((path) => wanted.some((item) => sameFile(path, item)));
         if (!file) continue;
+        allowed ??= await memorySourcePolicy(runtime, project);
+        if (!await allowed(entry)) continue;
         ready.session.anchored.add(entry.file);
         const scope = useLine({ kind: entry.kind, env: entry.env, notEnv: entry.not_env });
         const failure = unresolvedOutcome(snapshot, entry.file, entry.revision);
         const step = failure?.verification ?? failure?.action;
         lines.push(`Memory note ${entry.file} covers ${file}${scope ? ` (${scope})` : ''}.`
-          + (failure ? ` Unreviewed ${failure.block ? 'block that the unchanged command then passed' : failure.kind === 'contradicted' ? 'correction' : 'failure'} in ${failure.environment || 'an unconfirmed environment'}`
+          + (failure ? ` Unreviewed ${failure.kind === 'contradicted' ? 'correction' : 'failure'} in ${failure.environment || 'an unconfirmed environment'}`
             + `${step ? `: ${oneLine(step.command, 80)}${Number.isSafeInteger(step.exitCode) ? ` exited ${step.exitCode}` : ''}` : ''}. Check it before relying on the note.` : ''));
       }
       return lines;
@@ -259,13 +262,13 @@ export function registerActionChecks(ctx, runtime) {
     session.annotations.delete(callId);
     const command = commandOf(exec);
     if (command) {
-      const status = exitStatusOf(result);
-      if (status) {
+      const status = exitStatusOf(result, exec.name);
+      if (status && Number.isSafeInteger(status.code)) {
         await writeback(ready, exec, status);
         const key = commandKey(command);
         if (!status.ok) session.lastFail = { key, command };
         else if (session.lastFail?.key === key) session.lastFail = null;
-      }
+      } else session.resends.delete(callId);
     } else if (result?.isError !== true) {
       const files = filesOf(exec);
       if (files.length > 0) lines.push(...await anchorLines(ready, project, files));
@@ -283,7 +286,7 @@ export function registerActionChecks(ctx, runtime) {
     }),
     ctx.on('tools/pre-execute', async (exec, next) => {
       const decision = await next();
-      if (decision?.kind === 'deny' || decision?.kind === 'cancel') return decision;
+      if (decision?.kind !== 'allow') return decision;
       try {
         const reason = await checkCommand(exec);
         if (reason) return { kind: 'deny', reason };

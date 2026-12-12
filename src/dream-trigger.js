@@ -71,7 +71,7 @@ export function latestDreamTrigger(events, after = -1, settledCorrections = new 
       if (countFailedToolResults([event])) {
         failures.set(call.scope, { ...call, result: event });
         pendingVerify.delete(call.scope);
-      } else if (toolResultExitCode(event, { ran: Boolean(call.command) }) === 0) {
+      } else if (toolResultExitCode(event, { commandTool: call.event.data.name }) === 0) {
         const pending = pendingVerify.get(call.scope);
         if (pending && call.command === pending.failureCommand && call.event.seq > pending.afterSeq) {
           pendingVerify.delete(call.scope);

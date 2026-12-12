@@ -206,8 +206,8 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
   assert.match(await env.pctx.store.indexText('project'), /Default deployment region is west/u);
   const injected = (await env.pctx.store.injectedIndex('project')).text;
   assert.ok(injected.includes(`](${note.file})`));
-  // The line stays, with a marker that the note is source-linked and must be checked before use.
-  assert.match(injected, /Default deployment region is west \(source-linked: check the current source before use\)/u);
+  // Reading the linked note checks its stored file fingerprint.
+  assert.match(injected, /Default deployment region is west \(source-linked: memory_read checks for changes\)/u);
 
   // Mutate the value while keeping exact filename and symbol name.
   await fs.writeFile(deployFile, "export const DEPLOY_REGION = 'central';\n", 'utf8');

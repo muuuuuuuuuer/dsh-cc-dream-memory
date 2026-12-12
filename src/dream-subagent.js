@@ -53,7 +53,7 @@ const citation = {
 const submitSchema = {
   type: 'object',
   properties: {
-    done: { type: 'boolean', description: 'true ends the run. Call it once, after the last changes.' },
+    done: { type: 'boolean', description: 'Request completion after changes. Follow the reply and resubmit done if asked.' },
     skipped_sessions: { type: 'array', items: { type: 'string' }, description: 'Offered sessions you screened with nothing reusable, or preloaded session digests you finished reviewing (even when cited). They count as reviewed without calling dream_read_session.' },
     changes: {
       type: 'array',
@@ -75,13 +75,14 @@ const submitSchema = {
           sources: { type: 'array', items: { type: 'string' }, description: 'Repo-relative paths or path#symbol (max 10) the note depends on: anchors that say where to look, not a copy of the file. Replaces the sources of the note; leave it out to keep them.' },
           use: {
             type: 'object',
-            description: 'Notes only. How a procedure or snapshot is used; the host decides where it applies from these fields alone, never from the text. Replaces all of them: dream_read_note shows the current ones; leave it out to keep them.',
+            description: 'Notes only. Replaces all use fields shown by dream_read_note. Omit to preserve them. Ground limits and reusable actions in the cited sources.',
             properties: {
               kind: { type: 'string', enum: USE_KINDS },
-              env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Environments it applies in; leave out for any.' },
+              env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Explicit applicability limits. Omit when only the environment of past runs is known.' },
               not_env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Environments it must not be used in.' },
-              run: { type: 'array', items: { type: 'string' }, description: 'Actions to take: each command exactly as the tool received it, without the tool name, or "<tool> <action>" for a tool called with an action.' },
-              verify: { type: 'array', items: { type: 'string' }, description: 'Checks that show it worked, in the same form.' },
+              run: { type: 'array', items: { type: 'string' }, description: 'Reusable actions only. Omit optional lookups and case-specific examples. Use exact commands or "<tool> <action>".' },
+              lookup: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Optional. For each recurring uncertainty give its trigger, missing fact and the source that can answer it.' },
+              verify: { type: 'array', items: { type: 'string' }, description: 'Outcome checks after the action, in the same form.' },
               edit: { type: 'array', items: { type: 'string' }, description: 'Repo-relative files the remedy changes.' },
               avoid: { type: 'array', items: { type: 'string' }, description: 'Commands the user ruled out, as they wrote them. Leave out unless the user said so.' },
             },
@@ -176,7 +177,25 @@ function searchTools({ searchSessions, searchEvents, readEvent, eventDelivered }
   ];
 }
 
-export function dreamWorkerTools({ readSession, sessionDelivered, readNote, noteDelivered, listNotes, submit, search, retry = false }) {
+export function dreamWorkerTools({ readSession, sessionDelivered, readNote, noteDelivered, listNotes, submit, search, retry = false, scope, allowDelete = true }) {
+  // Match the advertised operations to this run without mutating other workers.
+  const parameters = structuredClone(submitSchema);
+  const changes = parameters.properties.changes;
+  const fields = changes.items.properties;
+  if (retry) changes.maxItems = 1;
+  if (scope === 'notes') {
+    fields.type = { type: 'string', enum: fields.type.enum.filter(type => type !== 'wiki') };
+    delete fields.category;
+    delete fields.hub;
+  } else if (scope === 'wiki') {
+    fields.type.enum = ['wiki'];
+    delete fields.use;
+  }
+  if (!allowDelete) {
+    fields.op = { type: 'string', enum: ['write', 'add', 'edit'] };
+    delete fields.moved_to;
+    fields.retire.description = 'Set true only to hide the entire page with a non-current status.';
+  }
   return [
     {
       name: 'dream_read_session',
@@ -224,10 +243,8 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
     },
     {
       name: 'dream_submit',
-      description: 'Propose note changes, each backed by citations, and declare screened sessions. Submit one note per call: a large call can arrive as invalid JSON and is lost whole. May be called several times. Call with done: true when finished.',
-      parameters: retry ? { ...submitSchema, properties: { ...submitSchema.properties,
-        changes: { ...submitSchema.properties.changes, maxItems: 1 },
-      } } : submitSchema,
+      description: 'Propose one cited change per call. Request completion with done: true. Wait for confirmation before structured_output.',
+      parameters,
       execute: retry ? (args, exec) => args?.changes?.length > 1
         ? 'ERROR: send one change per call. Nothing was applied.' : submit(args, exec) : submit,
     },

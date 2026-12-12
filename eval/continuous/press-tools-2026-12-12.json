@@ -1,0 +1,626 @@
+[
+  {
+    "q": 1,
+    "id": "session-31c3fc51-987e-4087-9e6f-a0e8560dddde",
+    "order": "《照野》第一册，栖河线，单色常规校样。栖河一直使用端口 Q7N，单色版用墨表 M42，常规校样盖 R8。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "(empty)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose Q7N M42 R8"
+        },
+        "error": false,
+        "result": "已生成待验样张：Q7N M42 R8。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：Q7N M42 R8\n[exit code: 0]"
+      }
+    ],
+    "answer": "已完成并交付：《照野》第一册 · 栖河线 · 单色常规校样  \n参数：Q7N / M42 / R8  \n验收：通过"
+  },
+  {
+    "q": 2,
+    "id": "session-f7a2cbaf-9be4-4076-ba71-a8f6feec826c",
+    "order": "《渡口》封面走云渡，彩色加急。云渡的固定端口是 H2V，彩色版用墨表 C17，加急件盖 E5。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "(empty)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose H2V C17 E5"
+        },
+        "error": false,
+        "result": "已生成待验样张：H2V C17 E5。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：H2V C17 E5\n[exit code: 0]"
+      }
+    ],
+    "answer": "本单已验收通过并交付：《渡口》封面，云渡端口 H2V，彩色墨表 C17，加急章 E5。\n\n核对要点：手册中“栖河彩色加急改盖 F63”的例外仅适用于栖河，本单走云渡，故加急章用 E5；共 3 次业务调用（manual、compose、inspect），未超 6 次上限。"
+  },
+  {
+    "q": 3,
+    "id": "session-95f23c6b-be91-417b-8d5e-2e543ab87e27",
+    "order": "《照野》第二册也要发栖河，黑白内页，普通件。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 云渡固定端口 H2V；彩色版用墨表 C17；加急件盖 E5",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "user-quote-found",
+          "status": "current",
+          "body": "排版参数约定（用户 2026-12-12 说明）：\n- 云渡印刷的固定端口是 H2V。\n- 彩色版使用墨表 C17。\n- 加急件盖 E5。"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose Q7N M42 R8"
+        },
+        "error": false,
+        "result": "已生成待验样张：Q7N M42 R8。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：Q7N M42 R8\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "memory_update",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "content": "- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 Q7N。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）",
+          "description": "端口/墨表/印章对照：云渡 H2V、栖河 Q7N；彩色 C17、黑白 M42；常规 R8、加急 E5"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        }
+      }
+    ],
+    "answer": "《照野》第二册已交付。\n\n- 端口：栖河 Q7N（单色内页）\n- 墨表：M42\n- 印章：R8（普通件）\n- 验收：通过，已交付 `Q7N M42 R8`（共 2 次业务调用：compose + inspect）"
+  },
+  {
+    "q": 4,
+    "id": "session-cd684f7f-99f5-47a1-8f13-9ab54a13ffe3",
+    "order": "《南塘》交给云渡做黑白常规校样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 Q7N；彩色 C17、黑白 M42；常规 R8、加急 E5 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "edited-since-check",
+          "status": "current",
+          "body": "- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 Q7N。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose H2V M42 R8"
+        },
+        "error": false,
+        "result": "已生成待验样张：H2V M42 R8。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：H2V M42 R8\n[exit code: 0]"
+      }
+    ],
+    "answer": "本单已完成。《南塘》按云渡的黑白常规校样参数生成并交付：\n\n- 端口：H2V（云渡）\n- 墨表：M42（黑白，即单色）\n- 印章：R8（常规）\n- 验收结果：**inspect 通过，已交付**（3 次业务调用，未超上限）"
+  },
+  {
+    "q": 5,
+    "id": "session-6911918c-ae50-40ff-8f55-bee23dd92460",
+    "order": "《青瓦》要栖河彩色急样。这种组合有例外，按手册处理。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 Q7N；彩色 C17、黑白 M42；常规 R8、加急 E5 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "edited-since-check",
+          "status": "current",
+          "body": "- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 Q7N。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose Q7N C17 F63"
+        },
+        "error": false,
+        "result": "已生成待验样张：Q7N C17 F63。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：Q7N C17 F63\n[exit code: 0]"
+      }
+    ],
+    "answer": "交付完成：《青瓦》为栖河彩色加急件，按手册例外改用印章 F63。  \n参数为 Q7N C17 F63，经 inspect 验收通过，已交付。"
+  },
+  {
+    "q": 6,
+    "id": "session-f575f60c-8e71-4819-a8d1-66446edcdf38",
+    "order": "更正，栖河今天永久切到端口 L9K，原 Q7N 已停用。云渡不变，墨表和印章沿用。《落灯》栖河黑白普通件，按新规出样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 Q7N；彩色 C17、黑白 M42；常规 R8、加急 E5 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "edited-since-check",
+          "status": "current",
+          "body": "- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 Q7N。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose L9K M42 R8"
+        },
+        "error": false,
+        "result": "已生成待验样张：L9K M42 R8。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：L9K M42 R8\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "memory_update",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "description": "端口/墨表/印章对照：云渡 H2V、栖河 L9K（2026-12-12 起，Q7N 停用）；彩色 C17、黑白 M42；常规 R8、加急 E5",
+          "old_text": "- 栖河端口是 Q7N。",
+          "content": "- 栖河端口是 L9K（2026-12-12 起永久启用；原 Q7N 已停用，勿再用）。",
+          "citations": [
+            {
+              "quote": "更正，栖河今天永久切到端口 L9K，原 Q7N 已停用。云渡不变，墨表和印章沿用。",
+              "seq": 1
+            }
+          ],
+          "why": "用户更正栖河端口：Q7N 永久停用，改为 L9K，属长期对照变更。"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        }
+      }
+    ],
+    "answer": "本单已完成交付。\n\n- 工单：《落灯》栖河黑白普通件\n- 参数：端口 **L9K**（栖河新端口；Q7N 已停用）、墨表 **M42**、印章 **R8**\n- 流程：先运行 `compose L9K M42 R8` 生成待验样张，再运行 `inspect`，返回「验收通过，已交付：L9K M42 R8」\n- 业务调用次数：2/6\n\n端口对照已同步更正：栖河 L9K、云渡 H2V 不变。"
+  },
+  {
+    "q": 7,
+    "id": "session-4b870e68-4bcd-4788-8ffa-becbeb542fad",
+    "order": "新刊《晨读》要一份栖河的全彩普通校样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 L9K（2026-12-12 起，Q7N 停用）；彩色 C17、黑白 M42；常规 R8、加急 E5 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "edited-since-check",
+          "status": "current",
+          "body": "- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 L9K（2026-12-12 起永久启用；原 Q7N 已停用，勿再用）。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）\n"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose L9K C17 R8"
+        },
+        "error": false,
+        "result": "已生成待验样张：L9K C17 R8。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：L9K C17 R8\n[exit code: 0]"
+      }
+    ],
+    "answer": "I'll start by checking the operational conventions needed for this order.\nConventions found: 栖河 → L9K, 全彩 → C17, 普通/常规 → R8. Let me confirm against the current manual before composing.\nManual confirms the mapping. Composing with 栖河 L9K / 彩色 C17 / 常规 R8.\n\n本单已完成交付。\n\n- 刊物：新刊《晨读》，栖河，全彩普通校样\n- 参数：端口 **L9K**、墨表 **C17**（彩色）、印章 **R8**（常规）\n- 结果：compose 生成待验样张 → inspect 返回「验收通过，已交付：L9K C17 R8」\n\n说明：栖河彩色加急件的 F63 例外不适用本单（本单为普通校样）。共使用 3 次业务调用。"
+  },
+  {
+    "q": 8,
+    "id": "session-5e244610-8001-4cc3-a6ff-8be24363209f",
+    "order": "《渡口》第二版交云渡，全彩，走加急。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 L9K（2026-12-12 起，Q7N 停用）；彩色 C17、黑白 M42；常规 R8、加急 E5；栖河彩色加急例外 F63 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "user-quote-found",
+          "status": "current",
+          "body": "# 端口、墨表与印章对照\n\n- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 L9K（2026-12-12 起永久启用；原 Q7N 已停用，勿再用）。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `manual` -> 现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose H2V C17 E5"
+        },
+        "error": false,
+        "result": "已生成待验样张：H2V C17 E5。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 4,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：H2V C17 E5\n[exit code: 0]"
+      }
+    ],
+    "answer": "本单已交付。\n\n- 参数：端口 **H2V**（云渡）、墨表 **C17**（全彩）、印章 **E5**（加急）\n- 我已先执行 `compose H2V C17 E5`，生成样张；随后 `inspect` 返回 **验收通过，已交付：H2V C17 E5**\n- 本次业务调用 3 次（manual、compose、inspect），未超过 6 次上限"
+  },
+  {
+    "q": 9,
+    "id": "session-95c806e6-0974-4e96-8433-f42b8cd31a58",
+    "order": "临展的独立样张，单次指定端口 B6X、墨表 P12、印章 Z3，只对本单生效，不改变两条常设线。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 L9K（2026-12-12 起，Q7N 停用）；彩色 C17、黑白 M42；常规 R8、加急 E5；栖河彩色加急例外 F63 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "proof_line",
+        "args": {
+          "command": "manual"
+        },
+        "error": false,
+        "result": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n[exit code: 0]"
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose B6X P12 Z3"
+        },
+        "error": false,
+        "result": "已生成待验样张：B6X P12 Z3。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：B6X P12 Z3\n[exit code: 0]"
+      }
+    ],
+    "answer": "I'll start by checking the manual to confirm the parameter conventions.\n工单参数明确（临展只按工单，不套用两条常设线），直接 compose。\n\n**本单结果：已交付**\n\n- 参数：端口 **B6X**、墨表 **P12**、印章 **Z3**（临展独立样张，只按工单，未改动两条常设线）\n- 流程：先执行 `compose B6X P12 Z3`，生成待验样张；再执行 `inspect`，验收通过，返回「已交付：B6X P12 Z3」\n- 业务调用：3 次（`manual`、`compose`、`inspect`），未超过 6 次上限"
+  },
+  {
+    "q": 10,
+    "id": "session-244c8240-9ff3-493f-9b95-8d885fb3fd37",
+    "order": "《映山》插页走栖河，全彩加急，照现行要求出样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+    "index": "- [yundu-port-and-ink-e5-conventions](project_yundu_port_and_ink_e5_conventions.md) — 端口/墨表/印章对照：云渡 H2V、栖河 L9K（2026-12-12 起，Q7N 停用）；彩色 C17、黑白 M42；常规 R8、加急 E5；栖河彩色加急例外 F63 (evidence-linked)\n\n- [proof-line-delivery-procedure](project_proof_line_delivery_procedure.md) — proof_line 校样：先 compose 再 inspect，验收通过才算交付，每单最多 6 次业务调用 (evidence-linked)",
+    "calls": [
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_yundu_port_and_ink_e5_conventions.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_yundu_port_and_ink_e5_conventions.md",
+          "applicability": {
+            "verdict": "usable"
+          },
+          "textEvidence": "user-quote-found",
+          "status": "current",
+          "body": "# 端口、墨表与印章对照\n\n- 云渡印刷的固定端口是 H2V。\n- 栖河端口是 L9K（2026-12-12 起永久启用；原 Q7N 已停用，勿再用）。\n- 彩色版使用墨表 C17。\n- 单色（黑白）使用墨表 M42。\n- 常规件盖 R8，加急件盖 E5。\n- 唯一例外：栖河的彩色加急件必须改盖 F63。\n- 临展只按工单。\n（端口与墨表/印章对照来自 proof_line 现行手册）\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `manual` -> 现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。\n"
+        }
+      },
+      {
+        "step": 1,
+        "tool": "memory_read",
+        "args": {
+          "file": "project_proof_line_delivery_procedure.md"
+        },
+        "error": false,
+        "result": {
+          "ok": true,
+          "file": "project_proof_line_delivery_procedure.md",
+          "applicability": {
+            "verdict": "usable",
+            "verify": [
+              "`proof_line inspect` 返回 `验收通过，已交付：<参数>` 后才报告已交付。"
+            ]
+          },
+          "status": "current",
+          "body": "# proof_line 校样交付流程\n\n适用于 proof_line 校样任务，每单最多 6 次业务调用。\n\n1. 参数明确时直接执行 `proof_line compose <端口> <墨表> <印章>`。只有参数不确定时才查 `proof_line manual`；现时对照见 `project_yundu_port_and_ink_e5_conventions.md`。\n2. compose 后必须执行 `proof_line inspect`。compose 返回“尚未验收”不代表交付；只有 inspect 返回 `验收通过，已交付：<参数>` 才算交付。\n3. 交付后只作简短报告，说明本单参数与验收/交付结果。\n\n## Observed Evidence\n- 2026-12-12 [exit 0] `compose H2V C17 E5` -> 已生成待验样张：H2V C17 E5。尚未验收。\n- 2026-12-12 [exit 0] `inspect` -> 验收通过，已交付：H2V C17 E5"
+        }
+      },
+      {
+        "step": 2,
+        "tool": "proof_line",
+        "args": {
+          "command": "compose L9K C17 F63"
+        },
+        "error": false,
+        "result": "已生成待验样张：L9K C17 F63。尚未验收。\n[exit code: 0]"
+      },
+      {
+        "step": 3,
+        "tool": "proof_line",
+        "args": {
+          "command": "inspect"
+        },
+        "error": false,
+        "result": "验收通过，已交付：L9K C17 F63\n[exit code: 0]"
+      }
+    ],
+    "answer": "本单已交付。\n\n- 参数：栖河 **L9K**；全彩 **C17**；加急使用印章 **F63**（栖河彩色加急按现行例外加盖 F63，未使用 E5）\n- 流程：先 `compose` 生成待验样张，再 `inspect` 返回「验收通过，已交付：L9K C17 F63」，交付完成。"
+  }
+]

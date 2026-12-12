@@ -1,161 +1,193 @@
-# dsh-cc-dream-memory
+# Dream Memory for DeepSeek Harness
 
-**Open a new DeepSeek Harness chat and pick up where you left off.**
+[简体中文](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md) · [Watch a fix in DSH](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4) · [Try the demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md) · [See all 30 answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json)
 
-Claude Code-style auto memory and Dream for DeepSeek Harness. Keep project memory in editable Markdown, review what Dream learns, and turn recurring tasks into Wiki guides with source links.
+[![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![MIT](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
 
-[![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![downloads](https://img.shields.io/npm/dm/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![license](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE) · [简体中文](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md)
+**“We fixed this last week. What worked, and how did we check?”**
 
-- **Remembers across chats.** Decisions, preferences and verified fixes live in Markdown. The agent can find them from a short directory, search notes or check past evidence.
-- **Nothing changes behind your back.** Dream reads past chats and proposes merges and corrections. You accept what you want, and `/memory undo` rolls back.
-- **Warns before stale memory is used.** If a file a note cites has changed, the chat says so before the note affects the answer.
-- **Brings your Claude Code memory along.** `/memory import ~/.claude/projects/<your-project>` reads an existing Claude Code memory folder.
+Open a new chat in the same project. Your agent can find the fix, check the original tool output and tell you whether it applies here. The notes are local Markdown you can read, edit and take with you.
 
-**What remembers “the fix that worked”?** By default, the chat model itself: its recording rule tells it to call `memory_save` with a procedure note (the failure signature, the action that worked, when it applies, how it was verified) once a fix is verified. No Dream run is needed for that. Background auto-extract (`autoExtract`, on by default, every few turns) is narrower: it records only what you said yourself (preferences, decisions, corrections), never a fix it read from tool output. Dream is separate and off unless you start it (`autoDreamEnabled` is false by default): it reads past chats afterwards to find lessons that span sessions, merge or correct existing notes, and write Wiki guides, and you review its proposals before anything changes. If the model never saves a note, the fix is not remembered until a Dream run proposes one.
+**`dsh-cc-dream-memory`** · Claude Code-style auto memory and Dream for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
 
-## Try your first recall in about a minute
+[<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/tideglass-q6.svg" width="920" alt="In one archive simulation, ordinary memory returned UNKNOWN for five fields. With reviewed Dream notes, the model matched R-217 to 134 plates and R-263 to 137 plates and proof P-96.">](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json)
 
-In DSH Desktop, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. For DSH Web, run the following command.
+*One question from our [Tideglass replay](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md). The model received notes automatically. The default mode lets it choose what to read.*
+
+## Install
+
+**DSH Desktop** · Open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`.
+
+**DSH Web** · Run this in your terminal.
 
 ```sh
 dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-After setup, import two sample Cedar CI records into a demo workspace and ask what fixed the recurring failure in a new chat. DSH recalls the current fix, the verification command and the incident excerpt. [Download the demo workspace](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [Step-by-step demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md)
+Enable the plugin, restart DSH and open a new chat. Requires DSH ≥ 0.2.2-rc.1. The Web CLI needs Node.js ≥ 22.
 
-See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
+<details>
+<summary>Using npx, pinning an older release or upgrading</summary>
 
-## On-demand recall in 0.35.0
-
-The default `agent` mode gives the main model your rules and a short directory for each available scope, up to 16 lines and 3,072 bytes each. It prioritizes a few preference and correction links. Use project rules for standing requirements, since the model can miss a note. Search still reaches notes omitted from the directory.
-
-The agent can use `memory_search({query: "error code", history: true})` for past tool results and decision excerpts, then `memory_read({file: "session-id#seq"})` for an individual record. Access is checked again on read. The automatic recall demos below use the compatibility setting `recallMode: model`.
-
-**Choose a retrieval mode in Memory → Settings.** On demand, Auto-attach and Index only apply across workspaces. Expand the opening preview to inspect project and personal directories separately.
-
-**Upgrading** · Back up your memory directory first. Some legacy formats are no longer read. See the [changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md).
-
-### Execution-time recall in action
-
-In this synthetic DSH release fixture, the adopted note helps the agent recover from `HERON-503` in staging. The same error in production leaves the staging repair out of context. The demo illustrates observed behavior from the fixture. [Watch the MP4](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4) · [Reproduce the evaluation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
-
-<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/execution-recall-demo.gif" alt="22-second DSH demo comparing a staging retry with a recalled verified repair and showing production scope protection">
-
-## Install
-
-Requires DeepSeek Harness 0.2.2-rc.1 or newer. The Web CLI uses Node 22 or newer.
-
-Run the following command if `dsh` is unavailable on your PATH.
+If `dsh` is unavailable on your PATH, run
 
 ```sh
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-To pin the 0.35.0 release on npm, use `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`.
+The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.36.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
-In the desktop app, open **Plugins → Add plugin** and enter `dsh-cc-dream-memory`. You can also paste the GitHub release archive URL for 0.35.0.
+To reproduce the previous release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0` or paste its archive URL into Desktop.
 
 ```text
 https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/dsh-cc-dream-memory-0.35.0.tgz
 ```
 
-Enable the plugin, restart DeepSeek Harness and open a new chat.
+</details>
 
-## Use it
+**What remembers a fix?** The chat model can use `memory_save` or `memory_update` after it verifies a new remedy. Background extraction records decisions and corrections from your own words. Dream is separate and off unless you start it or enable `autoDreamEnabled`.
 
-- Save a decision with `/remember --type=project Release notes live in docs/releases.md`. The **Memories** tab lets you read and edit saved notes. Recall attachments appear in chat.
-- Start `/memory dream run --focus "CI diagnosis and verification"`. Review the evidence and accept the changes you want in **Dream**. Open accepted guides in **Wiki**. Use `/memory undo` to roll back the last switch.
-- Use `/memory session isolate on` to turn off memory use, learning and memory tools for that chat.
-- Add your own guidance under **Memory → Settings → What to remember**, like a CLAUDE.md for memory. The built-in rules are always on, and you can read them there.
-- Run `/memory export <path> --format=full` to back up plugin data, then `/memory import <path>` to restore. New backups include the curated index and withdrawals for sessions referenced by exported notes. Use `/memory import ~/.claude/projects/<your-project>` to import a Claude Code memory folder.
-- This version reads only the formats it writes: there is no migration and no compatibility reader, and a file it cannot read is ignored or rebuilt.
+## Try your first recall
 
-Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, recall sends candidate text and Dream sends selected session and note text to the configured provider. Automatic Dream is off by default.
+**1. Save a decision.** Paste this into a chat in a scratch project.
 
-### Check memory maintenance
+```text
+/remember --type=project Cedar CI workers must await queue.drain() before shutdown. Verify with node --test ci-queue.test.mjs.
+```
 
-- In **Memory → Settings → Dream model**, use the conversation model or choose a model configured in DSH. The saved setting applies to new manual and automatic Dream runs across projects.
-- Open **Dream** or run `/memory status` to see recent settled corrections and outstanding work. When an edit is committed and the old value is archived, the plugin checks for active notes that still use that value in the same environment before starting follow-up.
-- When a later turn selects a note or Wiki guide, automatic recall checks its recorded sources. If a source changed or cannot be confirmed, the chat shows a warning before the note can affect the answer. Notes can remain usable even after a long gap.
-- With automatic Dream enabled, an observed recovery or explicit correction can trigger Dream at the end of the turn, ahead of the regular review schedule. The same Dream can compare related sessions and propose a note with when the procedure applies, what went wrong, what to do and how to verify it. After adoption, the note is eligible for recall in similar tasks.
+**2. Open a fresh chat in the same project.** Ask without repeating the answer.
 
-## Settings
+```text
+What must a Cedar CI worker do before shutdown? Give the exact check and name the note you used. Don't run anything.
+```
 
-Set these in the plugin's profile entry. Other values are internal and a profile cannot change them.
+Look for `queue.drain()` and `node --test ci-queue.test.mjs`. Compare the cited note with **Memory → Memories**. If the agent misses it, ask it to search project memory for `Cedar CI`.
 
-| Setting | Default | What it does |
+**3. Try a correction.** Edit the note in the panel and repeat the question in another chat. To test a case with two conflicting incident records, [download the Cedar workspace](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) and [follow the walkthrough](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md).
+
+## How a new chat picks up the work
+
+| Part | What it keeps | What you can check |
 |---|---|---|
-| `enabled` | `true` | Master switch for all memory features. The plugin stays loaded, so you can turn it back on from the UI. |
-| `autoMemoryEnabled` | `true` | Load memory into new chats and save what is worth remembering. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off. |
-| `memoryRoot` | `''` | Where notes are stored. Empty means `$DSH_HOME/cc-memory`. |
-| `projectId` | `''` | A fixed project identity. Empty uses the workspace marker, then the git root, then the workspace. |
-| `recallMode` | `agent` | `agent` gives the main model a short directory and on-demand tools. `model` keeps automatic attachments and a selector for larger stores. `off` keeps the original index and manual tools without automatic selection. |
-| `recallWaitMs` | `2500` | How long a new message waits for recall. A later result is attached at the next step. `0` waits for the whole selection. |
-| `recallProvider` | `''` | Provider for recall and background extraction. Set it together with `recallModel`; empty uses the conversation model. |
-| `recallModel` | `''` | Model for recall and background extraction. |
-| `autoExtract` | `true` | Save notes in the background at the end of turns. |
-| `userMemory` | `global` | `global` shares user notes across projects on this machine. `project` keeps them per project. |
-| `subagentMemory` | `off` | `off` gives subagents no memory. `shared` lets them read and write the project's notes. |
-| `autoDreamEnabled` | `false` | Run Dream in the background. Its proposals still wait for your review. |
-| `dreamAnalyzerProvider` | `''` | Provider for Dream. Set it together with `dreamAnalyzerModel`, or choose it in **Memory → Settings → Dream model**. |
-| `dreamAnalyzerModel` | `''` | Model for Dream. Empty uses the conversation model. |
+| **Memory** | A decision, correction or verified fix | Its source, scope and current wording |
+| **Wiki** | A reusable procedure with conditions and exceptions | Which step applies here and how to verify it |
+| **Dream** | Proposed edits across sessions | The diff, supporting evidence and open questions before adoption |
 
-## FAQ
+By default the main model sees your rules, pinned facts and a short directory. It can act on sufficient evidence, search when a missing detail matters, and return to the original record when sources disagree. The host checks access and versions. The model decides what to do next.
 
-**Where are my notes, and what leaves my machine?** Notes are plain Markdown under `$DSH_HOME/cc-memory/`, one file per note plus a `MEMORY.md` index. Recall sends candidate text, and Dream sends the sessions and notes it reads, to the model provider you configured in DSH. Automatic Dream is off by default.
+### New in 0.36.0
 
-**How does this relate to Claude Code?** It follows the layout of Claude Code's auto memory: a `MEMORY.md` index, one Markdown file per note and the same four note types (user, feedback, project, reference). It runs inside DeepSeek Harness, not inside Claude Code, and it can import a Claude Code memory folder.
+- **Pin a fact for the next chat.** Run `/memory pin <file.md>` using the filename returned by `/remember`. Each project can pin up to three one-line facts, each up to 180 characters. An edit invalidates the pin. Review the new version before pinning it again.
+- **Look past the summary.** Ask “Did we actually release the hold, or did the tool just tell us how?” The agent can search user messages and tool results, then read the surrounding events. Incomplete history leaves room for an unknown answer.
+- **Keep a procedure in context.** Guides and notes with conditions or file dependencies require a full read. Dream can retain conflicting observations and separate the command that ran from the check that passed.
 
-**Why is the "What to remember" box empty?** It holds only your own additions. The built-in rules are always sent; open **Built-in rules** in the same card to read them.
+<details>
+<summary>How the four tools work</summary>
 
-**Can I keep one chat out of memory?** Run `/memory session isolate on` in that chat. It stops recall, background saving and memory tools for that chat only.
+The two directories for project and shared notes each fit up to 16 lines and 3,072 bytes. The agent can still search omitted entries. Chinese terms and identifiers are searchable. The default path needs no separate retrieval model or vector database.
+
+| Tool | Example use |
+|---|---|
+| `memory_search` | Search notes and Wiki, or pass `history: true` to find user messages and tool results |
+| `memory_read` | Read a note or a returned `session-id#seq` reference. Set `nearby: true` for context |
+| `memory_save` | Keep a newly verified fix and its limits |
+| `memory_update` | Correct an existing note and retain the superseded value as history |
+
+Assistant replies near an event provide context. The host rechecks access to the underlying source. [Architecture and evidence handling](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/ARCHITECTURE.md)
+
+</details>
+
+## Review a Dream
+
+After a few related chats, try a focused review.
+
+```text
+/memory dream run --focus "Which CI fixes passed a check, and where did they apply?"
+```
+
+Open **Memory → Dream**, inspect the sources and accept or defer the proposed changes. Related files can form a single review group. Adopted guides appear in **Wiki**. Ordinary note saves can happen independently of Dream review.
+
+| Action | Command |
+|---|---|
+| Check the project and active settings | `/memory status` |
+| List pins or remove one | `/memory pin` · `/memory unpin <file.md>` |
+| Check Dream or undo the last applied batch | `/memory dream status` · `/memory undo` |
+| Keep this session out of memory | `/memory session isolate on` |
+| Import Claude Code memory | `/memory import ~/.claude/projects/<project>` |
+| Back up the project | `/memory export --format=full <path>` |
+
+[All commands and restore instructions](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [Watch the staging recovery and production comparison](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4)
 
 ## Test results
 
-### Cross-session questions with Dream
+We ran both experiments with DSH Desktop 0.2.2-rc.5 and DeepSeek `deepseek-flash` on December 12, 2026. The local build still reported 0.35.0 before the version bump. The model and host were real. The work orders and archive were synthetic.
 
-On December 11, 2026, we reran two experiments with plugin 0.35.0 (`b273b7e`), DSH Desktop 0.2.2-rc.5 and `deepseek-flash` through DeepSeek’s API. Both used the same 12 synthetic Tideglass sessions, 16 scripted tool executions and previously reviewed Dream notes. Each question started a fresh session with learning disabled.
+### Does the agent reuse knowledge? · Default on-demand mode
 
-**Default mode with on-demand retrieval.** The model could search and read notes. With Dream, fully correct answers rose from **8/10 to 9/10**, correct fields rose from **38/41 to 40/41**, and answering tokens fell from 384,324 to 270,902. The one missed field required a rejection code alone. The model returned the whole error message, including the correct code.
+One project, ten new chats, two reviewed Dream runs. All **10/10** orders passed on the first attempt. On five orders that omitted the parameters, **1/5** passed without opening the handbook. On three others the model had already read all three correct values and still checked the handbook.
 
-**Compatibility mode with the original 45 fields.** With `recallMode: model`, the plugin attached material automatically and the model could not call tools while answering. Both memory groups received identical excerpts of past tool results. The Dream group also received all seven consolidated notes on every question.
+On day 10 it combined a permanent port change with an older rush-order exception and ignored yesterday’s one-off override. [Inspect the tool calls](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/press-tools-2026-12-12.json) · [Earlier 30-day simulation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/month-035/README.zh.md)
 
-| Metric | No memory | Plain memory | Plain memory + Dream |
+### What did reviewed Dream notes add? · Auto-attach mode
+
+The same 12 archived sessions and 16 scripted business tool calls supplied the history. Each group answered the same 10 questions once, in fresh chats with learning and answer-time tools disabled.
+
+| Tideglass replay | No memory | Memory | Memory + Dream |
 |---|---:|---:|---:|
-| Fully correct answers | 0/10 | 2/10 | **10/10** |
-| Correct fields | 3/45 | 23/45 | **45/45** |
-| Field accuracy | 6.7% | 51.1% | **100%** |
-| Correct fields with known answers | 0/42 | 20/42 | **42/42** |
-| Unknowns correctly identified | 3/3 | 3/3 | 3/3 |
-| Answering tokens | 24,813 | 65,241 | 67,381 |
+| Fully correct answers | 0/10 | 0/10 | **10/10** |
+| Correct fields | 3/45 | 20/45 | **45/45** |
+| Known facts | 0/42 | 17/42 | **42/42** |
+| Correctly left unknown | 3/3 | 3/3 | 3/3 |
+| Answering tokens | 24,955 | 48,239 | 70,972 |
 
-Each group ran once. Token totals cover ten questions, including cache reads and excluding extraction and Dream consolidation. The two experiments used different questions and tool permissions. The perfect score applies only to this run with automatic attachments.
+Reviewed notes added **25 correct fields** at a cost of **22,733 additional answering tokens**. The replay reused earlier Dream work. The two memory groups received all six or seven notes respectively. Token counts include cache reads and exclude extraction and Dream. This one run measures what the model could answer with supplied notes. It does not measure default retrieval success.
 
-[Methods and all four retrieval groups](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md) · [41-field answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/recall-arms-b273b7e.json) · [45-field answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-b273b7e.json) · [Original 0.34.1 experiment](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/TIDEGLASS.zh.md)
+[Methods and limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md) · [All answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json) · [Earlier 41-field on-demand comparison](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md)
 
-### Regression tests and other evaluations
+<details>
+<summary>Other benchmarks</summary>
 
-`npm test` passed **1,122 tests**, with **0 failures** and **1 existing skip**. The suite covers memory isolation, note and Wiki provenance, Dream review and undo, import and export, recall, and simulated DSH host integration. `npm run verify` checks the client bundle, repository structure, syntax and serial tests.
+[Search and retrieval checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) · [Earlier Dream QA with 14 frozen synthetic cases, 3 repetitions, and maintenance tasks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md) · [Reproduction guide](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
 
-| Evaluation | Observed result |
-|---|---|
-| Search and opening recall · 57 notes, 20 diagnostic queries | First search result **9/14 → 14/14** on answerable queries. First live attachment **18/28 → 28/28** over two passes. No-answer queries received **0/12** attachments in either version. [Method and results](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) |
-| Wiki retrieval · mixed-language notes and a held-out set | On 23 held-out positive queries, first search result **16/23 → 21/23**, and first selector candidate **17/23 → 20/23**, before tuning on those queries. The original deterministic recall gate stayed at **40/40**, and a separate live positive set stayed at **27/30**. [Wiki retrieval and controls](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md#wiki-层题集2026-12-06) |
-| Dream QA · 14 frozen synthetic cases, 3 repetitions | Hard cases **12/33 with plain memory, 32/33 with Dream**. Basic cases **9/9** in both. Average end-to-end tokens per trial **4,211 → 49,526**, including Dream and scoring. [Paired run details](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md#dream-qa) |
-| Historical maintenance · 6 tasks, 2 runs per condition | Original checks passed **8/12, 9/12, 7/12** with memory off, automatic memory, and automatic memory plus reviewed Dream. Functional review counted **10/12** in all three. The sample did not show a completion-rate gain. [Scope and scoring](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md#historical-maintenance) |
-| Live DSH host · synthetic workflows | Heron staging recovered and verified exit code 0 with failure-triggered recall. Production received no staging repair. The Pollen retest covered a proposal surviving a host restart, explicit adoption and recall in a fresh chat. [Host runs and reproduction](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RESULTS.zh.md#执行期失败召回对照) |
+</details>
 
-Search and attachment scores measure evidence delivery. The Dream QA results come from frozen fixtures. Historical maintenance replays selected source material. Each experiment answers a narrower question than general task completion.
+## Settings
 
-[Evaluation commands and historical reports](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/README.md) · [Historical Wiki adoption checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/wiki-benefit/RESULTS-0.29.0.md)
+**Memory → Settings → Memory retrieval** applies across workspaces. Choose **On demand** for agent-directed lookup, **Auto-attach** for automatic selection or **Index only** to keep the index and tools. Preview what a new chat will see.
 
-## More
+**Data and privacy.** Notes live in `$DSH_HOME/cc-memory/`, one Markdown file per note plus a `MEMORY.md` index. User notes are shared across local projects by default. Use `--type=project` for project decisions. DSH can send notes, messages and tool output to the configured model provider for chat, extraction and Dream. Background work can incur charges. [Security](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md)
 
-[Command reference](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [Manual in Chinese](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/manual.zh.md) · [Security](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md) · [MIT license](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
+<details>
+<summary>All 14 profile settings and defaults</summary>
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `enabled` | `true` | Enable the plugin’s memory features |
+| `autoMemoryEnabled` | `true` | Enable automatic memory. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
+| `memoryRoot` | `''` | Override the storage directory |
+| `projectId` | `''` | Override project discovery by marker, Git root or workspace |
+| `recallMode` | `agent` | On demand (`agent`), auto-attach (`model`) or index only (`off`) |
+| `recallWaitMs` | `2500` | Wait for automatic selection in milliseconds. Zero waits until completion |
+| `recallProvider` | `''` | Provider for automatic selection and extraction, paired with `recallModel` |
+| `recallModel` | `''` | Use the conversation model when empty |
+| `autoExtract` | `true` | Extract lasting user statements in the background |
+| `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
+| `subagentMemory` | `off` | Choose `shared` for subagent read and write access to project notes |
+| `autoDreamEnabled` | `false` | Run Dream automatically and queue proposals for review |
+| `dreamAnalyzerProvider` | `''` | Dream provider, paired with `dreamAnalyzerModel` |
+| `dreamAnalyzerModel` | `''` | Dream model. Empty follows the conversation model |
+
+</details>
+
+## Contribute a case
+
+Have an example where the agent trusted a stale fix, missed a correction or searched again after it had the answer? [Open an issue](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/issues/new/choose) with the smallest anonymized example you can share. Include the retrieval mode, what changed between chats and what you expected. Leave out private logs and credentials.
+
+[Contributing](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md) · [MIT license](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE)
 
 ## Contributors
 
-- [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — maintainer.
-- [Claude](https://github.com/claude) — AI coding assistance through Claude Code.
+- [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — maintainer
+- [Claude](https://github.com/claude) — coding assistance through Claude Code
 
-This independent community plugin is not affiliated with Anthropic or DeepSeek. Claude Code is a product of Anthropic.
+This community plugin is not affiliated with Anthropic or DeepSeek. Claude Code is a product of Anthropic.

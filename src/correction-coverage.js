@@ -75,6 +75,13 @@ function assertions(text) {
     && !/^(?:项目约定|项目决定|project conventions)$/iu.test(clause));
 }
 
+// Only for the unsolicited compatibility preview. Explicit history reads
+// retain the entire original turn, including any old response instructions.
+export function passiveExcerpt(text) {
+  const last = splitEvidenceClauses(text).at(-1);
+  return last && TURN_CONTROL.test(last) ? text.slice(0, text.lastIndexOf(last)).trimEnd() : text;
+}
+
 export function correctionCovered(text, writes) {
   const claims = assertions(text);
   return claims.length > 0 && claims.every((claim) => {

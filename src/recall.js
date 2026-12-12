@@ -41,7 +41,7 @@ import { scanSecrets } from './secrets.js';
 import { resolveModel, streamText, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
 import { wikiNoteSources } from './wiki-citations.js';
 import { contentToText, EDIT_TOOL_RE, exitCodeOf, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf } from './dream-session-text.js';
-import { declaredEnvironments, environmentBits, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED, useLine, useOf } from './memory-applicability.js';
+import { declaredEnvironments, environmentBits, environmentsIn, environmentConflict, environmentName, evaluateApplicability, memoryUseRules, useLine, useOf } from './memory-applicability.js';
 import { recalledEvidence, recallUserKey, runsRecalledCommand } from './recall-events.js';
 import { evaluateRecallUse, visibleFeedback, recallOutcomesForContext, recallOutcomeWeight } from './recall-outcomes.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
@@ -143,7 +143,8 @@ function matchedPassage(lines, match) {
 function recallHeader(item) {
   const updated = typeof item?.modified === 'string' && item.modified !== '' ? ` (updated ${item.modified.slice(0, 10)})` : '';
   const meter = item?.outcomeMeter ? ` ${item.outcomeMeter}` : '';
-  const use = item?.verifyFirst ? '' : useLine(memoryUseRules('', item?.frontmatter));
+  const use = [!item?.verifyFirst && useLine(memoryUseRules('', item?.frontmatter)),
+    ...(item?.sourceConditions ?? [])].filter(Boolean).join('\n');
   return `## ${item?.scope ? `${item.scope}/` : ''}${String(item?.file ?? '')}${updated}${meter}${use ? `\n${use}` : ''}`;
 }
 
@@ -693,7 +694,7 @@ export function rankForQuery(entries, query) {
 function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0, groups = []) {
   const facts = entry.facts ?? [];
   // The note's own fields say where it applies; its prose is not read for that.
-  if ((scope === STAGING || scope === PRODUCTION) && environmentConflict(scope, environmentBits(entry.env))) return false;
+  if (environmentName(scope) && environmentConflict(scope, environmentBits(entry.env))) return false;
   const aliasFlat = groups.length > 0 ? groups.flat() : expanded;
   const allTerms = termOverlap(wanted, entry.bodyTerms) > 0 ? wanted
     : termOverlap(aliasFlat, entry.bodyTerms) > 0 ? aliasFlat : [];
@@ -1174,8 +1175,8 @@ function failureRecallSignal(event, toolInfo, turn) {
   const outputScope = environmentsIn(sample.match(/^\s*(?:environment|env|环境)\s*[:=：]\s*([^\r\n]+)$/imu)?.[1]);
   const observedScope = outputScope || callScope;
   if (environmentConflict(turn.scope, observedScope)) return null;
-  const scope = observedScope === UNRESTRICTED ? turn.scope : observedScope || turn.scope;
-  const scopeLabel = scope === STAGING ? 'staging' : scope === PRODUCTION ? 'production' : '';
+  const scope = environmentName(observedScope) ? observedScope : turn.scope;
+  const scopeLabel = environmentName(scope);
   const query = [fresh.map((id) => id.toUpperCase()).join(' '), exception,
     nonzero ? `exit code ${exitCode}` : '', tool, scopeLabel].filter(Boolean).join(' ');
   const signature = `${query}|${scope}`;
@@ -1310,7 +1311,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       }
       const applicabilityQuery = failureTask ? `${failureTask}\n${query}` : query;
       const useContext = { query: applicabilityQuery,
-        ...(failure && (scope === STAGING || scope === PRODUCTION) ? { observedEnvironment: scope } : {}) };
+        ...(failure && environmentName(scope) ? { observedEnvironment: scope } : {}) };
       const matchesFastConditions = fastRecallCondition(applicabilityQuery);
       startedAt = Date.now();
       const project = await runtime.forAgent(agent);
@@ -1369,6 +1370,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const feedback = visibleFeedback(project.state?.snapshot?.());
       const feedbackRows = feedback?.recallOutcomes ?? {};
       const projectRevisions = new Map();
+      const projectRules = new Map();
       const formatOutcomeMeter = (entry) => {
         if (entry.scope !== 'project') return '';
         const row = recallOutcomesForContext(feedbackRows[entry.file], entry.revision, useContext);
@@ -1396,6 +1398,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         const current = await ctx.store.listEntries('project', { currentOnly: true });
         for (const entry of current) {
           if (scope === 'project') projectRevisions.set(entry.file, entry.revision);
+          if (scope === 'project' && entry.useRules) projectRules.set(entry.file, entry.useRules);
           const labelled = { ...entry, scope, project: ctx.paths?.projectDir,
             outcomeWeight: scope === 'project' ? recallOutcomeWeight(feedbackRows[entry.file], entry.revision, useContext) : 0 };
           if (evaluateApplicability(entry.useRules, useContext).verdict === 'scope-mismatch') continue;
@@ -1564,7 +1567,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             projectSourceChecks.push({ ...entry, needed: Boolean(sourceChanged) });
           }
           const use = evaluateRecallUse(memoryUseRules(item.body, item.frontmatter), { ...useContext, sourceChanged },
-            item, feedback, projectRevisions);
+            item, feedback, projectRevisions, projectRules);
           if (use.verdict === 'stale') {
             sourceWarnings.push({ scope: entry.scope, file: entry.file });
             continue;
@@ -1587,7 +1590,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             ? [use.reason, !use.disputed && useLine(memoryUseRules(item.body, item.frontmatter))].filter(Boolean).join('\n')
             : '';
           const outcomeMeter = formatOutcomeMeter(item);
-          items.push({ ...item, match, ...(use.disputed ? { disputed: true } : {}), ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
+          items.push({ ...item, match, ...(use.sourceConditions ? { sourceConditions: use.sourceConditions } : {}),
+            ...(use.disputed ? { disputed: true } : {}), ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
         }
         return { items, sourceWarnings, projectSourceChecks };
       };
