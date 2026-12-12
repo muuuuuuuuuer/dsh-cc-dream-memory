@@ -188,6 +188,5 @@ Dream 组多答对 **25 个知识点**，答题多用 **22,733 Token**。普通�
 ## 贡献者
 
 - [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — 项目维护
-- [Claude](https://github.com/claude) — 通过 Claude Code 辅助编程
 
 本项目由社区独立维护，与 Anthropic 和 DeepSeek 无关。Claude Code 是 Anthropic 的产品。

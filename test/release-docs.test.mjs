@@ -73,12 +73,13 @@ for (const [name, doc, heading, sampleLimit] of RESULTS) {
   });
 }
 
-test('both READMEs list the two linked contributors', () => {
+test('both READMEs and the package credit the maintainer', () => {
+  assert.deepEqual(pkg.contributors, [pkg.author]);
   for (const [doc, heading] of [[readme, 'Contributors'], [readmeZh, '贡献者']]) {
     const section = doc.split(`## ${heading}\n`)[1]?.split('\n## ')[0];
     assert.ok(section, heading);
     const accounts = [...section.matchAll(/^- \[[^\]]+\]\(https:\/\/github\.com\/([^)]+)\)/gm)].map((match) => match[1]);
-    assert.deepEqual(accounts, ['muuuuuuuuuer', 'claude']);
+    assert.deepEqual(accounts, [pkg.author.name]);
   }
 });
 

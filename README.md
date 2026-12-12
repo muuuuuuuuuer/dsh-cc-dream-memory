@@ -188,6 +188,5 @@ Have an example where the agent trusted a stale fix, missed a correction or sear
 ## Contributors
 
 - [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — maintainer
-- [Claude](https://github.com/claude) — coding assistance through Claude Code
 
 This community plugin is not affiliated with Anthropic or DeepSeek. Claude Code is a product of Anthropic.
