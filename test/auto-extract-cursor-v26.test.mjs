@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
 import { runAutoExtract } from '../src/auto-extract.js';
+import { withFileLock } from '../src/lock.js';
 import { correctionCovered } from '../src/correction-coverage.js';
 
 const now = Date.parse('2026-11-15T10:00:00Z');
@@ -48,6 +49,35 @@ function scriptModel(env, reply) {
 
 const run = (env) => runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1', agent: { id: 's1' } });
 const cursor = (env) => env.pctx.state.snapshot().extractSeqs?.s1;
+
+test('a single-use override advances the cursor without becoming a standing rule', async (t) => {
+  const env = await extractEnv(t, [userEvent(1, '端口 B6X、墨表 P12，只对本单生效，不改变常设线路。'),
+    userEvent(2, 'Use cobalt for this order only.')]);
+  const calls = scriptModel(env, () => []);
+  assert.equal((await run(env)).reason, 'no-user-material');
+  assert.equal(calls(), 0);
+  assert.equal(cursor(env), 2);
+  env.log.push(userEvent(3, 'Only for this task use blue. From now on our default is green.'));
+  await run(env);
+  assert.ok(calls() > 0, 'a standing change in the same message still reaches the extractor');
+});
+
+test('a competing host lock leaves extraction retryable without writing through Dream', async (t) => {
+  const text = 'Our release queue is evergreen-28.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const answer = i => i === 1 ? [{ name: 'memory_save', arguments: {
+    name: 'Release queue', type: 'project', description: text, content: text, citations: [{ seq: 1, quote: text }],
+  } }] : [];
+  scriptModel(env, answer);
+  const blocked = await withFileLock(env.pctx.paths.lockFile, () => run(env), { strict: true });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.reason, 'lock-busy');
+  assert.equal(cursor(env), undefined);
+  assert.equal((await env.pctx.store.listEntries('project')).length, 0);
+  scriptModel(env, answer);
+  assert.equal((await run(env)).written, 1);
+  assert.equal(cursor(env), 1);
+});
 
 test('committed coverage matches full identifiers and tolerates project context and turn controls', () => {
   const quote = '记住项目约定。Juniper CI 的 staging 数据集是 sakura-17，production 数据集是 obsidian-42。只回复收到，不要调用工具。';

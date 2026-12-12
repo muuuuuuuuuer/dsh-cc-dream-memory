@@ -12,10 +12,10 @@
  */
 
 import path from 'node:path';
-import { withFileLock } from './lock.js';
+import { serialized, withFileLock } from './lock.js';
 import { mergeUsage } from './tool-loop.js';
 import { analyzeClaimSupport, bodyLineChanges, citationProofs, supportedParagraphEdits } from './dream-evidence.js';
-import { checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine } from './citation.js';
+import { checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine, singleUseOnly } from './citation.js';
 import { memoryHash, replacePassage } from './write-review.js';
 import { currentBody, currentFactLines, lifecycleOf, memoryStatusOf, mergeObservedEvidence, normalizeLifecycle, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
@@ -586,7 +586,19 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
           return `ERROR: ${file}: ${error.message}`;
         }
       }
-      const hiding = args.retire === true ? '' : statusHidingPage(previous ?? undefined, lifecycle?.status ?? 'current');
+      // A one-time instruction alone may document the past, never change a
+      // standing rule. Preserve the source for explicit historical lookup.
+      // Extra citations may merely contrast the normal defaults with a temporary
+      // override. Check the title line of a new direct note in that case.
+      const temporary = valid.some(item => item.singleUse) && (
+        valid.every(item => item.singleUse)
+        || (!wiki && !previous && singleUseOnly(baseContent.trimStart().split('\n', 1)[0]))
+      );
+      if (temporary && (wiki || (previous && memoryStatusOf(previous) === 'current'))) {
+        return 'ERROR: single-use instructions cannot change a current note or Wiki guide. Omit this change.';
+      }
+      if (temporary) lifecycle = { status: 'historical' };
+      const hiding = temporary || args.retire === true ? '' : statusHidingPage(previous ?? undefined, lifecycle?.status ?? 'current');
       if (hiding) return `ERROR: ${file}: ${statusHidingMessage(hiding)}`;
       // On direct notes, deterministically preserve verbatim tool-result
       // observations from verified citations so exact exit codes, thresholds,
@@ -984,7 +996,9 @@ export class DreamAgent {
       }
     }
 
-    return withFileLock(paths.lockFile, async () => {
+    // Share the project queue with extraction, including its delayed retries.
+    // Wait for subagents before reserving the queue. Keep the cross-process lock.
+    return serialized(paths.lockFile, () => withFileLock(paths.lockFile, async () => {
       await state.read?.();
       await reconcileRunOutcomes(paths, state);
       await state.dropStaleShadowPending?.();
@@ -2086,6 +2100,6 @@ export class DreamAgent {
         await clearShadow(paths, runId).catch(() => {});
         return finish({ ok: false, error: message, runId });
       }
-    }, { ttlMs: config.lockTtlMs, waitMs: 2_000, strict: true, reclaimDeadOwner: true });
+    }, { ttlMs: config.lockTtlMs, waitMs: 2_000, strict: true, reclaimDeadOwner: true }));
   }
 }

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf, exists } from './v10-helpers.mjs';
+import { runAutoExtract } from '../src/auto-extract.js';
 
 const now = Date.parse('2026-11-15T10:00:00Z');
 
@@ -60,6 +61,27 @@ async function dreamEnv(t, sessions = [{ id: 's1', lastSeq: 9 }]) {
 
 const styleFile = 'feedback_style.md';
 const cite = [{ session_id: 's1', seq: 1, quote: 'Keep answers short.' }];
+
+test('late extraction waits for Dream and rechecks learn flags after the wait', { timeout: 8000 }, async (t) => {
+  const env = await dreamEnv(t);
+  await env.runtime.setOverrides({ autoExtract: true });
+  let retry;
+  let completed = false;
+  script(env, [[{ name: 'memory_write', arguments: { file: styleFile, body: 'Keep answers short. No tables.',
+    citations: [{ session_id: 's1', seq: 1, quote: 'No tables.' }] } }]], {
+    before: async call => {
+      if (call !== 1) return;
+      retry = runAutoExtract({ runtime: env.runtime, pctx: env.pctx, sessionId: 'late', trigger: 'idle' })
+        .then(result => { completed = true; return result; });
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(completed, false);
+      await env.pctx.state.setSessionFlag('late', 'learn', false);
+    },
+  });
+  const result = await env.runtime.dream({ pctx: env.pctx, trigger: 'manual', force: true });
+  assert.equal(result.ready, true, JSON.stringify(result));
+  assert.equal((await retry).reason, 'learn-off');
+});
 
 test('a write without type or description keeps the page metadata', async (t) => {
   const env = await dreamEnv(t);

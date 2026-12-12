@@ -10,6 +10,9 @@ const single = process.argv.includes('--one');
 const smoke = process.argv.includes('--smoke');
 const checksArg = process.argv.find((arg) => arg.startsWith('--checks='));
 const gameJob = process.argv.find((arg) => arg.startsWith('--game-job='));
+const seriesArg = process.argv.find((arg) => arg.startsWith('--series='));
+const series = seriesArg?.slice('--series='.length);
+if (seriesArg && !['A', 'B', 'C'].includes(series)) throw Error('Use --series=A, B or C');
 const realJob = process.argv.find((arg) => arg.startsWith('--real-job=')) ?? gameJob;
 const lifecycle = process.argv.includes('--lifecycle');
 // --hard is --fixture=hard. Any named fixture runs the full manual-Dream flow.
@@ -31,8 +34,11 @@ const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
 const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard', '--smoke'].includes(arg)
-  && arg !== treatmentArg && arg !== checksArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
+  && arg !== seriesArg && arg !== treatmentArg && arg !== checksArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
+if (series && (single || smoke || hard || lifecycle || executionArg || realJob || checksArg || effortArg || priorPath)) {
+  throw new Error('A continuous series needs a fresh host and no other evaluation mode.');
+}
 if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 await fs.mkdir(path.dirname(out), { recursive: true });
@@ -83,6 +89,7 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST
   CC_HOST_AUTO_TREATMENT: treatment,
   CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: freezeHistory ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
+if (series) env.CC_SERIES_ARM = series;
 if (realJob) env.CC_REAL_JOB = path.resolve(realJob.slice(realJob.indexOf('=') + 1));
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });
@@ -96,7 +103,7 @@ await fs.writeFile(path.join(profileDir, 'cordis.yml'), '[]\n');
 await fs.writeFile(path.join(bundleDir, 'package.json'), JSON.stringify({ name, type: 'module', version: '0.0.1',
   exports: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } },
 }));
-const probeModule = gameJob ? '../game-memory/probe.mjs' : realJob ? '../real-tasks/probe.mjs' : './probe.mjs';
+const probeModule = series ? '../continuous/probe.mjs' : gameJob ? '../game-memory/probe.mjs' : realJob ? '../real-tasks/probe.mjs' : './probe.mjs';
 await fs.writeFile(path.join(bundleDir, 'index.js'), `export { apply, inject } from ${JSON.stringify(new URL(probeModule, import.meta.url).href)};\n`);
 await fs.writeFile(path.join(bundleDir, 'cordis.patch.yml'), `- insert:\n    - id: ${name}\n      name: ${name}\n      config: {}\n`);
 const probeArgs = [...args, '--profile', profile];
@@ -129,7 +136,7 @@ console.log(`Results: ${out}`);
 try {
   // The hard set replays ten histories, several with tool calls, and runs a full manual Dream.
   // The memory cycle adds a correcting Dream and two more replays.
-  const deadline = Date.now() + (smoke ? 45 : hard || realJob ? 50 : executionRecall?.startsWith('cycle') ? 30 : 12) * 60 * 1000;
+  const deadline = Date.now() + (smoke ? 45 : hard || realJob || series ? 50 : executionRecall?.startsWith('cycle') ? 30 : 12) * 60 * 1000;
   while (Date.now() < deadline && hostExit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {

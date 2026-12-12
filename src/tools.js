@@ -344,6 +344,7 @@ async function citedBy(runtime, exec, citations) {
     : await checkSessionCitations({ ctx: runtime.ctx, sessionId: sessionIdOf(exec), citations });
   return {
     userHeld: evidence.some((item) => item.role === 'user'),
+    singleUse: evidence.length > 0 && evidence.every(item => item.singleUse === true),
     userQuotes: evidence.filter((item) => item.role === 'user'),
     fields: {
       ...(evidence.length > 0 ? { citations: evidence.map(({ seq, role }) => ({ seq, role })) } : {}),
@@ -691,7 +692,7 @@ export function registerTools(ctx, runtime) {
         // A near-duplicate is reported, not refused: the model decides whether to merge.
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value only when the claim matches the quote.
-        const historical = Boolean(exec?.extractionEvidence) && input.historical === true
+        const historical = cited.singleUse || Boolean(exec?.extractionEvidence) && input.historical === true
           && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
         const writeContent = input.content;
         const hiding = input.historical === true ? statusHidingPage(undefined, 'historical') : '';
@@ -865,6 +866,7 @@ export function registerTools(ctx, runtime) {
         // One passage of the body: the replaced text stays in History.
         let edited = null;
         const cited = await citedBy(runtime, exec, input.citations);
+        if (cited.singleUse) return { ok: false, error: 'SINGLE_USE', message: 'Keep a one-time override local to its task.' };
         const appliedEdits = [];
         const heldEdits = [];
         if (batch) {

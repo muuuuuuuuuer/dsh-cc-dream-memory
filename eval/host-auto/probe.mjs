@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { createMemoryPlugin } from '../../index.js';
 import { VERSION } from '../../src/meta.js';
 import { listRunManifests } from '../../src/dream-run.js';
+import { pendingDreamTarget } from '../../src/dream-proposals.js';
 import { buildPaths } from '../../src/paths.js';
 import { checkSources, encodeSourceVersions } from '../../src/sources.js';
 import { toolResultExitCode } from '../../src/dream-session-text.js';
@@ -104,6 +105,7 @@ async function run(ctx, runtime, config) {
     ...(dreamEffort ? { dreamEffort } : {}),
   }, questions: selected, history: [], trials: [] };
   const prior = previousPath ? JSON.parse(await fs.readFile(previousPath, 'utf8')) : null;
+  const recoverDraft = fixture.paired && frozenRoot && prior?.dream?.status === 'ready' && !prior.dreamChanged;
   const save = () => write('results.json', report);
   await save();
   const dirs = { A: path.join(workRoot, 'empty'), B: path.join(workRoot, 'auto-memory'), C: path.join(frozenRoot || workRoot, 'source') };
@@ -124,10 +126,20 @@ async function run(ctx, runtime, config) {
       throw new Error('Previous run has no uncontaminated automatic extraction snapshot.');
     }
     const previousMemory = buildPaths({ memoryRoot: path.join(frozenRoot || workRoot, 'memory'),
-      workspaceDir: path.join(frozenRoot || workRoot, 'auto-memory') });
+      workspaceDir: recoverDraft ? dirs.C : path.join(frozenRoot || workRoot, 'auto-memory') });
     const retryMemory = buildPaths({ memoryRoot: config.memoryRoot, workspaceDir: dirs.C });
     await fs.mkdir(path.dirname(retryMemory.projectDir), { recursive: true });
     await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
+    if (recoverDraft) {
+      // Keep the original review bytes and the original sandbox intact. Only
+      // rebase the pending directory within this isolated copy of the state.
+      const state = JSON.parse(await fs.readFile(retryMemory.stateFile, 'utf8'));
+      const batch = pendingDreamTarget(state, prior.dream.runId)?.batch;
+      if (!batch || state.dreamPending.length !== 1 || !/^[\w-]+$/u.test(batch.runId)
+        || batch.dir !== path.join(previousMemory.dreamsDir, batch.runId, 'pending')) throw Error('Unexpected pending draft');
+      batch.dir = path.join(retryMemory.dreamsDir, batch.runId, 'pending');
+      await fs.writeFile(retryMemory.stateFile, JSON.stringify(state));
+    }
     report.history = prior.history;
     const historyDigest = createHash('sha256');
     {
@@ -166,7 +178,7 @@ async function run(ctx, runtime, config) {
     const all = await until(async () => {
       const rows = (await events(sessionId)).filter(({ seq }) => seq > endBefore);
       return rows.some(({ type }) => type === 'turn/end') ? rows : null;
-    }, 65_000, `No durable turn completion for ${sessionId}`).catch(async (error) => {
+    }, fixture.paired ? 120_000 : 65_000, `No durable turn completion for ${sessionId}`).catch(async (error) => {
       if (!memoryCycle) throw error;
       return (await events(sessionId)).filter(({ seq }) => seq > endBefore);
     });
@@ -218,6 +230,14 @@ async function run(ctx, runtime, config) {
   }
 
   async function answer(question, arm, cwd, project) {
+    const first = await attempt(question, arm, cwd, project);
+    if (!fixture.paired || !['host-error', 'pending-empty'].includes(first.grade.status)) return first;
+    // Retry transport failures only. Never replace a substantive answer.
+    const retry = await attempt(question, arm, cwd, project);
+    return { ...retry, failedAttempt: first };
+  }
+
+  async function attempt(question, arm, cwd, project) {
     try {
       const sessionId = await create(cwd);
       await project.state.setSessionFlag(sessionId, 'learn', false);
@@ -232,7 +252,7 @@ async function run(ctx, runtime, config) {
   if (lifecycle && prior) {
     const cwd = path.join(workRoot, 'workflow');
     const project = await runtime.storeFor(cwd);
-    const pending = project.state.snapshot().shadowPending;
+    const pending = pendingDreamTarget(project.state.snapshot(), prior.workflow?.dream?.runId)?.batch;
     if (!pending || prior.workflow?.dream?.reason !== 'verified-workflow' || pending.runId !== prior.workflow.dream.runId
       || !pending.files.some(({ file, action }) => file === confirmedFile && action !== 'removed')) {
       throw new Error('The exact reviewed workflow proposal is no longer pending in the original sandbox.');
@@ -348,7 +368,7 @@ async function run(ctx, runtime, config) {
         }
       }
       report.workflow.dream = manifest;
-      const pending = project.state.snapshot().shadowPending;
+      const pending = pendingDreamTarget(project.state.snapshot(), manifest?.runId)?.batch;
       if (pending?.files?.length) {
         report.workflow.review = await Promise.all(pending.files.map(async (item) => ({ ...item,
           proof: pending.proofs?.find(({ file }) => file === item.file),
@@ -430,6 +450,14 @@ async function run(ctx, runtime, config) {
     await save();
   }
 
+  if (fixture.paired) {
+    if (single || dreamEffort || treatment !== 'both') throw Error('Paired testing requires the full history and normal recall.');
+    if (report.history.some(row => row.toolsMissing?.length)) throw Error('Incomplete source history.');
+    // Freeze extraction retries before taking the baseline. Keep native evidence
+    // lookup enabled on the original project for BOTH halves of the comparison.
+    await runtime.setOverrides({ autoExtract: false });
+    await runtime.drain();
+  }
   report.baseline = await noteSnapshot(source);
   if (single) {
     const result = await answer(selected[0], 'B', dirs.C, source);
@@ -447,7 +475,13 @@ async function run(ctx, runtime, config) {
     if (report.fork.sha256 !== report.baseline.sha256) throw new Error('Pre-Dream note snapshots are not identical.');
   }
   const manualDream = fixture.dream === 'manual' && !single;
-  if (manualDream && treatment === 'evidence') {
+  if (recoverDraft) {
+    report.dream = prior.dream;
+    report.dreamInputs = prior.dreamInputs;
+    report.dreamMs = prior.dreamMs;
+    report.recovery.reusedPendingDraft = true;
+    progress('Restored original pending Dream for paired evaluation');
+  } else if (manualDream && treatment === 'evidence') {
     report.dream = { status: 'skipped', reason: 'isolated evidence treatment' };
   } else if (manualDream) {
     // As `/memory dream run` in a new chat: the Dream worker is a subagent of that chat's agent.
@@ -517,7 +551,10 @@ async function run(ctx, runtime, config) {
   report.dreamRuns = (await listRunManifests(source.paths)).map(({ manifest }) => manifest);
   report.dream = report.dreamRuns.find(({ runId }) => runId === report.dream?.runId) ?? report.dream;
   report.preAdoption = await noteSnapshot(source);
-  const pending = source.state.snapshot().shadowPending;
+  const pending = pendingDreamTarget(source.state.snapshot(), report.dream?.runId)?.batch;
+  if (fixture.paired && (!pending || report.dream?.status !== 'ready')) {
+    throw Error('No matching ready Dream proposals. No paired result can be reported.');
+  }
   if (single) {
     report.review = pending?.files ?? [];
     report.after = report.preAdoption;
@@ -526,8 +563,21 @@ async function run(ctx, runtime, config) {
     return;
   }
   report.review = [];
+  if (fixture.paired) {
+    if (report.preAdoption.sha256 !== report.baseline.sha256) throw Error('Baseline drifted during Dream.');
+    // Drafting has ended, so test questions cannot leak into the Dream worker.
+    // Do not use the Markdown-only fork for B: its native history is missing.
+    for (let i=0;i<selected.length;i+=2) {
+      const rows = await Promise.all(selected.slice(i,i+2).map(q => answer(q, 'B', dirs.C, source)));
+      report.trials.push(...rows);
+      await save();
+      for (const row of rows) progress(`Q${row.id}: B=${row.grade.status}`);
+    }
+    report.beforeSwitch = await noteSnapshot(source);
+    if (report.beforeSwitch.sha256 !== report.baseline.sha256) throw Error('Baseline changed during testing.');
+  }
   const reviewRun = pending ? await runtime.dreamRun(source, pending.runId) : null;
-  if (pending && reviewRun?.trigger === (manualDream ? 'manual' : 'auto')) {
+  if (pending && (reviewRun?.trigger ?? report.dream?.trigger) === (manualDream ? 'manual' : 'auto')) {
     report.reviewRunId = pending.runId;
     for (const item of pending.files) {
       const proof = pending.proofs?.find(({ file }) => file === item.file) ?? null;
@@ -540,6 +590,18 @@ async function run(ctx, runtime, config) {
         : gate;
       report.review.push({ ...item, proof, draft, defer, gateWouldDefer: gate });
     }
+    if (fixture.paired) {
+      await write('review.json', { runId: pending.runId, proposals: report.review, groups: pending.groups });
+      progress('Review pending. Waiting for decision.json');
+      const decision = await until(() => fs.readFile(path.join(out, 'decision.json'), 'utf8').then(JSON.parse, () => null),
+        900_000, 'Missing proposal review');
+      if (decision.runId !== pending.runId || !decision.reason || !Array.isArray(decision.accept)
+        || decision.accept.some(file => !report.review.some(p => p.file === file && p.proof && p.proof.kind !== 'missing'))) {
+        throw Error('Invalid review selection');
+      }
+      for (const proposal of report.review) proposal.defer = !decision.accept.includes(proposal.file);
+      report.decision = decision;
+    }
     const deferred = report.review.filter(({ defer }) => defer).map(({ file }) => file);
     // The reviewer explicitly confirms what the gate holds for confirmation (`--confirm` in the CLI).
     const confirm = report.review.filter(({ defer, gateWouldDefer }) => !defer && gateWouldDefer).map(({ file }) => file);
@@ -548,13 +610,17 @@ async function run(ctx, runtime, config) {
   report.after = await noteSnapshot(source);
   report.dreamComparable = report.preAdoption.sha256 === report.baseline.sha256;
   report.dreamChanged = Boolean(report.switch?.ok && report.after.sha256 !== report.baseline.sha256);
+  if (fixture.paired && !report.dreamChanged) {
+    await save();
+    throw Error('No adopted Dream changes. Refusing to score an unchanged control as Dream.');
+  }
   report.wikiPages = Object.keys(report.after.notes).filter((file) => file.startsWith('wiki_'));
   await save();
   const adopted = Object.values(report.switch?.counts ?? {}).reduce((total, count) => total + count, 0);
   progress(`Dream status=${report.dream?.status ?? 'not-started'}, reason=${report.dream?.reason ?? '-'}, error=${report.dream?.error || '-'}, proposals=${report.review.length}, adopted=${adopted}, wiki=${report.wikiPages.length}, changed=${report.dreamChanged}`);
 
   // At most three simultaneous turns; rotate launch order and isolate every question in a fresh session.
-  const arms = dreamEffort ? ['C'] : ['A', 'B', 'C'];
+  const arms = fixture.paired ? ['A', 'C'] : dreamEffort ? ['C'] : ['A', 'B', 'C'];
   for (const [index, question] of questions.entries()) {
     const order = [...arms.slice(index % arms.length), ...arms.slice(0, index % arms.length)];
     let active = order;

@@ -14,6 +14,14 @@ import { scanSecrets } from './secrets.js';
 import { isWikiName } from './store.js';
 
 const MAX_QUOTE = 500;
+
+// Read the full message, since a short quote can omit its scope qualifier.
+// Leave mixed messages to the model to separate the durable instruction.
+export function singleUseOnly(text) {
+  return /(?:仅|只)(?:对|限于?|在)?(?:本|这)(?:一)?(?:单|次|轮|回|个任务|笔订单)(?:有效|生效|适用|使用|用|[，。；！\s]|$)|\b(?:for (?:this|one) (?:order|task|run|request) only|only for this (?:order|task|run|request))\b/iu.test(text)
+    && !/(?:永久|长期|记住|更正|今后|以后|从现在起|默认改|固定为)|\b(?:remember|permanent(?:ly)?|from now on|going forward|correction|always)\b/iu.test(text);
+}
+
 const MAX_OBSERVED_OUTPUT = 320;
 const EXIT_LINE_RE = /^\[exit\s+code:\s*-?\d+\]$/iu;
 /** Shorter quotes match too easily to count as a check; CJK text is denser. */
@@ -194,6 +202,7 @@ export async function checkCitation(citation, { session, note, outcome, resolveN
     const role = eventRole(event);
     const observedOutput = event.type === 'tool/result' ? summarizeToolOutput(rawEventText) : '';
     return { evidence: { sessionId, seq: event.seq, quote, source: 'citation', verified: true, eventType: event.type, role,
+      ...(role === 'user' && singleUseOnly(rawEventText) ? { singleUse: true } : {}),
       ...citationContext(rawEventText, wanted),
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
       ...(toolName ? { toolName } : {}),

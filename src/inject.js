@@ -52,6 +52,7 @@ export const MEMORY_INSTRUCTIONS = [
   '- project: durable project facts not recorded in workspace files (goals, deadlines, decisions, domain constraints, release/ops procedures). Add **Why:** and **How to apply:** when helpful.',
   '- reference: pointers to external resources (URLs, dashboards, docs) and what they are for.',
   MEMORY_SELECTION,
+  'Keep single-use overrides local to their task. Save only lasting changes. Reuse current, verified steps when all conditions match. Check missing or conflicting details before acting.',
   VERIFIED_FIX_RULE,
   'Do not save secrets, one-off tasks, or anything re-derivable from the repo, memory-rules.md, or these instructions. When the user corrects something a note says, update that note now with memory_update: change only the wrong passage and keep the conditions that still hold. Update existing notes instead of adding near-duplicates; delete notes that are no longer true.',
   'Anchor file-dependent facts with repo-relative `sources` (`path` or `path#symbol`); the host warns if a source changes. Write absolute dates (e.g. 2026-11-13), never "today" or "yesterday".',

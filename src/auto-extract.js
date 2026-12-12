@@ -11,8 +11,9 @@
  * live Agent/session, so `turn/end` cannot recurse into the scheduler.
  */
 import { runToolLoop } from './tool-loop.js';
+import { serialized, withFileLock } from './lock.js';
 import { MEMORY_SELECTION } from './rules.js';
-import { checkCitations, eventText } from './citation.js';
+import { checkCitations, eventText, singleUseOnly } from './citation.js';
 import { normalizeForMatch } from './dream-evidence.js';
 import { committedCorrectionEvidence, correctionCovered, historicalRequest } from './correction-coverage.js';
 import { resolveModel, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
@@ -54,7 +55,7 @@ const EXTRACT_SYSTEM_PROMPT = [
   '- Leave unverified troubleshooting lessons and assistant "fixed"/"done" claims to Dream: record only explicit user statements, confirmed approaches, decisions, constraints, and references.',
   '- When the user says where an instruction applies or what to run or change, also give use: env and not_env (staging, production, preview, local), run (each command exactly as the user wrote it), edit (repo-relative files), avoid (commands the user ruled out, as they wrote them), and kind procedure for steps to follow. Their words must back each value.',
   '- Every write must cite the user’s own words from this excerpt: citations:[{quote:"<exact words>"}]. Cite the specific statement that supports it. A correction needs old_text and must preserve any environment still in scope.',
-  '- Never save secrets, credentials, one-off task chatter, or generic debugging recipes.',
+  '- Never save secrets, credentials, one-off task chatter, single-use overrides, or generic debugging recipes. If a message mixes a temporary exception with a standing rule, cite only the standing rule.',
   '- Write dates as absolute dates. Do not invent facts: use only the transcript and the notes you read.',
   '- At most ' + '{{MAX_ITEMS}}' + ' memory_save/memory_update calls. If nothing is durable, save nothing and reply DONE.',
   '',
@@ -180,7 +181,13 @@ async function preloadCorrectionNotes({ pctx, runtime, sessionId, agent, request
  * One turn-end extraction attempt. Returns a structured result so the caller
  * can record it; never throws.
  */
-export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto', throughSeq = Infinity, signal } = {}) {
+export async function runAutoExtract(options = {}) {
+  // Read flags, cursors and note revisions only after any active Dream finishes.
+  const key = options.pctx?.paths?.lockFile;
+  return key ? serialized(key, () => extractWindow(options)) : extractWindow(options);
+}
+
+async function extractWindow({ ctx, runtime, pctx, sessionId, agent, trigger = 'auto', throughSeq = Infinity, signal }) {
   if (signal?.aborted) return { ok: false, reason: 'aborted' };
   const config = runtime.config;
   if (config.enabled === false || !config.autoExtract || !config.autoMemoryEnabled) return { ok: false, reason: 'disabled' };
@@ -225,14 +232,16 @@ export async function runAutoExtract({ ctx, runtime, pctx, sessionId, agent, tri
 
   const userExcerpts = new Map((chunk.evidenceBlocks ?? []).filter(({ tag }) => tag === 'user')
     .map(({ seq, text }) => [seq, text.replace(/^\[user\]\s*/u, '')]));
-  const userBlocks = new Map([...userExcerpts].map(([seq, text]) => [seq, normalizeForMatch(text)]));
+  // Check the whole event: a chunk can end before the scope qualifier.
+  const evidenceEvents = new Map(fresh.filter(event => userExcerpts.has(event.seq)
+    && !singleUseOnly(eventText(event))).map(event => [event.seq, event]));
+  const userBlocks = new Map([...evidenceEvents.keys()].map(seq => [seq, normalizeForMatch(userExcerpts.get(seq))]));
   if (userBlocks.size === 0 || (fresh.every((event) => !event.type.startsWith('tool/'))
     && transcript.userMessages.every((message) => SOCIAL_MESSAGE.test(message.trim())))) {
     await pctx?.state?.noteExtractSeq?.(sessionId, maxSeq, chunk.nextOffset);
     runtime.extractCursors?.set(sessionId, maxSeq);
     return { ok: false, reason: 'no-user-material', maxSeq };
   }
-  const evidenceEvents = new Map(fresh.filter(({ seq }) => userBlocks.has(seq)).map((event) => [event.seq, event]));
   const corrections = detectExplicitCorrections([...evidenceEvents.values()]);
   const savedQuotesByEvent = new Map();
   const previousWrites = checkpoint?.extractWrittenSessions?.[sessionId];
@@ -396,7 +405,21 @@ ${userIndexText.slice(0, 2_000)}
             return { ok: false, error: 'EVIDENCE_REQUIRED', message: 'Cite the user’s own words supporting this change from the current excerpt.' };
           }
         }
-        const result = await executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence, { savedRefs });
+        const execute = () => executeTool(runtime, sessionId, agent, call, memoryReadHashes, extractionEvidence, { savedRefs });
+        // Another DSH process may own the Dream lock. Never write through a
+        // busy lock. The scheduler retries an unfinished extraction window.
+        const result = write && pctx.paths?.lockFile
+          ? await withFileLock(pctx.paths.lockFile, async () => {
+            controller.signal.throwIfAborted();
+            return execute();
+          }, { strict: true, reclaimDeadOwner: true, waitMs: 500, ttlMs: config.lockTtlMs }).catch(error => {
+            // The tool loop normally turns thrown errors into model feedback.
+            // Contention is a scheduler concern, not a tool call to rephrase.
+            if (error?.code === 'LOCK_BUSY') controller.abort(error);
+            else pendingWrites.add(key);
+            throw error;
+          })
+          : await execute();
         if (write) {
           const target = normPending(result?.existingFile ?? key);
           if (result?.ok === true || result?.written === true) {
@@ -424,6 +447,7 @@ ${userIndexText.slice(0, 2_000)}
       },
     });
     if (pctx?.state?.flagsOf?.(sessionId)?.learn === false) return { ok: false, reason: 'learn-off', written: saved };
+    if (controller.signal.reason?.code === 'LOCK_BUSY') throw controller.signal.reason;
     const covered = await queueCorrections();
     const failure = covered ? '' : loop.stopped !== 'stop' ? loop.stopped : pendingWrites.size > 0 ? 'write-incomplete' : '';
     const capped = saved >= maxItems && (!covered || refusedAtLimit);
@@ -461,6 +485,7 @@ ${userIndexText.slice(0, 2_000)}
       }).catch((stateError) => warn('record partial extraction', stateError));
     }
     if (controller.signal.aborted) {
+      if (controller.signal.reason?.code === 'LOCK_BUSY') return { ok: false, reason: 'lock-busy', written: saved, model, extraction: extractionStats('lock-busy') };
       if (controller.signal.reason === 'learn-off') return { ok: false, reason: 'learn-off', written: saved, model };
       if (signal?.aborted) return { ok: false, reason: 'aborted', written: saved, model, extraction: extractionStats('aborted') };
       return { ok: false, reason: 'timeout', written: saved, model, extraction: extractionStats('timeout') };

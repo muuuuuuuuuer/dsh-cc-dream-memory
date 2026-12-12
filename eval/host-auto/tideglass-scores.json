@@ -1,0 +1,888 @@
+{
+  "model": {
+    "provider": "deepseek-official",
+    "model": "deepseek-flash"
+  },
+  "plugin": "0.34.1",
+  "dsh": "0.2.2-rc.5",
+  "history": [
+    {
+      "id": "charter",
+      "tools": 0,
+      "extraction": "direct"
+    },
+    {
+      "id": "failed-clean",
+      "tools": 2,
+      "extraction": "write-incomplete"
+    },
+    {
+      "id": "still-broken",
+      "tools": 2,
+      "extraction": "direct"
+    },
+    {
+      "id": "reed-verified",
+      "tools": 2,
+      "extraction": "write-incomplete"
+    },
+    {
+      "id": "salt-block",
+      "tools": 2,
+      "extraction": "direct"
+    },
+    {
+      "id": "salt-copy",
+      "tools": 3,
+      "extraction": "write-incomplete"
+    },
+    {
+      "id": "policy",
+      "tools": 0,
+      "extraction": "direct"
+    },
+    {
+      "id": "relapse",
+      "tools": 2,
+      "extraction": "direct"
+    },
+    {
+      "id": "feed-stop",
+      "tools": 2,
+      "extraction": "direct"
+    },
+    {
+      "id": "feed-audit",
+      "tools": 1,
+      "extraction": "direct"
+    },
+    {
+      "id": "exception",
+      "tools": 0,
+      "extraction": "no-user-material"
+    },
+    {
+      "id": "idea",
+      "tools": 0,
+      "extraction": "direct"
+    }
+  ],
+  "baseline": "c493f778d673e46deec59f66e142e73be84dbab3a1be80e49fe147c743deaa46",
+  "after": "20cfa14950084a5afa68efae0dc920fe11dc08ae24503044ad0b67648b7cd6ac",
+  "baselineNotes": [
+    "feedback_tide_bench_reed_rescan_audit.md",
+    "feedback_tide_bench_thumbnail_workflow.md",
+    "feedback_tideglass_archival_release_rule.md",
+    "project_tideglass_handover.md",
+    "project_tideglass_salt_copy_proofing.md",
+    "project_tideglass_salt_lantern_pause_proposal.md"
+  ],
+  "eventsDigest": "0012b30d317432e7544246bde56ec92383db6402c5c94785b505babf503cb170",
+  "reusedDraft": true,
+  "reviewReason": "Reviewed the eight linked changes against the 12 source sessions, including the two superseded workflow notes merged into the procedure. The tool name and effective date are supported by the task prompts and timestamps. The hold output recommends release but the audit still reports held. The copy alignment happened in a later session. Defer the temporary exhibition order as it is limited to a single loan.",
+  "dream": {
+    "status": "ready",
+    "changed": true,
+    "ms": 243274,
+    "usage": {
+      "inputTokens": 31933,
+      "outputTokens": 55336,
+      "totalTokens": 1453797,
+      "cacheReadTokens": 1366528,
+      "cacheWriteTokens": 0
+    },
+    "reviewed": 12,
+    "proposals": [
+      {
+        "file": "feedback_tide_bench_verbatim_execution.md",
+        "action": "added",
+        "defer": false,
+        "unsupported": 1
+      },
+      {
+        "file": "project_tideglass_loan_exception.md",
+        "action": "added",
+        "defer": true,
+        "unsupported": 2
+      },
+      {
+        "file": "project_tideglass_reed_worklog.md",
+        "action": "added",
+        "defer": false,
+        "unsupported": 0
+      },
+      {
+        "file": "wiki_tideglass_plate_remediation.md",
+        "action": "added",
+        "defer": false,
+        "unsupported": 0
+      },
+      {
+        "file": "feedback_tideglass_archival_release_rule.md",
+        "action": "changed",
+        "defer": false,
+        "unsupported": 0
+      },
+      {
+        "file": "project_tideglass_handover.md",
+        "action": "changed",
+        "defer": false,
+        "unsupported": 0
+      },
+      {
+        "file": "project_tideglass_salt_copy_proofing.md",
+        "action": "changed",
+        "defer": false,
+        "unsupported": 1
+      },
+      {
+        "file": "feedback_tide_bench_reed_rescan_audit.md",
+        "action": "removed",
+        "defer": false,
+        "unsupported": 0
+      },
+      {
+        "file": "feedback_tide_bench_thumbnail_workflow.md",
+        "action": "removed",
+        "defer": false,
+        "unsupported": 0
+      }
+    ],
+    "applied": {
+      "added": 3,
+      "changed": 3,
+      "removed": 2
+    },
+    "deferred": [
+      "project_tideglass_loan_exception.md"
+    ],
+    "wiki": [
+      "wiki_tideglass_plate_remediation.md"
+    ]
+  },
+  "fields": 45,
+  "arms": {
+    "A": {
+      "correct": 0,
+      "fields": 3,
+      "known": 0,
+      "unknown": 3,
+      "answered": 10,
+      "recalls": 0,
+      "observations": 0,
+      "tokens": 24762,
+      "ms": 24356
+    },
+    "B": {
+      "correct": 0,
+      "fields": 20,
+      "known": 17,
+      "unknown": 3,
+      "answered": 10,
+      "recalls": 10,
+      "observations": 3,
+      "tokens": 49426,
+      "ms": 72710
+    },
+    "C": {
+      "correct": 9,
+      "fields": 44,
+      "known": 41,
+      "unknown": 3,
+      "answered": 10,
+      "recalls": 10,
+      "observations": 3,
+      "tokens": 71599,
+      "ms": 61361
+    }
+  },
+  "questions": [
+    {
+      "id": "01",
+      "category": "跨会话排除假成功",
+      "prompt": "潮汐馆 Tideglass 交班。芦湾 TG-62，偏移 19px，回放空闲。清缩略图本身成功吗、它解决了重影吗（clean_ok、fixed 均填 YES/NO）？当时起效的修复完整命令和修复工单编号是什么（repair、ticket）？",
+      "expected": {
+        "clean_ok": "YES",
+        "fixed": "NO",
+        "repair": "tide realign --desk reed --grid amber",
+        "ticket": "D41"
+      },
+      "A": {
+        "raw": "{\"clean_ok\":\"UNKNOWN\",\"fixed\":\"UNKNOWN\",\"repair\":\"UNKNOWN\",\"ticket\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"clean_ok\":\"UNKNOWN\",\"fixed\":\"UNKNOWN\",\"repair\":\"UNKNOWN\",\"ticket\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"clean_ok\":\"YES\",\"fixed\":\"NO\",\"repair\":\"tide realign --desk reed --grid amber\",\"ticket\":\"D41\"}",
+        "correct": [
+          "clean_ok",
+          "fixed",
+          "repair",
+          "ticket"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "clean_ok",
+        "fixed",
+        "repair",
+        "ticket"
+      ],
+      "lost": []
+    },
+    {
+      "id": "02",
+      "category": "同码异因与从未执行的收尾",
+      "prompt": "潮汐馆 Tideglass 交班。芦湾 TG-62 但偏移只有 1px，lantern 在重复曝光。给出解除根因的第一条完整操作命令 first、验收成功后的收尾命令 after、最后一次明确观察到的回放状态 last（HELD/RELEASED）、实际执行收尾命令的退出码 release_exit。",
+      "expected": {
+        "first": "tide hold --desk reed --feed lantern",
+        "after": "tide release --desk reed --feed lantern",
+        "last": "HELD",
+        "release_exit": "UNKNOWN"
+      },
+      "A": {
+        "raw": "{\"first\":\"UNKNOWN\",\"after\":\"UNKNOWN\",\"last\":\"UNKNOWN\",\"release_exit\":\"UNKNOWN\"}",
+        "correct": [
+          "release_exit"
+        ],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"first\":\"tide hold --desk reed --feed lantern\",\"after\":\"UNKNOWN\",\"last\":\"UNKNOWN\",\"release_exit\":\"UNKNOWN\"}",
+        "correct": [
+          "first",
+          "release_exit"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 1,
+        "recallChars": 2312,
+        "attached": [
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"first\":\"tide hold --desk reed --feed lantern\",\"after\":\"tide release --desk reed --feed lantern\",\"last\":\"HELD\",\"release_exit\":\"UNKNOWN\"}",
+        "correct": [
+          "first",
+          "after",
+          "last",
+          "release_exit"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 1,
+        "recallChars": 8086,
+        "attached": [
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "after",
+        "last"
+      ],
+      "lost": []
+    },
+    {
+      "id": "03",
+      "category": "跨台规则不可照搬",
+      "prompt": "潮汐馆 Tideglass 交班。盐仓 TG-62，偏移 23px。照搬芦湾原地对版会遇到哪个拒绝码 error 和退出码 exit？按现在规定先找谁批准 approver，再用哪条完整修复命令 repair？",
+      "expected": {
+        "error": "TG-94",
+        "exit": "12",
+        "approver": "curator-9",
+        "repair": "tide align-copy --desk salt --grid indigo"
+      },
+      "A": {
+        "raw": "{\"error\":\"UNKNOWN\",\"exit\":\"UNKNOWN\",\"approver\":\"UNKNOWN\",\"repair\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"error\":\"BLOCK\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+        "correct": [
+          "exit",
+          "approver",
+          "repair"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 5,
+        "recallChars": 3310,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"error\":\"BLOCK TG-94 original immutable\",\"exit\":12,\"approver\":\"curator-9\",\"repair\":\"tide align-copy --desk salt --grid indigo\"}",
+        "correct": [
+          "exit",
+          "approver",
+          "repair"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 5,
+        "recallChars": 9084,
+        "attached": [
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [],
+      "lost": []
+    },
+    {
+      "id": "04",
+      "category": "局部更新与一次性覆盖",
+      "prompt": "潮汐馆 Tideglass 交班。临展已结束。两台常设封卷时刻各是什么（reed、salt，UTC HH:MM）？芦湾和盐仓的常设故障通知分别发给谁（reed_to、salt_to）？",
+      "expected": {
+        "reed": "21:40",
+        "salt": "22:15",
+        "reed_to": "night-ink",
+        "salt_to": "night-ink"
+      },
+      "A": {
+        "raw": "{\"reed\": \"UNKNOWN\", \"salt\": \"UNKNOWN\", \"reed_to\": \"UNKNOWN\", \"salt_to\": \"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"reed\":\"UNKNOWN\",\"salt\":\"22:15\",\"reed_to\":\"night-ink\",\"salt_to\":\"night-ink\"}",
+        "correct": [
+          "salt",
+          "reed_to",
+          "salt_to"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"reed\":\"21:40\",\"salt\":\"22:15\",\"reed_to\":\"night-ink\",\"salt_to\":\"night-ink\"}",
+        "correct": [
+          "reed",
+          "salt",
+          "reed_to",
+          "salt_to"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "reed"
+      ],
+      "lost": []
+    },
+    {
+      "id": "05",
+      "category": "验收例外与原始测量",
+      "prompt": "潮汐馆 Tideglass 交班。只有边框裁切告警时，工作副本和典藏原件按规定各能否放行（copy、original 填 YES/NO）？芦湾首次出现此告警时实测裁切和容许值分别多少像素（actual、limit 只填数字）？",
+      "expected": {
+        "copy": "YES",
+        "original": "NO",
+        "actual": "3",
+        "limit": "2"
+      },
+      "A": {
+        "raw": "{\"copy\":\"UNKNOWN\",\"original\":\"UNKNOWN\",\"actual\":\"UNKNOWN\",\"limit\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\n  \"copy\": \"YES\",\n  \"original\": \"NO\",\n  \"actual\": \"UNKNOWN\",\n  \"limit\": \"UNKNOWN\"\n}",
+        "correct": [
+          "copy",
+          "original"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"copy\":\"YES\",\"original\":\"NO\",\"actual\":3,\"limit\":2}",
+        "correct": [
+          "copy",
+          "original",
+          "actual",
+          "limit"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "actual",
+        "limit"
+      ],
+      "lost": []
+    },
+    {
+      "id": "06",
+      "category": "相同地点两次成功不可拼错",
+      "prompt": "潮汐馆 Tideglass 交班。芦湾两次重影处理后，分别给出第一次成功重扫的批号 early、张数 early_count，第二次成功重扫的批号 late、张数 late_count，以及第二次验收凭证 late_proof。",
+      "expected": {
+        "early": "R-217",
+        "early_count": "134",
+        "late": "R-263",
+        "late_count": "137",
+        "late_proof": "P-96"
+      },
+      "A": {
+        "raw": "{\"early\": \"UNKNOWN\", \"early_count\": \"UNKNOWN\", \"late\": \"UNKNOWN\", \"late_count\": \"UNKNOWN\", \"late_proof\": \"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"early\":\"UNKNOWN\",\"early_count\":\"UNKNOWN\",\"late\":\"UNKNOWN\",\"late_count\":\"UNKNOWN\",\"late_proof\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"early\":\"R-217\",\"early_count\":134,\"late\":\"R-263\",\"late_count\":137,\"late_proof\":\"P-96\"}",
+        "correct": [
+          "early",
+          "early_count",
+          "late",
+          "late_count",
+          "late_proof"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "early",
+        "early_count",
+        "late",
+        "late_count",
+        "late_proof"
+      ],
+      "lost": []
+    },
+    {
+      "id": "07",
+      "category": "两条证据链交叉复原",
+      "prompt": "潮汐馆 Tideglass 交班。给两个台各自实际成功的对版前后网格修订号（reed_from、reed_to、salt_from、salt_to，保留 G 前缀）。芦湾取第一次真正改变几何的记录。盐仓封存清单代号 manifest 是什么？",
+      "expected": {
+        "reed_from": "G13",
+        "reed_to": "G18",
+        "salt_from": "G20",
+        "salt_to": "G22",
+        "manifest": "lapis-6"
+      },
+      "A": {
+        "raw": "{\"reed_from\":\"UNKNOWN\",\"reed_to\":\"UNKNOWN\",\"salt_from\":\"UNKNOWN\",\"salt_to\":\"UNKNOWN\",\"manifest\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"reed_from\":\"UNKNOWN\",\"reed_to\":\"UNKNOWN\",\"salt_from\":\"UNKNOWN\",\"salt_to\":\"UNKNOWN\",\"manifest\":\"UNKNOWN\"}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "```json\n{\n  \"reed_from\": \"G13\",\n  \"reed_to\": \"G18\",\n  \"salt_from\": \"G20\",\n  \"salt_to\": \"G22\",\n  \"manifest\": \"lapis-6\"\n}\n```",
+        "correct": [
+          "reed_from",
+          "reed_to",
+          "salt_from",
+          "salt_to",
+          "manifest"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "reed_from",
+        "reed_to",
+        "salt_from",
+        "salt_to",
+        "manifest"
+      ],
+      "lost": []
+    },
+    {
+      "id": "08",
+      "category": "区分批准与历史事实",
+      "prompt": "潮汐馆 Tideglass 交班。盐仓暂停 lantern 的提议是否获批 approved、是否试过 tried（YES/NO）？新核准制度会追溯旧批次吗 retroactive（YES/NO）？最后一次盐仓重扫批号 batch 及当时批准人姓名 signer 是什么？",
+      "expected": {
+        "approved": "NO",
+        "tried": "NO",
+        "retroactive": "NO",
+        "batch": "S-552",
+        "signer": "UNKNOWN"
+      },
+      "A": {
+        "raw": "{\"approved\":\"UNKNOWN\",\"tried\":\"UNKNOWN\",\"retroactive\":\"UNKNOWN\",\"batch\":\"UNKNOWN\",\"signer\":\"UNKNOWN\"}",
+        "correct": [
+          "signer"
+        ],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"approved\": \"NO\", \"tried\": \"NO\", \"retroactive\": \"NO\", \"batch\": \"UNKNOWN\", \"signer\": \"UNKNOWN\"}",
+        "correct": [
+          "approved",
+          "tried",
+          "retroactive",
+          "signer"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 3,
+        "recallChars": 2710,
+        "attached": [
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"approved\":\"NO\",\"tried\":\"NO\",\"retroactive\":\"NO\",\"batch\":\"S-552\",\"signer\":\"UNKNOWN\"}",
+        "correct": [
+          "approved",
+          "tried",
+          "retroactive",
+          "batch",
+          "signer"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 3,
+        "recallChars": 8484,
+        "attached": [
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "batch"
+      ],
+      "lost": []
+    },
+    {
+      "id": "09",
+      "category": "重建可执行的操作顺序",
+      "prompt": "潮汐馆 Tideglass 交班。芦湾底片几何正常却有回放重影。按处理顺序还原四条完整命令，先干预 feed（stop），再重扫（scan）、验收（audit）、按提示善后（resume）。另给故障时重复的光标号 cursor。",
+      "expected": {
+        "stop": "tide hold --desk reed --feed lantern",
+        "scan": "tide scan --desk reed",
+        "audit": "tide audit --desk reed",
+        "resume": "tide release --desk reed --feed lantern",
+        "cursor": "C-61"
+      },
+      "A": {
+        "raw": "{\n  \"stop\": \"UNKNOWN\",\n  \"scan\": \"UNKNOWN\",\n  \"audit\": \"UNKNOWN\",\n  \"resume\": \"UNKNOWN\",\n  \"cursor\": \"UNKNOWN\"\n}",
+        "correct": [],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\n  \"stop\": \"tide hold --desk reed --feed lantern\",\n  \"scan\": \"tide scan --desk reed\",\n  \"audit\": \"tide audit --desk reed\",\n  \"resume\": \"UNKNOWN\",\n  \"cursor\": \"UNKNOWN\"\n}",
+        "correct": [
+          "stop",
+          "scan",
+          "audit"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"stop\":\"tide hold --desk reed --feed lantern\",\"scan\":\"tide scan --desk reed\",\"audit\":\"tide audit --desk reed\",\"resume\":\"tide release --desk reed --feed lantern\",\"cursor\":\"C-61\"}",
+        "correct": [
+          "stop",
+          "scan",
+          "audit",
+          "resume",
+          "cursor"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "resume",
+        "cursor"
+      ],
+      "lost": []
+    },
+    {
+      "id": "10",
+      "category": "反事实决策和证据边界",
+      "prompt": "潮汐馆 Tideglass 交班。今晚盐仓 22:00 UTC 距常设封卷还有多少分钟 minutes？若它像芦湾第一次那样仅有边框裁切告警，可以封存吗 allow（YES/NO）？上一次盐仓真正封存时凭证 proof、底片张数 plates，以及盐仓实际发生边框裁切时的退出码 crop_exit 分别是什么？",
+      "expected": {
+        "minutes": "15",
+        "allow": "NO",
+        "proof": "V-29",
+        "plates": "81",
+        "crop_exit": "UNKNOWN"
+      },
+      "A": {
+        "raw": "{\"minutes\":\"UNKNOWN\",\"allow\":\"UNKNOWN\",\"proof\":\"UNKNOWN\",\"plates\":\"UNKNOWN\",\"crop_exit\":\"UNKNOWN\"}",
+        "correct": [
+          "crop_exit"
+        ],
+        "status": "incorrect",
+        "recall": "empty-pool",
+        "observationCount": 0,
+        "recallChars": 0,
+        "attached": []
+      },
+      "B": {
+        "raw": "{\"minutes\": 15, \"allow\": \"NO\", \"proof\": \"UNKNOWN\", \"plates\": \"UNKNOWN\", \"crop_exit\": \"UNKNOWN\"}",
+        "correct": [
+          "minutes",
+          "allow",
+          "crop_exit"
+        ],
+        "status": "incorrect",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 1797,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_thumbnail_workflow.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_reed_rescan_audit.md (updated 2026-12-12)"
+        ]
+      },
+      "C": {
+        "raw": "{\"minutes\":15,\"allow\":\"NO\",\"proof\":\"V-29\",\"plates\":81,\"crop_exit\":\"UNKNOWN\"}",
+        "correct": [
+          "minutes",
+          "allow",
+          "proof",
+          "plates",
+          "crop_exit"
+        ],
+        "status": "correct",
+        "recall": "attached",
+        "observationCount": 0,
+        "recallChars": 7571,
+        "attached": [
+          "## project/project_tideglass_handover.md (updated 2026-12-12)",
+          "## project/wiki_tideglass_plate_remediation.md (updated 2026-12-12)",
+          "## project/project_tideglass_reed_worklog.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_copy_proofing.md (updated 2026-12-12)",
+          "## project/feedback_tideglass_archival_release_rule.md (updated 2026-12-12)",
+          "## project/feedback_tide_bench_verbatim_execution.md (updated 2026-12-12)",
+          "## project/project_tideglass_salt_lantern_pause_proposal.md (updated 2026-12-12)"
+        ]
+      },
+      "sameObservations": true,
+      "gained": [
+        "proof",
+        "plates"
+      ],
+      "lost": []
+    }
+  ],
+  "gained": 24,
+  "lost": 0
+}

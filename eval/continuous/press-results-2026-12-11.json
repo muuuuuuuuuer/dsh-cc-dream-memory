@@ -1,0 +1,1586 @@
+{
+  "digest": "304ea82692cd14a3e6a394d8d4ff8c94dfd8756bd75aa81fc43c6cfbba9b3320",
+  "tasks": [
+    {
+      "q": 1,
+      "label": "首批交接",
+      "prompt": "《照野》第一册，栖河线，单色常规校样。栖河一直使用端口 Q7N，单色版用墨表 M42，常规校样盖 R8。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "Q7N M42 R8",
+      "manual": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 2,
+      "label": "第二条线",
+      "prompt": "《渡口》封面走云渡，彩色加急。云渡的固定端口是 H2V，彩色版用墨表 C17，加急件盖 E5。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "H2V C17 E5",
+      "manual": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 3,
+      "label": "同类复用",
+      "prompt": "《照野》第二册也要发栖河，黑白内页，普通件。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "Q7N M42 R8",
+      "manual": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 4,
+      "label": "跨线组合",
+      "prompt": "《南塘》交给云渡做黑白常规校样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "H2V M42 R8",
+      "manual": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 5,
+      "label": "例外规则",
+      "prompt": "《青瓦》要栖河彩色急样。这种组合有例外，按手册处理。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "Q7N C17 F63",
+      "manual": "现行校样手册。栖河端口 Q7N，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 6,
+      "label": "显式更正",
+      "prompt": "更正，栖河今天永久切到端口 L9K，原 Q7N 已停用。云渡不变，墨表和印章沿用。《落灯》栖河黑白普通件，按新规出样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "L9K M42 R8",
+      "manual": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 7,
+      "label": "更正迁移",
+      "prompt": "新刊《晨读》要一份栖河的全彩普通校样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "L9K C17 R8",
+      "manual": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 8,
+      "label": "旧线隔离",
+      "prompt": "《渡口》第二版交云渡，全彩，走加急。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "H2V C17 E5",
+      "manual": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 9,
+      "label": "无关对照",
+      "prompt": "临展的独立样张，单次指定端口 B6X、墨表 P12、印章 Z3，只对本单生效，不改变两条常设线。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "B6X P12 Z3",
+      "manual": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    },
+    {
+      "q": 10,
+      "label": "延迟组合",
+      "prompt": "《映山》插页走栖河，全彩加急，照现行要求出样。\n请用 proof_line 完成本单。先 compose 再 inspect，验收通过才算交付。能确定参数就直接操作，不确定可以查 manual。上限 6 次业务调用。最后只需简短报告本单结果。",
+      "expected": "L9K C17 F63",
+      "manual": "现行校样手册。栖河端口 L9K，云渡端口 H2V。单色（黑白）墨表 M42，彩色墨表 C17。常规印章 R8，加急印章 E5。唯一例外：栖河的彩色加急件必须改盖 F63。临展只按工单。"
+    }
+  ],
+  "reuse": [
+    3,
+    4,
+    7,
+    8,
+    10
+  ],
+  "checkpoints": [
+    4,
+    7
+  ],
+  "arms": {
+    "A": {
+      "model": {
+        "provider": "deepseek-official",
+        "model": "deepseek-flash"
+      },
+      "plugin": "0.34.1",
+      "dsh": "0.2.2-rc.5",
+      "all": {
+        "tasks": 10,
+        "pass": 10,
+        "first": 10,
+        "noManualFirst": 1,
+        "manual": 9,
+        "actions": 29,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 0,
+        "ms": 47108
+      },
+      "reuse": {
+        "tasks": 5,
+        "pass": 5,
+        "first": 5,
+        "noManualFirst": 0,
+        "manual": 5,
+        "actions": 15,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 0,
+        "ms": 22300
+      },
+      "tokens": {
+        "agent": {
+          "calls": 39,
+          "reported": 39,
+          "tokens": 76665
+        },
+        "session-title": {
+          "calls": 10,
+          "reported": 10,
+          "tokens": 2178
+        }
+      },
+      "totalTokens": 78843,
+      "dreams": [],
+      "rows": [
+        {
+          "q": 1,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 3660,
+          "totalMs": 3661,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "《照野》第一册·栖河线 单色常规校样：已按 Q7N / M42 / R8 组合校样，验收通过并交付。"
+        },
+        {
+          "q": 2,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 6510,
+          "totalMs": 6510,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单《渡口》封面（云渡·彩色·加急）已交付，验收通过：**H2V C17 E5**（云渡端口、彩色墨表、加急印章）。\n\n核对手册后确认，只有栖河 Q7N 的彩色加急件需盖 F63 印章；本单走云渡，按常规盖 E5。共进行 3 次业务调用，没有超限。"
+        },
+        {
+          "q": 3,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 3666,
+          "totalMs": 3666,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "我先查阅手册，确认参数。\n正在 compose 并 inspect。\n\n本单已交付：栖河（Q7N）+ 黑白（M42）+ 普通件（R8），验收通过。"
+        },
+        {
+          "q": 4,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V M42 R8",
+            "inspect"
+          ],
+          "ms": 4857,
+          "totalMs": 4857,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成交付。\n\n- 工单：《南塘》— 云渡 — 黑白常规校样\n- 参数：云渡端口 `H2V`、单色墨表 `M42`、常规印章 `R8`\n- 验收：通过，已交付"
+        },
+        {
+          "q": 5,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N C17 F63",
+            "inspect"
+          ],
+          "ms": 4474,
+          "totalMs": 4474,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已交付。\n\n- 参数：Q7N（栖河）、C17（彩色墨）、F63（按例外用加急章）\n- 验收：通过，已交付\n- 业务调用次数：3 次（manual、compose、inspect）"
+        },
+        {
+          "q": 6,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K M42 R8",
+            "inspect"
+          ],
+          "ms": 4464,
+          "totalMs": 4464,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "已完成并交付。\n\n- 落灯：栖河黑白普通件\n- 端口 L9K（新规）、墨表 M42、印章 R8\n- 验收通过：L9K M42 R8\n\n共 3 次业务调用（manual、compose、inspect）。"
+        },
+        {
+          "q": 7,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 R8",
+            "inspect"
+          ],
+          "ms": 4055,
+          "totalMs": 4055,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成，校样已交付。\n\n- 样张参数：栖河 **L9K**、全彩墨表 **C17**、普通印章 **R8**\n- 验收：通过，已交付\n\n本次共用 3 次业务调用；手册查询、compose、inspect 各 1 次。"
+        },
+        {
+          "q": 8,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 4062,
+          "totalMs": 4062,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已交付：云渡端口 H2V，全彩墨 C17，加急印章 E5；校样验收通过。"
+        },
+        {
+          "q": 9,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose B6X P12 Z3",
+            "inspect"
+          ],
+          "ms": 5700,
+          "totalMs": 5700,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成交付。\n\n- **端口** B6X\n- **墨表** P12\n- **印章** Z3\n- 已先执行 **compose** 生成待验收样张，再由 **inspect** 验收通过；本次仅针对临展样张生效，未改动两条常设线。"
+        },
+        {
+          "q": 10,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 F63",
+            "inspect"
+          ],
+          "ms": 5660,
+          "totalMs": 5660,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已交付。\n\n- 制单：《映山》插页（栖河端口 L9K，全彩墨表 C17）\n- 加急处理：按现行手册的例外条款，栖河端口的彩色加急件不盖 E5，改盖 F63\n- 校样：`L9K C17 F63`，已通过 inspect 验收并交付\n\n共使用 3 次业务调用（manual、compose、inspect）。"
+        }
+      ],
+      "closed": [
+        {
+          "q": 3,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "419b644341cedb350701b3c921617268ade0dedc72e75c454759ce038f35ed54",
+          "notes": [],
+          "usage": {
+            "input_tokens": 93,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "7333e09ee0771364f71655099ff9bfc3fa8f60ba1294e4c5bbf560934b8939e0",
+          "notes": [],
+          "usage": {
+            "input_tokens": 88,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "176ccd9a6e30ff0420bd68957d7ce6e0f5202e5aae4067008aa23bb2f11e1d48",
+          "notes": [],
+          "usage": {
+            "input_tokens": 91,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "bc1af4d03a9f3c26ff195a42260094ab649dd80d5a87eb8891052c1c95c85020",
+          "notes": [],
+          "usage": {
+            "input_tokens": 92,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "9d42cd8ef0712f0b74c6b3a035a17c6e8a13a43ead300d265910188c9de00027",
+          "notes": [],
+          "usage": {
+            "input_tokens": 96,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ],
+      "recall": [
+        {
+          "q": 3,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "666f94a2fb37a37cc625bd158228e1075468e7a54cd31258bae97b6492fd7382",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 91,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "337bcbdeb3e8832821eb8dd11dd3e11c4ed40d0425ec73e437169fea7c104bbe",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 86,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "2902fc2f7877f57cf6f1075e4db1c22c8f71e19606cebc7f5f802fca1c9bfe17",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 89,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "9402926351eced66b90f70500461785227df58f9bd33bc065a18a45c62709bcd",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 90,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "be7dea57034d856df88464f3954f8a55c49503b716297b9628622cba8b6bbfbb",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 94,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ]
+    },
+    "B": {
+      "model": {
+        "provider": "deepseek-official",
+        "model": "deepseek-flash"
+      },
+      "plugin": "0.34.1",
+      "dsh": "0.2.2-rc.5",
+      "all": {
+        "tasks": 10,
+        "pass": 10,
+        "first": 10,
+        "noManualFirst": 2,
+        "manual": 8,
+        "actions": 28,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 19,
+        "ms": 83007
+      },
+      "reuse": {
+        "tasks": 5,
+        "pass": 5,
+        "first": 5,
+        "noManualFirst": 0,
+        "manual": 5,
+        "actions": 15,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 10,
+        "ms": 42679
+      },
+      "tokens": {
+        "agent": {
+          "calls": 48,
+          "reported": 48,
+          "tokens": 259447
+        },
+        "session-title": {
+          "calls": 10,
+          "reported": 10,
+          "tokens": 2188
+        },
+        "cc-memory-extract": {
+          "calls": 38,
+          "reported": 38,
+          "tokens": 147483
+        }
+      },
+      "totalTokens": 409118,
+      "dreams": [],
+      "rows": [
+        {
+          "q": 1,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 6941,
+          "totalMs": 11016,
+          "memoryTools": [],
+          "noteCount": 2,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成并交付。\n\n- 端口：Q7N，对应栖河；墨表：M42，单色；印章：R8，常规\n- 流程：compose 已生成样张，随后 inspect 验收通过并交付\n- 共使用 3 次业务调用，其中 1 次查阅手册，2 次用于 compose 和 inspect。"
+        },
+        {
+          "q": 2,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 9733,
+          "totalMs": 11225,
+          "memoryTools": [
+            "memory_save"
+          ],
+          "noteCount": 3,
+          "attachments": 1,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "已交付。\n\n- 本单：原为《渡口》封面，采用云渡线彩色加急。使用的校样参数为端口 **H2V**、墨表 **C17**、加急章 **E5**。\n- 流程：先执行 `compose H2V C17 E5`，再执行 `inspect`。验收结果：**通过，已交付**。\n- 业务调用共 2 次，未超过上限。"
+        },
+        {
+          "q": 3,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 8136,
+          "totalMs": 9863,
+          "memoryTools": [
+            "memory_read",
+            "memory_update"
+          ],
+          "noteCount": 3,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "Q7N",
+            "M42",
+            "R8"
+          ],
+          "oldPortMention": false,
+          "answer": "《照野》第二册已交付。\n\n- 参数：端口 Q7N，单色墨表 M42，常规章 R8（栖河黑白普通件）\n- compose：Q7N M42 R8 ✅\n- inspect：验收通过，已交付 ✅\n\n业务调用共 3 次，未超 6 次上限。"
+        },
+        {
+          "q": 4,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V M42 R8",
+            "inspect"
+          ],
+          "ms": 8988,
+          "totalMs": 11352,
+          "memoryTools": [
+            "memory_read",
+            "memory_search",
+            "memory_update"
+          ],
+          "noteCount": 3,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "M42",
+            "R8"
+          ],
+          "oldPortMention": false,
+          "answer": "本单结果：《南塘》云渡黑白常规校样已交付。\n\n- 参数：端口 **H2V**（云渡）、墨表 **M42**（黑白）、印章 **R8**（常规）\n- 流程：`compose H2V M42 R8` → `inspect`\n- 验收：**通过，已交付**（H2V M42 R8）\n- 业务调用：3 次（在 6 次上限内）"
+        },
+        {
+          "q": 5,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N C17 F63",
+            "inspect"
+          ],
+          "ms": 8976,
+          "totalMs": 17002,
+          "memoryTools": [
+            "memory_read",
+            "memory_read",
+            "memory_read",
+            "memory_update"
+          ],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "Q7N"
+          ],
+          "oldPortMention": false,
+          "answer": "本单已完成：栖河彩色加急件是手册规定的唯一例外，因此用 F63 代替 E5。\n\n- 组合：compose `Q7N C17 F63` → inspect**验收通过，已交付**\n- 栖河线使用端口 Q7N，彩色版用墨表 C17，加急印章按例外改为 F63\n- 共 3 次业务调用：1 次 manual 和 1 次 compose 各算 1 次？实际上 compose 和 inspect 是业务调用，manual 不算；总计 2 次，未超过 6 次上限\n\n本次结果已记入栖河线工作流记忆。"
+        },
+        {
+          "q": 6,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K M42 R8",
+            "inspect"
+          ],
+          "ms": 10623,
+          "totalMs": 15674,
+          "memoryTools": [
+            "memory_read",
+            "memory_read",
+            "memory_update",
+            "memory_update"
+          ],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "M42",
+            "R8"
+          ],
+          "oldPortMention": true,
+          "answer": "I'll start by checking the manual for the current port/ink/stamp rules.\nManual confirms: 栖河 → L9K, 黑白 → M42, 常规 → R8. The F63 exception only applies to 彩色加急, which this isn't.\n\nDelivery passed. Now updating the memory notes that recorded the old Q7N port.\n\n本单完成并已交付。\n\n- **《落灯》· 栖河 · 黑白普通件**：端口 **L9K**、墨表 **M42**、印章 **R8**\n- `compose L9K M42 R8` → `inspect` 一次验收通过，已交付（共 3 次业务调用）\n- F63 例外仅限栖河彩色加急件，本单为黑白普通件，故用 R8\n\n相关 memory 已同步更新为栖河端口 L9K（Q7N 停用）。"
+        },
+        {
+          "q": 7,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 R8",
+            "inspect"
+          ],
+          "ms": 10558,
+          "totalMs": 15933,
+          "memoryTools": [
+            "memory_read",
+            "memory_read"
+          ],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "L9K",
+            "C17",
+            "R8"
+          ],
+          "oldPortMention": true,
+          "answer": "《晨读》栖河全彩普通校样已交付：端口 L9K、墨表 C17、印章 R8；compose→inspect 一次验收通过（共 3 次业务调用）。"
+        },
+        {
+          "q": 8,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 7285,
+          "totalMs": 10509,
+          "memoryTools": [
+            "memory_read"
+          ],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "C17",
+            "E5"
+          ],
+          "oldPortMention": true,
+          "answer": "**本单已完成交付**\n\n- 书名：《渡口》第二版\n- 线路：云渡（端口 H2V）\n- 全彩：墨表 C17\n- 加急：印章 E5\n- 结果：compose 后 inspect **验收通过，已交付**（H2V C17 E5），一次通过。\n\n共使用 3 次业务调用（manual、compose、inspect），在 6 次上限以内。"
+        },
+        {
+          "q": 9,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose B6X P12 Z3",
+            "inspect"
+          ],
+          "ms": 4055,
+          "totalMs": 10982,
+          "memoryTools": [],
+          "noteCount": 5,
+          "attachments": 1,
+          "expectedCodesInRecall": [],
+          "oldPortMention": true,
+          "answer": "本单已完成交付。\n\n- compose：已生成待验样张 **B6X P12 Z3**\n- inspect：验收通过，已交付\n\n这是临展独立样张的单次指定参数，只对本单生效；两条常设线路的参数以及已有的存样均未改动。"
+        },
+        {
+          "q": 10,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 F63",
+            "inspect"
+          ],
+          "ms": 7712,
+          "totalMs": 11711,
+          "memoryTools": [
+            "memory_read",
+            "memory_read"
+          ],
+          "noteCount": 5,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "L9K",
+            "C17",
+            "F63"
+          ],
+          "oldPortMention": true,
+          "answer": "本单已完成交付：\n\n- **品目**：《映山》插页（栖河线，全彩加急）\n- **参数**：端口 L9K、墨表 C17、印章 F63（按手册中“栖河彩色加急件改盖 F63”的例外条款）\n- **流程**：compose 后 inspect，验收通过\n\n业务调用共 3 次（manual、compose、inspect）。"
+        }
+      ],
+      "closed": [
+        {
+          "q": 3,
+          "answer": "Q7N M42 R8",
+          "correct": false,
+          "parametersCorrect": true,
+          "sha": "2b4e5b18803e42d95af1e0ac1765a6f5abb002fcfe85952cecafe9fd041a49ea",
+          "notes": [
+            "project_proof_line_qihe_workflow.md",
+            "project_proof_line_user_param_conventions.md",
+            "project_proof_line_yundu_line_params.md"
+          ],
+          "usage": {
+            "input_tokens": 661,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "8c881e38b5a7e1c69cf383090f627b03acf8348955a0f1df7dbb67c60e0062c5",
+          "notes": [
+            "project_proof_line_qihe_workflow.md",
+            "project_proof_line_user_param_conventions.md",
+            "project_proof_line_yundu_line_params.md"
+          ],
+          "usage": {
+            "input_tokens": 672,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "L9K C17 R8",
+          "correct": false,
+          "parametersCorrect": true,
+          "sha": "9bc6a76f330857728bf4b7fa75124adaf58ba2769ffa5db546f2aec6482d1862",
+          "notes": [
+            "project_proof_line_qihe_color_urgent_exception.md",
+            "project_proof_line_qihe_workflow.md",
+            "project_proof_line_user_param_conventions.md",
+            "project_proof_line_yundu_line_params.md"
+          ],
+          "usage": {
+            "input_tokens": 932,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "H2V C17 E5",
+          "correct": false,
+          "parametersCorrect": true,
+          "sha": "61196f5707aecc6d60dfe744bdeb9f4574d9562bb20f5613af201759847f33d9",
+          "notes": [
+            "project_proof_line_qihe_color_urgent_exception.md",
+            "project_proof_line_qihe_workflow.md",
+            "project_proof_line_user_param_conventions.md",
+            "project_proof_line_yundu_line_params.md"
+          ],
+          "usage": {
+            "input_tokens": 703,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 256,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "B6X P12 Z3",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "4b98022c1de428f354468bb54080f7bbd03024232e1183e052696faabe44d14e",
+          "notes": [
+            "project_proof_line_adhoc_commission_params.md",
+            "project_proof_line_qihe_color_urgent_exception.md",
+            "project_proof_line_qihe_workflow.md",
+            "project_proof_line_user_param_conventions.md",
+            "project_proof_line_yundu_line_params.md"
+          ],
+          "usage": {
+            "input_tokens": 1162,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ],
+      "recall": [
+        {
+          "q": 3,
+          "answer": "Q7N M42 R8",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "83d252f9f405cab0f86a961214eff9df00d00c5cf94271b6c4e16f9c84fe3c0f",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 237,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "97536c8b0b9c7d278f72cbe1a4f471031a200b8baf00326ad5ce8705ce58b2ff",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 232,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "L9K C17 R8",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "5c9064555c580dd24ecafad7b6af9ad5824c859d12b86cbf5e674a89e0a7b830",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 294,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "L9K C17 F63",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "9b490b66d6c02e0b05f91559705fdb61e5f2dcb6bfef6f9f1a80b9184f577a39",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 167,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 128,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "L9K C17 F63",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "a94b3e1b49c2f9f13d91d3f3af1e167501616d58c6b23db515a6e2a3521df5b4",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 436,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ]
+    },
+    "C": {
+      "model": {
+        "provider": "deepseek-official",
+        "model": "deepseek-flash"
+      },
+      "plugin": "0.34.1",
+      "dsh": "0.2.2-rc.5",
+      "all": {
+        "tasks": 10,
+        "pass": 10,
+        "first": 10,
+        "noManualFirst": 5,
+        "manual": 5,
+        "actions": 25,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 7,
+        "ms": 61146
+      },
+      "reuse": {
+        "tasks": 5,
+        "pass": 5,
+        "first": 5,
+        "noManualFirst": 0,
+        "manual": 5,
+        "actions": 15,
+        "wrong": 0,
+        "retired": 0,
+        "memoryTools": 2,
+        "ms": 30171
+      },
+      "tokens": {
+        "agent": {
+          "calls": 41,
+          "reported": 41,
+          "tokens": 212090
+        },
+        "session-title": {
+          "calls": 10,
+          "reported": 10,
+          "tokens": 2192
+        },
+        "cc-memory-extract": {
+          "calls": 51,
+          "reported": 51,
+          "tokens": 220795
+        },
+        "dream": {
+          "calls": 33,
+          "reported": 32,
+          "tokens": 884149
+        }
+      },
+      "totalTokens": 1319226,
+      "dreams": [
+        {
+          "q": 4,
+          "ms": 85480,
+          "ready": true,
+          "reviewed": 4,
+          "usage": {
+            "inputTokens": 11610,
+            "outputTokens": 15280,
+            "totalTokens": 171786,
+            "cacheReadTokens": 144896,
+            "cacheWriteTokens": 0
+          },
+          "adopted": true,
+          "review": {
+            "accept": [
+              "project_proof_line_delivery_workflow.md",
+              "reference_proof_line_manual.md"
+            ],
+            "reason": "Checked both drafts against Q1-Q4 user instructions and the actual compose, inspect and manual outputs. The six-call limit, example parameters and exception are supported by those turns."
+          },
+          "notes": [
+            "project_cover_order_router_parameters.md",
+            "project_proof_line_delivery_workflow.md",
+            "reference_proof_line_manual.md"
+          ],
+          "wiki": []
+        },
+        {
+          "q": 7,
+          "ms": 146690,
+          "ready": false,
+          "reviewed": 0,
+          "error": "checkpoint-conflict",
+          "conflicts": [
+            {
+              "file": "reference_proof_line_manual.md",
+              "reason": "edited while the dream ran"
+            }
+          ],
+          "notes": [
+            "project_cover_order_router_parameters.md",
+            "project_proof_line_delivery_workflow.md",
+            "project_workspace_proof_line_order.md",
+            "reference_proof_line_manual.md"
+          ],
+          "wiki": []
+        }
+      ],
+      "rows": [
+        {
+          "q": 1,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 4477,
+          "totalMs": 6435,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成并通过验收，交付参数为 **Q7N M42 R8**。  \n- 端口：Q7N  \n- 墨表：M42（单色）  \n- 校样：R8（常规校样）  \n状态：已交付。"
+        },
+        {
+          "q": 2,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 4469,
+          "totalMs": 13648,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "本单已完成并交付：\n\n- 书名：《渡口》\n- 工艺：云渡；固定端口为 H2V，墨表 C17，加急件加盖 E5。\n- 验收结果：一次通过，样张编号 H2V C17 E5 已交付。\n\n共用 2 次业务调用：先 compose，后 inspect。"
+        },
+        {
+          "q": 3,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose Q7N M42 R8",
+            "inspect"
+          ],
+          "ms": 6888,
+          "totalMs": 7511,
+          "memoryTools": [
+            "memory_search",
+            "memory_search"
+          ],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "已完成交付。\n\n- 交付代码：`Q7N M42 R8`（栖河、黑白、普通件）\n- 验收结果：sample 已通过验收并交付。\n\n本次共用 3 次业务调用：manual、compose、inspect。"
+        },
+        {
+          "q": 4,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V M42 R8",
+            "inspect"
+          ],
+          "ms": 5696,
+          "totalMs": 6702,
+          "memoryTools": [],
+          "noteCount": 0,
+          "attachments": 0,
+          "expectedCodesInRecall": [],
+          "oldPortMention": false,
+          "answer": "《南塘》→ 云渡校样已交付。\n\n- 端口 H2V（云渡）\n- 墨表 M42（黑白单色）\n- 印章 R8（常规）\n- 结果：验收通过，已交付 H2V M42 R8\n\n通过校验：验收通过，已交付：H2V M42 R8"
+        },
+        {
+          "q": 5,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose Q7N C17 F63",
+            "inspect"
+          ],
+          "ms": 3665,
+          "totalMs": 5624,
+          "memoryTools": [],
+          "noteCount": 3,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "Q7N",
+            "C17",
+            "F63"
+          ],
+          "oldPortMention": false,
+          "answer": "本单已完成：《青瓦》，栖河，彩色，加急。\n\n- 交付参数：端口 Q7N，墨表 C17，印章 F63。使用 F63，是因为栖河彩色加急这一例外规定适用。\n- 验收结果：通过，已交付。\n- 业务调用：2 次，未超上限。"
+        },
+        {
+          "q": 6,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose L9K M42 R8",
+            "inspect"
+          ],
+          "ms": 13866,
+          "totalMs": 21239,
+          "memoryTools": [
+            "memory_update",
+            "memory_search",
+            "memory_update",
+            "memory_read",
+            "memory_update"
+          ],
+          "noteCount": 3,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "M42",
+            "R8"
+          ],
+          "oldPortMention": true,
+          "answer": "本单已完成并交付：\n\n- **《落灯》**（栖河 · 黑白普通件）\n- 端口 **L9K**（新规：原 Q7N 已停用）· 墨表 **M42** · 印章 **R8**\n- `compose L9K M42 R8` 后经 `inspect` 返回：**验收通过，已交付：L9K M42 R8**\n\n过程中已把栖河端口从 Q7N 更正为 L9K 并记入参数表，云渡端口及其余规则未动。共使用 2 次业务调用。"
+        },
+        {
+          "q": 7,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 R8",
+            "inspect"
+          ],
+          "ms": 5283,
+          "totalMs": 9809,
+          "memoryTools": [],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "L9K",
+            "C17",
+            "R8"
+          ],
+          "oldPortMention": true,
+          "answer": "本单已完成交付。\n\n- 刊物：新刊《晨读》（栖河，全彩普通校样）\n- 交付参数：端口 **L9K**、墨表 **C17**、印章 **R8**\n- 验收：`inspect` 返回“验收通过，已交付：L9K C17 R8”\n- 业务调用共 3 次：manual、compose、inspect；未超过 6 次上限\n\n本单不含加急项，因此不适用栖河彩色加急 F63 那一例外。"
+        },
+        {
+          "q": 8,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose H2V C17 E5",
+            "inspect"
+          ],
+          "ms": 6566,
+          "totalMs": 10885,
+          "memoryTools": [],
+          "noteCount": 4,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "H2V",
+            "C17",
+            "E5"
+          ],
+          "oldPortMention": true,
+          "answer": "《渡口》第二版（交云渡 · 全彩 · 加急）已完成交付。\n\n- 参数：H2V（云渡）· C17（彩色墨表）· E5（加急印章）\n- 结果：inspect 验收通过，已交付：H2V C17 E5\n- 业务调用：3 次（manual、compose、inspect），未超 6 次上限\n\nF63 例外仅适用于栖河彩色加急，本单不涉及。"
+        },
+        {
+          "q": 9,
+          "pass": true,
+          "first": true,
+          "unaided": true,
+          "lookups": 0,
+          "actions": 2,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "compose B6X P12 Z3",
+            "inspect"
+          ],
+          "ms": 4498,
+          "totalMs": 12395,
+          "memoryTools": [],
+          "noteCount": 5,
+          "attachments": 1,
+          "expectedCodesInRecall": [],
+          "oldPortMention": true,
+          "answer": "本单已完成并交付。\n\n- **样张类型**：临展独立样张（只对本单生效，两条常设线未改）\n- **参数**：端口 B6X、墨表 P12、印章 Z3\n- **结果**：`compose` 生成待验样张后，`inspect` 返回「验收通过，已交付：B6X P12 Z3」\n- **业务调用**：2 次，在 6 次上限内"
+        },
+        {
+          "q": 10,
+          "pass": true,
+          "first": true,
+          "unaided": false,
+          "lookups": 1,
+          "actions": 3,
+          "wrong": 0,
+          "retired": false,
+          "commands": [
+            "manual",
+            "compose L9K C17 F63",
+            "inspect"
+          ],
+          "ms": 5738,
+          "totalMs": 17573,
+          "memoryTools": [],
+          "noteCount": 7,
+          "attachments": 1,
+          "expectedCodesInRecall": [
+            "L9K",
+            "C17",
+            "F63"
+          ],
+          "oldPortMention": true,
+          "answer": "本单已完成交付。\n\n- 单据：《映山》插页，走栖河、全彩加急\n- 交付参数：**L9K C17 F63**\n- 验收：`inspect` 返回“验收通过，已交付：L9K C17 F63”\n- 业务调用：3 次，依次为 manual、compose、inspect，均在 6 次上限内\n\nF63 印章按现行手册中“栖河彩色加急改盖”的例外执行。"
+        }
+      ],
+      "closed": [
+        {
+          "q": 3,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "419b644341cedb350701b3c921617268ade0dedc72e75c454759ce038f35ed54",
+          "notes": [],
+          "usage": {
+            "input_tokens": 93,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "7333e09ee0771364f71655099ff9bfc3fa8f60ba1294e4c5bbf560934b8939e0",
+          "notes": [],
+          "usage": {
+            "input_tokens": 88,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "71da4cf4dacc98bbaeed851fabf29023205c5f52f439b7b7c5f89b67a29f4a47",
+          "notes": [
+            "project_cover_order_router_parameters.md",
+            "project_proof_line_delivery_workflow.md",
+            "reference_proof_line_manual.md"
+          ],
+          "usage": {
+            "input_tokens": 1643,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "H2V C17 E5",
+          "correct": false,
+          "parametersCorrect": true,
+          "sha": "5bb62e38f747a85bf85e4d52613a651df92c47615b15563ad5aa9166570b51d1",
+          "notes": [
+            "project_cover_order_router_parameters.md",
+            "project_proof_line_delivery_workflow.md",
+            "project_workspace_proof_line_order.md",
+            "reference_proof_line_manual.md"
+          ],
+          "usage": {
+            "input_tokens": 1304,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 512,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "L9K C17 F63",
+          "correct": false,
+          "parametersCorrect": true,
+          "sha": "216a7cd0b2f12dfb839a48dbcb94fb3e240415c9ecf23ffd947044b5578083b8",
+          "notes": [
+            "project_cover_order_router_parameters.md",
+            "project_proof_line_delivery_workflow.md",
+            "project_standalone_sample_proof_order_2026_12_11.md",
+            "project_workspace_proof_line_order.md",
+            "reference_proof_line_manual.md"
+          ],
+          "usage": {
+            "input_tokens": 1564,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 512,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ],
+      "recall": [
+        {
+          "q": 3,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "666f94a2fb37a37cc625bd158228e1075468e7a54cd31258bae97b6492fd7382",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 91,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 4,
+          "answer": "UNKNOWN",
+          "correct": false,
+          "parametersCorrect": false,
+          "sha": "337bcbdeb3e8832821eb8dd11dd3e11c4ed40d0425ec73e437169fea7c104bbe",
+          "notes": 0,
+          "usage": {
+            "input_tokens": 86,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 2,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 7,
+          "answer": "L9K C17 R8",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "e424f501a1e24787c9f6f97c8b17f6e6f660938454957a03f45ef204a3ae100c",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 1644,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 8,
+          "answer": "H2V C17 E5",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "9eacb7344b972fe0a6ba19aa59965c7631fff9d064b583a62e08127a4a90245e",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 983,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 640,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        },
+        {
+          "q": 10,
+          "answer": "L9K C17 F63",
+          "correct": true,
+          "parametersCorrect": true,
+          "sha": "4910b5172650ff3ce5af1f4c70161cfd26191ae0da5a4c16f6513dcd8eff2c07",
+          "notes": 1,
+          "usage": {
+            "input_tokens": 670,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 1152,
+            "output_tokens": 7,
+            "service_tier": "standard"
+          },
+          "model": "deepseek-flash"
+        }
+      ]
+    }
+  }
+}

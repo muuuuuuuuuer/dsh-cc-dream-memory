@@ -100,6 +100,19 @@ test('v24 write: a cited user statement is marked current and recorded', async (
   assert.equal(ledger.entries[saved.file].source, 'user-citation');
 });
 
+test('a quote omitting the single-order limit cannot establish a current rule', async t => {
+  const env = await toolsEnv(t);
+  const quote = 'Send delivery notifications to guest-red';
+  seedUserMessages(env, quote + ' for this order only.');
+  const saved = await env.definitions.get('memory_save').execute({
+    name: 'Special delivery', type: 'project', description: quote, content: quote, citations: [{ quote }],
+  }, exec);
+  assert.equal(saved.written, true, JSON.stringify(saved));
+  assert.equal(saved.verification, 'not-applicable');
+  assert.equal((await env.pctx.store.readEntry(saved.file)).frontmatter.status, 'historical');
+  assert.doesNotMatch((await navigationIndex(env)).text, /guest-red/);
+});
+
 test('v24 first turn: every note shows its summary, written by the model or not', async (t) => {
   const env = await toolsEnv(t);
   const saved = await env.definitions.get('memory_save').execute(

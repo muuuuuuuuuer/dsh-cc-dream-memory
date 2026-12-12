@@ -115,6 +115,37 @@ async function setup(t, sessions = { s1: [event(0, 'user/message', USER)] }, con
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
 
+test('a Dream note based only on a single-use instruction stays out of current recall even with a partial quote', async t => {
+  const quote = '临展封卷时间是 19:05 UTC';
+  const env = await setup(t, { s1: [event(0, 'user/message', quote + '，只对本单生效。')] });
+  env.child(async invoke => {
+    await submit(invoke, [note({ body: quote, citations: [cite(0, quote)] })], { skipped_sessions: ['s1'] });
+  });
+  const run = await env.run();
+  assert.equal(run.ready, true, JSON.stringify(run));
+  const file = 'project_release.md';
+  const result = await env.runtime.switchDream({ pctx: env.pctx, confirm: [file] });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal((await env.pctx.store.readEntry(file)).frontmatter.status, 'historical');
+  assert.doesNotMatch(await env.pctx.store.indexText('project'), /project_release/);
+});
+
+test('a single-order note stays historical when it also cites standing rules for comparison', async t => {
+  const temporary = '临展封卷时间是 19:05 UTC，仅本单生效。';
+  const standing = '常设封卷时间 21:40 UTC。';
+  const env = await setup(t, { s1: [event(0, 'user/message', temporary), event(1, 'user/message', standing)] });
+  env.child(async invoke => {
+    await submit(invoke, [note({ body: temporary + '\n' + standing, description: 'Loan override',
+      citations: [cite(0, temporary), cite(1, standing)] })], { skipped_sessions: ['s1'] });
+  });
+  const run = await env.run();
+  assert.equal(run.ready, true, JSON.stringify(run));
+  const file = 'project_release.md';
+  const result = await env.runtime.switchDream({ pctx: env.pctx, confirm: [file] });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal((await env.pctx.store.readEntry(file)).frontmatter.status, 'historical');
+});
+
 test('use fields of a new note are checked like added lines; edited files and event dates back their values', async () => {
   const quote = 'Manifest rebuilt.';
   const events = new Map([

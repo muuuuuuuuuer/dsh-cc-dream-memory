@@ -14,6 +14,21 @@ A 为空记忆，B 为自动抽取后的自动召回，C 为自动 Dream 草稿�
 
 ## 运行
 
+### 潮汐馆的配对实验
+
+同一项目内比较采纳 Dream 提案之前和之后的答题表现。见 [题库](./fixture-tideglass.mjs) 和 [本次实测](./TIDEGLASS.zh.md)。运行需要真实 API，使用新目录。
+
+```sh
+node eval/host-auto/run.mjs --fixture=tideglass eval/runs/tideglass-new
+node eval/host-auto/score-tideglass.mjs eval/runs/tideglass-new
+```
+
+运行中出现 `Review pending` 时，按原始会话核对 `review.json` 的证据、内容和关联组。15 分钟内在同一目录写入 `decision.json`，格式为 `{"runId":"本轮 ID","accept":["已核实的文件名.md"],"reason":"审阅理由"}`。同组文件一起决定。只允许采纳有来源的提案，不能手写答案补入笔记。所有提案都暂缓或采纳后笔记哈希未变时，脚本会停止比较。
+
+12 段合成历史结束后冻结自动抽取，先让 Dream 完成草稿，再出题。B 使用未采纳草稿的原项目，C 使用采纳后的同一项目，两组都保留原始工具证据查询。A 用空项目对照。每题创建新会话，关闭学习和前台工具。评分脚本检查历史命令、来源会话、笔记哈希和每个字段，同时列出增加和失去的正确答案。输出 `scores.json`。
+
+### 通用运行方式
+
 需要 Windows 上的 DeepSeek Harness 桌面安装和 `DEEPSEEK_API_KEY`。可用 `DSH_EXE`、`DSH_CLI` 指定非默认安装路径。运行会调用真实模型，使用独立 `DSH_HOME`，通过 Cordis 在宿主加载当前 checkout 的插件工厂。所有历史都是虚构数据。
 
 ```sh

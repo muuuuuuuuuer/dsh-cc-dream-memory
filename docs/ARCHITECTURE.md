@@ -137,7 +137,7 @@ $DSH_HOME/cc-memory/                      # 默认 ~/.dsh/cc-memory（config.mem
     ├── .session-flags.json               # 会话开关 learn/isolate（独立文件、独立锁，见第 16 节）
     ├── .metrics.json                     # 笔记使用计数（reads/recalls，跨进程合并）
     ├── .dream-log.md                     # 每次 dream 的 changelog（追加）
-    ├── .consolidate-lock                 # dream 并发锁（PID + startedAt，TTL 1h）
+    ├── .consolidate-lock                 # Dream 与自动抽取写入共享的跨进程锁
     ├── .dreams/<ts>/                     # 切换前的完整备份 + meta.json（撤销用；切换后只留最近 30 份，运行目录同样最多 30 个）
     ├── .dreams/<runId>/shadow/           # 本轮隔离工作副本
     ├── .dreams/<runId>/pending/          # 待审的改动文件和索引行
@@ -412,6 +412,9 @@ agent/pre-step（异步瀑布）
 - 读取：`MemoryStore` 维护元数据目录（frontmatter 头 ≤8KB，按 mtime/size 失效），`listEntries` 不再读正文；`readEntry` 只按需读一个正文并回填元数据。官方让模型用标准 Read/Write/Edit 读写普通文件；插件用专用工具是**偏离**，换来的是一致性校验、预算与密钥扫描。
 - 会话：`agent/created` 构建并冻结快照。会话压缩、显式刷新、配置或规则变更会重建。
 - 共享：`resolveProjectRoot` 取最近 `.git`，worktree 解析到主仓库；一个 slug 一份记忆。
+- 同一项目在进程内以 `.consolidate-lock` 路径为键，将 Dream 和自动抽取排入同一队列。定时重试也要排队，轮到它时重新读取学习开关、游标和笔记。不同项目互不等待。
+- Dream 整理时持有跨进程锁。自动抽取仅在实际保存或更新时申请该锁。遇到其他宿主占用就返回 `lock-busy`，保留窗口供调度器重试。前台编辑仍可进行，发生冲突时保留原有检查。待审提案不会长期锁住项目。
+- 明确限定为单次使用的中英文消息会从自动抽取的引用候选中排除。混有长期变更的消息仍交给抽取模型辨别。前台工具和 Dream 校验引文时会查看原消息。仅由单次指令支持的新笔记标为 `historical`，保留历史查询能力，排除在常规召回之外。
 - 子代理：`shouldInject()` 对 `header.parentSession`/`origin:'subagent'` 在 `subagentMemory:'off'` 时返回 false。官方默认同样不注入，但允许 frontmatter 声明多 scope 记忆并使用快照合并；插件没有这两项。
 - 自动抽取：`scheduler.js` 在主线 `turn/end` 后，若 `autoExtract` 开启且本 turn 主 agent 没写过记忆，按 `autoExtractEveryTurns` 节流，调用 `runAutoExtract`。它读 `sessionQuery.readSession` 中游标之后的事件，从最旧的未读部分起取一个 `autoExtractMaxChars` 窗口（积压超过预算时分几轮读完，不丢开头；单条超预算的消息只读到预算为止），在进程内跑 `runToolLoop`（最多 5 turn，工具为 `memory_read/search/save/update`）；抽到的记忆直接走 `memory_save` 门，本 turn 抽取器自己的写入不触发下一轮互斥。循环正常结束（模型回复 DONE，不管是否调过工具）游标就推进到窗口末尾；只有被 5 turn 上限截断且没写入时保留游标（`reason:'max-turns'`），超时/出错也不推进。自动抽取不另设 Inbox 暂存。
 - 开关：`/memory on/off`（运行时 live config）+ `resolveConfig(raw,{env})` 读 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`。官方还有 per-project `autoMemoryEnabled`、`autoMemoryDirectory` 与 `CLAUDE_CODE_PROJECT_DIR_NAME`，插件没有。
