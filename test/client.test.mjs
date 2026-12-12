@@ -836,7 +836,7 @@ test('client: normalizeStatus fills safe defaults and filters malformed entries'
   assert.equal(empty.config.enabled, true);
   assert.equal(empty.config.autoMemoryEnabled, true);
   assert.equal(empty.config.autoDreamEnabled, false);
-  assert.equal(empty.config.recallMode, 'model');
+  assert.equal(empty.config.recallMode, 'agent');
   assert.equal(empty.config.autoExtractEveryTurns, 3);
   assert.equal(empty.entries.length, 0);
   assert.equal(empty.index.text, '');

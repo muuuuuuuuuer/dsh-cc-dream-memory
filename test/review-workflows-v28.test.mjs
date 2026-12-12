@@ -7,7 +7,7 @@ import { runAutoExtract } from '../src/auto-extract.js';
 import { callHttp, httpEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 
 test('deleting a corrected source holds its Wiki contents and warns when recall selects it', async (t) => {
-  const env = await toolsEnv(t);
+  const env = await toolsEnv(t, { recallMode: 'model' });
   const { store, state } = env.pctx;
   const service = env.mods.status.createStatusService(env.runtime);
   await store.writeRawEntry('project_ship.md', { type: 'project', body: 'Run make ship.' });

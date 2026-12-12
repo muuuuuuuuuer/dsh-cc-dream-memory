@@ -13,7 +13,7 @@ import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
 import { isDelegated } from './session-kind.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { IMMEDIATE_DREAM, latestDreamTrigger } from './dream-trigger.js';
-import { collectTurnOutcomes, isRecallCorrection } from './recall-events.js';
+import { collectTurnOutcomes, isRecallCorrection, readExposure } from './recall-events.js';
 import { verifyFailedBefore, visibleFeedback } from './recall-outcomes.js';
 import { warn } from './log.js';
 
@@ -37,6 +37,7 @@ export function registerScheduler(ctx, runtime) {
   const focusInputs = new Map();
   const activity = new Map();
   const observed = new Map();
+  const memoryReads = new Set();
   const lastImmediateAt = new Map();
   const extractBackoff = new Map();
   /** One retry timer per session, set when a failure starts a backoff. */
@@ -45,9 +46,14 @@ export function registerScheduler(ctx, runtime) {
 
   const onSessionEvent = (session, event) => {
     if (disposed) return;
-    if (!event || !['tool/result', 'turn/end', 'user/message'].includes(event.type) || isDelegated(session) || isInjectedEvent(event)) return;
+    if (!event || !['tool/call', 'tool/result', 'turn/end', 'user/message'].includes(event.type) || isDelegated(session) || isInjectedEvent(event)) return;
     const sessionId = typeof session?.id === 'string' ? session.id : event?.data?.sessionId;
     if (typeof sessionId !== 'string' || sessionId === '') return;
+    if (event.type === 'tool/call') {
+      if (event.data?.name === 'memory_read') memoryReads.add(sessionId);
+      if (memoryReads.size > 1024) memoryReads.delete(memoryReads.values().next().value);
+      return;
+    }
     if (event.type === 'tool/result') {
       // A command that passed leaves no exit marker, so any tool result is worth indexing at turn end: the history needs the passes too.
       if (Number.isSafeInteger(event.seq)) {
@@ -87,7 +93,8 @@ export function registerScheduler(ctx, runtime) {
     const throughSeq = Number.isSafeInteger(event.seq) ? event.seq : Infinity;
     const hasObservations = observed.has(sessionId) && observed.get(sessionId) <= throughSeq;
     if (hasObservations) observed.delete(sessionId);
-    runtime.track(handleTurnEnd(sessionId, cwd, at, session, { urgent, throughSeq, turnEvent, hasObservations }).catch((error) => warn('turn-end handling', error)));
+    const hasReads = memoryReads.delete(sessionId);
+    runtime.track(handleTurnEnd(sessionId, cwd, at, session, { urgent, throughSeq, turnEvent, hasObservations, hasReads }).catch((error) => warn('turn-end handling', error)));
   };
 
   function queueProject(projectContext, job) {
@@ -114,14 +121,14 @@ export function registerScheduler(ctx, runtime) {
         await indexToolEvidence({ ctx, pctx: projectContext, sessionId, throughSeq: options.throughSeq })
           .catch((error) => warn('tool observation index', error));
       }
-      await recordFeedback(projectContext, sessionId, options.throughSeq, runtime.recallFeedback?.(sessionId, projectContext));
+      await recordFeedback(projectContext, sessionId, options.throughSeq, runtime.recallFeedback?.(sessionId, projectContext), undefined, options.hasReads);
       await maybeAutoExtract(projectContext, sessionId, at, session, options);
       await maybeAutoDream(projectContext, sessionId, options.throughSeq);
     });
   }
 
-  async function recordFeedback(projectContext, sessionId, throughSeq, exposures, correction) {
-    if (!exposures?.length || !Number.isSafeInteger(throughSeq)) return;
+  async function recordFeedback(projectContext, sessionId, throughSeq, exposures, correction, hasReads = false) {
+    if ((!hasReads && !exposures?.length) || !Number.isSafeInteger(throughSeq)) return;
     await projectContext.state?.read?.().catch(() => {});
     const flags = runtime.sessionFlags?.(projectContext, sessionId) ?? projectContext.state.flagsOf(sessionId);
     if (flags.learn === false || flags.isolate === true || runtime.config.enabled === false || runtime.config.autoMemoryEnabled === false) return;
@@ -132,7 +139,14 @@ export function registerScheduler(ctx, runtime) {
       const events = (Array.isArray(log?.events) ? log.events : [])
         .filter((ev) => Number.isSafeInteger(ev?.seq) && ev.seq <= throughSeq)
         .sort((a, b) => a.seq - b.seq);
-      const signals = collectTurnOutcomes(events, exposures, correction);
+      if (hasReads) {
+        const read = readExposure(events);
+        if (read) {
+          runtime.rememberRecallFeedback(sessionId, read.key, { opening: read.opening }, projectContext);
+          exposures = runtime.recallFeedback(sessionId, projectContext);
+        }
+      }
+      const signals = collectTurnOutcomes(events, exposures ?? [], correction);
       if (!signals.length) return;
       const rows = visibleFeedback(projectContext.state.snapshot()).recallOutcomes;
       const revisions = new Map();

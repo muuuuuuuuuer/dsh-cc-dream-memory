@@ -176,7 +176,7 @@ function searchTools({ searchSessions, searchEvents, readEvent, eventDelivered }
   ];
 }
 
-export function dreamWorkerTools({ readSession, sessionDelivered, readNote, noteDelivered, listNotes, submit, search }) {
+export function dreamWorkerTools({ readSession, sessionDelivered, readNote, noteDelivered, listNotes, submit, search, retry = false }) {
   return [
     {
       name: 'dream_read_session',
@@ -225,8 +225,11 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
     {
       name: 'dream_submit',
       description: 'Propose note changes, each backed by citations, and declare screened sessions. Submit one note per call: a large call can arrive as invalid JSON and is lost whole. May be called several times. Call with done: true when finished.',
-      parameters: submitSchema,
-      execute: submit,
+      parameters: retry ? { ...submitSchema, properties: { ...submitSchema.properties,
+        changes: { ...submitSchema.properties.changes, maxItems: 1 },
+      } } : submitSchema,
+      execute: retry ? (args, exec) => args?.changes?.length > 1
+        ? 'ERROR: send one change per call. Nothing was applied.' : submit(args, exec) : submit,
     },
     ...(search ? searchTools(search) : []),
   ].map((tool) => ({ ...tool, output: textOutput }));

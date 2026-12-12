@@ -1286,7 +1286,7 @@ export class MemoryStore {
    * The optional second argument overrides the index budget. `usage` (file name
    * -> use count) keeps the most used entries first when the index overflows.
    * @param {'project'} [scope]
-   * @param {{maxLines?:number, maxBytes?:number}} [budget]
+   * @param {{maxLines?:number, maxBytes?:number, compact?:boolean}} [budget]
    * @returns {Promise<{text:string,lines:number,bytes:number,truncated:boolean,
    *   overflow:boolean,maxLines:number,maxBytes:number}>}
    */
@@ -1305,11 +1305,13 @@ export class MemoryStore {
     const lines = splitLines(text);
     const files = [...new Set(lines.map(referencedFile).filter(isMemoryNoteFile))];
     const modified = new Map();
+    const preferences = new Set();
     const replacements = new Map(await mapNoteFiles(files, async (file) => {
       const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
       if (!entry) return undefined;
       modified.set(file, entry.modified);
       if (entry.historical || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
+      if (limits.compact && ['feedback', 'user'].includes(entry.type)) preferences.add(file);
       if (isWikiFile(file) && limits.wikiCorrections !== undefined
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions, { sourceRoot: limits.sourceRoot, citedQuotes: entry.citedQuotes })) return [file, ''];
       // The note keeps its own index line (name and description are what the
@@ -1326,6 +1328,20 @@ export class MemoryStore {
         if (replacement === '') return [];
         return [replacement ? line.trimEnd() + replacement.suffix : line];
       }).join('\n') + '\n';
+    }
+    if (limits.compact) {
+      // Keep cue lines, never copy bodies or rewrite the on-disk directory.
+      // Rank only after withdrawal and stale Wiki checks have removed entries.
+      const ranked = orderByUsage(splitLines(text), limits.usage ?? {}, modified);
+      // Reserve room for Wiki links even in projects with years of feedback.
+      // Leave the user's free-form headings and prose in place.
+      const isEntryLine = line => isIndexEntryReference(referencedFile(line));
+      const links = ranked.filter(isEntryLine);
+      const first = new Set(links.filter(line => preferences.has(referencedFile(line))).slice(0, 4));
+      const ordered = [...first, ...links.filter(line => !first.has(line))];
+      let next = 0;
+      const directory = ranked.map(line => isEntryLine(line) ? ordered[next++] : line);
+      return buildIndexHead(directory.join('\n'), Math.min(16, maxLines), Math.min(3072, maxBytes));
     }
     return buildIndexHead(text, maxLines, maxBytes, limits.usage, modified);
   }

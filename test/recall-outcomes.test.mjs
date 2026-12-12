@@ -122,7 +122,7 @@ test('scheduler persists one receipt and targets only the failed revision for re
 });
 
 test('one unreviewed failure in an environment turns the note to verify-first there', async (t) => {
-  const { runtime, pctx, workspaceDir } = await toolsEnv(t, {
+  const { runtime, pctx, workspaceDir } = await toolsEnv(t, { recallMode: 'model',
     autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
   });
   await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: rebuild the manifest with the repair action.',
@@ -150,7 +150,7 @@ test('one unreviewed failure in an environment turns the note to verify-first th
 });
 
 test('a failed opening verification reaches Dream and changes the next recall, including a guide citing the note', async (t) => {
-  const { host, runtime, pctx, workspaceDir } = await toolsEnv(t, {
+  const { host, runtime, pctx, workspaceDir } = await toolsEnv(t, { recallMode: 'model',
     autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
   });
   t.after(registerScheduler(host, runtime));
@@ -217,7 +217,7 @@ test('a failed opening verification reaches Dream and changes the next recall, i
 });
 
 test('a recalled Wiki page passes on the steps of the notes it cites; the outcome goes to the note whose step ran', async (t) => {
-  const { runtime, pctx, workspaceDir } = await toolsEnv(t, {
+  const { runtime, pctx, workspaceDir } = await toolsEnv(t, { recallMode: 'model',
     autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
   });
   await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: rebuild the manifest.', use: { kind: 'procedure', run: [repair] } });
@@ -243,7 +243,7 @@ test('a recalled Wiki page passes on the steps of the notes it cites; the outcom
 });
 
 test('a unique remedy in opening recall still earns a receipt after the observed failure and recheck', async (t) => {
-  const { runtime, host, pctx, workspaceDir } = await toolsEnv(t, {
+  const { runtime, host, pctx, workspaceDir } = await toolsEnv(t, { recallMode: 'model',
     autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
   });
   await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: Run ' + '`' + repair + '`' + '.',
@@ -273,6 +273,28 @@ test('a unique remedy in opening recall still earns a receipt after the observed
   host.emit('session/event', session, ev(7, 'turn/end', {}));
   await runtime.drain();
   assert.equal(pctx.state.snapshot().recallOutcomes[file]?.helped, 1);
+});
+
+test('a foreground read earns feedback only for later actions and checks', async t => {
+  const { runtime, pctx, workspaceDir, host, definitions } = await toolsEnv(t, { autoExtract: false });
+  t.after(registerScheduler(host, runtime));
+  await pctx.store.writeRawEntry(file, { type: 'project', body: 'Repair and check.',
+    use: { kind: 'procedure', run: [repair], verify: [original] } });
+  const session = { id: 'read-task', header: { cwd: workspaceDir } };
+  const item = await definitions.get('memory_read').execute({ file }, { sessionId: session.id, agent: { id: 'agent-1' } });
+  assert.deepEqual(item.frontmatter.run, [repair]);
+  const events = [attempted[0], call(1, 'before', repair), result(2, 'before', 0),
+    ev(3, 'tool/call', { name: 'memory_read', callId: 'read', arguments: { file } }),
+    ev(4, 'tool/result', { message: { toolCallId: 'read', content: [{ type: 'text', text: JSON.stringify(item) }] } }),
+    call(5, 'earlier', original), result(6, 'earlier', 17),
+    call(7, 'fix', repair), result(8, 'fix', 0), call(9, 'verify', original), result(10, 'verify', 0), ev(11, 'turn/end', {})];
+  host.services.sessionQuery = { readSession: async () => ({ events }) };
+  for (const event of events) host.emit('session/event', session, event);
+  await runtime.drain();
+  const row = pctx.state.snapshot().recallOutcomes[file];
+  assert.equal(row?.followed, 1);
+  assert.equal(row.helped, 0, 'a passing check alone cannot prove a recovery');
+  assert.equal(row.failed, 0);
 });
 
 test('independent failure recalls survive the same turn and overlapping opening checks count only once', async (t) => {

@@ -112,7 +112,7 @@ async function harness(t, { configOverrides = {} } = {}) {
   const memoryRoot = path.join(tmp, 'memory-root');
   const workspaceDir = path.join(tmp, 'workspace');
   await mkdir(workspaceDir, { recursive: true });
-  const config = modules.config.resolveConfig({ memoryRoot, ...configOverrides });
+  const config = modules.config.resolveConfig({ recallMode: 'model', memoryRoot, ...configOverrides });
   const host = fakeHost({ workspaceDir });
   const runtime = new modules.runtime.MemoryRuntime(host, config);
   const pctx = await runtime.storeFor(workspaceDir);

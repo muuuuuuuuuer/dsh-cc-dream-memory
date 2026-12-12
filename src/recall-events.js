@@ -137,6 +137,30 @@ export function recalledEvidence({ item, text, mode }) {
     correctionAnchors: [...new Set(correctionAnchors)].slice(0, 12) };
 }
 
+// A completed foreground read makes a procedure available from the next
+// step. The result is the revision the agent saw, even if edited later.
+export function readExposure(events) {
+  const start = events.findLastIndex(event => event.type === 'user/message' && !isInjectedEvent(event));
+  if (start < 0) return null;
+  const pending = new Set();
+  const opening = [];
+  for (const event of events.slice(start + 1)) {
+    if (isInjectedEvent(event)) continue;
+    const id = toolCallIdOf(event);
+    if (!id) continue;
+    if (event.type === 'tool/call' && event.data?.name === 'memory_read') pending.add(id);
+    if (event.type !== 'tool/result' || !pending.delete(id) || isErrorResult(event)) continue;
+    let item;
+    try { item = JSON.parse(contentToText(event.data?.message?.content)); } catch { continue; }
+    if (item?.ok !== true || item.scope !== 'project' || !item.file || !item.body || item.wikiNeedsReview) continue;
+    const note = recalledEvidence({ item, text: item.body, mode: 'full' });
+    if (note) opening.push({ ...note, afterSeq: event.seq,
+      ...(Number.isSafeInteger(event.data.step) ? { step: event.data.step + 1 } : {}) });
+  }
+  const user = events[start];
+  return opening.length ? { key: recallUserKey(messageOf(user), eventText(user)), opening } : null;
+}
+
 function matchesAction(call, original, note, scope) {
   if (sameCheck(call, original) || call.name !== original.name || environmentConflict(scope, environmentsIn(call.command))) return false;
   const cwd = (args) => args?.workdir ?? '';
@@ -292,7 +316,8 @@ export function procedureOutcomes(events, exposure) {
       const call = toolCall(event);
       if (!call) continue;
       const step = event.data?.step;
-      const live = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step));
+      const live = notes.filter((note) => !(event.seq <= note.afterSeq)
+        && !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step));
       for (const note of live) if (touchesTests(call, note)) changedTests.add(note);
       if (action && live.includes(action.note) && action.note.verify.some((check) => runsNoteCommand(call, check, runsCheckAsWritten))) {
         const scope = declaredEnvironments(call.command) | action.scope;

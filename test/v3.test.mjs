@@ -256,7 +256,7 @@ test('enabled:false: no memory text is injected, enabled:true injects the index 
   assert.equal(enabledCalls[0].required, false);
   const injected = String(enabledCalls[0].text?.() ?? '');
   assert.match(injected, /<system-reminder>/, 'enabled:true must inject the system reminder block');
-  assert.match(injected, /Auto memory is enabled for this project/, 'enabled:true must inject the memory header');
+  assert.match(injected, /MEMORY.md is a partial directory/, 'enabled:true must inject the memory header');
   if (typeof disposeEnabled === 'function') disposeEnabled();
 });
 

@@ -239,7 +239,7 @@ test('a scheduled recurring-topic Dream only offers its selected source sessions
 
 test('automatic Dream compares prior failure and new verification, then recalls the adopted procedure', async (t) => {
   const command = 'node scripts/check-release.js --env staging';
-  const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false, minSessions: 5, minHours: 0 }, {
+  const env = await dreamEnv(t, { recallMode: 'model', autoDreamEnabled: true, autoExtract: false, minSessions: 5, minHours: 0 }, {
     failed: { events: [
       msg(0, 'user', 'Check the staging release. The cached manifest may be stale.'),
       toolCall(1, 'x', 'bash', { command }),

@@ -1154,7 +1154,7 @@ export function createStatusService(runtime) {
         maxBytes: index.maxBytes,
       },
       injection: {
-        recallMode: typeof config.recallMode === 'string' ? config.recallMode : 'model',
+        recallMode: typeof config.recallMode === 'string' ? config.recallMode : 'agent',
         autoExtract: config.autoExtract === true,
         subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
       },
@@ -1269,7 +1269,7 @@ export function createStatusService(runtime) {
 
   /** The rules actually injected for this project, plus the built-in block sent with them. */
   function rules(pctx) {
-    const builtin = memoryInstructions({ userMemory: configOf()?.userMemory });
+    const builtin = memoryInstructions(configOf() ?? {});
     return { ...normalizeRules(rt.rulesFor(pctx), pctx), builtin };
   }
 

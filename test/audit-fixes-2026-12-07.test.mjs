@@ -143,7 +143,7 @@ test('applicability is set operations on the use fields; prose is not read for e
 
 
 test('recall: literal fallback does not duplicate pinned note, and 生产除外 fastRecall blocks prod / allows staging', async (t) => {
-  const env = await runtimeEnv(t, { autoRecallMaxChars: 500, autoRecallWholeStore: true });
+  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallMaxChars: 500, autoRecallWholeStore: true });
   const { store } = env.pctx;
   // Create pinned feedback note with unique code + filler project note to exceed small-store 500 chars
   await store.saveEntry({ name: 'pinned fix', type: 'feedback', description: 'Fix ERR_UNIQUE_99', content: 'Always run reset_99 for ERR_UNIQUE_99.' });

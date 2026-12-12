@@ -44,7 +44,7 @@ test('C3: when a Wiki covers a cited note prose, recall compacts the source note
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
+    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
   );
   const pctx = await runtime.storeFor(dir);
 
@@ -157,7 +157,7 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true, autoRecallMaxChars: 12_000 }),
+    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true, autoRecallMaxChars: 12_000 }),
   );
   const pctx = await runtime.storeFor(dir);
 

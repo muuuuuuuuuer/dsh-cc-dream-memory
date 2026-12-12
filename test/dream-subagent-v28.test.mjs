@@ -786,8 +786,9 @@ test('a child that fails keeps its raw error in the run record and the status', 
 test('MALFORMED_RESPONSE is tried once more with a one-note-per-call hint', async (t) => {
   const env = await setup(t);
   let calls = 0;
-  env.setChild(async () => {
+  env.setChild(async (_, invoke) => {
     calls += 1;
+    if (calls === 2) assert.match(await invoke('dream_submit', { changes: [NOTE, NOTE], done: false }), /Nothing was applied/u);
     return calls === 1
       ? { stopReason: 'error', output: [], diagnostic: 'MALFORMED_RESPONSE: DeepSeek Messages stream: tool input is invalid JSON' }
       : { stopReason: 'completed', structured: { finished: true } };
@@ -797,6 +798,9 @@ test('MALFORMED_RESPONSE is tried once more with a one-note-per-call hint', asyn
   assert.notEqual(result.status, 'paused', result.error);
   assert.doesNotMatch(env.starts[0].prompt[0].text, /previous attempt of this run/u);
   assert.match(env.starts[1].prompt[0].text, /previous attempt of this run stopped/u);
+  const manifest = await readRunManifest(runDirOf(env.pctx.paths, result.runId));
+  assert.equal(manifest.retryReason, 'MALFORMED_RESPONSE');
+  assert.equal(manifest.errorDetail, undefined);
 });
 
 test('a second MALFORMED_RESPONSE pauses the run instead of trying a third time', async (t) => {

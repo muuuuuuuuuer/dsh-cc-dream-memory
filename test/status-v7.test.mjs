@@ -149,7 +149,7 @@ test('v7 status: service payload mirrors the HTTP status shape with provenance',
   assert.ok(Array.isArray(status.health.warnings));
   assert.equal(status.state.lastDreamAt, 0);
   assert.equal('lastDreamDurationMs' in status.state, false);
-  assert.equal(status.config.recallMode, 'model');
+  assert.equal(status.config.recallMode, 'agent');
   assert.equal(status.config.autoExtract, true);
   assert.equal(status.config.subagentMemory, 'off');
   assert.equal('inbox' in status, false);
@@ -184,7 +184,7 @@ test('v7 status: file/rules/saveRules/toggle round-trip', async (t) => {
   const defaults = await env.service.rules(env.pctx);
   assert.equal(defaults.source, 'default');
   assert.equal(defaults.text, '');
-  assert.match(defaults.builtin, /persistent memory directory/, 'the panel shows the always-sent built-in rules');
+  assert.match(defaults.builtin, /MEMORY.md is a partial directory/, 'the panel shows the always-sent built-in rules');
   const saved = await env.service.saveRules(env.pctx, 'project', '- V7 PROJECT RULE: verify first');
   assert.equal(saved.source, 'project');
   assert.match(saved.text, /V7 PROJECT RULE/);

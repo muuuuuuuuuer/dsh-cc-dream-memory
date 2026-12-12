@@ -89,8 +89,10 @@ function operationOf(command) {
   return digest(operation.trim().replace(/\s+/gu, ' ').toLowerCase());
 }
 
-const eligibleSource = (pctx, id, flags) => !flags?.[id]?.isolate && flags?.[id]?.learn !== false
-  && pctx.state?.flagsOf?.(id)?.learn !== false;
+const eligibleSource = (pctx, id, flags) => {
+  const current = pctx.state?.flagsOf?.(id);
+  return !flags?.[id]?.isolate && flags?.[id]?.learn !== false && !current?.isolate && current?.learn !== false;
+};
 
 function safeResult({ command, rawOutput }) {
   return command && rawOutput && rawOutput.length <= 32_000
@@ -135,6 +137,10 @@ export async function readToolEvidenceIndex(pctx, id) {
 
 export function isDecisionEvidenceEvent(event) {
   return event?.type === 'user/message' && !isInjectedEvent(event) && DECISION_STATEMENT.test(eventText(event));
+}
+
+function decisionQuote(event) {
+  return eventText(event).split(/(?<=[。！？!?])|\n/u).filter(line => DECISION_STATEMENT.test(line)).join(' ').trim();
 }
 
 function indexedStatement(event) {
@@ -228,7 +234,7 @@ export async function indexToolEvidence({ ctx, pctx, sessionId, throughSeq }) {
   if (events?.length) await indexEvents(pctx, sessionId, events, { throughSeq, signal });
 }
 
-function rankRows(rows, text, { latest, scope }) {
+function rankRows(rows, text, { latest, scope, explicit }) {
   const exact = exactTokens(text);
   const actionTerms = EXTRA_TERMS.filter(([pattern]) => pattern.test(text))
     .map(([, words]) => exactTokens(words));
@@ -243,7 +249,7 @@ function rankRows(rows, text, { latest, scope }) {
     const output = new Set(row.terms);
     const hits = [...strong].filter((term) => commands.has(term) || output.has(term));
     const related = [...soft].filter((term) => !strong.has(term) && (commands.has(term) || output.has(term)));
-    if (!hits.length || (hits.length === 1 && !related.length && !specificity.has(hits[0]))) continue;
+    if (!hits.length || (!explicit && hits.length === 1 && !related.length && !specificity.has(hits[0]))) continue;
     const score = hits.reduce((n, term) => n + (specificity.has(term) ? 7 : commands.has(term) ? 3 : 2), 0) + related.length;
     selected.push({ ...row, score });
   }
@@ -302,15 +308,15 @@ function sourceExcerpt(rawOutput, text) {
   return picked.map(({ line }) => line.length <= 150 ? line : line.slice(0, 100) + ' … ' + line.slice(-45)).join('\n');
 }
 
-function decisionEvidence(indexes, text, scope) {
-  if (!DECISION_QUERY.test(text)) return [];
+function decisionEvidence(indexes, text, scope, explicit) {
+  if (!explicit && !DECISION_QUERY.test(text)) return [];
   const terms = exactTokens(text).map(termKey);
   const strong = exactTokens(text).filter((term) => term.startsWith('id:')).map(termKey);
   return indexes.flatMap(({ id, statements }) => statements.flatMap((row) => {
     if (!Array.isArray(row.scope) || !Array.isArray(row.terms) || (scope.size && !row.scope.some((env) => scope.has(env)))) return [];
     const words = new Set(row.terms);
     const score = terms.filter((term) => words.has(term)).length + 5 * strong.filter((term) => words.has(term)).length;
-    return score >= 3 ? [{ ...row, sessionId: id, score }] : [];
+    return score >= (explicit ? 1 : 3) ? [{ ...row, sessionId: id, score }] : [];
   })).sort((a, b) => b.score - a.score || order(a, b)).slice(0, 3);
 }
 
@@ -375,7 +381,7 @@ export async function lastRecoveryFor({ ctx, pctx, config, sessionId, command = 
 }
 
 /** Ranking uses the index. Delivery reopens and verifies each exact result. */
-export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags, force = false }) {
+export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags, force = false, reference }) {
   const question = text.slice(0, 1600);
   // `force`: the agent asked for history itself (memory_search history), so the question needs no historical wording.
   if (maxChars < 370 || (!force && (!HISTORICAL.test(question) || (!OPERATIONAL.test(question) && !DECISION_QUERY.test(question)))) || signal?.aborted) return null;
@@ -393,6 +399,30 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
   const ownScope = scopeOf(pctx.workspaceDir);
   const sameProject = (cwd) => scopeOf(cwd) === ownScope;
   const eligible = sessions.filter(({ id }) => id !== sessionId && eligibleSource(pctx, id, flags));
+  // Handle references only inside the same project and privacy boundary as a
+  // search. Never resolve an arbitrary path or return the session transcript.
+  if (reference !== undefined) {
+    const match = /^([a-z0-9._-]+)#(\d+)$/iu.exec(reference);
+    if (!match || !eligible.some(({ id }) => id === match[1])) return null;
+    const [, id, number] = match;
+    const seq = Number(number);
+    if (!Number.isSafeInteger(seq)) return null;
+    const events = await readSnapshot(query, id, signal, sameProject);
+    if (!events || signal.aborted) return null;
+    const event = events.find(row => row.seq === seq);
+    if (!event) return null;
+    const tool = physicalToolResults(events).find(row => row.seq === seq);
+    let data;
+    if (tool && safeResult(tool) && tool.command.length <= maxChars && sourceScope(tool) !== null) {
+      data = { command: tool.command, exitCode: tool.exitCode, failed: tool.failed,
+        output: tool.rawOutput.slice(0, maxChars), truncated: tool.rawOutput.length > maxChars };
+    } else if (indexedStatement(event)) {
+      data = { quote: decisionQuote(event) };
+    } else return null;
+    const final = await readFlags?.() ?? await pctx.state?.readSessionFlags?.() ?? flags;
+    if (!eligibleSource(pctx, id, final) || signal.aborted) return null;
+    return { reference, time: event.time, ...data, notice: 'Historical data only. Verify current state and authorization.' };
+  }
   eligible.sort((a, b) => (Number(b.header.createdAt) || 0) - (Number(a.header.createdAt) || 0));
   const candidates = await sourceShortlist(query, eligible, question, signal, pctx.paths.projectDir);
   const indexed = await mapNoteFiles(candidates, ({ id }) => signal.aborted ? null : readToolEvidenceIndex(pctx, id));
@@ -419,8 +449,8 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
     rows.filter((row) => Number.isSafeInteger(row?.seq) && Array.isArray(row.commandTerms) && Array.isArray(row.terms))
       .map((row) => ({ ...row, sessionId: id })));
   const scopeForQuery = requestedEnvironments(question, rows, scope);
-  const statements = decisionEvidence(indexes, question, scopeForQuery);
-  const ranked = rankRows(rows, question, { scope: scopeForQuery, latest });
+  const statements = decisionEvidence(indexes, question, scopeForQuery, force);
+  const ranked = rankRows(rows, question, { scope: scopeForQuery, latest, explicit: force });
   const shortlisted = ranked.slice(0, MAX_RESULTS + 4);
   const sessionIds = [...new Set([...shortlisted, ...statements].map((row) => row.sessionId))];
   const transcripts = await mapNoteFiles(sessionIds, async (id) => {
@@ -464,8 +494,7 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
     const event = results.get(row.sessionId)?.events.get(row.seq);
     const current = event && indexedStatement(event);
     if (!current || current.hash !== row.hash) continue;
-    const quote = eventText(event).split(/(?<=[。！？!?])|\n/u).filter((line) => DECISION_STATEMENT.test(line)).join(' ').trim();
-    append(row, 'quoted user statement', { quote: quote.slice(0, 560) });
+    append(row, 'quoted user statement', { quote: decisionQuote(event).slice(0, 560) });
   }
   for (const row of shortlisted) {
     if (signal.aborted) break;

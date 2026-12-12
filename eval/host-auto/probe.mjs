@@ -25,6 +25,8 @@ const workRoot = process.env.CC_HOST_AUTO_ROOT;
 const out = process.env.CC_HOST_AUTO_OUT;
 const previousPath = process.env.CC_HOST_AUTO_PREVIOUS;
 const single = process.env.CC_HOST_AUTO_ONE === '1';
+const recallArm = process.env.CC_RECALL_ARM;
+const dreamCheck = process.env.CC_DREAM_CHECK === '1';
 const lifecycle = process.env.CC_HOST_AUTO_LIFECYCLE === '1';
 const executionRecall = process.env.CC_HOST_AUTO_EXECUTION_RECALL;
 const memoryCycle = executionRecall === 'cycle' || executionRecall === 'cycle-compact';
@@ -69,6 +71,9 @@ export function apply(ctx) {
     autoDreamEnabled: false, minHours: 0, minSessions: 5, scanThrottleMs: 1000, recallTimeoutMs: 8000,
     recallToolEvidence: treatment !== 'dream', dreamMaxSessions: fixture.dream === 'manual' ? 12 : 5 };
   if (process.env.CC_HOST_AUTO_SMOKE) config.autoExtract = false;
+  config.recallMode = ['C', 'D'].includes(recallArm) ? 'agent' : 'model';
+  if (recallArm || dreamCheck) config.autoExtract = false;
+  if (dreamCheck) config.recallMode = 'agent';
   if (executionRecall) {
     config.autoExtract = false;
     config.recallAfterToolFailure = executionRecall !== 'off';
@@ -105,7 +110,7 @@ async function run(ctx, runtime, config) {
     ...(dreamEffort ? { dreamEffort } : {}),
   }, questions: selected, history: [], trials: [] };
   const prior = previousPath ? JSON.parse(await fs.readFile(previousPath, 'utf8')) : null;
-  const recoverDraft = fixture.paired && frozenRoot && prior?.dream?.status === 'ready' && !prior.dreamChanged;
+  const recoverDraft = !dreamCheck && !recallArm && fixture.paired && frozenRoot && prior?.dream?.status === 'ready' && !prior.dreamChanged;
   const save = () => write('results.json', report);
   await save();
   const dirs = { A: path.join(workRoot, 'empty'), B: path.join(workRoot, 'auto-memory'), C: path.join(frozenRoot || workRoot, 'source') };
@@ -129,7 +134,14 @@ async function run(ctx, runtime, config) {
       workspaceDir: recoverDraft ? dirs.C : path.join(frozenRoot || workRoot, 'auto-memory') });
     const retryMemory = buildPaths({ memoryRoot: config.memoryRoot, workspaceDir: dirs.C });
     await fs.mkdir(path.dirname(retryMemory.projectDir), { recursive: true });
-    await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
+    if (recallArm || dreamCheck) {
+      const frozen = ['B', 'D'].includes(recallArm) ? prior.after : prior.baseline;
+      await fs.mkdir(retryMemory.memoryDir, { recursive: true });
+      for (const [file, raw] of Object.entries(frozen.notes)) {
+        if (!/^[\w-]+\.md$/u.test(file)) throw Error('Unexpected topic file');
+        await fs.writeFile(path.join(retryMemory.memoryDir, file), raw, { flag: 'wx' });
+      }
+    } else await fs.cp(previousMemory.projectDir, retryMemory.projectDir, { recursive: true, errorOnExist: true, force: false });
     if (recoverDraft) {
       // Keep the original review bytes and the original sandbox intact. Only
       // rebase the pending directory within this isolated copy of the state.
@@ -153,6 +165,7 @@ async function run(ctx, runtime, config) {
       eventsSha256: historyDigest.digest('hex'), sessionCount: prior.history.length };
   }
   const source = await runtime.storeFor(dirs.C);
+  if (dreamCheck) await source.store.reconcileIndex();
   const beforeDream = await runtime.storeFor(dirs.B);
   const projectOf = { A: await runtime.storeFor(dirs.A), B: beforeDream, C: source };
   async function create(cwd, allowedTool) {
@@ -161,7 +174,8 @@ async function run(ctx, runtime, config) {
     if (!resolved.agent) throw new Error('DSH could not attach an agent to the evaluation session.');
     // Restrict only the foreground DSH agent. Auto-extract still uses its actual tool definitions,
     // and Dream creates its own scoped worker with production restrictions.
-    resolved.agent.ctx.get('tools').restrict({ allow: allowedTool ? [allowedTool] : [] });
+    resolved.agent.ctx.get('tools').restrict({ allow: recallArm ? ['memory_read', 'memory_search', ...allowedTool] : allowedTool ? [allowedTool] : [] });
+    if (recallArm) return sessionId;
     const prompt = resolved.agent.ctx.get('systemPrompt');
     if (!executionRecall) resolved.agent.ctx.effect(() => prompt.context({ name: 'host-auto-eval-no-tools', order: 1_000_000,
       text: allowedTool && allowedTool === fixture.tool?.name ? fixture.tool.instruction
@@ -178,7 +192,7 @@ async function run(ctx, runtime, config) {
     const all = await until(async () => {
       const rows = (await events(sessionId)).filter(({ seq }) => seq > endBefore);
       return rows.some(({ type }) => type === 'turn/end') ? rows : null;
-    }, fixture.paired ? 120_000 : 65_000, `No durable turn completion for ${sessionId}`).catch(async (error) => {
+    }, recallArm ? 240_000 : fixture.paired ? 120_000 : 65_000, `No durable turn completion for ${sessionId}`).catch(async (error) => {
       if (!memoryCycle) throw error;
       return (await events(sessionId)).filter(({ seq }) => seq > endBefore);
     });
@@ -189,7 +203,8 @@ async function run(ctx, runtime, config) {
     const steps = all.filter(({ type }) => type === 'step/end').map(({ data }) => data?.usage ?? data?.message?.usage).filter(Boolean);
     const samples = steps.length ? steps : responses.map(({ data }) => data?.usage ?? data?.message?.usage).filter(Boolean);
     const usage = samples.length ? Object.fromEntries(usageFields.map((key) => [key, samples.reduce((sum, row) => sum + (Number(row[key]) || 0), 0)])) : null;
-    return { sessionId, ms: Date.now() - startedAt, text: assistants.flatMap(content).join('\n'), recalled,
+    return { sessionId, ms: Date.now() - startedAt, text: (recallArm ? assistants.slice(-1) : assistants).flatMap(content).join('\n'), recalled,
+      ...(recallArm ? { firstStepMs: all.find(row => row.type === 'assistant/message')?.time - startedAt } : {}),
       recallDecision: runtime.getLastRecall(sessionId), usage,
       tools: all.filter(({ type }) => type === 'tool/call').map(({ data }) => ({ name: data.name, args: data.arguments })),
       ...(memoryCycle ? { completed: all.some(({ type }) => type === 'turn/end') } : {}),
@@ -212,6 +227,10 @@ async function run(ctx, runtime, config) {
     };
   }
 
+  if (recallArm) {
+    const { runArms } = await import('./recall-arms.mjs');
+    return runArms({ ctx, runtime, source, report, prior, noteSnapshot, arm: recallArm, save, create, turn, progress });
+  }
   if (process.env.CC_HOST_AUTO_SMOKE) {
     const { runSmoke } = await import('./smoke.mjs');
     await runSmoke({ ctx, runtime, workRoot, ctl, query, model, out, save, report, progress, until, events });
@@ -501,7 +520,7 @@ async function run(ctx, runtime, config) {
     let started = await runtime.startDream(source, { agent, sessionId: dreamSession, trigger: 'manual', ...treatment });
     report.dreamStart = { started: started.started === true, error: started.error ?? '' };
     let result = started.done ? await started.done : started;
-    if (result?.status === 'paused' && result.resumable) {
+    if (!dreamCheck && result?.status === 'paused' && result.resumable) {
       report.dreamPaused = result.error;
       started = await runtime.startDream(source, { agent, sessionId: dreamSession, runId: result.runId, resume: true, trigger: 'manual', ...treatment });
       result = started.done ? await started.done : started;
@@ -552,6 +571,12 @@ async function run(ctx, runtime, config) {
   report.dream = report.dreamRuns.find(({ runId }) => runId === report.dream?.runId) ?? report.dream;
   report.preAdoption = await noteSnapshot(source);
   const pending = pendingDreamTarget(source.state.snapshot(), report.dream?.runId)?.batch;
+  if (dreamCheck) {
+    report.unchanged = (await noteSnapshot(source)).sha256 === report.baseline.sha256;
+    await save();
+    if (!report.unchanged || !pending || report.dream.status !== 'ready') throw Error('Dream check did not leave a reviewable isolated draft');
+    return;
+  }
   if (fixture.paired && (!pending || report.dream?.status !== 'ready')) {
     throw Error('No matching ready Dream proposals. No paired result can be reported.');
   }

@@ -46,7 +46,7 @@ test('C1: already-shown sourced notes use fast source-recheck path without invok
   };
   const runtime = new MemoryRuntime(
     hostCtx,
-    testConfig({ memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
+    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
   );
   const pctx = await runtime.storeFor(dir);
   await pctx.store.saveEntry({

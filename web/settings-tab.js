@@ -185,7 +185,8 @@ export function SettingsTab(props) {
       h(
         'dd',
         null,
-        config.recallMode === 'model' ? t('settings.recallModel') : t('settings.recallNone'),
+        config.recallMode === 'agent' ? t('settings.recallAgent') :
+          config.recallMode === 'model' ? t('settings.recallModel') : t('settings.recallNone'),
       ),
       h('dt', null, t('settings.perAgent')),
       h(

@@ -97,7 +97,7 @@ test('undo can retry after an added page has already been removed', async (t) =>
 });
 
 test('a corrected memory can be recalled again in the same session', async (t) => {
-  const env = await toolsEnv(t);
+  const env = await toolsEnv(t, { recallMode: 'model' });
   const { file } = await save(env, 'Release', 'Release Friday.');
   let hook;
   env.runtime.forAgent = async () => env.pctx;

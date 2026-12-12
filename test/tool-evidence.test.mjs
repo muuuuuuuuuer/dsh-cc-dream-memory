@@ -36,8 +36,32 @@ function emitSession(env, { header, events }) {
   for (const event of events) env.host.emit('session/event', { id: header.id, header }, event);
 }
 
+test('explicit history supports one keyword and scoped, revocable evidence reads', async t => {
+  const env = await toolsEnv(t, { autoExtract: false });
+  const { definitions, workspaceDir, pctx } = env;
+  const source = fixtureSession('origin', workspaceDir, [['archive compile', 'receipt quartz\n[exit code: 0]']]);
+  const other = fixtureSession('other', path.join(workspaceDir, 'elsewhere'), [['archive compile', 'private']]);
+  const inherited = fixtureSession('fork', workspaceDir, [['archive compile', 'inherited']]);
+  inherited.inheritedEventCount = 2;
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'reader' };
+  hostSessions(env, [source, other, inherited]);
+  const read = file => definitions.get('memory_read').execute({ file }, exec);
+  const hits = await definitions.get('memory_search').execute({ query: 'quartz', history: true }, exec);
+  assert.match(hits.history, /origin#2/u);
+  const found = await read('origin#2');
+  assert.match(found.evidence.output, /receipt quartz/u);
+  assert.equal(found.evidence.command, 'archive compile');
+  for (const ref of ['fork#2', 'other#2', 'origin#1', '../origin#2', 'origin#9999']) {
+    assert.equal((await read(ref)).error, 'EVIDENCE_UNAVAILABLE', ref);
+  }
+  await pctx.state.setSessionFlag('origin', 'learn', false);
+  assert.equal((await read('origin#2')).error, 'EVIDENCE_UNAVAILABLE');
+  await pctx.state.setSessionFlag('reader', 'isolate', true);
+  assert.equal((await read('origin#2')).error, 'session-isolated');
+});
+
 test('recall can recover Kestrel tool fields before Dream or note adoption', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false, userMemory: 'project' });
+  const env = await toolsEnv(t, { recallMode: 'model', autoExtract: false, autoDreamEnabled: false, userMemory: 'project' });
   const { runtime, pctx, workspaceDir, host } = env;
   const sessions = history.map(([id, prompt, outputs], index) => {
     const session = fixtureSession(id, workspaceDir, Object.entries(outputs ?? {}), 1000 + index * 100);
@@ -214,7 +238,7 @@ test('the index keeps each command, its error line and the way a failure was fix
 });
 
 test('a failed command brings its last recorded recovery even when no note is left to attach', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false, recallAfterToolFailure: true });
+  const env = await toolsEnv(t, { recallMode: 'model', autoExtract: false, autoDreamEnabled: false, recallAfterToolFailure: true });
   const { runtime, pctx, workspaceDir, host } = env;
   const call = (seq, id, name, args) => ({ type: 'tool/call', seq, time: 1000 + seq, data: { callId: id, name, arguments: JSON.stringify(args) } });
   const result = (seq, id, text) => ({ type: 'tool/result', seq, time: 1000 + seq, data: { message: { toolCallId: id, content: [{ type: 'text', text }] } } });

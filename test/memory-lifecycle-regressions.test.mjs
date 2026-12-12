@@ -62,7 +62,7 @@ test('learn off withdraws the session as a source and stops extraction; learn on
 });
 
 test('a cited file change withholds the Wiki in recall and the old steps in model search', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'project' });
+  const env = await toolsEnv(t, { recallMode: 'model', userMemory: 'project' });
   const { pctx, runtime, definitions } = env;
   const configFile = path.join(env.workspaceDir, 'queue.conf');
   await writeFile(configFile, 'queue=alpha\n');

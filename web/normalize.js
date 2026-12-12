@@ -262,7 +262,7 @@ export function normalizeStatus(raw) {
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
-      recallMode: config.recallMode === 'off' || config.recallMode === 'model' ? config.recallMode : 'model',
+      recallMode: ['off', 'model', 'agent'].includes(config.recallMode) ? config.recallMode : 'agent',
       autoExtract: config.autoExtract === true,
       autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
       autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
@@ -301,7 +301,7 @@ export function normalizeStatus(raw) {
     injection: (() => {
       const injection = record.injection && typeof record.injection === 'object' ? record.injection : {};
       return {
-        recallMode: injection.recallMode === 'off' || injection.recallMode === 'model' ? injection.recallMode : 'model',
+        recallMode: ['off', 'model', 'agent'].includes(injection.recallMode) ? injection.recallMode : 'agent',
         autoExtract: injection.autoExtract === undefined ? config.autoExtract === true : injection.autoExtract === true,
         subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
       };

@@ -325,7 +325,7 @@ function renderValue(_args, value) {
   if (typeof value === 'string') text = value;
   else {
     try {
-      text = JSON.stringify(value, null, 2);
+      text = JSON.stringify(value);
     } catch {
       text = String(value);
     }
@@ -1157,7 +1157,7 @@ export function registerTools(ctx, runtime) {
     parameters: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'Memory file name, e.g. user_role.md.' },
+        file: { type: 'string', description: 'Note.md or session#seq.' },
         context: { type: 'string' },
       },
       required: ['file'],
@@ -1175,6 +1175,14 @@ export function registerTools(ctx, runtime) {
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
       try {
+        if (input.file.includes('#')) {
+          const evidence = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
+            sessionId: sessionIdOf(exec), text: '', force: true, reference: input.file, maxChars: 6000,
+            readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
+          if (!evidence) return { ok: false, error: 'EVIDENCE_UNAVAILABLE' };
+          const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);
+          return nowIsolated ?? { ok: true, evidence };
+        }
         // Project store first, then the user store.
         const { ctx: layer, label, entry } = await locate(runtime, resolved.projectContext, input.file);
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
@@ -1252,7 +1260,7 @@ export function registerTools(ctx, runtime) {
         query: { type: 'string', description: 'Keywords.' },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
         type: { type: 'string', enum: ['user', 'feedback', 'project', 'reference', 'wiki'] },
-        history: { type: 'boolean', description: 'Past tool runs: fixes, last pass.' },
+        history: { type: 'boolean', description: 'Past runs and decisions.' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -1273,9 +1281,11 @@ export function registerTools(ctx, runtime) {
           const found = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
             sessionId: sessionIdOf(exec), text: input.query, scope: declaredEnvironments(input.query), maxChars: 3600, force: true,
             readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
+          const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);
+          if (nowIsolated) return nowIsolated;
           return found
             ? { ok: true, query: input.query, history: found.text.replace(/<\/?system-reminder>\n?/gu, '').trim() }
-            : { ok: true, query: input.query, history: '', hint: 'No recorded tool run matches. Try the command or the error text.' };
+            : { ok: true, query: input.query, history: '', hint: 'No matching evidence found. Try an exact command, identifier or decision keyword.' };
         } catch (error) {
           return toolError(error);
         }
@@ -1294,7 +1304,8 @@ export function registerTools(ctx, runtime) {
           for (const hit of found) hits.push({ ...hit, scope });
         }
         hits.sort((a, b) => b.score - a.score);
-        hits.length = Math.min(hits.length, Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 20);
+        const compact = config.recallMode === 'agent' && !exec?.internal;
+        hits.length = Math.min(hits.length, Number.isInteger(input.limit) && input.limit > 0 ? input.limit : compact ? 5 : 20);
         const items = hits.map((hit) => ({
           file: hit.file,
           ...(user ? { scope: hit.scope } : {}),
@@ -1303,7 +1314,7 @@ export function registerTools(ctx, runtime) {
           type: hit.type,
           score: hit.score,
           via: hit.via ?? '',
-          snippets: hit.snippets,
+          snippets: compact ? hit.snippets?.slice(0, 1) : hit.snippets,
           ...(hit.sourceCheck ? { sourcesNote: brokenNote(hit.sourceCheck) } : {}),
         }));
         return {

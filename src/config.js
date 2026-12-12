@@ -7,8 +7,9 @@ export const DEFAULTS = Object.freeze({
   autoMemoryEnabled: true,
   memoryRoot: '',
   projectId: '',
-  // `model` runs one cheap selector call per turn; `off` disables recall.
-  recallMode: 'model',
+  // agent: compact navigation and on-demand reads. model: legacy automatic
+  // selection. off: keep the original index and manual tools without selection.
+  recallMode: 'agent',
   // How long a new user message waits for the selector before the step goes on
   // without it; a result that finishes later is attached at the next step of
   // the same host turn. 0 waits for the whole selection.
@@ -169,7 +170,7 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     autoMemoryEnabled: offByEnv ? false : bool(input.autoMemoryEnabled, DEFAULTS.autoMemoryEnabled),
     memoryRoot: text(input.memoryRoot, DEFAULTS.memoryRoot).trim(),
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
-    recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, ['off', 'model']),
+    recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, ['off', 'model', 'agent']),
     recallWaitMs: integer(input.recallWaitMs, DEFAULTS.recallWaitMs, { min: 0, max: 120_000 }),
     recallProvider: recallPair ? recallProvider : '',
     recallModel: recallPair ? recallModel : '',

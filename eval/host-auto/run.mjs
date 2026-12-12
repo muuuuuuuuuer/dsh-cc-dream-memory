@@ -7,7 +7,10 @@ import { resolveDshPaths } from '../dsh-paths.mjs';
 
 if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before running the live evaluation.');
 const single = process.argv.includes('--one');
+const armArg = process.argv.find(arg => arg.startsWith('--recall-arm='));
+const recallArm = armArg?.slice('--recall-arm='.length);
 const smoke = process.argv.includes('--smoke');
+const dreamCheck = process.argv.includes('--dream-check');
 const checksArg = process.argv.find((arg) => arg.startsWith('--checks='));
 const gameJob = process.argv.find((arg) => arg.startsWith('--game-job='));
 const seriesArg = process.argv.find((arg) => arg.startsWith('--series='));
@@ -33,9 +36,13 @@ if (executionArg && !['on', 'off', 'cycle', 'cycle-compact'].includes(executionR
 const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
-const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard', '--smoke'].includes(arg)
-  && arg !== seriesArg && arg !== treatmentArg && arg !== checksArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
+const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard', '--smoke', '--dream-check'].includes(arg)
+  && arg !== armArg && arg !== seriesArg && arg !== treatmentArg && arg !== checksArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
+if (dreamCheck && (fixtureName !== 'tideglass' || !priorPath || armArg || smoke || realJob)) throw Error('Dream check needs the frozen Tideglass fixture only.');
+if (armArg && (!/^[ABCD]$/u.test(recallArm) || !priorPath || fixtureName !== 'tideglass' || treatmentArg || effortArg || realJob || smoke)) {
+  throw Error('Use --recall-arm=A/B/C/D --fixture=tideglass <output> <paired results.json> <original history sandbox>');
+}
 if (series && (single || smoke || hard || lifecycle || executionArg || realJob || checksArg || effortArg || priorPath)) {
   throw new Error('A continuous series needs a fresh host and no other evaluation mode.');
 }
@@ -90,6 +97,8 @@ const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST
   CC_HOST_AUTO_DREAM_EFFORT: dreamEffort, CC_HOST_AUTO_FROZEN_ROOT: freezeHistory ? original : '' };
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
 if (series) env.CC_SERIES_ARM = series;
+env.CC_RECALL_ARM = recallArm ?? '';
+env.CC_DREAM_CHECK = dreamCheck ? '1' : '';
 if (realJob) env.CC_REAL_JOB = path.resolve(realJob.slice(realJob.indexOf('=') + 1));
 const args = ['--expose-internals', DSH_CLI];
 const version = spawnSync(DSH_EXE, [...args, '--version'], { env, encoding: 'utf8', windowsHide: true });

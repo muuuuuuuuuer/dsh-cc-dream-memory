@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![downloads](https://img.shields.io/npm/dm/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![license](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE) · [English](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md)
 
-- **跨会话记得。** 决定、偏好和管用的修法存成 Markdown 笔记。新会话自动召回相关的几条，并标出每条的来源。
+- **跨会话记得。** 决定、偏好和管用的修法存成 Markdown 笔记。主模型根据简短目录按需查阅，也能回查历史证据。
 - **不会偷偷改。** Dream 读历史会话，提出合并和更正，由你挑选采纳；`/memory undo` 可以回滚。
 - **旧记忆先提醒。** 笔记引用的文件变了，聊天会在它影响回答之前提示你。
 - **Claude Code 记忆直接带过来。** `/memory import ~/.claude/projects/<项目>` 读取已有的 Claude Code 记忆文件夹。
@@ -22,6 +22,16 @@ dsh plugin --profile web add dsh-cc-dream-memory
 安装后，把两条有冲突的 Cedar CI 记录导入示例工作区，在新会话里问「上次怎么修的？」DSH 会找回现行修法、验证命令和事故复盘原文。[下载示例工作区](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [试用步骤](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.zh.md)
 
 可以查看 Cedar 示例在 DSH Web 和 DeepSeek Flash 上的实际运行过程。[首次召回录屏](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
+
+## 0.35.0 按需召回
+
+默认 `recallMode: agent`。主模型看到用户自定义规则、简短的项目目录和可用的用户目录。每个目录最多 16 行、3,072 字节。优先展示部分用户偏好和纠正的索引行，正文按需读。即使笔记未在目录中显示，也可以用 `memory_search` 搜索。必须始终遵守的约束请放入项目的记忆规则，普通笔记可能漏读。
+
+`memory_search({query: "错误码", history: true})` 可查本项目中符合条件的历史工具结果和决定摘录。用 `memory_read({file: "会话ID#序号"})` 复核具体证据。已撤回、隔离或其他项目的历史不可用。
+
+显式配置 `recallMode: model` 可保留旧版自动附加和执行期补充召回。`off` 保留原有索引和工具，关闭自动选择。下方 0.33.0 的自动召回演示对应 `model`。
+
+[四组真实模型对照与局限](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RECALL-ARMS.zh.md)
 
 ## 0.33.0 更新
 
@@ -68,7 +78,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/ds
 - 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
 - 本版本只读自己写下的格式：没有迁移，也没有兼容读取；读不懂的文件会被忽略或重建。
 
-记忆保存在本机的 `$DSH_HOME/cc-memory/`。启用模型功能时，召回会把候选片段发给所配置的模型服务，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
+记忆保存在本机的 `$DSH_HOME/cc-memory/`。主模型能看到目录、规则以及查到的笔记和证据。兼容模式的选择器会接收候选片段，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
 
 ### 查看 Dream 维护状态
 

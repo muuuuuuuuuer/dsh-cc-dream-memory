@@ -1,6 +1,6 @@
 # dsh-cc-dream-memory 架构与 DSH 集成手册
 
-- 版本 **0.34.1**（2026-12-11）
+- 版本 **0.35.0**（2026-12-11）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
 - 磁盘格式：只读当前版本写下的格式，没有任何迁移或兼容读取。读不懂的文件一律按同一条规则处理：忽略或重建，不迁移、不崩溃（例如版本不符的工具历史索引会被重建）。
@@ -89,7 +89,7 @@
 | `src/dream-subagent.js` | 启动/等待 Dream 子智能体；子智能体的四个工具（`dream_read_session`、`dream_list_notes`、`dream_read_note`、`dream_submit`），宿主能搜索时再加三个（`dream_search_sessions`、`dream_search_events`、`dream_read_event`）；跟踪用户子智能体（让路选项） | `runDreamChild`, `SubagentTracker`, `dreamWorkerTools` |
 | `src/dream-evidence.js` | `normalizeForMatch`（忽略大小写/空白/标点的引用匹配）、正文行级增删对比、每个改动页的来源记录（有已核对引用即 `citation`，否则 `missing` 需人工确认） | `normalizeForMatch`, `bodyLineChanges`, `citationProofs` |
 | `src/citation.js` | **唯一的出处核验**：引用的原话是否存在于该会话的非宿主注入事件（或笔记当前正文），并记下说话人（`user` / `user-pasted` / `assistant` / `tool-call` / `tool-result`；只有工具结果是观察，工具调用是智能体自己的动作。本插件自己的 `memory_*` 工具的调用与结果不可引用，以免把笔记洗成证据）。Dream 的 `dream_submit` 与主会话 `memory_save`/`memory_update`（含自动抽取）共用同一函数；主会话只给 `{quote, seq?}`，会话固定为调用者自己的会话。只核存在与说话人，不判断笔记是否由引文推出。工具调用事件的文本是其参数。Dream 中，被提供的会话按冻结的事件核对，本项目其他允许的会话只核对 `dream_read_event` 已展示的事件。 | `checkCitation`, `checkCitations`, `checkSessionCitations` |
-| `src/recall.js` | 自动召回：`recallMode` 为 `model`（默认）或 `off`。开场按用户输入召回，同一轮遇到新工具失败时最多补一次，且只附一条适用的记忆。按会话去重，选择器出错时可用明确标识兜底 | `selectRecallByModel`, `recallManifest`, `buildRecallText`, `attachRecall`, `RECALL_SOURCE_KIND` |
+| `src/recall.js` | 默认 `agent` 按需查阅，`off` 沿用原索引。兼容模式 `model` 启用自动召回。开场按用户输入召回，同一轮遇到新工具失败时最多补一次，且只附一条适用的记忆。按会话去重，选择器出错时可用明确标识兜底 | `selectRecallByModel`, `recallManifest`, `buildRecallText`, `attachRecall`, `RECALL_SOURCE_KIND` |
 | `src/tool-evidence.js` | 由 DSH 原始会话重建的项目级工具证据索引；按事件时间、命令和环境检索，送达前回读来源。询问历史提议是否决定或验证时可回查近期用户原话 | `indexToolEvidence`, `lookupToolEvidence` |
 | `src/auto-extract.js` | 官方式自动抽取：turn/end 后只读上次游标之后的转写，在进程内跑 5-turn 工具循环（`memory_read/search/save/update`），主 agent 本 turn 已写记忆则跳过；写入直接走 `memory_save` 门，不创建 live Agent | `runAutoExtract` |
 | `src/tool-loop.js` | 进程内工具循环：`llm.stream` + `tools` + `tool-call`/tool 消息；不建 session/Agent | `runToolLoop` |
@@ -358,7 +358,15 @@ DSH 创建 agent
 
 页面先从同源 `GET /api/cc-memory/bridge` 获取地址和令牌，再走 HTTP。桥接失败时显示服务不可用和刷新入口。
 
-### 5.5 自动召回
+### 5.5 按需召回和自动召回
+
+0.35.0 默认使用 `agent`。工作记忆由宿主上下文提供。用户资料按配置分作用域。当前事实和纠正沿用现有笔记，过程经验保存在带来源的 Wiki，历史依据从宿主会话重读。Dream 在后台提出改动，继续走审阅、采纳和撤销流程。
+
+开场保留自定义规则和两个独立的短索引，每个上限 16 行、3,072 字节。索引过滤撤回和失效 Wiki 后，将最多四条偏好和纠正入口前置，保留 Wiki 和最近或常用笔记。磁盘上的目录不变。主模型可以不查、按需查或连续追问。自动选择器、整库附加、失败后自动追加和主动历史匹配只在兼容模式 `model` 工作。
+
+`memory_search(history: true)` 查可访问的历史工具结果和决定，显式搜索允许一个有效关键词命中。`memory_read` 可用 `session#seq` 读取一条记录，重新检查项目、会话权限、继承边界和敏感内容，返回至多 6,000 字符工具输出。成功的普通笔记阅读进入反馈台账，只允许后续执行和验证产生结果。读取本身不代表修复有效。
+
+以下为旧模式的自动召回路径。
 
 ```
 agent/pre-step（异步瀑布）
@@ -395,7 +403,7 @@ agent/pre-step（异步瀑布）
 | # | 维度 | 官方（2026-11） | 本插件（v23） | 差距 |
 |---|---|---|---|---|
 | 1 | 写入时机 | 每轮 query loop 后 forked agent 自动抽取；主 agent 本会话已写则跳过；按轮节流；5-turn 预算；只读最近消息、不验证 | `autoExtract` 默认开：主线 `turn/end`、本 turn 主 agent 写过则跳过、默认每 3 个 turn 一次、进程内 5-turn 工具循环（`memory_read/search/save/update`），只读游标之后的转写；写入直接过 `memory_save` 门 | 低中：机制对齐；仍是进程内循环，不创建官方那种 forked Agent/session |
-| 2 | 召回 | 每个用户输入一次 Sonnet selector：manifest（名称/描述/类型/时间）→ 最多 5 个文件自动附上；`recentTools` 降噪；失败静默空 | `recallMode:'model'`（唯一）：每个用户输入一次廉价 selector + 元数据 manifest + `recentTools` + 本会话去重，候选 ≤5、附加受 `autoRecallMaxFiles` 默认 3 约束；超时/失败静默空，无词面回退 | 低中：机制对齐，模型档位与提示词不是官方实现 |
+| 2 | 召回 | 每个用户输入一次 Sonnet selector：manifest（名称/描述/类型/时间）→ 最多 5 个文件自动附上；`recentTools` 降噪；失败静默空 | 兼容模式 `recallMode:'model'`：每个用户输入一次廉价 selector + 元数据 manifest + `recentTools` + 本会话去重，候选 ≤5、附加受 `autoRecallMaxFiles` 默认 3 约束；超时/失败静默空，无词面回退 | 低中：机制对齐，模型档位与提示词不是官方实现 |
 | 3 | 写什么/怎么写 | 系统提示含完整 auto-memory 段：四类型与 private/team、保存/不保存清单、`**Why:**`/`**How to apply:**`、漂移核验 | 19 行紧凑手册：四类型、保存/不保存、`**Why:**`/`**How to apply:**`、绝对日期、推荐前核验；无 team 段 | 低中：覆盖了写入质量规则，仍是紧凑版 |
 | 4 | 子代理记忆 | 主记忆不注入子代理（fork 例外）；子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并，Write/Edit 白名单 | 单一 `subagentMemory:'off'|'shared'`：`off` 不注入/不可写；`shared` 读写项目库；无私有目录与快照合并 | 中：没有官方多 scope/快照语义 |
 | 5 | 团队记忆 | `team/` + 服务器同步 + secret scanner；类型带 private/team 默认 | 无 | 中（取决于 DSH 是否有团队场景） |
@@ -571,7 +579,7 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
 | `autoMemoryEnabled` | `true` | auto memory：注入 + 自动写入；`/memory on/off` 写这个；`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 直接关闭 |
 | `memoryRoot` | `''` | 记忆根目录，空 = `$DSH_HOME/cc-memory`；支持 `~/` |
 | `projectId` | `''` | 显式项目身份（优先级最高）；空则依次用工作区标记、git 根、工作区 |
-| `recallMode` | `model` | 自动召回：`model`（每条消息一次 selector 调用）/ `off` |
+| `recallMode` | `agent` | 主模型按需读。兼容模式 `model` 自动附加或筛选，`off` 保留原索引和工具并关闭自动选择。 |
 | `recallWaitMs` | `2500` | 新消息最多等召回这么久；没等到先放行，结果在同一宿主轮的下一步附上；`0` 等完整个选择 |
 | `recallProvider` / `recallModel` | `''` | 召回和自动抽取共用的模型对；两项都填才生效，空 = 当前会话模型 |
 | `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆 |
@@ -714,7 +722,7 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 
 ## 13. 版本、测试与验证
 
-- 版本：`package.json` **0.34.1**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
+- 版本：`package.json` **0.35.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
 - 测试：`test/*.test.mjs` 当前 **1065 个测试 / 118 个文件**（`npm test` 的 `tests` 计数，不是断言数），`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
 - **0.11.0 待真机确认（历史，当时的版本）**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
 - 覆盖率（v7 前基线）：all files ≈ 79% line / 62% branch / 82% funcs；v7 起 `client.js` 已有入库测试（vm + React shim），scheduler/commands/tools 分支覆盖仍偏低。

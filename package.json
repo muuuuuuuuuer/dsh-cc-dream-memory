@@ -1,6 +1,6 @@
 {
   "name": "dsh-cc-dream-memory",
-  "version": "0.34.1",
+  "version": "0.35.0",
   "type": "module",
   "description": "Claude Code-style auto memory for DeepSeek Harness: remembers decisions and fixes across chats, with reviewable Dream consolidation, a sourced project Wiki and Claude Code memory import. Community plugin, not affiliated with Anthropic.",
   "icon": "icon.svg",

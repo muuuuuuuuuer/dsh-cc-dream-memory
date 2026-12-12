@@ -6,7 +6,7 @@ Claude Code-style auto memory and Dream for DeepSeek Harness. Keep project memor
 
 [![npm](https://img.shields.io/npm/v/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![downloads](https://img.shields.io/npm/dm/dsh-cc-dream-memory)](https://www.npmjs.com/package/dsh-cc-dream-memory) [![CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/workflows/ci.yml) [![license](https://img.shields.io/npm/l/dsh-cc-dream-memory)](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/LICENSE) · [简体中文](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md)
 
-- **Remembers across chats.** Decisions, preferences and the fix that worked are saved as Markdown notes. A new chat recalls the relevant ones and shows where each came from.
+- **Remembers across chats.** Decisions, preferences and verified fixes live in Markdown. The agent can find them from a short directory, search notes or check past evidence.
 - **Nothing changes behind your back.** Dream reads past chats and proposes merges and corrections. You accept what you want, and `/memory undo` rolls back.
 - **Warns before stale memory is used.** If a file a note cites has changed, the chat says so before the note affects the answer.
 - **Brings your Claude Code memory along.** `/memory import ~/.claude/projects/<your-project>` reads an existing Claude Code memory folder.
@@ -24,6 +24,12 @@ dsh plugin --profile web add dsh-cc-dream-memory
 After setup, import two sample Cedar CI records into a demo workspace and ask what fixed the recurring failure in a new chat. DSH recalls the current fix, the verification command and the incident excerpt. [Download the demo workspace](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.zip?raw=true) · [Step-by-step demo](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/examples/ci-recall/README.md)
 
 See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recording](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/ci-recall-demo.mp4)
+
+## On-demand recall in 0.35.0
+
+The default `agent` mode gives the main model your rules and a short directory for each available scope, up to 16 lines and 3,072 bytes each. It prioritizes a few preference and correction links. Use project rules for standing requirements, since the model can miss a note. Search still reaches notes omitted from the directory.
+
+The agent can use `memory_search({query: "error code", history: true})` for past tool results and decision excerpts, then `memory_read({file: "session-id#seq"})` for an individual record. Access is checked again on read. The automatic recall demos below use the compatibility setting `recallMode: model`.
 
 ## What’s new in 0.33.0
 
@@ -89,7 +95,7 @@ Set these in the plugin's profile entry. Other values are internal and a profile
 | `autoMemoryEnabled` | `true` | Load memory into new chats and save what is worth remembering. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off. |
 | `memoryRoot` | `''` | Where notes are stored. Empty means `$DSH_HOME/cc-memory`. |
 | `projectId` | `''` | A fixed project identity. Empty uses the workspace marker, then the git root, then the workspace. |
-| `recallMode` | `model` | `model` picks notes for each message with one short model call. `off` leaves recall to the agent's own searches. |
+| `recallMode` | `agent` | `agent` gives the main model a short directory and on-demand tools. `model` keeps automatic attachments and a selector for larger stores. `off` keeps the original index and manual tools without automatic selection. |
 | `recallWaitMs` | `2500` | How long a new message waits for recall. A later result is attached at the next step. `0` waits for the whole selection. |
 | `recallProvider` | `''` | Provider for recall and background extraction. Set it together with `recallModel`; empty uses the conversation model. |
 | `recallModel` | `''` | Model for recall and background extraction. |

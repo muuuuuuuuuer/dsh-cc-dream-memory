@@ -1187,9 +1187,9 @@ function failureRecallSignal(event, toolInfo, turn) {
 /**
  * Hook recall into one agent's steps.
  *
- * `recallMode` is `model` or `off`: `model` asks the cheap selector once per
- * typed user message and may check one new tool failure before a later step.
- * `off` adds nothing. Selector failures can use a strong literal match.
+ * Only `model` attaches notes automatically. The default `agent` uses the
+ * short directory in inject.js and explicit tools. `off` keeps the legacy
+ * snapshot without automatic selection.
  *
  * @param {{agent:object, agentCtx:object, runtime:object, config:()=>object, shown?:Set<string>}} params
  * @returns {() => void} disposer.

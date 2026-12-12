@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.35.0
+
+- Added compact, agent-directed recall with the existing four memory tools. The project and user indexes are bounded separately. Explicit `recallMode: model` retains automatic selection.
+- Explicit history searches support single-term lookup and `memory_read` accepts a session#seq evidence reference. The host rechecks the source project and privacy flags before returning a record.
+- Added a four-arm Tideglass evaluation with live read and search tools on frozen notes and native history.
+
 ### 0.34.1
 
 - Recall now uses the same merge logic in memory and on disk. Late deliveries reach every failure in a turn. The scheduler writes the turn's feedback and deduplication receipts together, and a correction must identify a single note across the turn.

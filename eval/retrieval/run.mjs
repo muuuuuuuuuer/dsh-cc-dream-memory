@@ -26,7 +26,7 @@ async function attach(v, query, ctx) {
     agent: { id: 'retrieval-eval' },
     agentCtx: { on(name, fn) { if (name === 'agent/pre-step') hook = fn; } },
     runtime: { ctx, forAgent: async () => v, setLastRecall: (_, info) => { decision = info; }, track: (p) => background.push(p) },
-    config: () => ({ ...v.config, recallMaxCandidates: 3, autoRecallWholeStore: false,
+    config: () => ({ ...v.config, recallMode: 'model', recallMaxCandidates: 3, autoRecallWholeStore: false,
       recallToolEvidence: false, recallTimeoutMs: 10000, recallWaitMs: 0 }),
   });
   const messages = [{ id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: query }] }];
