@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { correctionFeedback, executionFeedback, recalledEvidence, recallOutcomesForContext, recallOutcomeWeight } from '../src/recall-outcomes.js';
+import { correctionFeedback, executionFeedback, recalledEvidence } from '../src/recall-events.js';
+import { recallOutcomesForContext, recallOutcomeWeight } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { annotateTrust } from '../src/status.js';
 import { registerScheduler } from '../src/scheduler.js';

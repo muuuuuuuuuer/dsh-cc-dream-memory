@@ -41,8 +41,9 @@ import { scanSecrets } from './secrets.js';
 import { resolveModel, streamText, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
 import { wikiNoteSources } from './wiki-citations.js';
 import { contentToText, EDIT_TOOL_RE, exitCodeOf, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf } from './dream-session-text.js';
-import { declaredEnvironments, environmentBits, environmentName, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED, useLine, useOf } from './memory-applicability.js';
-import { unresolvedOutcome, recalledEvidence, recallOutcomesForContext, recallOutcomeWeight, recallUserKey, runsRecalledCommand } from './recall-outcomes.js';
+import { declaredEnvironments, environmentBits, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED, useLine, useOf } from './memory-applicability.js';
+import { recalledEvidence, recallUserKey, runsRecalledCommand } from './recall-events.js';
+import { evaluateRecallUse, visibleFeedback, recallOutcomesForContext, recallOutcomeWeight } from './recall-outcomes.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { sourceFieldsOf } from './store.js';
 import { lastRecoveryFor, lookupToolEvidence } from './tool-evidence.js';
@@ -1365,7 +1366,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const candidates = [];
       // Every current, undismissed note in scope, including ones already attached.
       const eligible = [];
-      const feedback = project.state?.snapshot?.();
+      const feedback = visibleFeedback(project.state?.snapshot?.());
       const feedbackRows = feedback?.recallOutcomes ?? {};
       const projectRevisions = new Map();
       const formatOutcomeMeter = (entry) => {
@@ -1376,19 +1377,6 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         if (row.failed > 0) parts.push(`failed=${row.failed}`);
         if (row.contradicted > 0) parts.push(`contradicted=${row.contradicted}`);
         return parts.length > 0 ? `[outcomes: ${parts.join(', ')}]` : '';
-      };
-      // Apply the same warning to a guide even when it replaces a cited note in recall.
-      const recallDispute = (entry) => {
-        if (entry.scope !== 'project') return null;
-        const scope = useContext.observedEnvironment ?? declaredEnvironments(useContext.query);
-        const environment = environmentName(scope);
-        if (!environment && scope) return null;
-        for (const file of [entry.file, ...entry.citedNotes]) {
-          const revision = file === entry.file ? entry.revision : projectRevisions.get(file);
-          const observation = unresolvedOutcome(feedback, file, revision, environment);
-          if (observation) return { file, observation };
-        }
-        return null;
       };
       const seen = (key) => shown.has(key);
       const selectionShown = new Set(shown);
@@ -1575,15 +1563,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           if (entry.scope === 'project' && (entry.cited?.length || entry.sources?.length)) {
             projectSourceChecks.push({ ...entry, needed: Boolean(sourceChanged) });
           }
-          let use = evaluateApplicability(memoryUseRules(item.body, item.frontmatter), { ...useContext, sourceChanged });
-          const dispute = ['usable', 'verify-first'].includes(use.verdict) ? recallDispute(item) : null;
-          if (dispute) {
-            const { file, observation: failed } = dispute;
-            const step = failed.verification ?? failed.action;
-            const source = file === item.file ? 'this note' : 'cited note ' + file;
-            use = { verdict: 'verify-first', reason: `A recalled step of ${source} ${failed.block ? 'was blocked, then the unchanged command passed (exit 0)'
-              : failed.kind === 'contradicted' ? 'was corrected by the user' : 'failed'} in ${failed.environment || 'an unconfirmed environment'}${step ? `: ${JSON.stringify(step.command)}${Number.isSafeInteger(step.exitCode) ? ` exited ${step.exitCode}` : ''}` : ''}. Check that it applies before you rely on it.` };
-          }
+          const use = evaluateRecallUse(memoryUseRules(item.body, item.frontmatter), { ...useContext, sourceChanged },
+            item, feedback, projectRevisions);
           if (use.verdict === 'stale') {
             sourceWarnings.push({ scope: entry.scope, file: entry.file });
             continue;
@@ -1603,10 +1584,10 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           }
           if (seen(recallKey(item)) || seen(clippedRecallKey(item, match)) || scanSecrets(currentBody(item.body)).matches.length !== 0) continue;
           const verifyFirst = use.verdict === 'verify-first'
-            ? [use.reason, !dispute && useLine(memoryUseRules(item.body, item.frontmatter))].filter(Boolean).join('\n')
+            ? [use.reason, !use.disputed && useLine(memoryUseRules(item.body, item.frontmatter))].filter(Boolean).join('\n')
             : '';
           const outcomeMeter = formatOutcomeMeter(item);
-          items.push({ ...item, match, ...(dispute ? { disputed: true } : {}), ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
+          items.push({ ...item, match, ...(use.disputed ? { disputed: true } : {}), ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
         }
         return { items, sourceWarnings, projectSourceChecks };
       };

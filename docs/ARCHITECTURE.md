@@ -68,6 +68,9 @@
 | `src/runtime.js` | 项目上下文（按 **projectRoot** 缓存）、live `.volatile()` 同步 + `configEditor` 单源写回（自动清理已同步的 `.plugin-state.json` 键）、rules 读写、持久化召回暴露反馈、dream 入口、含全局 `all:true` 的注入失效广播 | `MemoryRuntime` |
 | `src/store.js` + `src/store-search.js` | 记忆文件 CRUD、索引维护、预算截断、unicode 文件名、冲突后缀、软删除、索引一致性；`store-search.js` 独立负责分词、相关性打分与片段提取 | `MemoryStore`, `searchTokens`, `scoreSearchEntry`, `buildSearchSnippets` |
 | `src/state.js` | 项目状态 JSON：dream 节奏、独立 `dreamPending` 提案队列、水位线、`recallOutcomes` 执行结果账本、`recallExposures` 跨重启暴露记录、`extractSeqs` 游标与会话标志 | `ProjectState` |
+| `src/recall-events.js` | 根据会话事件、已送达的笔记和命令结果判断本轮实际采用了哪些步骤，检查纠正能否唯一定位笔记 | `collectTurnOutcomes`, `recalledEvidence` |
+| `src/recall-ledger.js` | 合并同一轮的召回记录，去重、限制保留数量，按版本记录执行结果和 Dream 复查进度 | `mergeRecallExposures`, `applyRecallOutcomes`, `reviewRecallOutcomes` |
+| `src/recall-outcomes.js` | 按会话授权、版本和环境解释已有证据，供召回、直接读取、状态面板及 Dream 使用 | `visibleFeedback`, `evaluateRecallUse`, `verifiedEnvironments` |
 | `src/inject.js` | 每 agent 注册 `systemPrompt.context`、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
 | `src/trust.js` | 唯一决定笔记可信状态的优先级状态机（`stale > disputed > source-drifted > verified > confirmed > cited > changed > unverified`；`verified` 只来自执行验证，引文台账只产生 `confirmed`/`cited`），面板只显示它的结果（`effectiveTrust`），不自行推导 | `resolveEffectiveTrust` |
 | `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计 | `collectToolObservations`, `toolCoverageGaps` |
@@ -769,7 +772,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
    - 存储与并发：`store.js`、`lock.js`、`paths.js`、`frontmatter.js`、`memory-body.js`、`state.js`、`import-export.js`、`identity.js`
    - 安全与隔离：`secrets.js`、`git-ignored.js`、`session-kind.js`、`http.js`
    - 适用性：`memory-applicability.js`。程序和快照的适用环境、命令、核验和改动文件写在 frontmatter（`kind`、`env`、`not_env`、`run`、`verify`、`edit`），宿主只做集合运算，不解析正文里的否定或环境词。任务一侧仍按词识别环境。
-   - 外部真相与审计：`sources.js`（工作区代码文件 SHA-256 漂移校验）、`citation.js`（物理引用存在性与角色核验）、`dream-shadow.js` / `dream-proposals.js` / `dream.js`（隔离草稿、连通分量打包、基线复核、显式采纳与原子 Undo）、`verification-ledger.js`、`recall-outcomes.js`（真实工具退出码与复检结果账本）
+   - 外部真相与审计：`sources.js`（工作区代码文件 SHA-256 漂移校验）、`citation.js`（物理引用存在性与角色核验）、`dream-shadow.js` / `dream-proposals.js` / `dream.js`（隔离草稿、连通分量打包、基线复核、显式采纳与原子 Undo）、`verification-ledger.js`、`recall-ledger.js`（真实工具退出码与复检结果账本）
 2. **透明表计（Transparent Meters — 内核观测面，模型越强杠杆越大）**
    - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
    - Dream 子代理（`dream-agent.js`）：`dream_read_session` 响应头透出 `unreviewed_sessions`，`dream_submit` 透出 Wiki 页大小与待审会话进度。
@@ -842,6 +845,12 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - 用户纠正：`memory_update` 在引用用户原话时写入后记 `state.lastCorrection`（文件与写入后哈希），`/memory undo` 先取它，用 `store.restoreFromHistory()` 从 `.history` 最新快照还原（文件已变则不动）；`superseded_by` 把旧笔记置为 `status: superseded` 并保留正文。
 
 ### 开场召回后的验收与复查
+
+一次用户请求可以有多次失败。运行时和状态文件都用 `mergeRecallExposures` 把迟到的开场笔记补到这次请求的每条失败记录，保留笔记最早送达的步骤。下一轮用户纠正时，归因会同时检查上一轮所有候选，指向多条笔记的纠正不会算给其中某一条。
+
+调度器在回合结束时读取事件，每份相关笔记只读取一次当前版本。它把本轮的执行结果、恢复计数和去重凭据交给 `ProjectState.recordRecallOutcomes`，在同一把文件锁内一次写入。写入前再次检查会话开关。行动检查产生的即时反馈仍在操作完成时记录。
+
+召回排序、直接读取、面板和 Dream 复查会过滤已关闭学习或隔离会话的观察记录。过滤只改变读取结果。观察记录有数量上限，发生撤回时只用仍能归属到可用会话的证据判断是否验证成功。无逐会话来源的历史累计计数保留。直接读取可用 `context` 指定环境，返回与自动召回相同的适用性判断，同时保留原文供核查。
 
 开场召回的项目笔记如果能唯一匹配一次成功的 `run` 或 `edit`，随后按原文执行的 `verify` 返回非零退出码，`procedureOutcomes` 会把行动和验收结果一起交给 Dream 复查。无关操作、不同环境或命令工作目录不一致会中断归因。同轮重试相同检查通过后记为 `followed`，不凭这一条记录认定原故障已修复。若执行期召回也捕获了同一次失败，优先保留包含原故障的记录。
 

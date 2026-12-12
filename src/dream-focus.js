@@ -14,7 +14,7 @@ import { scanSecrets } from './secrets.js';
 import { usesSupersededValue } from './correction-coverage.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { describeRecallConcern, describeVerifiedProcedure, outcomeRecordText, pendingCounterexamples, recallOutcomeEvidence, recallOutcomeSuspects,
-  verifiedEnvironments } from './recall-outcomes.js';
+  verifiedEnvironments, visibleFeedback } from './recall-outcomes.js';
 
 const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3, 'verified-procedure': 3 };
 /** Notes whose sources are checked per focus build. */
@@ -25,7 +25,7 @@ export async function buildFocus(pctx, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const wikiOnly = opts.wikiOnly === true;
   const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
-  return focusFrom(pctx, entries, metrics, pctx.state.snapshot(), wikiOnly, opts.onUse === true);
+  return focusFrom(pctx, entries, metrics, visibleFeedback(pctx.state.snapshot()), wikiOnly, opts.onUse === true);
 }
 
 async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onUse = false) {

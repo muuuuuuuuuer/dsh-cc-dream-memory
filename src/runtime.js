@@ -18,6 +18,7 @@ import { dreamSwitchJournalPath, recoverDreamSwitch } from './dream-shadow.js';
 import { DreamAgent } from './dream-agent.js';
 import { SubagentTracker } from './dream-subagent.js';
 import { isDelegated } from './session-kind.js';
+import { mergeRecallExposures } from './recall-ledger.js';
 import { ProjectState } from './state.js';
 import { withFileLock } from './lock.js';
 import { loadRules, saveRulesFile } from './rules.js';
@@ -361,41 +362,14 @@ export class MemoryRuntime {
 
   rememberRecallFeedback(sessionId, key, patch, projectContext) {
     const recent = this.recallFeedback(sessionId, projectContext);
-    const combine = (previous, extra) => {
-      const merged = { ...previous, ...extra, key };
-      if (Array.isArray(previous?.opening) || Array.isArray(extra?.opening)) {
-        const seen = new Set();
-        const combined = [];
-        for (const item of [...(previous?.opening ?? []), ...(extra?.opening ?? [])]) {
-          if (!item || typeof item !== 'object') continue;
-          const id = `${item.scope ?? 'project'}:${item.file ?? ''}:${item.revision ?? ''}`;
-          if (seen.has(id)) continue;
-          seen.add(id);
-          combined.push(item);
-        }
-        merged.opening = combined;
-      }
-      return merged;
-    };
-    // Each failure of one message is a record of its own (its note and its checks); a new opening
-    // delivery joins every record of the message.
-    const ofKey = recent.filter((item) => item.key === key);
-    let records;
-    if (patch.failure) {
-      const same = ofKey.find((item) => item.failure?.seq === patch.failure.seq) ?? ofKey.find((item) => !item.failure);
-      const base = same ?? { opening: ofKey.at(-1)?.opening };
-      records = [combine(base, patch)];
-      for (const item of ofKey) if (item !== same) records.unshift(item);
-    } else {
-      records = ofKey.length > 0 ? ofKey.map((item) => combine(item, patch)) : [combine(undefined, patch)];
-    }
+    const exposure = { ...patch, key };
     this._recallFeedback.delete(sessionId);
-    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), ...records].slice(-8));
+    this._recallFeedback.set(sessionId, mergeRecallExposures(recent, exposure));
     while (this._recallFeedback.size > this.maxSessionCache) {
       this._recallFeedback.delete(this._recallFeedback.keys().next().value);
     }
     if (projectContext?.state?.recordRecallExposure) {
-      this.track(projectContext.state.recordRecallExposure(sessionId, { ...patch, key })
+      this.track(projectContext.state.recordRecallExposure(sessionId, exposure)
         .catch((error) => warn('persist recall exposure', error)));
     }
   }

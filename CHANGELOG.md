@@ -4,6 +4,8 @@
 
 ### 0.34.1
 
+- Recall now uses the same merge logic in memory and on disk. Late deliveries reach every failure in a turn. The scheduler writes the turn's feedback and deduplication receipts together, and a correction must identify a single note across the turn.
+- Explicit reads and automatic recall share applicability checks, including disputes on Wiki sources. A withdrawn observation no longer contributes to a procedure's ranking or verification. Earlier failures count toward a later pass only for the same revision and environment.
 - Opening recall now records a failed verification after a successful action, including the command, exit status and bounded evidence. A successful retry of the same check clears that failure for the turn. An unrelated green check does not.
 - Automatic recall warns about the failed check on the affected note and on guides citing it, scoped to the same revision and environment. While a Dream repair is awaiting a decision, the old instructions stay out of automatic attachments. File reminders identify the failing check.
 - Keep distinct outcomes for multiple failures in one turn. A check seen by both opening and failure recall contributes one counterexample with the original failure attached.

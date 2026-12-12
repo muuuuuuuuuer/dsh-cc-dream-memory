@@ -5,8 +5,7 @@
 import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
 import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
 import { projectSessions } from './dream-agent.js';
-import { eventText, isInjectedEvent } from './citation.js';
-import { messageOf } from './dream-session-text.js';
+import { isInjectedEvent } from './citation.js';
 import { indexToolEvidence, isDecisionEvidenceEvent } from './tool-evidence.js';
 import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
@@ -14,7 +13,8 @@ import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
 import { isDelegated } from './session-kind.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { IMMEDIATE_DREAM, latestDreamTrigger } from './dream-trigger.js';
-import { correctionFeedback, executionFeedback, procedureOutcomes, recallUserKey, isRecallCorrection, verifyFailedBefore } from './recall-outcomes.js';
+import { collectTurnOutcomes, isRecallCorrection } from './recall-events.js';
+import { verifyFailedBefore, visibleFeedback } from './recall-outcomes.js';
 import { warn } from './log.js';
 
 // runAutoExtract results that are not failures: nothing to read, nothing durable, or extraction off.
@@ -132,45 +132,27 @@ export function registerScheduler(ctx, runtime) {
       const events = (Array.isArray(log?.events) ? log.events : [])
         .filter((ev) => Number.isSafeInteger(ev?.seq) && ev.seq <= throughSeq)
         .sort((a, b) => a.seq - b.seq);
-      const signals = [];
-      if (correction) {
-        const signal = [...exposures].reverse().map((exposure) => correctionFeedback(events, exposure, correction)).find(Boolean);
-        if (signal) signals.push(signal);
-      } else {
-        const user = events.findLast((event) => event.type === 'user/message' && !isInjectedEvent(event));
-        const key = user && recallUserKey(messageOf(user), eventText(user));
-        const current = exposures.filter((item) => !key || item.key === key);
-        // Each failure has its own exposure, but they share the same opening notes.
-        for (const exposure of current) {
-          const signal = executionFeedback(events, exposure);
-          if (signal) signals.push(signal);
-        }
-        for (const item of procedureOutcomes(events, current.at(-1))) {
-          // Prefer the recovery record with its baseline when both paths saw the same failure.
-          if (item.kind === 'failed' && signals.some((other) => other.file === item.file && other.seq === item.seq)) continue;
-          signals.push(item);
-        }
-      }
+      const signals = collectTurnOutcomes(events, exposures, correction);
+      if (!signals.length) return;
+      const rows = visibleFeedback(projectContext.state.snapshot()).recallOutcomes;
+      const revisions = new Map();
+      const batch = [];
       for (const item of signals) {
-        const note = await projectContext.store.readEntry(item.file).catch(() => null);
-        if (!note?.revision) continue;
-        const at = Number(events.find(({ seq }) => seq === item.seq)?.time) || Date.now();
-        const receipt = JSON.stringify([sessionId, item.receipt]);
-        // The note may have changed since it was recalled, often in the same turn as a reaction to the
-        // failure: the failure is then kept on the earlier version until Dream reviews it.
-        await projectContext.state.recordRecallOutcomeSignal?.([item.file], item.kind, at, {
-          revision: note.revision, observedRevision: item.revision, receipt, environment: item.environment,
-          evidence: { sessionId, seq: item.seq }, record: item.record,
-          afterFailure: item.kind === 'followed' && (item.afterFailure
-            || verifyFailedBefore(projectContext.state.snapshot?.().recallOutcomes?.[item.file], item.verifyCommand)),
-        });
-        // The original check going green again is counted apart from a verify step that passed.
-        if (item.recovered) {
-          await projectContext.state.recordRecallOutcomeSignal?.([item.file], 'recovered', at, {
-            revision: note.revision, observedRevision: item.revision, receipt: receipt + ':recovered', environment: item.environment,
-          });
+        if (!revisions.has(item.file)) {
+          const entry = await projectContext.store.readEntry(item.file).catch(() => null);
+          revisions.set(item.file, entry?.revision);
         }
+        const revision = revisions.get(item.file);
+        if (!revision) continue;
+        const now = Number(events.find(({ seq }) => seq === item.seq)?.time) || Date.now();
+        const receipt = JSON.stringify([sessionId, item.receipt]);
+        const base = { file: item.file, now, revision, observedRevision: item.revision, environment: item.environment,
+          evidence: { sessionId, seq: item.seq } };
+        batch.push({ ...base, kind: item.kind, receipt, record: item.record,
+          afterFailure: item.kind === 'followed' && (item.afterFailure || verifyFailedBefore(rows?.[item.file], item.verifyCommand, revision, item.environment)) });
+        if (item.recovered) batch.push({ ...base, kind: 'recovered', receipt: receipt + ':recovered' });
       }
+      await projectContext.state.recordRecallOutcomes(batch);
     } catch (error) {
       warn('recall outcome ledger', error);
     }

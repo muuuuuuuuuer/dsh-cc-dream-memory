@@ -30,9 +30,10 @@ import { lookupToolEvidence } from './tool-evidence.js';
 import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
-import { wikiCorrectionSources } from './wiki-citations.js';
+import { evaluateRecallUse, outcomeTotals, visibleFeedback } from './recall-outcomes.js';
+import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions, normalizeSources, sourcesNeedingReview } from './sources.js';
-import { declaredEnvironments, evaluateApplicability, memoryUseRules, useLine, USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
+import { declaredEnvironments, memoryUseRules, useLine, USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
@@ -1193,7 +1194,8 @@ export function registerTools(ctx, runtime) {
         // `raw` is the whole file, History included; returning it would hand the
         // model the superseded values that `body` leaves out.
         const { raw, ...visible } = entry;
-        const corrections = layer.state?.snapshot?.().wikiCorrections;
+        const snapshot = visibleFeedback(layer.state?.snapshot?.());
+        const corrections = snapshot.wikiCorrections;
         const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
         const modifiedCited = entry.frontmatter.cited_versions
           ? await layer.store.wikiModifiedSources(entry.frontmatter.cited, entry.frontmatter.cited_versions, undefined, entry.frontmatter.cited_quotes)
@@ -1203,20 +1205,17 @@ export function registerTools(ctx, runtime) {
           wikiCorrections: corrections ?? {},
         });
         const sourcesNote = brokenNote(check);
-        const applicability = evaluateApplicability(memoryUseRules(entry.body, entry.frontmatter), {
+        const citedNotes = wikiNoteSources(entry.frontmatter.cited).filter((file) => snapshot.recallOutcomes?.[file]);
+        const revisions = new Map();
+        for (const file of citedNotes) {
+          const source = await layer.store.readEntry(file).catch(() => null);
+          if (source && isCurrentPage(source) && await allowEntry(source)) revisions.set(file, source.revision);
+        }
+        const applicability = evaluateRecallUse(memoryUseRules(entry.body, entry.frontmatter), {
           query: typeof input.context === 'string' ? input.context.slice(0, 4000) : '',
           current: isCurrentPage(entry), sourceChanged: needsReview,
-        });
-        const outcomeRow = label === 'project' ? layer.state?.snapshot?.().recallOutcomes?.[entry.file] : null;
-        const outcomes = outcomeRow && outcomeRow.revision === entry.revision
-          && (outcomeRow.helped > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0 || outcomeRow.executed > 0)
-          ? {
-            helped: outcomeRow.helped ?? 0,
-            executed: outcomeRow.executed ?? 0,
-            failed: outcomeRow.failed ?? 0,
-            contradicted: outcomeRow.contradicted ?? 0,
-          }
-          : null;
+        }, { scope: label, file: entry.file, revision: entry.revision, citedNotes }, snapshot, revisions);
+        const outcomes = label === 'project' ? outcomeTotals(snapshot.recallOutcomes?.[entry.file], entry.revision) : null;
         return {
           ok: true,
           ...visible,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { correctionFeedback, executionFeedback, procedureOutcomes, recalledEvidence, recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
+import { correctionFeedback, executionFeedback, procedureOutcomes, recalledEvidence } from '../src/recall-events.js';
+import { recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall, rankForQuery } from '../src/recall.js';
 import { registerScheduler } from '../src/scheduler.js';
@@ -435,7 +436,9 @@ test('followed and passed: a run command, then the verify command as written wit
   const [failedFirst] = procedureOutcomes([...ran, call(3, 'h', verify), result(4, 'h', 2), call(5, 'h2', verify), result(6, 'h2', 0)], opening);
   assert.equal(failedFirst.kind, 'followed');
   assert.equal(failedFirst.afterFailure, true);
-  const row = { observations: [{ kind: 'failed', verification: { command: verify, exitCode: 2 } }] };
-  assert.equal(verifyFailedBefore(row, 'cd app && ' + verify), true);
-  assert.equal(verifyFailedBefore({ observations: [] }, verify), false);
+  const row = { revision: 'v1', observations: [{ kind: 'failed', revision: 'v1', environment: 'staging', verification: { command: verify, exitCode: 2 } }] };
+  assert.equal(verifyFailedBefore(row, 'cd app && ' + verify, 'v1', 'staging'), true);
+  assert.equal(verifyFailedBefore({ revision: 'v1', observations: [] }, verify, 'v1', 'staging'), false);
+  assert.equal(verifyFailedBefore(row, verify, 'v2', 'staging'), false);
+  assert.equal(verifyFailedBefore(row, verify, 'v1', 'production'), false);
 });

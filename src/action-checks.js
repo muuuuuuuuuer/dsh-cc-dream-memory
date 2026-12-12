@@ -15,7 +15,8 @@ import { isInjectedEvent } from './citation.js';
 import { contentToText, EDIT_TOOL_RE, editedPaths, editPath, exitCodeOf, toolCommandOf } from './dream-session-text.js';
 import { environmentBits, environmentName, environmentsIn, useLine } from './memory-applicability.js';
 import { isCurrentPage } from './memory-body.js';
-import { commandKey, unresolvedOutcome, recordText } from './recall-outcomes.js';
+import { commandKey, recordText } from './recall-events.js';
+import { unresolvedOutcome, visibleFeedback } from './recall-outcomes.js';
 import { matchesRecord, readLedger, ruleHashOf } from './verification-ledger.js';
 import { warn } from './log.js';
 
@@ -229,7 +230,7 @@ export function registerActionChecks(ctx, runtime) {
 
   function anchorLines(ready, project, files) {
     const lines = [];
-    const snapshot = project.state?.snapshot?.();
+    const snapshot = visibleFeedback(project.state?.snapshot?.());
     return notesOf(project).then((notes) => {
       for (const entry of notes) {
         if (lines.length >= MAX_ANNOTATED || ready.session.anchored.has(entry.file)) continue;

@@ -41,7 +41,7 @@ import { memoryHash } from './write-review.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, memoryStatusOf, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { matchesRecord, readLedger, recordVerifiedEntry, removeVerification } from './verification-ledger.js';
 import { resolveEffectiveTrust } from './trust.js';
-import { pendingCounterexamples, verifiedEnvironments } from './recall-outcomes.js';
+import { outcomeTotals, pendingCounterexamples, verifiedEnvironments, visibleFeedback } from './recall-outcomes.js';
 import { readMetrics } from './metrics.js';
 import { isInside } from './paths.js';
 
@@ -297,21 +297,14 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       }
     }
     const outcomeRow = recallOutcomes?.[entry.file];
-    const sameRevision = Boolean(outcomeRow?.revision) && outcomeRow.revision === entry.revision;
-    // Failures Dream has not reviewed still count after an edit to the note.
+    const totals = outcomeTotals(outcomeRow, entry.revision);
+    // Keep unresolved earlier failures visible to reviewers, separate from current counts.
     const pendingReview = pendingCounterexamples(outcomeRow, entry.revision).length > 0;
-    const outcomes = (sameRevision
-      && (outcomeRow.helped > 0 || outcomeRow.executed > 0 || outcomeRow.failed > 0 || outcomeRow.contradicted > 0)) || pendingReview
-      ? {
-        helped: sameRevision ? Number(outcomeRow.helped) || 0 : 0,
-        executed: sameRevision ? Number(outcomeRow.executed) || 0 : 0,
-        failed: sameRevision ? Number(outcomeRow.failed) || 0 : 0,
-        contradicted: sameRevision ? Number(outcomeRow.contradicted) || 0 : 0,
-        // The same bar as the recall ranking bonus: two sessions, one environment, no failure there.
-        verified: verifiedEnvironments(outcomeRow, entry.revision).length > 0,
-        pendingReview,
-      }
-      : null;
+    const outcomes = totals || pendingReview ? {
+      ...(totals ?? { helped: 0, executed: 0, failed: 0, contradicted: 0 }),
+      verified: verifiedEnvironments(outcomeRow, entry.revision).length > 0,
+      pendingReview,
+    } : null;
     const annotated = {
       ...entry,
       status: memoryStatusOf(entry),
@@ -1126,7 +1119,7 @@ export function createStatusService(runtime) {
     ]);
     // Every note body is read once here and shared by the trust marks and the wiki overview.
     const bodies = await readNoteBodies(store, entries);
-    const snapshot = pctx?.state?.snapshot() ?? {};
+    const snapshot = visibleFeedback(pctx?.state?.snapshot());
     const [trustedEntries, health, userEntries] = await Promise.all([
       annotateTrust(store, entries, { bodies, projectRoot: pctx?.paths?.workspaceRoot || pctx?.paths?.projectRoot, recallOutcomes: snapshot.recallOutcomes }).catch(() => entries),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),

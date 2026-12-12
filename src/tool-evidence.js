@@ -15,7 +15,7 @@ import { declaredEnvironments } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { eventText, isInjectedEvent } from './citation.js';
 import { editedPaths, isErrorResult, looksPasted, parseToolArguments, toolCallIdOf } from './dream-session-text.js';
-import { commandKey } from './recall-outcomes.js';
+import { commandKey } from './recall-events.js';
 
 const INDEX_VERSION = 3;
 const MAX_EDITS = 400;
