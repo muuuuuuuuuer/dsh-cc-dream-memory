@@ -269,17 +269,21 @@ function noteExecutionFeedback(events, { failure, ...exposure }, note) {
 }
 
 /**
- * A note recalled with the user's message, then followed: one of its `run` commands ran (or the files its `edit`
- * names were changed) and succeeded, and later one of its `verify` commands ran exactly as written and exited 0.
- * No earlier failure is needed. `afterFailure` marks a verify that had already failed in this session.
+ * Connect a successful opening action to an exact check. A failed check is
+ * counterevidence even without a baseline. A pass is "followed", never proof
+ * of recovery. Keep one result per procedure and let a clean retry of the
+ * same check replace a transient failure.
  */
-export function followedFeedback(events, exposure) {
+export function procedureOutcomes(events, exposure) {
   const notes = (exposure?.opening ?? []).filter((note) => note.scope === 'project' && note.verify?.length
     && (note.commands?.length || note.edits?.length));
   const user = notes.length ? openingEvent(events, exposure) : null;
-  if (!user) return null;
-  const acted = new Set();
-  const failedVerify = new Set();
+  if (!user) return [];
+  const asked = declaredEnvironments(eventText(user));
+  let action;
+  const results = new Map();
+  const failures = new Map();
+  const changedTests = new Set();
   const pending = new Map();
   for (const event of events) {
     if (event.seq <= user.seq || isInjectedEvent(event)) continue;
@@ -289,33 +293,52 @@ export function followedFeedback(events, exposure) {
       if (!call) continue;
       const step = event.data?.step;
       const live = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step));
-      const checks = live.filter((note) => acted.has(note) && note.verify.some((check) => runsNoteCommand(call, check, runsCheckAsWritten)));
-      if (checks.length === 1) {
-        pending.set(call.id, { stage: 'verify', note: checks[0], call });
+      for (const note of live) if (touchesTests(call, note)) changedTests.add(note);
+      if (action && live.includes(action.note) && action.note.verify.some((check) => runsNoteCommand(call, check, runsCheckAsWritten))) {
+        const scope = declaredEnvironments(call.command) | action.scope;
+        if ((!scope || environmentName(scope)) && !environmentConflict(asked, scope)
+          && (!action.call.command || (action.call.args.workdir ?? '') === (call.args.workdir ?? ''))) {
+          pending.set(call.id, { stage: 'verify', note: action.note, call, step: action.step, environment: environmentName(scope || asked) });
+        }
         continue;
       }
-      const actions = live.filter((note) => !acted.has(note) && (note.commands.some((command) => runsNoteCommand(call, command)) || editsNamedFiles(call, note)));
+      const actions = live.filter((note) => note.commands.some((command) => runsNoteCommand(call, command)) || editsNamedFiles(call, note));
+      // A different operation between action and check breaks attribution.
+      // Overlapping writes are ambiguous even if their results arrive in order.
+      action = undefined;
+      if (pending.size) {
+        pending.clear();
+        continue;
+      }
       if (actions.length === 1) pending.set(call.id, { stage: 'action', note: actions[0], call });
     } else if (event.type === 'tool/result') {
       const id = toolCallIdOf(event);
-      const { stage, note, call } = pending.get(id) ?? {};
+      const { stage, note, call, step, environment } = pending.get(id) ?? {};
       if (!stage) continue;
       pending.delete(id);
       const outcome = resultOutcome(event, call) ?? (stage === 'action' && call.edited.length ? editOutcome(event) : null);
       if (!outcome) continue;
       if (stage === 'action') {
-        if (outcome.kind === 'ok') acted.add(note);
-      } else if (outcome.kind === 'ok') {
-        const asked = eventText(user);
-        return { ...note, kind: 'followed', seq: event.seq, receipt: 'followed:' + user.seq,
-          environment: environmentName(declaredEnvironments(call.command) || declaredEnvironments(asked)),
-          verifyCommand: normalize(call.command), afterFailure: failedVerify.has(normalize(call.command)) };
-      } else {
-        failedVerify.add(normalize(call.command));
+        if (outcome.kind === 'ok') action = { note, call, step: recordStep(call, outcome), scope: declaredEnvironments(call.command) };
+        continue;
       }
+      if (changedTests.has(note)) continue;
+      const verifyCommand = normalize(call.command);
+      const key = JSON.stringify([environment, call.name, call.args.workdir ?? '', commandWords(verifyCommand)]);
+      const outstanding = failures.get(note) ?? new Map();
+      const signal = { ...note, seq: event.seq, receipt: 'followed:' + user.seq, environment, verifyCommand };
+      if (outcome.kind === 'failed') {
+        if (!Number.isSafeInteger(outcome.code)) continue;
+        outstanding.set(key, { ...signal, kind: 'failed', record: { action: step, verification: recordStep(call, outcome) } });
+        failures.set(note, outstanding);
+      } else {
+        outstanding.delete(key);
+      }
+      // A passing second check cannot erase a different failed check.
+      results.set(note, outstanding.values().next().value ?? { ...signal, kind: 'followed', afterFailure: failures.has(note) });
     }
   }
-  return null;
+  return [...results.values()];
 }
 
 /** Whether a verify command already failed in this note's recorded outcomes (the project's earlier sessions). */
@@ -412,6 +435,22 @@ export function pendingCounterexamples(row, revision) {
     .map((item) => ({ ...item, earlier: (item.revision ?? row.revision) !== revision }));
 }
 
+/** A Dream repair awaiting a human decision still leaves the old procedure live. */
+export function unresolvedOutcome(snapshot, file, revision, environment) {
+  const row = snapshot?.recallOutcomes?.[file];
+  if (!revision || !row) return null;
+  return recallOutcomeEvidence(row).findLast((item) => {
+    if (item.kind === 'helped' || (item.revision ?? row.revision) !== revision) return false;
+    const flags = snapshot.sessionFlags?.[item.sessionId];
+    if (flags?.learn === false || flags?.isolate) return false;
+    if (environment !== undefined && (item.environment ?? '') !== environment) return false;
+    if (!item.reviewed) return true;
+    return snapshot.dreamPending?.some((batch) => batch.maintenance?.some((target) =>
+      target.file === file && target.recall?.revision === revision && target.recall.observations?.some((ref) =>
+        ref.sessionId === item.sessionId && ref.seq === item.seq && ref.kind === item.kind)));
+  }) ?? null;
+}
+
 export function recallOutcomeSuspects(entries, snapshot) {
   return entries.flatMap((entry) => {
     const outcome = snapshot.recallOutcomes?.[entry.file];
@@ -431,7 +470,7 @@ function describeObservation({ kind, environment, sessionId, seq, earlier, basel
     : correction ? [`the user wrote ${JSON.stringify(correction)}`] : [
     baseline && `after ${quoteStep(baseline)} failed`,
     action && `ran ${quoteStep(action)}`,
-    verification && `then reran the check ${quoteStep(verification)}`,
+    verification && `then ${baseline && runsCheckAsWritten(baseline.command, verification.command) ? 'reran' : 'ran'} the check ${quoteStep(verification)}`,
   ].filter(Boolean);
   return `${block ? 'wrong block of a note rule' : label[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq}`
     + `${earlier ? ', on an earlier version of this note' : ''})${steps.length ? ': ' + steps.join(', ') : ''}`;

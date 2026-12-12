@@ -1,6 +1,6 @@
 # dsh-cc-dream-memory 架构与 DSH 集成手册
 
-- 版本 **0.34.0**（2026-12-07）
+- 版本 **0.34.1**（2026-12-11）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
 - 磁盘格式：只读当前版本写下的格式，没有任何迁移或兼容读取。读不懂的文件一律按同一条规则处理：忽略或重建，不迁移、不崩溃（例如版本不符的工具历史索引会被重建）。
@@ -708,7 +708,7 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 
 ## 13. 版本、测试与验证
 
-- 版本：`package.json` **0.34.0**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
+- 版本：`package.json` **0.34.1**；语义化 + `CHANGELOG.md`（未发布的改动记在 `## Unreleased`）。
 - 测试：`test/*.test.mjs` 当前 **1065 个测试 / 118 个文件**（`npm test` 的 `tests` 计数，不是断言数），`node --test "test/*.test.mjs"`；`node scripts/verify.mjs` PASS。只在 Windows + Node 24 上跑过，Ubuntu 与 Node 22 待 CI 确认。
 - **0.11.0 待真机确认（历史，当时的版本）**：新 Dream 和自动召回用真实日志 + 脚本模型回放过，但未在真实宿主内运行，也未跑真实模型评测。
 - 覆盖率（v7 前基线）：all files ≈ 79% line / 62% branch / 82% funcs；v7 起 `client.js` 已有入库测试（vm + React shim），scheduler/commands/tools 分支覆盖仍偏低。
@@ -840,6 +840,12 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 - 拒绝只来自项目内、账本里 `source: user-explicit` 且指纹仍匹配的笔记；`not_env` 只管该笔记自己的 `run` 命令（或其 `avoid` 项），`avoid` 按命令词前缀匹配。环境未知、用户层笔记、非用户写下的笔记、超过 3 次后的命中都只附一行。无 `exec.agent`、Dream 子会话（`runtime.forAgent` 返回空）、`isolate` 会话一律跳过；`learn: false` 的会话照常检查，但不回写结果。
 - 回写：误拦 → `recordRecallOutcomeSignal(…, 'contradicted', {record:{block}})`（走既有降级与 Dream 复查）；其余结果只累计到 `state.counters.block*`，“原检查恢复”另记 `recovered` 计数。`/memory status` 的 6 项由 `statusMeasures()` 从既有数据汇总，不新增存储。
 - 用户纠正：`memory_update` 在引用用户原话时写入后记 `state.lastCorrection`（文件与写入后哈希），`/memory undo` 先取它，用 `store.restoreFromHistory()` 从 `.history` 最新快照还原（文件已变则不动）；`superseded_by` 把旧笔记置为 `status: superseded` 并保留正文。
+
+### 开场召回后的验收与复查
+
+开场召回的项目笔记如果能唯一匹配一次成功的 `run` 或 `edit`，随后按原文执行的 `verify` 返回非零退出码，`procedureOutcomes` 会把行动和验收结果一起交给 Dream 复查。无关操作、不同环境或命令工作目录不一致会中断归因。同轮重试相同检查通过后记为 `followed`，不凭这一条记录认定原故障已修复。若执行期召回也捕获了同一次失败，优先保留包含原故障的记录。
+
+同一环境、同一版本的笔记有待处理反例时，自动召回只提示需要复核的步骤。直接引用它的 Wiki 指南也遵循这条规则。Dream 已提交修正但用户尚未决定时，提示继续保留。手动查看原文和审阅证据不受影响。
 
 ### 16.10 过程历史与 Wiki 原句复核
 

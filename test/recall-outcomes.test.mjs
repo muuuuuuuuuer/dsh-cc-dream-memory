@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { correctionFeedback, executionFeedback, followedFeedback, recalledEvidence, recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
+import { correctionFeedback, executionFeedback, procedureOutcomes, recalledEvidence, recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall, rankForQuery } from '../src/recall.js';
 import { registerScheduler } from '../src/scheduler.js';
@@ -143,6 +143,76 @@ test('one unreviewed failure in an environment turns the note to verify-first th
   assert.match(staging, /failed in staging: "heron rebuild --env staging" exited 19\. Check that it applies/u);
   assert.doesNotMatch(staging, /rebuild the manifest with/u);
   assert.match(await recall('production', 'Check the production release.'), /rebuild the manifest/u);
+  await pctx.state.setSessionFlag('s0', 'learn', false);
+  assert.doesNotMatch(await recall('withdrawn', 'Check the staging release.'), /exited 19/);
+  await runtime.drain();
+});
+
+test('a failed opening verification reaches Dream and changes the next recall, including a guide citing the note', async (t) => {
+  const { host, runtime, pctx, workspaceDir } = await toolsEnv(t, {
+    autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
+  });
+  t.after(registerScheduler(host, runtime));
+  const guide = 'wiki_heron.md';
+  const fix = 'heron rebuild';
+  const check = 'heron check';
+  const save = (command) => pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: rebuild the manifest with ' + command,
+    use: { kind: 'procedure', run: [command], verify: [check] } });
+  await save(fix);
+  await pctx.store.writeRawEntry(guide, { type: 'wiki', name: 'Heron', description: 'Heron releases',
+    body: 'HERON-503: rebuild the manifest with ' + fix + ' and retry. See [[project_heron_release]].',
+    wiki: { category: 'ops', cited: [file] } });
+  const recall = async (id, environment = 'staging') => {
+    const session = { id, header: { cwd: workspaceDir } };
+    let preStep;
+    const agentCtx = { on(event, listener) { if (event === 'agent/pre-step') preStep = listener; return () => {}; } };
+    t.after(attachRecall({ agent: { id, session }, agentCtx, runtime, config: () => runtime.config }));
+    const messages = [user(0, 'first', 'Check the ' + environment + ' release.').data];
+    const decision = await preStep({ turn: 1, step: 0, messages }, () => ({ kind: 'enter', messages }));
+    return decision.messages.slice(1).map((msg) => msg.content[0].text).join('\n');
+  };
+  const session = { id: 'first-run', header: { cwd: workspaceDir } };
+  assert.match(await recall(session.id), /rebuild the manifest/);
+  const events = [attempted[0], call(1, 'fix', fix), result(2, 'fix', 0), call(3, 'check', check), result(4, 'check', 23)];
+  host.services.sessionQuery = { readSession: async () => ({ events }) };
+  for (let i = 0; i < 2; i++) {
+    host.emit('session/event', session, ev(5, 'turn/end', {}));
+    await runtime.drain();
+  }
+  await pctx.state.read();
+  const rows = pctx.state.snapshot().recallOutcomes;
+  assert.equal(rows[file]?.failed, 1);
+  assert.equal(rows[guide], undefined);
+  const [observation] = rows[file].observations;
+  assert.deepEqual([observation.action.exitCode, observation.verification.exitCode, observation.environment], [0, 23, 'staging']);
+  const focus = await buildFocus(pctx, { onUse: true });
+  assert.match(focus.text, /then ran the check "heron check" \(exit 23\)/);
+  assert.ok(focus.files.some((entry) => entry.file === guide));
+  const warning = await recall('after');
+  assert.match(warning, /heron check" exited 23/);
+  assert.match(warning, /wiki_heron\.md/);
+  assert.doesNotMatch(warning, /rebuild the manifest|Run:|exited 0/);
+  assert.match(await recall('other-env', 'production'), /rebuild the manifest/);
+  await pctx.state.enqueueDreamPending({ dir: workspaceDir, runId: 'repair', maintenance: focus.maintenance });
+  await pctx.state.markRecallOutcomesReviewed(focus.maintenance);
+  const waiting = await recall('pending');
+  assert.match(waiting, /heron check" exited 23/);
+  assert.doesNotMatch(waiting, /rebuild the manifest|Run:/);
+  // A correction in the other environment also reaches the guide, independently.
+  const correction = user(1, 'correction', '更正，production 不再使用 ' + file + ' 里的步骤。');
+  host.services.sessionQuery = { readSession: async () => ({ events: [
+    user(0, 'first', 'Check the production release.'), correction,
+  ] }) };
+  host.emit('session/event', { id: 'other-env', header: { cwd: workspaceDir } }, correction);
+  await runtime.drain();
+  const corrected = await recall('user-correction', 'production');
+  assert.match(corrected, /was corrected by the user in production/);
+  assert.doesNotMatch(corrected, /rebuild the manifest|Run:|exited 23/);
+  await save('heron refresh --env staging');
+  const fixed = await recall('corrected');
+  assert.match(fixed, /heron refresh/);
+  assert.doesNotMatch(fixed, /exited 23|heron rebuild/);
+  await runtime.drain();
 });
 
 test('a recalled Wiki page passes on the steps of the notes it cites; the outcome goes to the note whose step ran', async (t) => {
@@ -168,6 +238,7 @@ test('a recalled Wiki page passes on the steps of the notes it cites; the outcom
   const twoNotes = (...notes) => ({ ...exposure(notes[0]), execution: notes });
   assert.equal(executionFeedback(fixed, twoNotes(wiki, note(file)))?.file, file);
   assert.equal(executionFeedback(fixed, twoNotes(note(file), note('project_other.md'))), null);
+  await runtime.drain();
 });
 
 test('a unique remedy in opening recall still earns a receipt after the observed failure and recheck', async (t) => {
@@ -201,6 +272,57 @@ test('a unique remedy in opening recall still earns a receipt after the observed
   host.emit('session/event', session, ev(7, 'turn/end', {}));
   await runtime.drain();
   assert.equal(pctx.state.snapshot().recallOutcomes[file]?.helped, 1);
+});
+
+test('independent failure recalls survive the same turn and overlapping opening checks count only once', async (t) => {
+  const { host, runtime, pctx, workspaceDir } = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false });
+  t.after(registerScheduler(host, runtime));
+  const session = { id: 'two-failures', header: { cwd: workspaceDir } };
+  const other = 'project_cedar.md';
+  for (const name of [file, other]) await pctx.store.writeRawEntry(name, { type: 'project', body: 'Procedure for ' + name });
+  const first = note(file, (await pctx.store.readEntry(file)).revision);
+  const second = { ...note(other, (await pctx.store.readEntry(other)).revision, 'CEDAR-102', ['cedar fix']), verify: ['cedar check'] };
+  runtime.rememberRecallFeedback(session.id, 'id:first', { ...exposure(first), opening: [first, second] });
+  runtime.rememberRecallFeedback(session.id, 'id:first', {
+    failure: { seq: 8, afterSeq: 8, callId: 'cedar', scope: 1 }, execution: [second],
+  });
+  const events = [...attempted, call(3, 'fix', repair), result(4, 'fix', 0), call(5, 'verify', original), result(6, 'verify', 17),
+    call(7, 'cedar', 'cedar check'), result(8, 'cedar', 10), call(9, 'fix2', 'cedar fix'), result(10, 'fix2', 0),
+    call(11, 'verify2', 'cedar check'), result(12, 'verify2', 12)];
+  host.services.sessionQuery = { readSession: async () => ({ events }) };
+  host.emit('session/event', session, ev(13, 'turn/end', {}));
+  await runtime.drain();
+  const rows = pctx.state.snapshot().recallOutcomes;
+  for (const name of [file, other]) {
+    assert.equal(rows[name]?.failed, 1);
+    assert.equal(rows[name].observations.length, 1);
+    assert.ok(rows[name].observations[0].baseline);
+  }
+});
+
+test('verification rejects ambiguous or interrupted work, cross-environment checks and unexecuted commands', () => {
+  const opening = { key: 'id:first', opening: [note(file)] };
+  const run = [attempted[0], call(1, 'fix', repair), result(2, 'fix', 0)];
+  const check = [call(5, 'verify', original), result(6, 'verify', 23)];
+  assert.deepEqual(procedureOutcomes([...run, ...check], { ...opening, opening: [note(file), note('project_other.md')] }), []);
+  assert.deepEqual(procedureOutcomes([...run, call(3, 'other', 'heron reset'), result(4, 'other', 0), ...check], opening), []);
+  assert.deepEqual(procedureOutcomes([...run, user(3, 'next', 'A different task'), ...check], opening), []);
+  const elsewhere = call(5, 'verify', original);
+  elsewhere.data.arguments.workdir = 'elsewhere';
+  assert.deepEqual(procedureOutcomes([...run, elsewhere, check[1]], opening), []);
+  const production = 'heron check --env production';
+  assert.deepEqual(procedureOutcomes([...run, call(5, 'verify', production), check[1]], {
+    ...opening, opening: [{ ...note(file), verify: [production] }],
+  }), []);
+  const timeout = ev(6, 'tool/result', { message: { toolCallId: 'verify', content: [{ type: 'text', text: '[timed out]' }] } });
+  assert.deepEqual(procedureOutcomes([...run, check[0], timeout], opening), []);
+  const edited = ev(1, 'tool/call', { callId: 'edit', name: 'edit', arguments: { file_path: 'test/handler.test.js' } });
+  assert.deepEqual(procedureOutcomes([run[0], edited, result(2, 'edit', 0), call(3, 'fix', repair), result(4, 'fix', 0), ...check], opening), []);
+  const other = 'heron lint';
+  const [stillFailed] = procedureOutcomes([...run, ...check, call(7, 'lint', other), result(8, 'lint', 0)], {
+    ...opening, opening: [{ ...note(file), verify: [original, other] }],
+  });
+  assert.equal(stillFailed.record.verification.exitCode, 23);
 });
 
 test('verified repeat recoveries break a relevant tie; weak success and stale versions do not', () => {
@@ -304,13 +426,14 @@ test('followed and passed: a run command, then the verify command as written wit
     text: 'HERON-503: rebuild.', mode: 'passages' }), step: 1 }] };
   const first = user(0, 'first', 'Rebuild staging.');
   const ran = [first, call(1, 'fix', repair), result(2, 'fix', 0)];
-  const signal = followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 0)], opening);
+  const [signal] = procedureOutcomes([...ran, call(3, 'h', verify), result(4, 'h', 0)], opening);
   assert.deepEqual([signal.kind, signal.file, signal.afterFailure, signal.verifyCommand], ['followed', file, false, verify]);
-  assert.equal(followedFeedback([...ran, call(3, 'h', verify + ' --quick'), result(4, 'h', 0)], opening), null, 'verify runs exactly as written');
-  assert.equal(followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 2)], opening), null);
-  assert.equal(followedFeedback([first, call(1, 'h', verify), result(2, 'h', 0)], opening), null, 'the note was not followed first');
-  assert.equal(followedFeedback([first, call(1, 'fix', repair), result(2, 'fix', 3), call(3, 'h', verify), result(4, 'h', 0)], opening), null);
-  const failedFirst = followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 2), call(5, 'h2', verify), result(6, 'h2', 0)], opening);
+  assert.deepEqual(procedureOutcomes([...ran, call(3, 'h', verify + ' --quick'), result(4, 'h', 0)], opening), [], 'verify runs exactly as written');
+  assert.equal(procedureOutcomes([...ran, call(3, 'h', verify), result(4, 'h', 2)], opening)[0].kind, 'failed');
+  assert.deepEqual(procedureOutcomes([first, call(1, 'h', verify), result(2, 'h', 0)], opening), [], 'the note was not followed first');
+  assert.deepEqual(procedureOutcomes([first, call(1, 'fix', repair), result(2, 'fix', 3), call(3, 'h', verify), result(4, 'h', 0)], opening), []);
+  const [failedFirst] = procedureOutcomes([...ran, call(3, 'h', verify), result(4, 'h', 2), call(5, 'h2', verify), result(6, 'h2', 0)], opening);
+  assert.equal(failedFirst.kind, 'followed');
   assert.equal(failedFirst.afterFailure, true);
   const row = { observations: [{ kind: 'failed', verification: { command: verify, exitCode: 2 } }] };
   assert.equal(verifyFailedBefore(row, 'cd app && ' + verify), true);

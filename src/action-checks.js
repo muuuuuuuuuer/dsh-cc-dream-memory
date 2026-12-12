@@ -15,7 +15,7 @@ import { isInjectedEvent } from './citation.js';
 import { contentToText, EDIT_TOOL_RE, editedPaths, editPath, exitCodeOf, toolCommandOf } from './dream-session-text.js';
 import { environmentBits, environmentName, environmentsIn, useLine } from './memory-applicability.js';
 import { isCurrentPage } from './memory-body.js';
-import { commandKey, pendingCounterexamples, recordText } from './recall-outcomes.js';
+import { commandKey, unresolvedOutcome, recordText } from './recall-outcomes.js';
 import { matchesRecord, readLedger, ruleHashOf } from './verification-ledger.js';
 import { warn } from './log.js';
 
@@ -229,7 +229,7 @@ export function registerActionChecks(ctx, runtime) {
 
   function anchorLines(ready, project, files) {
     const lines = [];
-    const rows = project.state?.snapshot?.().recallOutcomes ?? {};
+    const snapshot = project.state?.snapshot?.();
     return notesOf(project).then((notes) => {
       for (const entry of notes) {
         if (lines.length >= MAX_ANNOTATED || ready.session.anchored.has(entry.file)) continue;
@@ -238,8 +238,8 @@ export function registerActionChecks(ctx, runtime) {
         if (!file) continue;
         ready.session.anchored.add(entry.file);
         const scope = useLine({ kind: entry.kind, env: entry.env, notEnv: entry.not_env });
-        const failure = pendingCounterexamples(rows[entry.file], entry.revision).findLast((item) => !item.earlier);
-        const step = failure?.action ?? failure?.verification;
+        const failure = unresolvedOutcome(snapshot, entry.file, entry.revision);
+        const step = failure?.verification ?? failure?.action;
         lines.push(`Memory note ${entry.file} covers ${file}${scope ? ` (${scope})` : ''}.`
           + (failure ? ` Unreviewed ${failure.block ? 'block that the unchanged command then passed' : failure.kind === 'contradicted' ? 'correction' : 'failure'} in ${failure.environment || 'an unconfirmed environment'}`
             + `${step ? `: ${oneLine(step.command, 80)}${Number.isSafeInteger(step.exitCode) ? ` exited ${step.exitCode}` : ''}` : ''}. Check it before relying on the note.` : ''));

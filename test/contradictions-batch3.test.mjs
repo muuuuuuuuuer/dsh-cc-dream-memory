@@ -201,9 +201,10 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
   assert.match(attached, /GATEWAY_OK/);
   assert.equal(runtime.getLastRecall('sess-20kb')?.selectorReason !== 'small-store', true);
 
-  // Verify ARCHITECTURE.md reflects v0.34.0
+  // Keep the architecture guide in sync with the package.
   const arch = await fs.readFile(path.join(PLUGIN_ROOT, 'docs', 'ARCHITECTURE.md'), 'utf8');
-  assert.match(arch, /0\.34\.0/);
+  const pkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
+  assert.ok(arch.includes('**' + pkg.version + '**'));
   assert.match(arch, /store-search\.js/);
   assert.match(arch, /dream-coverage\.js/);
   assert.match(arch, /src\/trust\.js/);

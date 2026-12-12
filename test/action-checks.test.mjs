@@ -108,6 +108,19 @@ test('at most three blocks a session; later hits are annotated', async (t) => {
   assert.match(fourth.notes[0], /not blocked: 3 blocks/u);
 });
 
+test('a file reminder names the failing check even when the action passed', async (t) => {
+  const { env, run, note } = await checksEnv(t);
+  const file = await note('Config fix', { edit: ['src/config.js'] }, { user: false });
+  const { revision } = await env.pctx.store.readEntry(file);
+  await env.pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, { revision, environment: 'staging',
+    evidence: { sessionId: 'failed-run', seq: 4 }, record: {
+      action: { command: 'npm run build', exitCode: 0 }, verification: { command: 'npm test', exitCode: 5 },
+    } });
+  const { notes } = await run('read', { file_path: 'src/config.js' });
+  assert.match(notes[0], /npm test exited 5/);
+  assert.doesNotMatch(notes[0], /exited 0/);
+});
+
 test('reading or editing a file a note names adds one line per note per turn; searching does not', async (t) => {
   const { handlers, run, note } = await checksEnv(t);
   const file = await note('Config trap', { edit: ['src/config.js'], env: ['staging'] }, { user: false });

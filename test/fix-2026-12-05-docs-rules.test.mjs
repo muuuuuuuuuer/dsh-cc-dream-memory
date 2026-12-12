@@ -42,7 +42,7 @@ test('ARCHITECTURE.md no longer states what the code contradicts', () => {
   assert.doesNotMatch(doc, /最多 200 个会话/u);
   assert.doesNotMatch(doc, /`session_search\/read`/u);
   assert.doesNotMatch(doc, /\| `ctx\.llm\.stream` \| 单元分析/u);
-  assert.match(doc, /`package\.json` \*\*0\.34\.0\*\*/u);
+  assert.ok(doc.includes('`package.json` **' + JSON.parse(read('package.json')).version + '**'));
   assert.match(doc, /不再降级为无锁运行/u);
   for (const topic of ['`.session-flags.json`', '`recallWaitMs`', '`recheckSources`', '`user-layer--<file>`', 'stateRecovery']) {
     assert.ok(doc.includes(topic), `documented: ${topic}`);
