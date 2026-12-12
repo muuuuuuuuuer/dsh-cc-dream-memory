@@ -100,7 +100,7 @@ test('v21 correction: explicit user correction activates the new value and keeps
 
   const entry = await env.pctx.store.readEntry(seed.file);
   const body = entry.body;
-  assert.equal(body.split('\n')[0], 'STATUS: current', 'the corrected value is marked active');
+  assert.doesNotMatch(body, /STATUS:/, 'the corrected value is current without a body marker');
   assert.match(body, /Always use npm ci for dependency commands\./);
   const historyIndex = body.indexOf('## History');
   assert.ok(historyIndex > 0, 'a history section exists');
@@ -160,7 +160,7 @@ test('v21 correction: a second explicit correction keeps both superseded values'
   assert.match(lines[0], /Always use npm ci for dependency commands\./, 'newest superseded value comes first');
   assert.match(lines[1], /Always use pnpm for dependency commands\./);
   assert.equal((body.match(/APPLIES WHEN:/g) ?? []).length, 1, 'carried notes are not duplicated');
-  assert.equal((body.match(/STATUS: current/g) ?? []).length, 1);
+  assert.equal((body.match(/STATUS: current/g) ?? []).length, 0);
 });
 
 test('v21 correction: new engineering notes replace the old note with the same label', async (t) => {
@@ -207,7 +207,7 @@ test('v21 correction: an explicit correction writes the composed trace directly'
   assert.equal(result.written, true);
   assert.equal(result.correction.superseded, '用户喜欢中文回复。');
   const { body } = await env.pctx.store.readEntry(seed.file);
-  assert.match(body, /^STATUS: current/m);
+  assert.doesNotMatch(body, /STATUS:/);
   assert.match(body, /用户喜欢英文回复。/);
   assert.match(body, /- Superseded: 用户喜欢中文回复。 \(until \d{4}-\d{2}-\d{2}\)/);
 });
@@ -233,15 +233,15 @@ test('v21 correction: an assistant or pasted citation writes directly without th
   const env = await toolsEnv(t);
   const pasted = ['# Release notes', '- 粘贴来的原话：用户讨厌中文回复。', '- b', '- c', '- d', '- e', '- f', '- g', '- h', '- i', '- j', '- k'].join('\n');
   const events = [
-    { type: 'assistant/message', seq: 1, data: { content: [{ type: 'text', text: '助手的看法：用户讨厌中文回复。' }] } },
-    { type: 'user/message', seq: 2, data: { source: { kind: 'user' }, content: [{ type: 'text', text: `${pasted}\n${'x'.repeat(900)}` }] } },
+    { type: 'assistant/message', seq: 1, data: { message: { content: [{ type: 'text', text: '助手的看法：用户讨厌中文回复。' }] } } },
+    { type: 'user/message', seq: 2, data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `${pasted}\n${'x'.repeat(900)}` }] } },
   ];
   env.host.services.sessionQuery = { filterSessions: async () => [], readSession: async (id) => ({ session: { id }, events }) };
   const seed = await env.pctx.store.saveEntry({
     name: 'language',
     type: 'user',
     description: 'reply language',
-    content: 'STATUS: current\n用户喜欢中文回复。',
+    content: '用户喜欢中文回复。',
   });
   for (const [quote, role] of [['助手的看法：用户讨厌中文回复。', 'assistant'], ['粘贴来的原话：用户讨厌中文回复。', 'user-pasted']]) {
     await env.definitions.get('memory_read').execute({ file: seed.file }, exec);
@@ -257,11 +257,11 @@ test('v21 correction: an assistant or pasted citation writes directly without th
     const { body } = await env.pctx.store.readEntry(seed.file);
     assert.equal(body, '用户讨厌中文回复。', 'the model-reported value replaces the body verbatim');
     assert.doesNotMatch(body, /STATUS: current|Superseded:/);
-    await env.pctx.store.updateEntry(seed.file, { content: 'STATUS: current\n用户喜欢中文回复。' });
+    await env.pctx.store.updateEntry(seed.file, { content: '用户喜欢中文回复。' });
   }
 });
 
-test('v21 correction: a legacy basis is ignored and writes directly without correction markers', async (t) => {
+test('v21 correction: a removed basis is ignored and writes directly without correction markers', async (t) => {
   const env = await toolsEnv(t);
   const seed = await env.pctx.store.saveEntry({
     name: 'deployment',
@@ -288,7 +288,6 @@ test('v21 correction: earlier Dream-style inline Superseded lines are carried, n
     type: 'project',
     description: 'route registration',
     content: [
-      'STATUS: current',
       '- Register the route through the real entry point. ^[s1#7, 2026-11-01]',
       '- Superseded: Import the handler directly. (until 2026-11-01)',
       'APPLIES WHEN: changing route registration',
@@ -332,12 +331,12 @@ test('v21 correction: rename + explicit correction keeps the trace on the owning
   const renamed = entries.find((entry) => entry.name === 'indentation rule');
   assert.ok(renamed, 'the renamed topic exists');
   const { body } = await env.pctx.store.readEntry(renamed.file);
-  assert.match(body, /^STATUS: current/m);
+  assert.doesNotMatch(body, /STATUS:/);
   assert.match(body, /Use spaces for indentation\./);
   assert.match(body, /- Superseded: Use tabs for indentation\. \(until \d{4}-\d{2}-\d{2}\)/);
 });
 
-test('v21 correction: an unknown legacy basis is ignored, not an error', async (t) => {
+test('v21 correction: an unknown basis is ignored, not an error', async (t) => {
   const env = await toolsEnv(t);
   const seed = await env.pctx.store.saveEntry({
     name: 'language',
@@ -352,4 +351,42 @@ test('v21 correction: an unknown legacy basis is ignored, not an error', async (
   );
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal((await env.pctx.store.readEntry(seed.file)).body, '用户讨厌中文回复。');
+});
+
+test('an explicit correction says so in the result and /memory undo puts the note back', async (t) => {
+  const env = await toolsEnv(t);
+  const seed = await env.pctx.store.saveEntry({ name: 'package manager', type: 'project', description: 'deps', content: seededBody() });
+  seedUserMessages(env, 'Always use npm ci for dependency commands.');
+  await env.definitions.get('memory_read').execute({ file: seed.file }, exec);
+  const result = await update(env).execute(
+    { file: seed.file, content: 'Always use npm ci for dependency commands.', citations: [{ quote: 'Always use npm ci for dependency commands.' }] }, exec);
+  assert.equal(result.notice, `Updated ${seed.file} per your correction; /memory undo reverts it.`);
+  const taken = await env.pctx.state.takeUserCorrection();
+  assert.equal(taken.files[0].file, seed.file);
+  await env.pctx.state.noteUserCorrection(taken.files);
+  assert.equal(await env.pctx.store.restoreFromHistory(seed.file, { expectedHash: 'f'.repeat(64) }).catch(() => false), false, 'a note changed since is left alone');
+  assert.equal(await env.pctx.store.restoreFromHistory(seed.file, { expectedHash: taken.files[0].hash }), true);
+  assert.match((await env.pctx.store.readEntry(seed.file)).body, /Always use pnpm/u);
+  assert.equal((await env.pctx.state.takeUserCorrection()).files.length, 1);
+  assert.equal(await env.pctx.state.takeUserCorrection(), null);
+});
+
+test('superseded_by marks the old note superseded on the user\'s words, keeps its body, and needs a current successor', async (t) => {
+  const env = await toolsEnv(t);
+  const old = await env.pctx.store.saveEntry({ name: 'package manager', type: 'project', description: 'deps', content: seededBody() });
+  const next = await env.pctx.store.saveEntry({ name: 'package manager v2', type: 'project', description: 'deps', content: 'Always use npm ci.' });
+  seedUserMessages(env, 'The pnpm rule is obsolete; npm ci replaces it.');
+  await env.definitions.get('memory_read').execute({ file: old.file }, exec);
+  const cite = [{ quote: 'The pnpm rule is obsolete; npm ci replaces it.' }];
+  const uncited = await update(env).execute({ file: old.file, superseded_by: next.file }, exec);
+  assert.equal(uncited.error, 'CORRECTION_EVIDENCE');
+  const missing = await update(env).execute({ file: old.file, superseded_by: 'nothing.md', citations: cite }, exec);
+  assert.equal(missing.error, 'CORRECTION_EVIDENCE');
+  const result = await update(env).execute({ file: old.file, superseded_by: next.file, citations: cite }, exec);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.match(result.notice, new RegExp(`Updated ${old.file} per your correction \\(superseded by ${next.file}\\); /memory undo reverts it\\.`, 'u'));
+  const read = await env.pctx.store.readEntry(old.file);
+  assert.deepEqual([read.frontmatter.status, read.frontmatter.superseded_by], ['superseded', next.file]);
+  assert.match(read.body, /Always use pnpm/u);
+  assert.equal(isCurrentPage(read), false);
 });

@@ -1,15 +1,11 @@
 import { createHash } from 'node:crypto';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
-import { contentToText, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { contentToText, editedPaths, editPath, isErrorResult, isMemoryToolName, isReadOnlyExplorationTool, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
 import { declaredEnvironments, environmentConflict, environmentName, environmentsIn } from './memory-applicability.js';
-import { stripObservedEvidence } from './memory-body.js';
 import { scanSecrets } from './secrets.js';
 
-const NEGATED = /\b(?:do not|don't|never|avoid|deprecated|superseded|instead of)\b|不要|不能|禁止|已废弃|已弃用/iu;
 const CORRECTION = /^\s*(?:no[,!:]|actually\b|correction\b|that(?:'s| is) (?:wrong|incorrect)\b|(?:不对|错了|更正|纠正一下)[\s，、。:：！!])/iu;
 const DISTINCT = /\b(?:[A-Z]{2,}(?:-[A-Z0-9]+|_[A-Z0-9]+)+|[A-Z]{2,}[0-9]{2,})\b/gu;
-const ACTION = /\b([\w-]+)`?\s+with\s+action\s+`?([A-Za-z0-9_./:-]{5,100})/giu;
-const VERIFY = /(?:^\s*(?:[-*]\s+)?(?:verify(?: with)?|核实方式|如何验证)\s*[:：]|\bthen (?:verify|check|rerun)\b|再(?:验证|核实))/iu;
 const ENV_ARG = /(?:--(?:env(?:ironment)?|lane|target)(?:\s+|=)|\b(?:NODE_ENV|DEPLOY_ENV)=)["']?([\w-]+)/giu;
 const normalize = (value) => String(value ?? '').trim();
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -24,50 +20,76 @@ function canonical(value) {
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
 }
 
+/** Every edited file is one the note names: the same path, or an absolute path ending in it. */
+function editsNamedFiles(call, note) {
+  const named = note.edits ?? [];
+  return call.edited.length > 0 && named.length > 0 && call.edited.every((file) =>
+    named.some((wanted) => file === wanted || file.endsWith('/' + wanted)));
+}
+
 function toolCall(event) {
   const { data = {} } = event;
   const { name } = data;
-  const id = toolCallIdOf(event) || data.id;
+  const id = toolCallIdOf(event);
   if (!id || !name || isMemoryToolName(name) || isReadOnlyExplorationTool(name)) return null;
-  let args = data.arguments ?? data.args;
-  if (typeof args === 'string' && args.trimStart().startsWith('{')) {
-    try { args = JSON.parse(args); } catch { return null; }
-  }
+  const args = parseToolArguments(event);
   if (args == null) return null;
-  const command = normalize(typeof args === 'string' ? args : args.command ?? args.cmd);
-  return { id, name, seq: event.seq, args, command, key: JSON.stringify([name, canonical(args)]) };
+  const command = normalize(toolCommandOf(args));
+  const edited = editedPaths(name, args);
+  return { id, name, seq: event.seq, args, command, edited, key: JSON.stringify([name, canonical(args)]) };
 }
 
-function resultOutcome(event) {
-  const data = event.data ?? {};
-  const result = data.message ?? data;
-  const text = contentToText(result.content);
+function resultOutcome(event, call) {
+  const text = contentToText(event.data?.message?.content);
   // Cancelled, denied or timed-out work does not test the recalled procedure.
-  if (result.cancelled || data.cancelled || /\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(text)) return null;
-  const raw = result.exitCode ?? data.exitCode ?? toolResultExitCode(event);
-  const code = Number.isSafeInteger(raw) ? raw : null;
-  const success = result.success ?? data.success ?? result.ok ?? data.ok;
-  if (code !== null) return { kind: code === 0 && success !== false && !result.isError && !data.isError ? 'ok' : 'failed', code, text };
-  if (typeof success === 'boolean') return { kind: success && !result.isError && !data.isError ? 'ok' : 'failed', code, text };
-  return null;
+  if (/\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(text)) return null;
+  if (isErrorResult(event)) return call?.command ? { kind: 'failed', code: null, text } : null;
+  const code = toolResultExitCode(event, { ran: Boolean(call?.command) });
+  return code === undefined ? null : { kind: code === 0 ? 'ok' : 'failed', code, text };
 }
 
-// Shell words with `--key=value` split, so `--env=staging` and `--env staging` compare equal.
+function editOutcome(event) {
+  return { kind: isErrorResult(event) ? 'failed' : 'ok', code: null, text: contentToText(event.data?.message?.content) };
+}
+
+const CD_PREFIX = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/u;
+const stripCd = (command) => normalize(command).replace(CD_PREFIX, '');
+
+// The one command normalizer: shell words after a leading `cd dir &&`, with `--key=value` split so
+// `--env=staging` and `--env staging` compare equal.
 function commandWords(command) {
-  return (normalize(command).match(/"[^"]*"|'[^']*'|\S+/gu) ?? []).flatMap((word) => {
+  return (stripCd(command).match(/"[^"]*"|'[^']*'|\S+/gu) ?? []).flatMap((word) => {
     const at = /^--[\w-]+=/u.test(word) ? word.indexOf('=') : -1;
     return at < 0 ? [word] : [word.slice(0, at), word.slice(at + 1)];
   });
 }
 
+/** Test, snapshot and fixture files: changing them can turn a check green without fixing anything. */
+const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|__snapshots__|__mocks__|fixtures?|specs?|e2e)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|\.snap$|(?:^|\/)(?:test_[^/]+|[^/]+_test)\.[a-z]+$/iu;
+export const touchesTests = (call, note) => call.edited.some((file) => TEST_PATH.test(file)
+  && !(note.edits ?? []).some((wanted) => file === wanted || file.endsWith('/' + wanted)));
+
 const sameWords = (a, b) => a.length === b.length && a.every((word, index) => word === b[index]);
-const CD_PREFIX = /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/u;
+/**
+ * A call running one of the note's commands: a shell command as written (a note may
+ * prefix it with the tool's name), or `<tool> <action>` for a tool called with an action.
+ */
+function runsNoteCommand(call, command, matches = runsRecalledCommand) {
+  if (!call.command) return command === `${call.name} ${call.args?.action}`;
+  return matches(call.command, command)
+    || (command.startsWith(call.name + ' ') && matches(call.command, command.slice(call.name.length + 1)));
+}
+
+/** A check run with exactly the words the note gives: an added option could skip what it checks. */
+/** A command's identity for "the same command again": its words with a leading `cd dir &&` dropped. */
+export const commandKey = (command) => commandWords(command).join(' ');
+
+const runsCheckAsWritten = (command, check) => sameWords(commandWords(command), commandWords(check));
 
 /** The recalled command, run as written, from a subdirectory (`cd dir && …`) or with options appended. */
-function runsRecalledCommand(command, recalled) {
-  const rest = normalize(command).replace(CD_PREFIX, '');
-  if (/[;&|]/u.test(rest)) return false;
-  const used = commandWords(rest);
+export function runsRecalledCommand(command, recalled) {
+  if (/[;&|]/u.test(stripCd(command))) return false;
+  const used = commandWords(command);
   const wanted = commandWords(recalled);
   return wanted.length > 0 && sameWords(used.slice(0, wanted.length), wanted)
     && (used.length === wanted.length || used[wanted.length].startsWith('-'));
@@ -75,14 +97,14 @@ function runsRecalledCommand(command, recalled) {
 
 /** The original failing check run again: same tool, directory and command words. */
 function sameCheck(call, original) {
-  if (call.name !== original.name || (call.args?.cwd ?? call.args?.workdir ?? '') !== (original.args?.cwd ?? original.args?.workdir ?? '')) return false;
+  if (call.name !== original.name || (call.args?.workdir ?? '') !== (original.args?.workdir ?? '')) return false;
   return call.command && original.command ? sameWords(commandWords(call.command), commandWords(original.command)) : call.key === original.key;
 }
 
 const RECORD_CHARS = 300;
 const OUTPUT_CHARS = 160;
 /** Text kept in an outcome record: bounded, and withheld when it looks like a secret. */
-function recordText(value, { tail = false } = {}) {
+export function recordText(value, { tail = false } = {}) {
   const text = normalize(value).replace(/\s+/gu, ' ');
   if (!text) return '';
   if (scanSecrets(text).matches.length) return '[withheld: possible secret]';
@@ -91,51 +113,42 @@ function recordText(value, { tail = false } = {}) {
 
 /** One step: what ran, its exit code and the end of its output, where versions and error text usually appear. */
 function recordStep(call, outcome) {
-  const command = recordText(call.command || [call.name, call.args?.action].filter(Boolean).join(' '));
+  const command = recordText(call.command || [call.name, call.args?.action, ...call.edited].filter(Boolean).join(' '));
   if (!command) return undefined;
   const output = recordText(String(outcome?.text ?? '').replace(/\[exit code: -?\d+\]/gu, ''), { tail: true });
   return { command, exitCode: Number.isSafeInteger(outcome?.code) ? outcome.code : null, ...(output ? { output } : {}) };
 }
 
+/**
+ * What a delivered note asks the agent to do, from its `run` field: a shell
+ * command as written, or `<tool> <action>` for a tool called with an action.
+ * A note without `run` records no execution outcome.
+ */
 export function recalledEvidence({ item, text, mode }) {
   if (mode === 'pointer' || !item?.revision || !text) return null;
-  const allowed = stripObservedEvidence(text).split('\n').filter((line) => !NEGATED.test(line));
-  const commands = new Set();
-  const actions = [];
+  const list = (value, limit) => [...new Set((Array.isArray(value) ? value : []).map(normalize)
+    .filter((entry) => entry !== '' && entry.length <= 300))].slice(0, limit);
+  const commands = list(item.frontmatter?.run, 12);
+  const verify = list(item.frontmatter?.verify, 4);
+  const edits = list(item.frontmatter?.edit, 10).map(editPath);
   const correctionAnchors = [...text.matchAll(DISTINCT)].map((match) => match[0]);
-  let inFence = false;
-  for (const raw of allowed) {
-    if (/^\s*```/u.test(raw)) {
-      inFence = !inFence;
-      continue;
-    }
-    const line = raw.split(VERIFY)[0];
-    const snippets = [...line.matchAll(/`([^`\r\n]+)`/gu)].map((match) => match[1]);
-    if (inFence || /^\s*(?:[-*]\s+)?(?:run|执行)\s+/iu.test(line)) snippets.push(line.replace(/^\s*(?:[-*]\s+)?(?:run|执行)\s+/iu, ''));
-    for (const snippet of snippets) {
-      const value = normalize(snippet);
-      if (value.length <= 300 && /^[\w./\\-]+\s+\S/u.test(value) && !/[;&|]/u.test(value)) commands.add(value);
-    }
-    for (const [, tool, action] of line.matchAll(ACTION)) {
-      actions.push({ tool, action });
-    }
-  }
-  return { file: item.file, scope: item.scope, revision: item.revision, commands: [...commands].slice(0, 12),
-    actions: actions.slice(0, 8), correctionAnchors: [...new Set(correctionAnchors)].slice(0, 12) };
+  return { file: item.file, scope: item.scope, revision: item.revision, commands,
+    ...(verify.length ? { verify } : {}), ...(edits.length ? { edits } : {}),
+    correctionAnchors: [...new Set(correctionAnchors)].slice(0, 12) };
 }
 
 function matchesAction(call, original, note, scope) {
   if (sameCheck(call, original) || call.name !== original.name || environmentConflict(scope, environmentsIn(call.command))) return false;
-  const cwd = (args) => args?.cwd ?? args?.workdir ?? '';
+  const cwd = (args) => args?.workdir ?? '';
   if (cwd(call.args) !== cwd(original.args)) return false;
   if (call.command) {
     const environments = (command) => [...command.matchAll(ENV_ARG)].map((match) => match[1].toLowerCase());
     const previous = environments(original.command);
     const current = environments(call.command);
     if (previous.length && current.length && !current.every((name) => previous.includes(name))) return false;
-    return note.commands.some((command) => runsRecalledCommand(call.command, command));
+    return note.commands.some((command) => runsNoteCommand(call, command));
   }
-  if (!note.actions.some(({ tool, action }) => tool === call.name && action === call.args?.action)) return false;
+  if (!note.commands.some((command) => runsNoteCommand(call, command))) return false;
   const { action: _prior, ...prior } = original.args;
   const { action: _next, ...next } = call.args;
   return JSON.stringify(canonical(prior)) === JSON.stringify(canonical(next));
@@ -143,7 +156,7 @@ function matchesAction(call, original, note, scope) {
 
 function openingEvent(events, exposure) {
   return events.findLast((event) => event.type === 'user/message' && !isInjectedEvent(event)
-    && recallUserKey(event.data?.message ?? event.data, eventText(event)) === exposure.key);
+    && recallUserKey(messageOf(event), eventText(event)) === exposure.key);
 }
 
 /**
@@ -169,12 +182,12 @@ function openingFeedback(events, exposure) {
       break;
     }
   }
-  const outcome = result && resultOutcome(result);
+  const outcome = result && resultOutcome(result, first);
   if (outcome?.kind !== 'failed' || !first.command) return null;
   const asked = eventText(user);
   // Run because of the note: delivered before this step, and not a command the user gave.
   const matched = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step)
-    && note.commands.some((command) => runsRecalledCommand(first.command, command) && !asked.includes(command)));
+    && note.commands.some((command) => runsNoteCommand(first, command) && !asked.includes(command)));
   if (matched.length !== 1) return null;
   const [note] = matched;
   // An error the note names is one it expects; the failure path handles its remedy.
@@ -187,31 +200,46 @@ function openingFeedback(events, exposure) {
 export function executionFeedback(events, exposure) {
   if (!exposure?.failure) return openingFeedback(events, exposure);
   const { failure, execution } = exposure ?? {};
-  if (!Number.isSafeInteger(failure?.seq) || execution?.length !== 1 || execution[0].scope !== 'project') return null;
-  const note = execution[0];
+  if (!Number.isSafeInteger(failure?.seq) || !execution?.length) return null;
+  // Several notes delivered together (a Wiki page brings the notes it cites): the outcome
+  // goes to the one note whose step ran, and to none when two notes name that step.
+  const signals = execution.filter((note) => note.scope === 'project')
+    .map((note) => noteExecutionFeedback(events, exposure, note)).filter(Boolean);
+  return signals.length === 1 ? signals[0] : null;
+}
+
+function noteExecutionFeedback(events, { failure, ...exposure }, note) {
   const user = openingEvent(events, exposure);
   const original = events.filter((event) => event.type === 'tool/call' && !isInjectedEvent(event) && event.seq < failure.seq
     && (!user || event.seq > user.seq)).map(toolCall).findLast((call) => call?.id === failure.callId);
   const baseline = events.find((event) => event.type === 'tool/result' && event.seq === failure.seq
     && toolCallIdOf(event) === failure.callId && !isInjectedEvent(event));
-  const baselineOutcome = baseline && resultOutcome(baseline);
+  const baselineOutcome = baseline && resultOutcome(baseline, original);
   if (!original || baselineOutcome?.kind !== 'failed'
     || events.some((e) => e.seq > failure.seq && e.type === 'user/message' && !isInjectedEvent(e))) return null;
   const environment = environmentName(declaredEnvironments(original.command) || failure.scope);
+  // The original check, or a check the note's `verify` field names, run in the same environment.
+  const verifies = (call) => sameCheck(call, original) || ((note.verify ?? []).some((command) => runsNoteCommand(call, command, runsCheckAsWritten))
+    && !environmentConflict(failure.scope, environmentsIn(call.command)));
   const pending = new Map();
   let tried = null;
   let executionResult = null;
   let interveningWork = false;
+  let testEdited = false;
   for (const event of events) {
     if (event.seq <= failure.afterSeq || isInjectedEvent(event)) continue;
     if (event.type === 'tool/call') {
       const call = toolCall(event);
       if (!call || (Number.isSafeInteger(event.data?.step) && Number.isSafeInteger(failure.step) && event.data.step < failure.step)) continue;
-      if (!tried && matchesAction(call, original, note, failure.scope)) {
-        tried = call;
-        pending.set(call.id, { stage: 'action', call });
-      } else if (executionResult && !interveningWork && sameCheck(call, original)) {
+      if (touchesTests(call, note)) testEdited = true;
+      if (interveningWork) continue;
+      if (executionResult && verifies(call)) {
         pending.set(call.id, { stage: 'verification', call });
+      } else if (matchesAction(call, original, note, failure.scope) || editsNamedFiles(call, note)) {
+        // Every step the note names is part of one remedy: several files, or an edit and then a command.
+        // Each is checked, so any of them failing records the failure.
+        tried ??= call;
+        pending.set(call.id, { stage: 'action', call });
       } else if (tried) {
         interveningWork = true;
       }
@@ -221,20 +249,83 @@ export function executionFeedback(events, exposure) {
       if (!stage) continue;
       pending.delete(id);
       if (stage === 'verification' && interveningWork) continue;
-      const outcome = resultOutcome(event);
+      // An edit reports no exit code: it worked unless the tool says it failed.
+      const outcome = resultOutcome(event, call) ?? (stage === 'action' && call.edited.length ? editOutcome(event) : null);
       if (!outcome) continue;
       const receipt = 'execution:' + failure.seq;
       // What was run and how each step ended, so the record stands without the transcript.
+      // The record keeps the first step of the remedy, or the step that failed.
       const record = { baseline: recordStep(original, baselineOutcome),
-        action: stage === 'action' ? recordStep(call, outcome) : executionResult.record.action,
+        action: stage === 'action' && (!executionResult || outcome.kind === 'failed') ? recordStep(call, outcome) : executionResult.record.action,
         ...(stage === 'verification' ? { verification: recordStep(call, outcome) } : {}) };
       const signal = { ...note, seq: event.seq, receipt, environment, record };
       if (outcome.kind === 'failed') return { ...signal, kind: 'failed' };
-      if (stage === 'verification') return { ...signal, kind: 'helped' };
+      // Green after a test, snapshot or fixture edit the note did not name is not evidence the remedy worked.
+      if (stage === 'verification') return testEdited ? { ...signal, kind: 'executed' } : { ...signal, kind: 'helped', recovered: sameCheck(call, original) };
       executionResult = { ...signal, kind: 'executed' };
     }
   }
   return executionResult;
+}
+
+/**
+ * A note recalled with the user's message, then followed: one of its `run` commands ran (or the files its `edit`
+ * names were changed) and succeeded, and later one of its `verify` commands ran exactly as written and exited 0.
+ * No earlier failure is needed. `afterFailure` marks a verify that had already failed in this session.
+ */
+export function followedFeedback(events, exposure) {
+  const notes = (exposure?.opening ?? []).filter((note) => note.scope === 'project' && note.verify?.length
+    && (note.commands?.length || note.edits?.length));
+  const user = notes.length ? openingEvent(events, exposure) : null;
+  if (!user) return null;
+  const acted = new Set();
+  const failedVerify = new Set();
+  const pending = new Map();
+  for (const event of events) {
+    if (event.seq <= user.seq || isInjectedEvent(event)) continue;
+    if (event.type === 'user/message') break;
+    if (event.type === 'tool/call') {
+      const call = toolCall(event);
+      if (!call) continue;
+      const step = event.data?.step;
+      const live = notes.filter((note) => !(Number.isSafeInteger(note.step) && Number.isSafeInteger(step) && step < note.step));
+      const checks = live.filter((note) => acted.has(note) && note.verify.some((check) => runsNoteCommand(call, check, runsCheckAsWritten)));
+      if (checks.length === 1) {
+        pending.set(call.id, { stage: 'verify', note: checks[0], call });
+        continue;
+      }
+      const actions = live.filter((note) => !acted.has(note) && (note.commands.some((command) => runsNoteCommand(call, command)) || editsNamedFiles(call, note)));
+      if (actions.length === 1) pending.set(call.id, { stage: 'action', note: actions[0], call });
+    } else if (event.type === 'tool/result') {
+      const id = toolCallIdOf(event);
+      const { stage, note, call } = pending.get(id) ?? {};
+      if (!stage) continue;
+      pending.delete(id);
+      const outcome = resultOutcome(event, call) ?? (stage === 'action' && call.edited.length ? editOutcome(event) : null);
+      if (!outcome) continue;
+      if (stage === 'action') {
+        if (outcome.kind === 'ok') acted.add(note);
+      } else if (outcome.kind === 'ok') {
+        const asked = eventText(user);
+        return { ...note, kind: 'followed', seq: event.seq, receipt: 'followed:' + user.seq,
+          environment: environmentName(declaredEnvironments(call.command) || declaredEnvironments(asked)),
+          verifyCommand: normalize(call.command), afterFailure: failedVerify.has(normalize(call.command)) };
+      } else {
+        failedVerify.add(normalize(call.command));
+      }
+    }
+  }
+  return null;
+}
+
+/** Whether a verify command already failed in this note's recorded outcomes (the project's earlier sessions). */
+export function verifyFailedBefore(row, command) {
+  const wanted = commandWords(command);
+  return (row?.observations ?? []).some((item) => ['baseline', 'action', 'verification'].some((name) => {
+    const step = item[name];
+    return step && Number.isSafeInteger(step.exitCode) && step.exitCode !== 0
+      && sameWords(commandWords(step.command), wanted);
+  }));
 }
 
 export function correctionFeedback(events, exposure, event) {
@@ -264,7 +355,7 @@ export function isRecallCorrection(event) {
 
 /** Observations made on the row's own note revision; older ones are carried only for review. */
 function currentObservations(row) {
-  return (row?.observations ?? []).filter((item) => (item.revision ?? row.revision) === row.revision);
+  return (row?.observations ?? []).filter((item) => item.revision === row.revision);
 }
 
 function countsBySession(observations) {
@@ -335,14 +426,40 @@ const quoteStep = ({ command, exitCode, output }) => {
   return JSON.stringify(command) + (details.length ? ` (${details.join('; ')})` : '');
 };
 
-function describeObservation({ kind, environment, sessionId, seq, earlier, baseline, action, verification, correction }, label) {
-  const steps = correction ? [`the user wrote ${JSON.stringify(correction)}`] : [
+function describeObservation({ kind, environment, sessionId, seq, earlier, baseline, action, verification, correction, block }, label) {
+  const steps = block ? [`blocked ${JSON.stringify(block)}, and the same command then ran unchanged and exited 0`]
+    : correction ? [`the user wrote ${JSON.stringify(correction)}`] : [
     baseline && `after ${quoteStep(baseline)} failed`,
     action && `ran ${quoteStep(action)}`,
     verification && `then reran the check ${quoteStep(verification)}`,
   ].filter(Boolean);
-  return `${label[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq}`
+  return `${block ? 'wrong block of a note rule' : label[kind]} in ${environment || 'an unconfirmed environment'} (session ${sessionId}, seq ${seq}`
     + `${earlier ? ', on an earlier version of this note' : ''})${steps.length ? ': ' + steps.join(', ') : ''}`;
+}
+
+/**
+ * The outcome record Dream may quote with `{outcome, quote}`: one line per
+ * observation, then sessions counted by environment. Sessions the user stopped
+ * learning from are left out.
+ */
+export function outcomeRecordText(row, revision, allowed = () => true) {
+  const evidence = row?.revision ? recallOutcomeEvidence(row).filter(({ sessionId }) => allowed(sessionId)) : [];
+  if (evidence.length === 0) return '';
+  const labels = { helped: 'verified recovery', failed: 'failed recalled action or verification', contradicted: 'user corrected this recalled note' };
+  const lines = evidence.map((item) => describeObservation({ ...item, earlier: Boolean(revision) && (item.revision ?? row.revision) !== revision }, labels));
+  const environments = new Map();
+  for (const { kind, environment, sessionId, block } of evidence) {
+    const name = environment || 'an unconfirmed environment';
+    if (!environments.has(name)) environments.set(name, { all: new Set(), helped: new Set(), failed: new Set(), contradicted: new Set(), unblocked: new Set() });
+    const sessions = environments.get(name);
+    sessions.all.add(sessionId);
+    sessions[block ? 'unblocked' : kind]?.add(sessionId);
+  }
+  for (const [name, { all, helped, failed, contradicted, unblocked }] of environments) {
+    lines.push(`In ${name}: ${all.size} sessions in total, verified recovery in ${helped.size}, failed in ${failed.size}, corrected by the user in ${contradicted.size}`
+      + `, blocked and then run unchanged with exit 0 in ${unblocked.size}.`);
+  }
+  return lines.join('\n');
 }
 
 export function describeRecallConcern(evidence) {

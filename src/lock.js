@@ -176,3 +176,17 @@ export async function readLock(file) {
     return null;
   }
 }
+
+const queues = new Map();
+
+/** Run `task` after every earlier task of the same file key in this process. */
+export function serialized(key, task) {
+  const mapKey = process.platform === 'win32' || process.platform === 'darwin' ? String(key).toLowerCase() : key;
+  const next = (queues.get(mapKey) ?? Promise.resolve()).then(task, task);
+  const tail = next.then(() => undefined, () => undefined);
+  queues.set(mapKey, tail);
+  tail.then(() => {
+    if (queues.get(mapKey) === tail) queues.delete(mapKey);
+  });
+  return next;
+}

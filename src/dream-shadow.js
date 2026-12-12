@@ -19,14 +19,14 @@ import { validRunId } from './dream-run.js';
 import { USER_LAYER_PREFIX } from './user-layer.js';
 
 /** Hash of one file's text, used to notice a note edited during a run. */
-function hashText(value) {
+export function hashText(value) {
   return crypto.createHash('sha256').update(Buffer.isBuffer(value) ? value : String(value ?? ''), 'utf8').digest('hex');
 }
 
 /** Directory holding the pending copy, beside the run artifacts. */
 export function shadowDirOf(paths, runId) {
-  if (runId && !validRunId(runId)) throw new Error('Invalid Dream run ID');
-  return runId ? path.join(paths.dreamsDir, runId, 'shadow') : path.join(paths.dreamsDir, 'shadow');
+  if (!validRunId(runId)) throw new Error('Invalid Dream run ID');
+  return path.join(paths.dreamsDir, runId, 'shadow');
 }
 
 /**
@@ -34,7 +34,7 @@ export function shadowDirOf(paths, runId) {
  * inside the copy, so a page the run deletes never shows up in the live trash
  * and disappears with a discarded copy.
  */
-export function shadowPathsOf(paths, dir = shadowDirOf(paths)) {
+export function shadowPathsOf(paths, dir) {
   return {
     ...paths,
     memoryDir: dir,
@@ -287,8 +287,6 @@ export async function recoverDreamSwitch(store) {
   const raw = await store._readText(journalPath);
   if (raw === undefined) return;
   const journal = JSON.parse(raw);
-  // A shared-note publication from before 0.35 is not rolled back; the journal is dropped.
-  if (journal.mode === 'shared') return fs.rm(journalPath, { force: true });
   const { stamp, files, mode, committed } = journal;
   if (!/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(files)
     || files.some(({ file }) => !isMemoryNoteFile(file))) {

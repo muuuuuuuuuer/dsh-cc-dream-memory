@@ -57,7 +57,8 @@ test('the index stays put across refreshes after pruning a superseded page', asy
   });
   const dead = await env.pctx.store.saveEntry({
     name: 'old stack', type: 'project', description: 'what we used to build with',
-    content: 'STATUS: superseded\n\nWe built with npm.\n',
+    content: 'We built with npm.\n',
+    lifecycle: { status: 'superseded' },
   });
   await env.pctx.store.reconcileIndex();
   const first = await env.pctx.store.indexText();
@@ -138,7 +139,7 @@ test('editing a page the dream cited stops the switch', async (t) => {
     ]);
   };
   assert.equal((await dream(env)).ready, true);
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.ok(
     pending.evidence.some((item) => item.source === 'memory' && item.memoryFile === source.file),
     'the citation is recorded as evidence',

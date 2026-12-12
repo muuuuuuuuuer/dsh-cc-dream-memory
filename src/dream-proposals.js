@@ -4,7 +4,7 @@ import { resolveWikiLink, wikiLinks } from './wiki.js';
 import { wikiNoteSources } from './wiki-citations.js';
 
 export function pendingDreams(snapshot) {
-  return snapshot?.dreamPending ?? (snapshot?.shadowPending ? [snapshot.shadowPending] : []);
+  return snapshot?.dreamPending ?? [];
 }
 
 export function pendingDreamTarget(snapshot, id = '') {

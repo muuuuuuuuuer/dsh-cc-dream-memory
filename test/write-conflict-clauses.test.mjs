@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toolsEnv } from './v10-helpers.mjs';
-import { polarityOf } from '../src/policy.js';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
 const examples = [
@@ -41,20 +40,3 @@ for (const example of examples) {
     });
   }
 }
-
-test('English polarity words do not match inside user or identifiers', () => {
-  assert.equal(polarityOf('The user and username fields describe reusable values.'), null);
-  assert.equal(polarityOf('The disabled_flag and enablement fields are documented.'), null);
-  assert.equal(polarityOf('Use named exports.'), 'positive');
-  assert.equal(polarityOf('Avoid default exports.'), 'negative');
-  assert.equal(polarityOf('Never use legacy-deploy.sh. Use make release.'), null);
-});
-
-test('complementary clauses write directly, and a legacy confidence argument is ignored', async (t) => {
-  const e = await toolsEnv(t);
-  await e.pctx.store.saveEntry({ type: 'project', ...examples[0].original });
-  const result = await e.definitions.get('memory_save').execute({ type: 'project', ...examples[0].addition, confidence: 'low' }, exec);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.written, true);
-  assert.equal((await e.pctx.store.listEntries()).length, 2);
-});

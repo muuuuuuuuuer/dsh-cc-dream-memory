@@ -9,12 +9,12 @@ import { test } from 'node:test';
 import { attachRecall, buildRecallText, recallManifest } from '../src/recall.js';
 import { statusHidingPage } from '../src/memory-body.js';
 import { wikiLinks, resolveWikiLink } from '../src/wiki.js';
-import { mountDreamFixture, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
 
 const event = (seq, type, text) => ({
   seq, type, time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: type.split('/')[0], content: [{ type: 'text', text }] } },
+  data: eventData(type, { role: type.split('/')[0], content: [{ type: 'text', text }] }),
 });
 const USER = 'The release command is pnpm release for production.';
 const TESTING = 'Integration tests always hit the real database.';
@@ -53,7 +53,7 @@ async function setup(t, config = {}) {
     ...env, parent, prompts,
     child: (fn) => { play = fn; },
     run: (options = {}) => env.runtime.dream({ pctx: env.pctx, agent: parent, ...options }),
-    pending: () => env.pctx.state.snapshot().shadowPending,
+    pending: () => env.pctx.state.snapshot().dreamPending[0],
     live: (file) => env.pctx.store.readEntry(file),
   };
 }
@@ -243,7 +243,7 @@ test('a failed wiki edit cannot unblock deleting the note it still links', async
   const result = await env.run();
   assert.match(reply, /no change in this call was applied/iu);
   assert.equal(result.error, 'unfinished-writes');
-  assert.equal(env.pending(), null);
+  assert.equal(env.pending(), undefined);
 });
 
 test('deferring a new Wiki link target defers its whole proposal', async (t) => {
@@ -266,7 +266,7 @@ test('deferring a new Wiki link target defers its whole proposal', async (t) => 
 });
 
 test('selecting suspect lookups reads just the final batch, without reading a session twice', async (t) => {
-  const env = await setup(t, { dreamMaxTasks: 2 });
+  const env = await setup(t, { dreamMaxSessions: 2 });
   const query = env.host.services.sessionQuery;
   const ids = ['s1', 's2', 's3'];
   query.filterSessions = async (filters) => ids.filter((id) => !filters.length || filters[0].values.includes(id))
@@ -362,28 +362,27 @@ test('a wiki page needs a description, a wiki name and a wiki type', async (t) =
 test('a change that would hide the whole page needs retire: true, for notes and pages', async (t) => {
   const env = await setup(t);
   const replies = [];
-  const plan = 'STATUS: superseded\nThe batched rollout plan was cancelled; push all at once.';
+  const plan = 'The batched rollout plan was cancelled; push all at once.';
   env.child(async (invoke) => {
     await invoke('dream_read_session', { session_id: 's1' });
-    replies.push(await submit(invoke, [{ file: 'project_rollout.md', op: 'write', name: 'Rollout', type: 'project', body: plan, citations: [cite(0, USER)] }], { done: false }));
-    replies.push(await submit(invoke, [page({ body: 'STATUS: stale\nSome page text.' })], { done: false }));
-    replies.push(await submit(invoke, [{ file: 'project_rollout.md', op: 'write', name: 'Rollout', type: 'project', body: plan, citations: [cite(0, USER)], retire: true }]));
+    replies.push(await submit(invoke, [{ file: 'project_rollout.md', op: 'write', name: 'Rollout', type: 'project', body: plan, status: 'superseded', superseded_by: 'project_rollout_v2.md', citations: [cite(0, USER)] }], { done: false }));
+    replies.push(await submit(invoke, [page({ body: 'Some page text.', status: 'retired' })], { done: false }));
+    replies.push(await submit(invoke, [{ file: 'project_rollout.md', op: 'write', name: 'Rollout', type: 'project', body: plan, status: 'superseded', citations: [cite(0, USER)], retire: true }]));
   });
   const result = await env.run();
   assert.equal(result.ready, true, result.error);
-  assert.match(replies[0], /ERROR: project_rollout\.md: STATUS: superseded would hide this whole page from the index and recall/u);
+  assert.match(replies[0], /ERROR: project_rollout\.md: status: superseded would hide this whole page from the index and recall/u);
   assert.match(replies[0], /delete it with moved_to or merges; to record an old value, put it under ## History\. Set retire: true/u);
-  assert.match(replies[1], /ERROR: wiki_release\.md: STATUS: stale would hide/u);
+  assert.match(replies[1], /ERROR: wiki_release\.md: status: retired would hide/u);
   assert.match(replies[2], /^WROTE project_rollout\.md/u);
 });
 
 test('statusHidingPage flags only a page that becomes hidden', () => {
-  assert.equal(statusHidingPage(undefined, 'STATUS: superseded\nx'), 'superseded');
-  assert.equal(statusHidingPage('x', 'STATUS: retired\nx'), 'retired');
-  assert.equal(statusHidingPage('STATUS: stale\nx', 'STATUS: stale\ny'), '', 'a page that was already hidden stays as it is');
-  assert.equal(statusHidingPage('STATUS: stale\nx', 'STATUS: current\nx'), '');
-  assert.equal(statusHidingPage('x', 'x\n\n```\nSTATUS: stale\n```'), '', 'a fenced line is an example');
-  assert.equal(statusHidingPage('x', '## History\n- STATUS before: superseded'), '');
+  assert.equal(statusHidingPage(undefined, 'superseded'), 'superseded');
+  assert.equal(statusHidingPage({}, 'retired'), 'retired');
+  assert.equal(statusHidingPage({ status: 'retired' }, 'retired'), '', 'a page that was already hidden stays as it is');
+  assert.equal(statusHidingPage({ status: 'retired' }, 'current'), '');
+  assert.equal(statusHidingPage({}, 'current'), '');
 });
 
 test('the main session cannot write a wiki page, hide a page, or rename one; it can read pages', async (t) => {
@@ -407,14 +406,10 @@ test('the main session cannot write a wiki page, hide a page, or rename one; it 
   assert.equal(deleted.error, 'WIKI_READONLY');
   assert.equal((await env.pctx.store.readEntry('wiki_release.md')).raw, hash);
 
-  const hidden = await tool('memory_save', { name: 'old rollout', type: 'project', content: 'STATUS: superseded\nThe rollout was batched.' });
+  const hidden = await tool('memory_save', { name: 'old rollout', type: 'project', content: 'The rollout was batched.', historical: true });
   assert.equal(hidden.error, 'STATUS_HIDES_PAGE');
   assert.doesNotMatch(hidden.message, /retire: true/u);
   await tool('memory_read', { file: 'project_plan.md' });
-  const hiding = await tool('memory_update', { file: 'project_plan.md', content: 'STATUS: stale\nPush all at once.' });
-  assert.equal(hiding.error, 'STATUS_HIDES_PAGE', JSON.stringify(hiding));
-  assert.match(hiding.message, /delete it with memory_update \(delete: true\)/u);
-  assert.equal((await env.pctx.store.readEntry('project_plan.md')).body, 'Push all at once.');
   const fine = await tool('memory_update', { file: 'project_plan.md', content: 'Push all at once, after the freeze.' });
   assert.equal(fine.written, true, JSON.stringify(fine));
 

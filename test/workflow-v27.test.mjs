@@ -32,17 +32,17 @@ test('the instructions and the extractor both put corrections first', async () =
 
 test('a body change through memory_update is recorded as a correction; a subagent edit and a no-op are not', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project', subagentMemory: 'shared' });
-  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', description: 'dev port', content: 'STATUS: current\nThe dev server uses port 3000.' });
+  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', description: 'dev port', content: 'The dev server uses port 3000.' });
   const read = (agent) => env.definitions.get('memory_read').execute({ file: saved.file }, agent);
   const update = (content, agent) => env.definitions.get('memory_update').execute({ file: saved.file, content }, agent);
 
   const sub = { agent: { id: 'child', session: { header: { parentSession: 'agent-1' } } }, sessionId: 'child' };
   await read(sub);
-  assert.equal((await update('STATUS: current\nThe dev server uses port 4000.', sub)).ok, true);
+  assert.equal((await update('The dev server uses port 4000.', sub)).ok, true);
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [], 'a delegated session is not a user correction');
 
   await read(exec);
-  assert.equal((await update('STATUS: current\nThe dev server uses port 5000.', exec)).ok, true);
+  assert.equal((await update('The dev server uses port 5000.', exec)).ok, true);
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [saved.file]);
 
   await env.pctx.state._mutate((draft) => {
@@ -57,7 +57,7 @@ test('a body change through memory_update is recorded as a correction; a subagen
 test('buildFocus prioritizes recalled actionable notes and excludes recall-only and idle notes', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
   const store = env.pctx.store;
-  const note = (name, extra = {}) => store.saveEntry({ name, type: 'project', description: name, content: `STATUS: current\n${name} fact.`, ...extra });
+  const note = (name, extra = {}) => store.saveEntry({ name, type: 'project', description: name, content: `${name} fact.`, ...extra });
   const corrected = await note('corrected');
   const broken = await note('broken', { sources: ['missing-file.js'] });
   const brokenRecent = await note('second broken', { sources: ['also-missing.js'] });
@@ -118,7 +118,7 @@ test('the automatic Dream skips with no-focus when nothing names a target', asyn
 
 test('the automatic Dream runs with the focus list', async (t) => {
   const { env, starts } = await schedulerEnv(t);
-  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', description: 'dev port', content: 'STATUS: current\nPort 3000.' });
+  const saved = await env.pctx.store.saveEntry({ name: 'port', type: 'project', description: 'dev port', content: 'Port 3000.' });
   await env.pctx.state.noteCorrected(saved.file);
   turnEnd(env);
   await waitFor(() => starts.length === 1);
@@ -187,7 +187,7 @@ test('cancelling an automatic Dream enters cooldown and prevents immediate re-tr
   env.host.services.agents = { get: (id) => (id === parent.id ? parent : undefined), list: () => [parent] };
   env.host.services.sessionQuery = {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: 1 } }],
-    readSession: async () => ({ events: [{ seq: 0, type: 'user/message', time: Date.now(), data: { message: { role: 'user', content: [{ type: 'text', text: 'Please remember to run npm test.' }] } } }] }),
+    readSession: async () => ({ events: [{ seq: 0, type: 'user/message', time: Date.now(), data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'Please remember to run npm test.' }] } }] }),
   };
   let startedCount = 0;
   let releaseChild;
@@ -236,7 +236,7 @@ test('cancelling an automatic Dream enters cooldown and prevents immediate re-tr
 const NOW = Date.parse('2026-11-13T10:00:00Z');
 const transcript = (tool) => [
   { type: 'user/message', seq: 1, time: NOW - 1000, data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'We deploy with make release. Remember that.' }] } },
-  ...(tool ? [{ type: 'tool/call', seq: 2, time: NOW - 500, data: { id: 'c1', name: tool, arguments: '{}' } }] : []),
+  ...(tool ? [{ type: 'tool/call', seq: 2, time: NOW - 500, data: { callId: 'c1', name: tool, arguments: '{}' } }] : []),
   { type: 'assistant/message', seq: 3, time: NOW, data: { message: { role: 'assistant', content: [{ type: 'text', text: 'Understood: releases use make release.' }] } } },
 ];
 
@@ -304,7 +304,7 @@ test('autoExtractSkipExternal skips a window with mcp or web tool calls and move
 
 test('/memory session isolate on empties the injected snapshot and recall attaches nothing', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project', recallMode: 'model' });
-  await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'STATUS: current\nDeploys use make release.' });
+  await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'Deploys use make release.' });
   const { invokeMemory } = await commandEnvOn(t, env);
   const agentCtx = { systemPrompt: null, handlers: [], on(_event, handler) { this.handlers.push(handler); return () => {}; } };
   let contextText = () => '';
@@ -357,7 +357,7 @@ test('the status payload carries the session switches of the active conversation
 
 test('"not relevant": the route marks the file dismissed for that session', async (t) => {
   const env = await httpEnv(t, { userMemory: 'global' });
-  const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'STATUS: current\nDeploys use make release.' });
+  const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'Deploys use make release.' });
   const res = await callHttp(env, { method: 'POST', path: '/recall-dismiss', body: { sessionId: 's1', file: saved.file } });
   assert.equal(res.statusCode, 200, res.bodyText());
   assert.deepEqual(res.json(), { ok: true, dismissed: true, file: saved.file, scope: 'project', sessionId: 's1' });
@@ -377,7 +377,7 @@ test('"not relevant": the route marks the file dismissed for that session', asyn
 
 test('a dismissed note stays hidden after reopening the conversation, while another session still gets it', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project', recallMode: 'model' });
-  const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'STATUS: current\nDeploys use make release.' });
+  const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'Deploys use make release.' });
   env.host.services.llm.stream = () => streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [saved.file] }) }, { type: 'finish', reason: { kind: 'stop' } }]);
   const reopened = new env.mods.runtime.MemoryRuntime(env.host, env.config);
   const attach = (id) => {

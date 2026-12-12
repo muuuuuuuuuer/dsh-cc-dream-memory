@@ -7,16 +7,18 @@ import { registerScheduler } from '../src/scheduler.js';
 import { toolsEnv } from './v10-helpers.mjs';
 
 const ev = (seq, type, data) => ({ seq, type, data, time: 1796240000000 + seq });
-const user = (seq, id, text) => ev(seq, 'user/message', { message: { id, role: 'user', content: [{ type: 'text', text }] } });
-const call = (seq, id, command) => ev(seq, 'tool/call', { id, name: 'shell', arguments: { command } });
+const user = (seq, id, text) => ev(seq, 'user/message', { source: { kind: 'user' }, id, role: 'user', content: [{ type: 'text', text }] });
+const call = (seq, id, command) => ev(seq, 'tool/call', { callId: id, name: 'shell', arguments: { command } });
 const result = (seq, id, code) => ev(seq, 'tool/result', { message: { toolCallId: id, content: [{ type: 'text', text: '[exit code: ' + code + ']' }] } });
 const exposure = (note, scope = 1) => ({ key: 'id:first', opening: [], execution: [note], failure: { seq: 2, afterSeq: 2, callId: 'initial', scope } });
 const check = 'heron check --env staging';
 const repair = 'heron rebuild --env staging';
 const staged = [user(0, 'first', 'Check the staging release.'), call(1, 'initial', check), result(2, 'initial', 17)];
-const heron = (revision = 'v1') => recalledEvidence({ item: { file: 'project_heron.md', scope: 'project', revision }, mode: 'passages',
+const heron = (revision = 'v1') => recalledEvidence({ item: { file: 'project_heron.md', scope: 'project', revision,
+  frontmatter: { run: [repair], verify: [check] } }, mode: 'passages',
   text: 'HERON-503: Run `' + repair + '`.\nVerify with: `' + check + '`' });
-const local = (file, revision) => recalledEvidence({ item: { file, scope: 'project', revision }, mode: 'passages',
+const local = (file, revision) => recalledEvidence({ item: { file, scope: 'project', revision,
+  frontmatter: { run: ['npm run build:manifest'], verify: ['npm test'] } }, mode: 'passages',
   text: 'LINT-404: Run `npm run build:manifest`.\nVerify with: `npm test`' });
 const localRun = (code) => [user(0, 'first', 'Tests fail with LINT-404.'), call(1, 'initial', 'npm test'), result(2, 'initial', 1),
   call(3, 'fix', 'npm run build:manifest'), result(4, 'fix', 0), call(5, 'chk', 'npm test'), result(6, 'chk', code)];
@@ -211,8 +213,8 @@ test('a Wiki guide citing a note whose recalled step failed is flagged until tha
   const focus = await buildFocus(env.pctx, { onUse: true });
   assert.deepEqual(focus.files, [{ file: 'wiki_heron.md', reason: 'wiki-correction' }, { file, reason: 'execution-feedback' }]);
   assert.match(focus.text, /- wiki_heron\.md: cited notes failed when their recalled step was run, not reviewed yet: project_heron\.md \(session staging-run, seq 4\)/u);
-  // It waits for the same Dream as the note's own review.
-  assert.equal(focus.bypassMinSessions, false);
+  // It is reviewed with the note, in a Dream that starts without waiting for the session and time gates.
+  assert.equal(focus.bypassMinSessions, true);
   await env.pctx.state.markRecallOutcomesReviewed(focus.maintenance);
   assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
 });
@@ -231,12 +233,12 @@ test('a note recalled with the request and run as written records a failure it d
   assert.equal(run([call(1, 'fix', repair), say(2, 'fix', 'HERON-503 stale manifest\n[exit code: 9]')]), null);
   // Not taken on the note's advice: other work first, a step before the note arrived, or the user's own command.
   assert.equal(run([call(1, 'other', 'heron apply-alternative'), result(2, 'other', 0), call(3, 'fix', repair), result(4, 'fix', 9)]), null);
-  assert.equal(run([ev(1, 'tool/call', { id: 'fix', name: 'shell', step: 0, arguments: { command: repair } }), result(2, 'fix', 9)],
+  assert.equal(run([ev(1, 'tool/call', { callId: 'fix', name: 'shell', step: 0, arguments: { command: repair } }), result(2, 'fix', 9)],
     opening(heron(), 1)), null);
   assert.equal(executionFeedback([user(0, 'first', 'Please run `' + repair + '`.'), call(1, 'fix', repair), result(2, 'fix', 9)],
     opening(heron())), null);
   // Two recalled notes with the same command: no single note to blame.
   assert.equal(run([call(1, 'fix', repair), result(2, 'fix', 9)],
-    { key: 'id:first', opening: [heron(), recalledEvidence({ item: { file: 'project_other.md', scope: 'project', revision: 'v1' },
+    { key: 'id:first', opening: [heron(), recalledEvidence({ item: { file: 'project_other.md', scope: 'project', revision: 'v1', frontmatter: { run: [repair] } },
       mode: 'passages', text: 'Run `' + repair + '`.' })] }), null);
 });

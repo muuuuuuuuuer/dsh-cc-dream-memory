@@ -23,7 +23,7 @@ async function seed(env) {
       type: 'project',
       name: `note ${index}`,
       description: `budget note ${index} about deploy steps`,
-      content: `STATUS: current\n\nDeploy step ${index} runs npm run build.\n`,
+      content: `\nDeploy step ${index} runs npm run build.\n`,
       source: { via: 'test' },
     });
   }
@@ -112,7 +112,7 @@ test('v23 read budget: a write invalidates the cache so the next read is fresh',
     type: 'project',
     name: first.frontmatter.name,
     description: first.frontmatter.description,
-    body: 'STATUS: current\n\nDeploy step replaced by npm run ship.\n',
+    body: '\nDeploy step replaced by npm run ship.\n',
     source: { via: 'test' },
   });
   const again = await store.readEntry(file, 'project');

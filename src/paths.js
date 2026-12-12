@@ -45,15 +45,6 @@ export function projectPathStem(resolved) {
   return resolved.replace(/^([A-Za-z]):/, '$1').replace(/[\\/]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-/** The directory name produced by releases before the project-root hash. */
-export function legacyProjectSlug(absPath) {
-  const resolved = normalizeDriveLetter(path.resolve(String(absPath ?? '.')));
-  const body = projectPathStem(resolved) || 'root';
-  if (body.length <= 120) return '--' + body + '--';
-  const digest = createHash('sha1').update(resolved).digest('hex').slice(0, 10);
-  return '--' + body.slice(0, 109) + '-' + digest + '--';
-}
-
 /**
  * The root a project directory is named after: symbolic links, junctions and
  * 8.3 short names resolved when the directory exists, the drive letter
@@ -158,19 +149,13 @@ function worktreeMainRoot(worktreeDir) {
   }
 }
 
-/**
- * Find the checkout/working-tree root: the nearest ancestor containing a `.git`
- * directory or file, WITHOUT chasing `commondir` into a bare `.git` directory
- * or a different linked worktree. Used to verify repo-relative `sources` anchors.
- * @param {string} workspaceDir session working directory.
- * @returns {string} absolute checkout root.
- */
-export function resolveWorkspaceRoot(workspaceDir) {
+/** Nearest ancestor holding a `.git` entry; the start directory itself, with `found: false`, when none does. */
+function findGitRoot(workspaceDir) {
   let dir = normalizeDriveLetter(path.resolve(String(workspaceDir ?? '.')));
-  const fallback = dir;
+  const fallback = { root: dir, found: false };
   for (let depth = 0; depth < 30; depth += 1) {
     try {
-      if (fs.existsSync(path.join(dir, '.git'))) return dir;
+      if (fs.existsSync(path.join(dir, '.git'))) return { root: dir, found: true };
     } catch {
       return fallback;
     }
@@ -179,6 +164,17 @@ export function resolveWorkspaceRoot(workspaceDir) {
     dir = parent;
   }
   return fallback;
+}
+
+/**
+ * Find the checkout/working-tree root: the nearest ancestor containing a `.git`
+ * directory or file, WITHOUT chasing `commondir` into a bare `.git` directory
+ * or a different linked worktree. Used to verify repo-relative `sources` anchors.
+ * @param {string} workspaceDir session working directory.
+ * @returns {string} absolute checkout root.
+ */
+export function resolveWorkspaceRoot(workspaceDir) {
+  return findGitRoot(workspaceDir).root;
 }
 
 /**
@@ -189,25 +185,12 @@ export function resolveWorkspaceRoot(workspaceDir) {
  * @returns {string} absolute project root.
  */
 export function resolveProjectRoot(workspaceDir) {
-  let dir = normalizeDriveLetter(path.resolve(String(workspaceDir ?? '.')));
-  const fallback = dir;
-  for (let depth = 0; depth < 30; depth += 1) {
-    try {
-      if (fs.existsSync(path.join(dir, '.git'))) {
-        return normalizeDriveLetter(worktreeMainRoot(dir));
-      }
-    } catch {
-      return fallback;
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  return fallback;
+  const { root, found } = findGitRoot(workspaceDir);
+  return found ? normalizeDriveLetter(worktreeMainRoot(root)) : root;
 }
 
 /** Expand a leading `~` to the user home directory. */
-function expandHome(value, homeDir) {
+export function expandHome(value, homeDir) {
   if (value === '~') return homeDir;
   if (value.startsWith('~/') || value.startsWith('~\\')) return path.join(homeDir, value.slice(2));
   return value;
@@ -280,9 +263,8 @@ export function buildPaths({ memoryRoot = '', homeDir = '', workspaceDir = '.', 
     homes: { home, memoryRoot: root },
     projectRoot,
     workspaceRoot,
-    // Set for a path-derived project only: the root that names the directory,
-    // and the pre-0.33 directory name (see project-dir.js).
-    ...(explicitId === '' ? { canonicalRoot, legacyProjectDirName: legacyProjectSlug(projectRoot) } : {}),
+    // Set for a path-derived project only: the root that names the directory.
+    ...(explicitId === '' ? { canonicalRoot } : {}),
     projectId: explicitId,
     projectDirName,
     ...projectLayout(path.join(root, 'projects', projectDirName)),

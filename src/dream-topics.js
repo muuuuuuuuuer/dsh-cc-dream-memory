@@ -1,6 +1,6 @@
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
 import { ENV_PATTERNS } from './dream-evidence.js';
-import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
 import { scanSecrets } from './secrets.js';
 
 const IMMEDIATE_MEMORY_EN = /(?:^|[.!?]\s*)\s*remember\b|\b(?:please remember|from now on|going forward|for future (?:sessions|runs|tasks)|we (?:decided|agreed|now use)|always (?:use|run)|never (?:use|run))\b|\bcorrection(?:\s+(?:for|to)\s+[^.!?\r\n:：]{1,100})?\s*[:：,，]/iu;
@@ -80,14 +80,11 @@ export function dreamTopicSignals(events, dismissals, after = -1, { lookback = f
     if (event.type === 'tool/call') {
       const name = event.data?.name;
       if (typeof name !== 'string' || isMemoryToolName(name) || isReadOnlyExplorationTool(name)) continue;
-      let args = event.data?.arguments;
-      if (typeof args === 'string' && args.startsWith('{')) {
-        try { args = JSON.parse(args); } catch { continue; }
-      }
-      const command = (typeof args === 'string' ? args : args?.command ?? args?.cmd);
-      const id = toolCallIdOf(event) || event.data?.id;
+      const args = parseToolArguments(event);
+      const command = toolCommandOf(args);
+      const id = toolCallIdOf(event);
       if (id && typeof command === 'string') {
-        const directory = args?.cwd ?? args?.workdir ?? '';
+        const directory = args?.workdir ?? '';
         calls.set(id, { name, command: command.trim().replace(/\s+/gu, ' '), directory });
       }
     }
@@ -107,7 +104,7 @@ export function dreamTopicSignals(events, dismissals, after = -1, { lookback = f
       const { command, name, directory } = call;
       // An exit status or host error is evidence. A tool call alone only records intent.
       const failed = countFailedToolResults([event]) > 0;
-      if (!failed && toolResultExitCode(event) !== 0) continue;
+      if (!failed && toolResultExitCode(event, { ran: true }) !== 0) continue;
       const specific = !GENERIC.test(command);
       const files = (command.match(PATH) ?? []).map((file) => file.replaceAll('\\', '/'));
       if (newEvent) {

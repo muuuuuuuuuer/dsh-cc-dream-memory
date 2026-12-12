@@ -130,7 +130,7 @@ test('auto-extract schedules a continuation after the write cap, even with Dream
     filterSessions: async () => [],
     readSession: async (id) => ({
       session: { id, cwd: env.workspaceDir },
-      events: [{ seq: 5, type: 'user/message', time: Date.now(), data: { message: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'First durable fact. Second durable fact.' }] } } }],
+      events: [{ seq: 5, type: 'user/message', time: Date.now(), data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'First durable fact. Second durable fact.' }] } }],
     }),
   };
   const dispose = registerScheduler(env.host, env.runtime);
@@ -180,7 +180,7 @@ test('scheduler resumes a paused automatic Dream checkpoint instead of deadlocki
   const runDir = path.join(env.pctx.paths.dreamsDir, runId);
   await mkdir(runDir, { recursive: true });
   await writeFile(path.join(runDir, 'manifest.json'), JSON.stringify({
-    kind: 'dream', mode: 'v2', formatVersion: 2, runId, trigger: 'auto', status: 'paused', error: 'subagent-error',
+    kind: 'dream', mode: 'v2', runId, trigger: 'auto', status: 'paused', error: 'subagent-error',
   }), 'utf8');
   await writeFile(path.join(runDir, 'checkpoint.json'), JSON.stringify({
     version: 2, capturedAt: Date.now(), sessionIds: ['s1'], ranges: [{ id: 's1', lastSeq: 1, fingerprint: 'fp', readSeq: null }],

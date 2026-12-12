@@ -9,7 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { checkCitation } from '../src/citation.js';
 import { analyzeClaimSupport, extractValueTokens } from '../src/dream-evidence.js';
-import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
 test('the cited event timestamp supports an observation date and leaves deadlines to the source text', async () => {
   const quote = 'Staging release check returned POLLEN_GATE_READY.';
@@ -36,8 +36,8 @@ test('a cited result carries only its linked command and uses exit codes as exit
   const quote = 'Staging Pollen manifest is stale: POLLEN_GATE_STALE.';
   const command = 'node ops/check-pollen-manifest.mjs --env staging';
   const events = new Map([
-    [0, { seq: 0, type: 'tool/call', data: { name: 'bash', toolCallId: 'other', arguments: { command: 'node ops/unrelated.mjs' } } }],
-    [1, { seq: 1, type: 'tool/call', data: { name: 'bash', toolCallId: 'check', arguments: { command } } }],
+    [0, { seq: 0, type: 'tool/call', data: { name: 'bash', callId: 'other', arguments: { command: 'node ops/unrelated.mjs' } } }],
+    [1, { seq: 1, type: 'tool/call', data: { name: 'bash', callId: 'check', arguments: { command } } }],
     [2, { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'check',
       content: [{ type: 'text', text: quote + '\n[exit code: 17]' }] } } }],
   ]);
@@ -65,7 +65,7 @@ test('a cited result carries only its linked command and uses exit codes as exit
 
 test('Dream citations require an explicit sequence even when the quote occurs at seq 0', async () => {
   const quote = 'Release needs the smoke suite.';
-  const events = new Map([[0, { seq: 0, type: 'user/message', data: { content: quote } }]]);
+  const events = new Map([[0, { seq: 0, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: quote } }]]);
   const source = { session: () => events, requireSeq: true };
   for (const seq of [undefined, null, '', false, [], ' ']) {
     assert.match((await checkCitation({ session_id: 's1', seq, quote }, source)).problem, /needs session_id and seq/u);
@@ -75,7 +75,7 @@ test('Dream citations require an explicit sequence even when the quote occurs at
 
 const event = (seq, type, text, source) => ({
   seq, type, time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: type.split('/')[0], content: [{ type: 'text', text }], ...(source ? { source: { kind: source } } : {}) } },
+  data: eventData(type, { role: type.split('/')[0], content: [{ type: 'text', text }], ...(source ? { source: { kind: source } } : {}) }),
 });
 const USER = 'The release command is pnpm release for production.';
 const PASTED = Array.from({ length: 14 }, (_, i) => `- pasted report line ${i} with enough words to look forwarded`).join('\n');
@@ -109,42 +109,54 @@ async function setup(t, sessions = { s1: [event(0, 'user/message', USER)] }, con
     },
   };
   const run = (options = {}) => env.runtime.dream({ pctx: env.pctx, agent: parent, ...options });
-  const pending = () => env.pctx.state.snapshot().shadowPending;
+  const pending = () => env.pctx.state.snapshot().dreamPending[0];
   return { ...env, parent, starts, sessions, run, pending, child: (fn) => { play = fn; } };
 }
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
 
-test('Dream holds a reversed rule and an environment move expressed by a heading', async (t) => {
-  const negative = 'Never use pnpm publish.';
-  const staging = 'Staging uses pnpm release.';
-  const env = await setup(t, { s1: [event(0, 'user/message', negative), event(1, 'user/message', staging)] });
-  await env.pctx.store.writeRawEntry('project_publish.md', { type: 'project', body: negative });
-  await env.pctx.store.writeRawEntry('wiki_release.md', { description: 'When releasing', body: '## Staging\nUse pnpm release.' });
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    await submit(invoke, [
-      note({ file: 'project_publish.md', body: 'Use pnpm publish.', citations: [cite(0, 'Use pnpm publish.')] }),
-      { file: 'wiki_release.md', op: 'write', body: '## Production\nUse pnpm release.', citations: [cite(1, staging)] },
-    ]);
-  });
-  const run = await env.run();
-  assert.equal(run.ready, true, run.error);
-  const proofs = new Map(env.pending().proofs.map((proof) => [proof.file, proof]));
-  assert.ok(proofs.get('project_publish.md').impactKinds.includes('rule-reversal'));
-  assert.match(proofs.get('project_publish.md').unsupportedClaims.join(), /opposite rule/u);
-  assert.ok(proofs.get('wiki_release.md').impactKinds.includes('scope-change'));
-  assert.match(proofs.get('wiki_release.md').unsupportedClaims.join(), /different environment/u);
-  const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId });
-  assert.equal(switched.error, 'evidence-required');
-  assert.equal((await env.pctx.store.readEntry('project_publish.md')).body, negative);
-  assert.match((await env.pctx.store.readEntry('wiki_release.md')).body, /## Staging/u);
+test('use fields of a new note are checked like added lines; edited files and event dates back their values', async () => {
+  const quote = 'Manifest rebuilt.';
+  const events = new Map([
+    [1, { seq: 1, type: 'tool/call', data: { name: 'apply_patch', callId: 'p',
+      arguments: { input: '*** Begin Patch\n*** Update File: src/foo.js\n@@\n-a\n+b\n*** End Patch' } } }],
+    [2, { seq: 2, type: 'tool/result', time: new Date(2026, 11, 2, 12).getTime(),
+      data: { message: { toolCallId: 'p', content: [{ type: 'text', text: 'Done. ' + quote }] } } }],
+  ]);
+  const { evidence } = await checkCitation({ session_id: 'test', seq: 2, quote }, { session: () => events });
+  assert.deepEqual(evidence.editedFiles, ['src/foo.js']);
+  const review = (input) => analyzeClaimSupport({ quotes: [evidence], ...input });
+  const fresh = review({ after: 'Rebuild the manifest.', afterUse: { kind: 'procedure', env: ['staging'], edit: ['./src/foo.js'] } });
+  assert.deepEqual(fresh.unsupportedClaims, []);
+  assert.equal(fresh.impactKinds.includes('scope-change'), false);
+  assert.match(review({ after: 'Rebuild the manifest.', afterUse: { kind: 'procedure', run: ['heron rebuild --force'] } })
+    .unsupportedClaims.join(), /heron rebuild --force/u);
+  assert.ok(review({ before: 'Rebuild the manifest.', after: 'Rebuild the manifest.', beforeUse: { env: ['staging'] },
+    afterUse: { env: ['production'] } }).impactKinds.includes('scope-change'));
+  assert.deepEqual(review({ after: 'The 2026-12-02 run rebuilt the manifest.' }).unsupportedClaims, []);
 });
 
-test('claim support links values to their own environment inside a multi-environment quote', () => {
+test('dream_read_note shows the use fields and the outcome record a change may cite', async (t) => {
+  const env = await setup(t);
+  const file = 'project_heron.md';
+  await env.pctx.store.writeRawEntry(file, { type: 'project', description: 'Heron staging recovery', body: 'Run the rebuild.',
+    use: { kind: 'procedure', env: ['staging'], run: ['heron rebuild --env staging'] } });
+  const { revision } = await env.pctx.store.readEntry(file);
+  await env.pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, { revision, receipt: 'r1', environment: 'staging',
+    evidence: { sessionId: 's1', seq: 4 }, record: { action: { command: 'heron rebuild --env staging', exitCode: 19 } } });
+  let page = '';
+  env.child(async (invoke) => {
+    page = await invoke('dream_read_note', { file });
+  });
+  await env.run({ noSessions: true });
+  const [header, ...rest] = page.split('\n');
+  assert.deepEqual(JSON.parse(header).use, { kind: 'procedure', env: ['staging'], run: ['heron rebuild --env staging'] });
+  assert.match(rest.join('\n'), /^Outcome record \(cite a line as \{outcome: "project_heron\.md", quote\}\):\nfailed recalled action or verification in staging \(session s1, seq 4\): ran "heron rebuild --env staging" \(exit 19\)/u);
+  assert.match(rest.join('\n'), /---\nRun the rebuild\.$/u);
+});
+
+test('claim support ignores formatting and accepts values split across quotes', () => {
   const quotes = [{ quote: 'Staging uses Pine. Production uses Aurora-Prod.' }];
-  assert.match(analyzeClaimSupport({ after: 'Production uses Pine.', quotes }).unsupportedClaims.join(), /Pine/u);
-  assert.deepEqual(analyzeClaimSupport({ after: 'Staging uses Pine.', quotes }).unsupportedClaims, []);
   const format = analyzeClaimSupport({ before: '## Notes\nUse pnpm release.', after: '## Targets\nUse pnpm release.', quotes });
   assert.equal(format.highImpact, false);
   assert.deepEqual(format.unsupportedClaims, []);
@@ -293,7 +305,7 @@ test('a citation needs an offered session, an existing event and a long enough q
     await invoke('dream_submit', { changes: [], done: true });
   });
   await env.run();
-  assert.equal(env.pending(), null);
+  assert.equal(env.pending(), undefined);
 });
 
 test('a host-injected event cannot be cited', async (t) => {
@@ -310,7 +322,7 @@ test('a host-injected event cannot be cited', async (t) => {
   await env.run();
   assert.match(replies[0], /event 1 of s1 is host-injected context/u);
   assert.match(replies[1], /event 2 of s1 is host-injected context/u);
-  assert.equal(env.pending(), null);
+  assert.equal(env.pending(), undefined);
 });
 
 test('who said it is recorded: user, user-pasted and assistant', async (t) => {
@@ -366,7 +378,7 @@ test('a session counts as reviewed when read to its end or screened; the rest st
     s3: [event(0, 'user/message', 'Another request nobody opened.')],
     s4: long,
     s5: long,
-  }, { dreamMaxTasks: 5 });
+  }, { dreamMaxSessions: 5 });
   let partial;
   env.child(async (invoke) => {
     await invoke('dream_read_session', { session_id: 's1' });
@@ -577,7 +589,7 @@ test('a page that changed in the copy without a recorded citation still needs co
 });
 
 test('with a cap of one, a suspect note\'s source session gets the slot only when no recent session waits', async (t) => {
-  const env = await setup(t, { s0: [event(0, 'user/message', USER)] }, { dreamMaxTasks: 1 });
+  const env = await setup(t, { s0: [event(0, 'user/message', USER)] }, { dreamMaxSessions: 1 });
   env.child(async (invoke) => { await invoke('dream_submit', { changes: [], done: true, skipped_sessions: ['s0'] }); });
   await env.run();
   await env.pctx.store.saveEntry({ name: 'Release', type: 'project', description: 'How releases run', content: 'Production uses make release.', source: { via: 'test', sessionId: 's0' } });

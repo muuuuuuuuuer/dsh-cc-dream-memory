@@ -11,6 +11,7 @@
  */
 import { isInjectedEvent } from './citation.js';
 import { buildSessionTranscript, isMemoryToolName, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
+import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
 import { memoryHash } from './write-review.js';
 
@@ -28,11 +29,6 @@ function iso(time) {
   const stamp = Number(time);
   const date = new Date(stamp);
   return stamp > 0 && isDate(date.getTime()) ? date.toISOString().slice(0, 10) : 'unknown date';
-}
-
-function oneLine(value, max) {
-  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /** A snippet the child may see: one short line, or a note that it was left out. */
@@ -135,8 +131,7 @@ export function createDreamSearch({ sessionQuery, allowed, offered, remember, si
   const isMemoryToolEvent = (event, memoryCallIds) => {
     if (!event || (event.type !== 'tool/call' && event.type !== 'tool/result')) return false;
     const data = event.data ?? {};
-    const names = [data.name, data.toolName, data.message?.toolName];
-    if (names.some(isMemoryToolName)) return true;
+    if (isMemoryToolName(data.name)) return true;
     if (event.type === 'tool/result' && memoryCallIds) {
       const id = toolCallIdOf(event);
       if (id !== '' && memoryCallIds.has(id)) return true;

@@ -72,8 +72,6 @@ export function currentFactsInContext(body) {
 
 /** Inline history bullet written by a correction. */
 export const SUPERSEDED_LINE_RE = /^\s*[-*]\s+Superseded:/iu;
-/** A derived line that keeps two values the host could not reconcile. */
-export const CONFLICT_LINE_RE = /^\s*[-*]\s+CONFLICT:/iu;
 
 /** Heading that starts a history section; everything after it is history. */
 export const HISTORY_HEADING_RE = /^##\s+history\s*$/iu;
@@ -235,23 +233,8 @@ export function* memoryBodyLines(body) {
   }
 }
 
-/** The one status line that marks a page as the active value. */
-export const CURRENT_STATUS_LINE = 'STATUS: current';
-
-/**
- * Stamp a body the user just put into force. Idempotent: a body that already
- * declares `STATUS: current` is returned unchanged.
- * @param {unknown} content
- * @returns {string}
- */
-export function ensureCurrentStatus(content) {
-  const text = String(content ?? '').replace(/\r\n?/g, '\n');
-  if ([...memoryBodyLines(text)].some(({ line, fenced }) => !fenced && /^\s*status:\s*current\s*$/iu.test(line))) return text;
-  return `${CURRENT_STATUS_LINE}\n${text.replace(/^\n+/, '')}`;
-}
-
 /** Metadata labels the host owns; they describe the page, not the world. */
-const FACT_METADATA_RE = /^\s*(?:STATUS|VERIFIED(?:\s+AGAINST)?|USER\s+CONFIRMED|CONFIRMED|Superseded|Created|Updated|Source|Scope|Type|Date)\s*:/iu;
+const FACT_METADATA_RE = /^\s*(?:VERIFIED(?:\s+AGAINST)?|USER\s+CONFIRMED|CONFIRMED|Superseded|Created|Updated|Source|Scope|Type|Date)\s*:/iu;
 // Same link-only shapes the write gate treats as structure (dream-write-evidence):
 // `[[a]]`, `- [[a]] [[b]]`, `Related: [[a]] [[b]]`, `See also: [[a]]`.
 const LINK_ONLY_RE = /^(?:(?:Related|See also):\s*|[-*]\s*)?(?:\[\[[^\]\n]+\]\]\s*)+$/iu;
@@ -270,58 +253,72 @@ export function currentBody(body) {
   return kept.join('\n');
 }
 
+/** Page statuses, set in frontmatter (`status`); a page without one is current. */
+export const MEMORY_STATUSES = ['current', 'superseded', 'retired', 'historical'];
 /** Statuses whose pages are history, not a value the user relies on now. */
-export const CURRENTNESS_EXCLUDED = ['stale', 'superseded', 'disputed', 'review-needed', 'retired', 'historical'];
+export const CURRENTNESS_EXCLUDED = MEMORY_STATUSES.filter((status) => status !== 'current');
 
 /**
- * The page-level status marker Dream v2 writes; a page without one is current.
- * @param {unknown} body
+ * The page status. `source` is a frontmatter bag, a listing entry, or a note read
+ * with `store.readEntry` (its `frontmatter`).
+ * @param {{status?:unknown, frontmatter?:{status?:unknown}}|null|undefined} source
  * @returns {string}
  */
-export function memoryStatusOf(body) {
-  let status;
-  let opening = true;
-  for (const { line, fenced } of memoryBodyLines(body)) {
-    if (fenced) continue;
-    if (HISTORY_HEADING_RE.test(line.trim())) break;
-    const rawStatus = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
-    // Some extracted notes write the archival marker as a Markdown title,
-    // immediately below the host's current marker or at the top of the note.
-    const archiveHeading = opening && /^\s*#{1,6}\s+STATUS:\s*(historical|retired)\b/iu.exec(line);
-    const match = rawStatus || archiveHeading;
-    if (match) {
-      const value = match[1].toLowerCase();
-      if (status === undefined || (status === 'current' && (value === 'historical' || archiveHeading))) status = value;
-    } else if (line.trim() !== '') {
-      if (status !== undefined) break;
-      opening = false;
-    }
+export function memoryStatusOf(source) {
+  const status = String(source?.frontmatter?.status ?? source?.status ?? '').trim().toLowerCase();
+  return MEMORY_STATUSES.includes(status) ? status : 'current';
+}
+
+/**
+ * The frontmatter lifecycle fields of a bag, without the defaults.
+ * @param {Record<string, unknown>} [data]
+ * @returns {{status?:string, valid_from?:string, superseded_by?:string}}
+ */
+export function lifecycleOf(data) {
+  const out = {};
+  const status = memoryStatusOf(data);
+  if (status !== 'current') out.status = status;
+  for (const key of ['valid_from', 'superseded_by']) {
+    const value = String(data?.[key] ?? '').replace(/\s+/gu, ' ').trim();
+    if (value !== '') out[key] = value;
   }
-  return status ?? 'current';
+  return out;
+}
+
+/**
+ * Validate a write's `lifecycle` argument. Undefined keeps the note's fields;
+ * an object replaces all of them (`status: current` clears the status).
+ * @param {unknown} value
+ * @returns {{status?:string, valid_from?:string, superseded_by?:string}|undefined}
+ */
+export function normalizeLifecycle(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('lifecycle must be an object');
+  const status = String(value.status ?? 'current').trim().toLowerCase();
+  if (!MEMORY_STATUSES.includes(status)) throw new Error(`status must be ${MEMORY_STATUSES.join(', ')}`);
+  return lifecycleOf({ ...value, status });
 }
 
 /**
  * True when a page may enter default retrieval (search, recall, model reads).
  * Excluded pages stay reachable through an explicit history read.
- * @param {unknown} body
+ * @param {Parameters<typeof memoryStatusOf>[0]} source
  * @returns {boolean}
  */
-export function isCurrentPage(body) {
-  return !CURRENTNESS_EXCLUDED.includes(memoryStatusOf(body));
+export function isCurrentPage(source) {
+  return !CURRENTNESS_EXCLUDED.includes(memoryStatusOf(source));
 }
 
 /**
  * The status a write would give its page when that hides the page from the
- * index and recall; '' otherwise. The first `STATUS:` line decides for the
- * whole page, so a body that is the current decision but opens with
- * `STATUS: superseded` vanishes. A page that was already hidden stays as it is.
- * @param {unknown} before the page body before the write (undefined for a new page).
- * @param {unknown} after the page body the write would leave.
+ * index and recall; '' otherwise. A page that was already hidden stays as it is.
+ * @param {Parameters<typeof memoryStatusOf>[0]} before the page before the write (undefined for a new page).
+ * @param {string} after the status the write would leave.
  * @returns {string}
  */
 export function statusHidingPage(before, after) {
-  const status = memoryStatusOf(after);
-  if (!CURRENTNESS_EXCLUDED.includes(status)) return '';
+  const status = MEMORY_STATUSES.includes(after) ? after : 'current';
+  if (status === 'current') return '';
   return before !== undefined && !isCurrentPage(before) ? '' : status;
 }
 
@@ -334,5 +331,5 @@ export function statusHidingMessage(status, canRetire = true) {
   const guidance = canRetire
     ? 'To retire a page, delete it with moved_to or merges; to record an old value, put it under ## History. Set retire: true only if you mean to hide this page.'
     : 'To retire a page, delete it with memory_update (delete: true); to replace a passage while keeping the old value in History, use memory_update with old_text.';
-  return `STATUS: ${status} would hide this whole page from the index and recall (the first STATUS line decides for the page). ${guidance}`;
+  return `status: ${status} would hide this whole page from the index and recall. ${guidance}`;
 }

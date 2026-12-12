@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { createMemoryPlugin } from '../index.js';
 import { buildPaths, projectDirNameOf, resolveProjectRoot, resolveWorkspaceRoot } from '../src/paths.js';
 import { MemoryStore, slugify } from '../src/store.js';
-import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 import { composeCorrection } from '../src/write-review.js';
 import { expandQueryTerms } from '../src/recall-aliases.js';
 import { searchTokens } from '../src/store-search.js';
@@ -62,7 +61,7 @@ test('security: citation enforces normalized minimum length and preserves numeri
   assert.equal(normalizeForMatch('exit code -1'), 'exitcode-1');
 
   const events = new Map([
-    [1, { seq: 1, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'a simple message with letter a' }] } }],
+    [1, { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'a simple message with letter a' }] } }],
   ]);
   const padded = await checkCitation(
     { session_id: 's1', seq: 1, quote: '``` a ```' },
@@ -99,7 +98,7 @@ test('security: HTTP rejects Origin: null, cross-port localhost, and cross-site 
 test('dream-search excludes memory_* tool calls/results from search hits', async () => {
   const events = [
     { seq: 1, type: 'tool/result', data: { name: 'memory_read', content: [{ type: 'text', text: 'stale token xyz' }] } },
-    { seq: 2, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'real user message xyz' }] } },
+    { seq: 2, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'real user message xyz' }] } },
   ];
   const sessionQuery = {
     readEvent: async ({ seq }) => ({ target: events.find((e) => e.seq === seq), events }),
@@ -224,20 +223,10 @@ test('dispose: aborts background Dream/extract BEFORE releasing subagent confine
   assert.ok(order.indexOf('abortBackground') < order.indexOf('release-restrict'));
 });
 
-test('applicability, write-review, aliases, store-search, sources, and service search all work cleanly', async (t) => {
-  // 1. Applicability without Memory kind, Chinese negations, Chinese component, and multi-section notes
-  assert.equal(evaluateApplicability(memoryUseRules('Applies when: staging'), { query: 'deploy to production' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(memoryUseRules('Applies when: staging')).verdict, 'usable');
-  assert.equal(evaluateApplicability(memoryUseRules('适用条件：仅限非生产环境'), { query: '线上发布失败' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(memoryUseRules('适用条件：组件：支付服务'), { query: '组件：订单服务' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(
-    memoryUseRules('## Staging\nApplies when: staging\n\n## Prod\nApplies when: production'),
-    { query: 'production command' },
-  ).verdict, 'usable');
-
+test('write-review, aliases, store-search, sources, and service search all work cleanly', async (t) => {
   // 2. composeCorrection preserves structured Chinese & English headers
   const corrected = composeCorrection({
-    existingBody: 'STATUS: current\nOld value\nMemory kind: procedure\nVerify with: run smoke test\n适用条件：预发布',
+    existingBody: 'Old value\nMemory kind: procedure\nVerify with: run smoke test\n适用条件：预发布',
     content: 'New value',
   });
   assert.match(corrected.content, /Memory kind: procedure/u);

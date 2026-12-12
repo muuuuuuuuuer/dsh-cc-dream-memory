@@ -19,7 +19,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { VERSION, buildHealth } from './meta.js';
 import { buildIdentity } from './build-id.js';
-import { evidenceSessionReader, memorySourceStatus } from './memory-source-policy.js';
+import { memorySourceStatus } from './memory-source-policy.js';
 import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from './import-export.js';
 import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js';
 import { listSwitches } from './dream.js';
@@ -36,12 +36,14 @@ import {
   secretScanMode,
   secretWarnings,
 } from './secrets.js';
-import { NOTE_TYPES, WIKI_INDEX_FILE, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, isWikiName, MemoryStore, entryVersion, isMemoryNoteFile, mapNoteFiles, normalizeScope } from './store.js';
+import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiFile, isWikiName, MemoryStore, entryVersion, isMemoryNoteFile, mapNoteFiles, normalizeScope } from './store.js';
 import { memoryHash } from './write-review.js';
-import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
+import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, memoryStatusOf, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { matchesRecord, readLedger, recordVerifiedEntry, removeVerification } from './verification-ledger.js';
 import { resolveEffectiveTrust } from './trust.js';
 import { pendingCounterexamples, verifiedEnvironments } from './recall-outcomes.js';
+import { readMetrics } from './metrics.js';
+import { isInside } from './paths.js';
 
 /**
  * Version of the data contract between this backend and client.js. The page
@@ -74,7 +76,7 @@ export const CONFIG_FIELDS = Object.freeze([
   'userMemory',
   'autoExtractSkipExternal',
   'dreamAllowDelete',
-  'dreamMaxTasks',
+  'dreamMaxSessions',
   'wikiPageMaxChars',
   'wikiTotalMaxChars',
   'dreamYieldToSubagents',
@@ -93,7 +95,6 @@ export const STATE_FIELDS = Object.freeze([
   'lastDreamSummary',
   'lastDreamSessions',
   'lastDreamOps',
-  'shadowPending',
   'lastDreamDecision',
   'lastError',
   'consecutiveFailures',
@@ -159,7 +160,7 @@ function pick(source, fields) {
 }
 
 /** Convert any result into lossless JSON. */
-function lossless(value) {
+export function lossless(value) {
   try {
     const text = JSON.stringify(value ?? null);
     return text === undefined ? null : JSON.parse(text);
@@ -190,6 +191,7 @@ export async function recordUserConfirmedSave({ store, scope = 'project', file, 
       name: entry.name ?? '',
       description: entry.description ?? '',
       bodyHash: entry.bodyHash,
+      rulesHash: entry.rulesHash,
     });
     return record ? 'recorded' : 'pending';
   } catch {
@@ -225,12 +227,41 @@ export async function readNoteBodies(store, entries, scope = 'project') {
 }
 
 /**
- * Trust facts for the UI, per entry: the explicit `STATUS:` marker, whether the
+ * Trust facts for the UI, per entry: whether the
  * page is current, whether the host ledger verified exactly this content (or
  * verified an older version). Read-only; an unreadable page reports as
  * unverified.
  * @returns {Promise<object[]>}
  */
+/**
+ * The six counts `/memory status` shows, all from data already kept: repeated corrections, the
+ * outcomes of enforced rules, the two positive counts (kept apart), the recall funnel, Dream's
+ * run results with their raw error codes, and Wiki health.
+ */
+export function statusMeasures({ snapshot = {}, metrics = { entries: {} }, dreamRuns = [], wiki = {} } = {}) {
+  const rows = Object.values(snapshot.recallOutcomes ?? {});
+  const sum = (key) => rows.reduce((total, row) => total + (Number(row[key]) || 0), 0);
+  const counters = snapshot.counters ?? {};
+  const finished = dreamRuns.filter((run) => ['done', 'failed'].includes(run?.status));
+  const errors = {};
+  for (const run of finished.filter((item) => item.status === 'failed')) {
+    const code = run.errorDetail?.code || run.error || 'unknown';
+    errors[code] = (errors[code] ?? 0) + 1;
+  }
+  const chars = Number(wiki.chars) || 0;
+  return {
+    repeatedCorrections: rows.filter((row) => (Number(row.contradicted) || 0) >= 2).length,
+    blocks: { denied: counters.blockDenied ?? 0, rerouted: counters.blockRerouted ?? 0, recovered: counters.blockRecovered ?? 0,
+      stillFailing: counters.blockStillFailing ?? 0, wrong: counters.blockWrong ?? 0, held: counters.blockHeld ?? 0 },
+    positive: { followedAndPassed: sum('followed'), followedAfterEarlierFailure: sum('followedAfterFailure'), originalCheckRecovered: sum('recovered') },
+    funnel: { recalled: Object.values(metrics.entries ?? {}).reduce((total, row) => total + (Number(row.recalls) || 0), 0),
+      acted: sum('executed') + sum('helped') + sum('failed') + sum('followed'), passed: sum('helped') + sum('followed'), failed: sum('failed') },
+    dream: { runs: finished.length, succeeded: finished.length - Object.values(errors).reduce((total, count) => total + count, 0), errors },
+    wiki: { pages: Number(wiki.pages) || 0, charsPerNoteChars: Number(wiki.notesChars) > 0 ? Number((chars / wiki.notesChars).toFixed(2)) : null,
+      invalidFacts: (wiki.health ?? []).filter(({ kind }) => ['needs-review', 'broken-link', 'stale'].includes(kind)).length },
+  };
+}
+
 export async function annotateTrust(store, entries, { scope = 'project', bodies, projectRoot = '', recallOutcomes } = {}) {
   const list = Array.isArray(entries) ? entries : [];
   const ledger = await readLedger(store, scope);
@@ -244,15 +275,6 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
         body = typeof read?.body === 'string' ? read.body : '';
       } catch {
         body = null;
-      }
-    }
-    let status = '';
-    for (const { line, fenced } of memoryBodyLines(body ?? '')) {
-      if (fenced) continue;
-      const marker = /^\s*STATUS:\s*([a-z-]+)/iu.exec(line);
-      if (marker) {
-        status = marker[1].toLowerCase();
-        break;
       }
     }
     const record = ledger.entries[entry.file];
@@ -292,8 +314,8 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       : null;
     const annotated = {
       ...entry,
-      status,
-      current: body === null ? true : isCurrentPage(body),
+      status: memoryStatusOf(entry),
+      current: body === null ? true : isCurrentPage(entry),
       verified: trusted ? { date: String(record.date ?? ''), source: String(record.source ?? '') } : null,
       verifiedOutdated: Boolean(record) && !trusted,
       verificationKind,
@@ -305,11 +327,6 @@ export async function annotateTrust(store, entries, { scope = 'project', bodies,
       effectiveTrust: resolveEffectiveTrust(annotated),
     };
   });
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 /** Last `count` non-empty lines of a text file ('' when the file is absent). */
@@ -410,14 +427,14 @@ async function readRestoreBytes(file, { optional = false } = {}) {
 
 /**
  * Resolve one backup batch under `<projectDir>/.dreams/`: Dream switch batches store notes inside
- * `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`). `shadow/` and Dream run directories are never backups.
+ * `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`). Dream run directories are never backups.
  */
 async function resolveBackupBatch(baseDir, id, dirInfo) {
-  if (typeof baseDir !== 'string' || baseDir === '' || typeof id !== 'string' || id === '' || id === 'shadow') {
+  if (typeof baseDir !== 'string' || baseDir === '' || typeof id !== 'string' || id === '') {
     return null;
   }
   const dir = path.resolve(baseDir, id);
-  if (!isInside(baseDir, dir)) return null;
+  if (!isInside(baseDir, dir) || path.resolve(dir) === path.resolve(baseDir)) return null;
   let info = dirInfo;
   if (!info) {
     try {
@@ -773,13 +790,12 @@ export function createStatusService(runtime) {
       const cited = await assertWikiDeletes(store, sources.map(({ file }) => file));
       const sections = [];
       const history = [];
-      const evidenceOf = evidenceSessionReader(pctx.paths);
       const evidenceSessions = new Set();
       const anchors = normalizeSources(sources.flatMap(({ frontmatter }) => frontmatter.sources ?? []));
       const sourceVersions = new Map();
       for (const entry of sources) {
         if (entry.frontmatter.source_session) evidenceSessions.add(entry.frontmatter.source_session);
-        for (const id of await evidenceOf(entry)) evidenceSessions.add(id);
+        for (const id of entry.evidenceSessions) evidenceSessions.add(id);
         for (const [source, version] of Object.entries(parseSourceVersions(entry.frontmatter.source_versions))) {
           const [anchor] = normalizeSources([source]);
           if (!anchors.includes(anchor)) continue;
@@ -790,7 +806,7 @@ export function createStatusService(runtime) {
         }
         const heading = `## Source: ${entry.frontmatter.name}`;
         const text = stripVerification(entry.body);
-        if (isCurrentPage(text)) {
+        if (isCurrentPage(entry)) {
           sections.push(`${heading}\n\n${currentBody(text).trim()}`);
           const lines = [...memoryBodyLines(text)];
           const index = lines.findIndex(({ line, fenced }) => !fenced && HISTORY_HEADING_RE.test(line.trim()));
@@ -965,11 +981,11 @@ export function createStatusService(runtime) {
   /**
    * Import a Claude Code memory directory or full plugin backup through `src/import-export.js`.
    * @param {object} pctx
-   * @param {{sourceDir?:string,path?:string,format?:'auto'|'claude'|'full',overwrite?:boolean}} [request]
+   * @param {{sourceDir?:string,format?:'auto'|'claude'|'full',overwrite?:boolean}} [request]
    */
   async function importMemory(pctx, request = {}) {
     const store = requireStore(pctx);
-    const sourceDir = String(request?.sourceDir ?? request?.path ?? '').trim();
+    const sourceDir = String(request?.sourceDir ?? '').trim();
     if (sourceDir === '') throw coded('invalid-path', 'a source directory path is required');
     const requestedFormat = String(request?.format ?? 'auto').toLowerCase();
     if (!['auto', 'claude', 'full'].includes(requestedFormat)) {
@@ -1031,11 +1047,11 @@ export function createStatusService(runtime) {
    * Export this project's memory into a Claude Code layout or full plugin backup through
    * `src/import-export.js`.
    * @param {object} pctx
-   * @param {{targetDir?:string,path?:string,format?:'claude'|'full'}} [request]
+   * @param {{targetDir?:string,format?:'claude'|'full'}} [request]
    */
   async function exportMemory(pctx, request = {}) {
     const store = requireStore(pctx);
-    const targetDir = String(request?.targetDir ?? request?.path ?? '').trim();
+    const targetDir = String(request?.targetDir ?? '').trim();
     if (targetDir === '') throw coded('invalid-path', 'a target directory path is required');
     const format = String(request?.format ?? 'claude').toLowerCase();
     if (!['claude', 'full'].includes(format)) {
@@ -1128,11 +1144,6 @@ export function createStatusService(runtime) {
       version: VERSION,
       uiApi: UI_API,
       build: buildIdentity(),
-      capabilities: {
-        dreamPipeline: 'v2',
-        dreamRuns: true,
-        explicitSaveLedger: true,
-      },
       project: {
         projectRoot: String(pctx?.paths?.projectRoot ?? ''),
         memoryDir: String(pctx?.paths?.memoryDir ?? ''),
@@ -1166,6 +1177,7 @@ export function createStatusService(runtime) {
         return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId), ...(lastRecall ? { lastRecall } : {}) } };
       })()),
       state: stateView,
+      measures: statusMeasures({ snapshot, metrics: await readMetrics(pctx?.paths).catch(() => ({ entries: {} })), dreamRuns, wiki }),
       dreamRuns,
       ...(dreamTasks === undefined ? {} : { dreamTasks }),
       changelogTail,
@@ -1187,7 +1199,7 @@ export function createStatusService(runtime) {
       config,
       index: pick(index, ['lines', 'overflow']),
       entryCount: entries.length,
-      needsReview: Boolean(pctx.state?.snapshot()?.shadowPending?.dir),
+      needsReview: Boolean(pctx.state?.snapshot()?.dreamPending?.length),
     };
   }
 
@@ -1389,6 +1401,16 @@ export function createStatusService(runtime) {
       case 'discard':
         return { ok: true, result: lossless(await rt.discardDream({ pctx, agent, runId })) };
       case 'undo': {
+        // The user's own latest correction comes back first; Dream's batch is the next undo.
+        const correction = await pctx.state?.takeUserCorrection?.();
+        if (correction) {
+          const restored = [];
+          for (const { file, hash } of correction.files) {
+            if (await pctx.store.restoreFromHistory(file, { expectedHash: hash }).catch(() => false)) restored.push(file);
+          }
+          invalidateAll('correction-undo');
+          return { ok: true, result: { ok: restored.length > 0, correction: restored, ...(restored.length === 0 ? { error: 'correction-changed-since' } : {}) } };
+        }
         const result = await rt.undoLastDream(pctx, { agent });
         invalidateAll('dream-undo');
         return { ok: true, result: lossless(result) };
@@ -1458,7 +1480,7 @@ export function createStatusService(runtime) {
       throw coded('unavailable', `the ${kind} directory is unavailable`);
     }
     const batchDir = path.resolve(baseDir, id);
-    if (!isInside(baseDir, batchDir)) throw coded('invalid-id', `unknown ${kind}: ${id}`);
+    if (!isInside(baseDir, batchDir) || path.resolve(batchDir) === path.resolve(baseDir)) throw coded('invalid-id', `unknown ${kind}: ${id}`);
     let info;
     try {
       info = await fs.lstat(batchDir);

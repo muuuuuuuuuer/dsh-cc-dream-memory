@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** Data schema version written by `src/state.js`; readers tolerate older/missing. */
+/** Data schema version written by `src/state.js`, reported in the health block. */
 export const DATA_SCHEMA = 1;
 
 function readPackageVersion() {
@@ -63,12 +63,11 @@ export async function buildHealth({ runtime, projectContext, rules, entries } = 
   }
   try {
     const snapshot = projectContext?.state?.snapshot() ?? {};
-    if (projectContext?.paths?.pre033Warning) warnings.push(projectContext.paths.pre033Warning);
     if (projectContext?.state?.flagsUnavailable || runtime?.sourceState?.()?.flagsUnavailable) {
       warnings.push('session privacy settings could not be read; affected memory operations are paused');
     }
     if (snapshot && snapshot.lastError) warnings.push(`last dream failed: ${String(snapshot.lastError).slice(0, 200)}`);
-    if (snapshot && snapshot.shadowPending) warnings.push('a dream result is waiting for the human to switch to it or discard it');
+    if (snapshot?.dreamPending?.length) warnings.push('a dream result is waiting for the human to switch to it or discard it');
     // An unreadable state file was replaced by a fresh one (queue and cursors restart;
     // session privacy flags are kept in their own file). Shown for two weeks.
     const recovery = snapshot?.stateRecovery;
@@ -103,26 +102,3 @@ export async function buildHealth({ runtime, projectContext, rules, entries } = 
     services,
   };
 }
-
-// v0.5.0: version is read from package.json at module load; reload picks it up.
-// v0.6.0: bump triggers module re-import on plugin reload.
-// v0.7.0: metrics/cost batch.
-// v0.8.0: v9 P0 semantics (policy/identity/refresh/readiness/cost modes).
-// v0.9.0: v10 P1 fixes (undo/edit/search/metrics/import-export/lock/digest).
-// v0.10.0: v11 user six-step batch (undo safety/prompt/tools/http/secrets).
-// v0.10.1: v12 review fixes (live config, confirm, rollback, lastPlan, session leak, history, user scope, prompt).
-// v0.10.2: UI design frozen (client.js/locale/icon + .ui-freeze.json guard).
-// v0.10.3: Dream rename (UI-FREEZE approved) + /bridge recovery + /dream command.
-// v0.10.4: fix webserver prefix route (no trailing slash); async /bridge recovery (UI-FREEZE approved: Dream availability).
-// v0.10.5: eval harness (eval/) + eval-only memory_eval_dream (evalMode default false).
-// v0.10.6: eval isolation/snapshot fixes + noSessions pure-dream + harness assertions/frozen manifest.
-// v0.10.7: eval run gates (manifest/tool discovery), validity classification, scoring format/boundary distinction.
-// v0.10.8: Dream input filters injected context, reads tools, adds processed-session watermark; experimental positioning.
-// v0.10.9: worktree shared memory, official budget 200/25KB + tail injection, subagent default off, rename, write-quality rule.
-// v0.10.10: tool-output marker escaping, seq watermark + undo/apply-ops safety, dedup/error tool evidence, probe fix, 96k fair budget, docs/private corrections.
-// v0.10.11: byte-budget head+tail whole lines, commondir worktree identity, atomic rename+content, pending name fix, eval B0 control + open-tool coding scenarios.
-// v0.10.12: escape assistant/tool-call transcript text too, prune probes before minSessions gate, over-budget warning names the human path.
-// v0.10.13: chronological paired tool evidence, corpus watermark persistence + seq reload, recent-user tail guard, docs/eval path cleanup.
-// v0.10.14: all-scenario frozen manifest, open-tool temp git workspaces + objective checks, memory-convention and dream-session scenarios, git identity/budget notice fixes.
-// v0.11.0: Dream reads whole sessions (chunked analysis, verified quotes, watermarks moved only on apply) with an evidence gate; lexical auto recall, memory_update delete, staleness hints.
-// v0.12.0: Dream v2 pipeline (per-session analyzer, host verifier, organizer, coverage), wiki-lite memory pages, knowledge-wiki corpus build and read-only wiki query tools.

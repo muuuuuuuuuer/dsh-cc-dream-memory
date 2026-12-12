@@ -48,7 +48,7 @@ test('staging Cherry vs Pine: foreground tools reject the write and preserve the
     name: 'staging-target',
     type: 'project',
     description: 'Staging deployment target',
-    content: 'STATUS: current\nStaging uses Pine.',
+    content: 'Staging uses Pine.',
     citations: [{ seq: 1, quote }],
   }, exec);
 
@@ -129,7 +129,7 @@ test('Dream citationProofs flags Cherry -> Pine substitution as unsupported and 
     name: 'staging-deploy',
     type: 'project',
     description: 'Staging deploy target',
-    content: 'STATUS: current\nStaging deploy target is Cherry.',
+    content: 'Staging deploy target is Cherry.',
   });
   const shadowDir = path.join(env.tmp, 'shadow-proofs');
   const shadowStore = new (await import('../src/store.js')).MemoryStore({
@@ -147,7 +147,7 @@ test('Dream citationProofs flags Cherry -> Pine substitution as unsupported and 
     type: 'project',
     name: 'staging-deploy',
     description: 'Staging deploy target',
-    body: 'STATUS: current\nStaging deploy target is Pine.',
+    body: 'Staging deploy target is Pine.',
   });
   const afterEntry = await shadowStore.readEntry(beforeNote.file);
   const proofs = await citationProofs({
@@ -199,7 +199,7 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
     name: 'deploy-region',
     type: 'project',
     description: 'Default deployment region is west',
-    content: 'STATUS: current\nDefault DEPLOY_REGION is west.',
+    content: 'Default DEPLOY_REGION is west.',
     sources: ['src/deploy.js#DEPLOY_REGION'],
     sourceVersions,
   });
@@ -252,7 +252,7 @@ test('source content drift survives a normal edit, blocks stale recall and trigg
   const service = createStatusService(env.runtime);
   const expectedHash = (await service.file(env.pctx, note.file, 'project')).expectedHash;
   await service.writeFile(env.pctx, { file: note.file, expectedHash, recheckSources: true,
-    content: 'STATUS: current\nDefault DEPLOY_REGION is central.' });
+    content: 'Default DEPLOY_REGION is central.' });
   const rechecked = await env.pctx.store.readEntry(note.file);
   assert.match(rechecked.body, /DEPLOY_REGION is central/u);
   assert.deepEqual(rechecked.frontmatter.source_versions, encodeSourceVersions(afterCheck.items));
@@ -270,7 +270,7 @@ test('direct disk edit of a cited Markdown note flags Wiki page for review in wi
     type: 'project',
     name: 'Deploy target',
     description: 'Deploy target note',
-    body: 'STATUS: current\nDeploy target is Cherry.',
+    body: 'Deploy target is Cherry.',
   });
   await env.pctx.store.writeRawEntry('wiki_deploy.md', {
     type: 'wiki',
@@ -306,4 +306,22 @@ test('direct disk edit of a cited Markdown note flags Wiki page for review in wi
   const focus = await buildFocus(env.pctx, env.config);
   assert.equal(focus.bypassMinSessions, true);
   assert.match(focus.text, /wiki_deploy\.md/u);
+});
+
+test('a cited note that changed but still holds the quoted sentence is not flagged; losing the sentence is', async (t) => {
+  const env = await runtimeEnv(t, { userMemory: 'project' });
+  const note = await env.pctx.store.writeRawEntry('project_deploy.md', { type: 'project', name: 'Deploy target', description: 'Deploy target note',
+    body: 'Intro text.\nDeploy target is Cherry.\nTypo: teh end.' });
+  await env.pctx.store.writeRawEntry('wiki_deploy.md', { type: 'wiki', name: 'Deployment guide', description: 'Overview of deployment targets',
+    body: 'See [[project_deploy]] — current target is Cherry.',
+    wiki: { category: 'ops', cited: [note.file], verified: '2026-12-01', citedQuotes: [`${note.file}=Deploy target is Cherry.`] } });
+  const page = async () => (await env.pctx.store.readEntry('wiki_deploy.md')).frontmatter;
+  assert.equal((await page()).cited_quotes.length, 1);
+  const file = path.join(env.pctx.paths.memoryDir, note.file);
+  const raw = await fs.readFile(file, 'utf8');
+  await fs.writeFile(file, raw.replace('teh end', 'the end'), 'utf8');
+  const check = async () => env.pctx.store.wikiModifiedSources((await page()).cited, (await page()).cited_versions, undefined, (await page()).cited_quotes);
+  assert.deepEqual(await check(), []);
+  await fs.writeFile(file, raw.replace('Cherry', 'Pine'), 'utf8');
+  assert.deepEqual(await check(), [note.file]);
 });

@@ -37,8 +37,8 @@ test('deleting a corrected source holds its Wiki contents and warns when recall 
 
 test('a capped extract retries the last window across reload without rewriting its saved note', async (t) => {
   const env = await toolsEnv(t, { autoExtract: true, autoExtractMaxItems: 1 });
-  const events = [{ seq: 1, type: 'user/message', data: { message: { role: 'user', source: { kind: 'user' },
-    content: [{ type: 'text', text: 'Production ships Fridays. Staging uses dataset Birch.' }] } } }];
+  const events = [{ seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' },
+    content: [{ type: 'text', text: 'Production ships Fridays. Staging uses dataset Birch.' }] } }];
   env.host.services.sessionQuery = { readSession: async () => ({ events }) };
   let calls = 0;
   env.host.services.llm.stream = () => ++calls <= 2 ? streamOf([

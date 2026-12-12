@@ -44,7 +44,7 @@ test('memories-only Dream can delete a page contradicted by another current page
   }]]]);
   const pending = await dream(env, { noSessions: true });
   assert.equal(pending.ready, true);
-  const proof = env.pctx.state.snapshot().shadowPending.proofs.find((item) => item.file === stale.file);
+  const proof = env.pctx.state.snapshot().dreamPending[0].proofs.find((item) => item.file === stale.file);
   assert.equal(proof.kind, 'citation');
   const switched = await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, confirm: [stale.file] });
   assert.equal(switched.ok, true, JSON.stringify(switched));
@@ -60,7 +60,7 @@ test('a page quote counts only from its current text, not its History', async (t
   ]]);
   const run = await dream(env, { noSessions: true });
   assert.notEqual(run.ready, true);
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   assert.equal((await env.pctx.store.readEntry(b.file)).body.trim(), 'Release runs on box-02.');
 });
 

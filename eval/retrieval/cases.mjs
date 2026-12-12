@@ -15,7 +15,7 @@ export const notes = [
   ['z_tides_return', 'Ferry receipts', 'Travel reimbursement', 'For the island ferry, keep the return invoice.'],
   ['z_concert', 'Weekend plan', 'Family calendar', 'The string quartet meets on Sunday at noon.'],
   ['z_cedar_index', '手册第三页', '历史命名沿用至今', '轮值交接时把蓝皮簿留在门房。'],
-  ['z_hidden', 'Retired connector', 'Old format', 'STATUS: retired\nThe iris handoff uses ORBIT-115.'],
+  { file: 'project_z_hidden.md', type: 'project', name: 'Retired connector', description: 'Old format', status: 'retired', body: 'The iris handoff uses ORBIT-115.' },
   ['z_corrected', 'Desk supplies', 'Current inventory', 'Keep the violet notebook.\n## History\nUse hazelprint for the archived inventory.'],
   ['a_partial', 'Airport transfers', 'Passport transport arrangements', 'The airport shuttle uses a transport pass.'],
   ['a_browser', 'JavaScript checklist', 'Desktop integration', 'JavaScript uses the pine toolchain.'],

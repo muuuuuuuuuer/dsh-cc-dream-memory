@@ -4,7 +4,7 @@
  * The memory directory lives outside the workspace, so these tools are the
  * reliable cross-sandbox read/write path. The model gets exactly four tools:
  * `memory_save`, `memory_update`, `memory_read`, `memory_search` 鈥?their
- * descriptions + parameter schemas stay inside the 3000-character budget so
+ * descriptions + parameter schemas stay inside the 4200-character budget so
  * they never crowd the context.
  *
  * Human surfaces keep the full feature set: the `/memory` slash commands, the
@@ -26,17 +26,19 @@
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, statusHidingMessage, statusHidingPage, stripVerification } from './memory-body.js';
 import { recordRead } from './metrics.js';
+import { lookupToolEvidence } from './tool-evidence.js';
 import { similarEntries, textSimilarity } from './policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName, normalizeType } from './store.js';
 import { assertWikiDeletes } from './wiki.js';
 import { wikiCorrectionSources } from './wiki-citations.js';
 import { brokenNote, captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions, normalizeSources, sourcesNeedingReview } from './sources.js';
-import { evaluateApplicability, memoryUseRules } from './memory-applicability.js';
+import { declaredEnvironments, evaluateApplicability, memoryUseRules, useLine, USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './dream-evidence.js';
 import { recordVerifiedEntry, removeVerification, verifiedPage } from './verification-ledger.js';
-import { composeCorrection, ensureCurrentStatus, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
+import { composeCorrection, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
+import { warn } from './log.js';
 
 /**
  * Record that a page cites words the user wrote.
@@ -59,6 +61,7 @@ async function recordExplicitVerification({ store, scope, file, entry }) {
       name: entry.name ?? '',
       description: entry.description ?? '',
       bodyHash: entry.bodyHash,
+      rulesHash: entry.rulesHash,
       source: 'user-citation',
     });
     return record ? 'recorded' : 'pending';
@@ -99,6 +102,15 @@ const OUTPUT_SCHEMA = Object.freeze({
  * verified. A quote that does not hold is reported back, never a reason to
  * refuse the write.
  */
+const USE_ENV_LIST = { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS } };
+const USE_LIST = { type: 'array', items: { type: 'string' } };
+/** How a procedure or snapshot is used; the host decides applicability from these fields alone. */
+const USE_SCHEMA = Object.freeze({
+  type: 'object',
+  description: 'run/verify/avoid: commands as the tool got them, no tool name; "<tool> <action>" for an action call. edit: repo paths.',
+  properties: { kind: { type: 'string', enum: USE_KINDS }, env: USE_ENV_LIST, not_env: USE_ENV_LIST, run: USE_LIST, verify: USE_LIST, edit: USE_LIST, avoid: USE_LIST },
+});
+
 const CITATIONS_SCHEMA = Object.freeze({
   type: 'array',
   items: {
@@ -112,8 +124,6 @@ const CITATIONS_SCHEMA = Object.freeze({
   description: 'Exact quotes from this conversation that back the note; checked here.',
 });
 
-/** Maximum number of existing entries compared by the write policy. */
-const POLICY_ENTRY_LIMIT = 100;
 /** Maximum number of candidate bodies read for the write policy (v12: the
  * name/description probe ranks entries first, so a save never reads 100 files). */
 const POLICY_BODY_CANDIDATES = 12;
@@ -143,11 +153,6 @@ function autoMemoryDisabled(config) {
     error: 'auto-memory-disabled',
     message: 'auto memory is off; enable it in the Memory panel (Settings) or plugin config',
   };
-}
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
 }
 
 /** Normalize the model-supplied arguments object. */
@@ -360,10 +365,20 @@ function quoteMismatch(cited, claims, file) {
 }
 
 function recordedBody(body) {
-  return stripVerification(currentBody(body)).replace(/^\s*STATUS:\s*current[^\S\n]*\n/iu, '').trim();
+  return stripVerification(currentBody(body)).trim();
+}
+
+/** Extraction records what the user said: every command, file and value in its use fields needs their words. */
+function extractionUseProblem(input, cited) {
+  const line = input.use && typeof input.use === 'object' ? useLine(memoryUseRules('', input.use)) : '';
+  if (!line) return '';
+  const analysis = analyzeClaimSupport({ before: '', after: line, quotes: cited?.userQuotes ?? [] });
+  return analysis.unsupportedClaims.length ? `Cite the user's words for each use value: ${analysis.unsupportedClaims.join('; ')}` : '';
 }
 
 function extractionSaveProblem(input, cited) {
+  const useProblem = extractionUseProblem(input, cited);
+  if (useProblem) return useProblem;
   if (typeof input.content !== 'string' || !cited?.userQuotes?.length) return '';
   const analysis = analyzeClaimSupport({ before: '', after: input.content, quotes: cited.userQuotes });
   if (analysis.unsupportedClaims.length === 0) return '';
@@ -371,6 +386,8 @@ function extractionSaveProblem(input, cited) {
 }
 
 function extractionCorrectionProblem(existing, input, cited) {
+  const useProblem = extractionUseProblem(input, cited);
+  if (useProblem) return useProblem;
   if (typeof input.content !== 'string') return '';
   const before = recordedBody(existing.body);
   const after = recordedBody(input.content);
@@ -601,6 +618,8 @@ export function registerTools(ctx, runtime) {
         description: { type: 'string', description: 'One-line index summary.' },
         content: { type: 'string', description: 'Markdown details.' },
         sources: sourcesSchema('Repo-relative paths or path#symbol (max 10); anchors, not a code summary.'),
+        use: USE_SCHEMA,
+        historical: { type: 'boolean' },
         citations: CITATIONS_SCHEMA,
       },
       required: ['name', 'content'],
@@ -671,11 +690,13 @@ export function registerTools(ctx, runtime) {
         // A near-duplicate is reported, not refused: the model decides whether to merge.
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config);
         // Words the user wrote make this the current value only when the claim matches the quote.
-        const historical = Boolean(exec?.extractionEvidence) && memoryStatusOf(input.content) === 'historical'
+        const historical = Boolean(exec?.extractionEvidence) && input.historical === true
           && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
-        const writeContent = cited.userHeld && !historical ? ensureCurrentStatus(input.content) : input.content;
-        const hiding = statusHidingPage(undefined, writeContent);
+        const writeContent = input.content;
+        const hiding = input.historical === true ? statusHidingPage(undefined, 'historical') : '';
         if (hiding && !historical) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
+        // The user's own words make this the current value; an old value the user asked to keep is historical.
+        const lifecycle = historical ? { status: 'historical' } : cited.userHeld ? {} : undefined;
         const sourceVersions = await captureSourceVersions(sourceRoot, sources);
         const save = () => projectContext.store.saveEntry({
           scope,
@@ -687,6 +708,8 @@ export function registerTools(ctx, runtime) {
           source,
           sources,
           sourceVersions,
+          use: input.use,
+          lifecycle,
           // A shared note records the project it came from; the project's own notes need no origin.
           ...(label === 'user' && originRoot ? { originProject: originRoot } : {}),
         });
@@ -696,7 +719,7 @@ export function registerTools(ctx, runtime) {
           const candidates = new Set([...citedFiles, ...savedFiles, ...(advisory.candidates ?? []).map(({ file }) => file)]);
           for (const file of candidates) {
             const note = await projectContext.store.readEntry(file, scope).catch(() => undefined);
-            if (note?.frontmatter.type === type && isCurrentPage(note.body) === !historical
+            if (note?.frontmatter.type === type && isCurrentPage(note) === !historical
               && recordedBody(note.body) === recordedBody(writeContent)) {
               return { ok: true, unchanged: true, written: false, file: note.file, scope: label };
             }
@@ -752,12 +775,14 @@ export function registerTools(ctx, runtime) {
         file: { type: 'string', description: 'Memory file name.' },
         name: { type: 'string', description: 'New stable name; renames file/index.' },
         content: { type: 'string', description: 'New body, or the replacement for old_text; omit to keep.' },
-        old_text: { type: 'string', description: 'Exact passage to replace with content; kept in History.' },
-        description: { type: 'string', description: 'New index summary; omit to keep it.' },
+        old_text: { type: 'string', description: 'Exact passage to replace; kept in History.' },
+        description: { type: 'string', description: 'New index summary.' },
         sources: sourcesSchema('Replaces sources; same rules.'),
-        // No description: the tool schemas have a 3000 character budget, and memory_read and recall say when to use it.
+        use: { ...USE_SCHEMA, description: 'Replaces all use fields.' },
+        // No description: the tool schemas have a 4200 character budget, and memory_read and recall say when to use it.
         recheckSources: { type: 'boolean' },
-        expectedHash: { type: 'string', description: 'Hash from your memory_read result.' },
+        expectedHash: { type: 'string', description: 'Hash from memory_read.' },
+        superseded_by: { type: 'string' },
         delete: { type: 'boolean', description: 'Remove this memory.' },
         citations: CITATIONS_SCHEMA,
       },
@@ -803,7 +828,7 @@ export function registerTools(ctx, runtime) {
         const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, requestedSources, existing.frontmatter?.sources ?? []);
         if (existing.frontmatter?.type === WIKI_TYPE) return { ok: false, error: 'WIKI_READONLY', message: WIKI_READONLY_MESSAGE };
         const batch = exec?.extractionEvidence && Array.isArray(input.edits) && input.edits.length > 0;
-        if (exec?.extractionEvidence && memoryStatusOf(existing.body) === 'historical') {
+        if (exec?.extractionEvidence && memoryStatusOf(existing) === 'historical') {
           return { ok: false, error: 'HISTORICAL_NOTE', message: 'Preserve this historical note. Save the user’s current decision in a separate note.' };
         }
         const currentHash = memoryHash(existing.raw);
@@ -906,12 +931,20 @@ export function registerTools(ctx, runtime) {
             : null;
         const composed = edited ? edited.body
           : (correction?.changed ? correction.content : carriedHistory(existing.body, input.content));
-        const writeContent =
-          cited.userHeld && typeof composed === 'string'
-            ? ensureCurrentStatus(composed)
-            : composed;
-        const hiding = typeof writeContent !== 'string' ? '' : statusHidingPage(existing.body, writeContent);
-        if (hiding) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
+        const writeContent = composed;
+        // The user's own words put the new value in force, whatever the page was before.
+        let lifecycle = cited.userHeld && typeof composed === 'string' ? {} : undefined;
+        // The user says another note replaces this one: this one stays readable, marked superseded.
+        const replacedBy = typeof input.superseded_by === 'string' ? input.superseded_by.trim() : '';
+        if (replacedBy) {
+          const successor = cited.userHeld && replacedBy !== existing.file
+            ? await projectContext.store.readEntry(replacedBy, scope).catch(() => null) : null;
+          if (!successor || !isCurrentPage(successor)) {
+            return { ok: false, error: 'CORRECTION_EVIDENCE', file: existing.file,
+              message: 'superseded_by needs the user\'s own words in citations and another current note of the same layer.' };
+          }
+          lifecycle = { status: 'superseded', superseded_by: successor.file };
+        }
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config, existing.file);
         // A cited new summary or name changes the page fingerprint without
         // restating the body: keep the page's record only if it already had one.
@@ -956,6 +989,8 @@ export function registerTools(ctx, runtime) {
             description,
             sources,
             sourceVersions,
+            use: input.use,
+            lifecycle,
             beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
           });
           if (renameResult.oldFile) {
@@ -971,6 +1006,8 @@ export function registerTools(ctx, runtime) {
             source,
             sources,
             sourceVersions,
+            use: input.use,
+            lifecycle,
             expectedHash: memoryHash(existing.raw),
           });
         }
@@ -991,6 +1028,18 @@ export function registerTools(ctx, runtime) {
             file: result.file, scope: label, seqs: cited.userQuotes.map(({ seq }) => seq),
           });
         }
+        // The user's own correction is in force now; `/memory undo` puts it back.
+        let correctionNotice = '';
+        if (cited.userHeld && label === 'project' && typeof result?.file === 'string' && result.file !== ''
+          && (replacedBy || (typeof writeContent === 'string' && currentBody(writeContent) !== currentBody(existing.body)))) {
+          try {
+            const after = await projectContext.store.readEntry(result.file, scope);
+            await projectContext.state?.noteUserCorrection?.([{ file: result.file, hash: memoryHash(after.raw) }]);
+            correctionNotice = `Updated ${result.file} per your correction${replacedBy ? ` (superseded by ${replacedBy})` : ''}; /memory undo reverts it.`;
+          } catch (error) {
+            warn('noteUserCorrection', error);
+          }
+        }
         // A changed body in a live session is a correction the next Dream should look at.
         if (label === 'project' && typeof result?.file === 'string' && result.file !== '' && !isDelegated(exec?.agent)
           && typeof writeContent === 'string' && currentBody(writeContent) !== currentBody(existing.body)) {
@@ -1005,6 +1054,7 @@ export function registerTools(ctx, runtime) {
           ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources, droppedSources)),
           ...advisory,
           written: true,
+          ...(correctionNotice ? { notice: correctionNotice } : {}),
           ...(batch ? { appliedEdits, heldEdits } : {}),
           ...scopeNoticeFields(label, projectContext),
           verification,
@@ -1078,7 +1128,7 @@ export function registerTools(ctx, runtime) {
             applied,
             skipped: result?.skipped === true,
             skipReason: typeof result?.skipReason === 'string' ? result.skipReason : '',
-            ops: Number(result?.ops ?? result?.operations?.length ?? 0) || 0,
+            ops: Number(result?.ops ?? 0) || 0,
             filesTouched: result?.files?.length ?? 0,
             counts: result?.counts ?? { added: 0, changed: 0, removed: 0 },
             summary: typeof result?.summary === 'string' ? result.summary : '',
@@ -1146,16 +1196,16 @@ export function registerTools(ctx, runtime) {
         const corrections = layer.state?.snapshot?.().wikiCorrections;
         const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
         const modifiedCited = entry.frontmatter.cited_versions
-          ? await layer.store.wikiModifiedSources(entry.frontmatter.cited, entry.frontmatter.cited_versions)
+          ? await layer.store.wikiModifiedSources(entry.frontmatter.cited, entry.frontmatter.cited_versions, undefined, entry.frontmatter.cited_quotes)
           : [];
-        const { files: check, wiki: held, needsReview } = await layer.store.checkEntrySources(entry, {
+        const { files: check, wiki: held, needsReview } = await layer.store.checkEntrySources(entry.frontmatter, {
           sourceRoot: resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot,
           wikiCorrections: corrections ?? {},
         });
         const sourcesNote = brokenNote(check);
-        const applicability = evaluateApplicability(memoryUseRules(entry.body), {
+        const applicability = evaluateApplicability(memoryUseRules(entry.body, entry.frontmatter), {
           query: typeof input.context === 'string' ? input.context.slice(0, 4000) : '',
-          current: isCurrentPage(entry.body), sourceChanged: needsReview,
+          current: isCurrentPage(entry), sourceChanged: needsReview,
         });
         const outcomeRow = label === 'project' ? layer.state?.snapshot?.().recallOutcomes?.[entry.file] : null;
         const outcomes = outcomeRow && outcomeRow.revision === entry.revision
@@ -1181,7 +1231,7 @@ export function registerTools(ctx, runtime) {
           ...(corrected.length ? { wikiCorrectedSources: corrected } : {}),
           ...(modifiedCited.length ? { wikiModifiedSources: modifiedCited } : {}),
           ...(held ? { wikiNeedsReview: true, wikiReviewNote: 'A cited note or its sources need review. Verify the page against current sources before using it.' } : {}),
-          status: memoryStatusOf(entry.body),
+          status: memoryStatusOf(entry),
           ...ageOf(entry),
         };
       } catch (error) {
@@ -1198,13 +1248,10 @@ export function registerTools(ctx, runtime) {
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Keywords; words match independently.' },
-        limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum hits (default 20).' },
-        type: {
-          type: 'string',
-          enum: ['user', 'feedback', 'project', 'reference', 'wiki'],
-          description: 'Only this type.',
-        },
+        query: { type: 'string', description: 'Keywords.' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        type: { type: 'string', enum: ['user', 'feedback', 'project', 'reference', 'wiki'] },
+        history: { type: 'boolean', description: 'Past tool runs: fixes, last pass.' },
       },
       required: ['query'],
       additionalProperties: false,
@@ -1220,6 +1267,18 @@ export function registerTools(ctx, runtime) {
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
+      if (input.history === true) {
+        try {
+          const found = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
+            sessionId: sessionIdOf(exec), text: input.query, scope: declaredEnvironments(input.query), maxChars: 3600, force: true,
+            readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
+          return found
+            ? { ok: true, query: input.query, history: found.text.replace(/<\/?system-reminder>\n?/gu, '').trim() }
+            : { ok: true, query: input.query, history: '', hint: 'No recorded tool run matches. Try the command or the error text.' };
+        } catch (error) {
+          return toolError(error);
+        }
+      }
       try {
         // Project hits and user-layer hits, merged by score and labelled with their scope.
         const user = await userLayer(runtime, resolved.projectContext);

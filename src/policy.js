@@ -203,21 +203,6 @@ export function tokenize(text) {
   return tokens;
 }
 
-/** Score literal keyword matches, giving a full phrase more weight. */
-export function keywordMatcher(query) {
-  const normalize = (value) => String(value ?? '').toLowerCase().replace(/[._/-]+/gu, ' ').replace(/\s+/gu, ' ').trim();
-  const phrase = normalize(query);
-  const terms = [...tokenize(phrase)];
-  const words = terms.filter((term) => !term.startsWith('u:'));
-  const wanted = words.length ? words : terms;
-  return (value) => {
-    const text = normalize(value);
-    const available = tokenize(text);
-    const matches = wanted.filter((term) => available.has(term)).length;
-    return matches + (matches > 0 && text.includes(phrase) ? wanted.length : 0);
-  };
-}
-
 /**
  * Dice similarity between two texts (0..1) using CJK bigrams + latin words.
  * Identical texts score 1; two empty texts score 1; one empty scores 0.
@@ -302,12 +287,6 @@ function clausePolarity(text) {
   if (negative) return 'negative';
   for (const pattern of POSITIVE_REGEXPS) if (value.search(pattern) !== -1) return 'positive';
   return null;
-}
-
-/** Overall polarity, or null when there are no signals or clauses disagree. */
-export function polarityOf(text) {
-  const polarities = new Set(clausesOf(text).map(clausePolarity).filter(Boolean));
-  return polarities.size === 1 ? [...polarities][0] : null;
 }
 
 function topicClauses(text) {

@@ -14,7 +14,7 @@ import { rankForQuery, recallManifest } from '../src/recall.js';
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content) => env.pctx.store.saveEntry({ name, content, type: 'project' });
 const dream = (env, options = {}) => env.runtime.dream({ pctx: env.pctx, force: true, ...options });
-const proofOf = (env, file) => env.pctx.state.snapshot().shadowPending.proofs.find((item) => item.file === file);
+const proofOf = (env, file) => env.pctx.state.snapshot().dreamPending[0].proofs.find((item) => item.file === file);
 
 function model(env, steps) {
   const requests = [];
@@ -44,9 +44,9 @@ test('deferring a change keeps the page and records no rejection', async (t) => 
   assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
   // The deferred change waits in the pending draft (it is neither applied nor
   // rejected); discarding the draft is what finally drops it.
-  assert.deepEqual(env.pctx.state.snapshot().shadowPending.files.map((item) => item.file), [file]);
+  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].files.map((item) => item.file), [file]);
   assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
 });
 
@@ -79,13 +79,13 @@ test('a rejection records the exact change and is shown with the next proposal o
   const requests = model(env, [[['memory_write', { file, body: '周四发布。\n用英文回答。', citations: cite }]]]);
   await dream(env);
   assert.ok(JSON.stringify(requests[0].messages).includes('周一发布'), 'the next run sees the exact rejected change');
-  assert.deepEqual(env.pctx.state.snapshot().shadowPending.rejectedBefore[file], [line]);
+  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].rejectedBefore[file], [line]);
 });
 
 test('auto-extract refuses over-long content instead of saving a cut copy', async (t) => {
   const env = await toolsEnv(t, { autoExtract: true });
   env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember the full release checklist.' }] } },
+    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember the full release checklist.' }] } },
   ] });
   const requests = model(env, [[['memory_save', { name: 'Release checklist', content: 'step. '.repeat(1_000), citations: [{ seq: 1, quote: 'Remember the full release checklist.' }] }]]]);
   const result = await runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });

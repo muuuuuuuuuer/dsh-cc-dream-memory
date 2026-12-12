@@ -28,7 +28,7 @@ import { toolsEnv } from './v10-helpers.mjs';
 
 test('C3: new Wiki guidance depends on a recurring task with several sources', () => {
   const advice = wikiCreationGuidance();
-  assert.match(advice, /a recurring task repeatedly needs information from several sources/u);
+  assert.match(advice, /answering a recurring task needs several sources.*a question one source answers gets no page/u);
   assert.match(advice, /A few related notes can justify a guide/u);
   assert.match(advice, /Keep isolated facts, preferences, and one-off fixes in direct notes/u);
   assert.match(wikiCreationGuidance({ automatic: true }), /at least two distinct sessions or notes/u);
@@ -49,7 +49,6 @@ test('C3: when a Wiki covers a cited note prose, recall compacts the source note
   const pctx = await runtime.storeFor(dir);
 
   const noteBody = [
-    'STATUS: current',
     'When staging deployment returns cache stale error, purge the edge cache before redeploying.',
     'Always verify staging health after purging edge cache.',
     '',
@@ -71,7 +70,6 @@ test('C3: when a Wiki covers a cited note prose, recall compacts the source note
     description: 'Staging deployment handbook',
     wiki: { cited: [savedNote.file] },
     body: [
-      'STATUS: current',
       'When staging deployment returns cache stale error, purge the edge cache before redeploying.',
       `Always verify staging health after purging edge cache. See [[${savedNote.file.replace(/\.md$/u, '')}]].`,
     ].join('\n'),
@@ -87,7 +85,7 @@ test('C3: when a Wiki covers a cited note prose, recall compacts the source note
     },
   };
   const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config, shown });
-  const decision = { kind: 'enter', messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'How to fix staging cache error?' }] }] };
+  const decision = { kind: 'enter', messages: [{ id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How to fix staging cache error?' }] }] };
   const next = await preStep({ messages: decision.messages }, () => decision);
   assert.equal(next.messages.length, 2);
   const recallText = next.messages[1].content[0].text;
@@ -169,14 +167,14 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
       name: `service-module-${i}`,
       type: 'project',
       description: `Operational notes for internal service module ${i}`,
-      content: `STATUS: current\nModule ${i} operational checklist: ${'details '.repeat(120)}`,
+      content: `Module ${i} operational checklist: ${'details '.repeat(120)}`,
     });
   }
   await pctx.store.saveEntry({
     name: 'needle-kestrel-902',
     type: 'project',
     description: 'Fix for ERROR KST-902 gateway timeout',
-    content: 'STATUS: current\nWhen encountering ERROR KST-902, run `kestrel gateway reset --pool alpha` and confirm `GATEWAY_OK`.',
+    content: 'When encountering ERROR KST-902, run `kestrel gateway reset --pool alpha` and confirm `GATEWAY_OK`.',
   });
 
   let preStep;
@@ -192,7 +190,7 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
 
   const decision = {
     kind: 'enter',
-    messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'Hit ERROR KST-902 in gateway, what command fixes it?' }] }],
+    messages: [{ id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Hit ERROR KST-902 in gateway, what command fixes it?' }] }],
   };
   const next = await preStep({ messages: decision.messages }, () => decision);
   assert.equal(selectorInvoked, 1, 'store > 12 KB must seamlessly hand off from whole-store to model selector');
@@ -211,4 +209,14 @@ test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store bo
   assert.match(arch, /src\/trust\.js/);
 
   stop();
+});
+
+test('a page that cites several sources directly gets room for them in the page limit', async () => {
+  const { wikiSizeProblem } = await import('../src/wiki.js');
+  const config = { wikiPageMaxChars: 1000 };
+  const usage = { chars: 0 };
+  const body = 'x'.repeat(1400);
+  assert.match(wikiSizeProblem({ body, usage, config, sources: 1 }), /at most 1000/u);
+  assert.equal(wikiSizeProblem({ body, usage, config, sources: 4 }), '');
+  assert.match(wikiSizeProblem({ body: 'x'.repeat(2100), usage, config, sources: 9 }), /at most 2000/u);
 });

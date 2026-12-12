@@ -7,6 +7,8 @@ import { resolveDshPaths } from '../dsh-paths.mjs';
 
 if (!process.env.DEEPSEEK_API_KEY) throw new Error('Set DEEPSEEK_API_KEY before running the live evaluation.');
 const single = process.argv.includes('--one');
+const smoke = process.argv.includes('--smoke');
+const checksArg = process.argv.find((arg) => arg.startsWith('--checks='));
 const gameJob = process.argv.find((arg) => arg.startsWith('--game-job='));
 const realJob = process.argv.find((arg) => arg.startsWith('--real-job=')) ?? gameJob;
 const lifecycle = process.argv.includes('--lifecycle');
@@ -28,8 +30,8 @@ if (executionArg && !['on', 'off', 'cycle', 'cycle-compact'].includes(executionR
 const effortArg = process.argv.find((arg) => arg.startsWith('--dream-effort='));
 const dreamEffort = effortArg?.slice('--dream-effort='.length) ?? '';
 if (effortArg && !['high', 'low'].includes(dreamEffort)) throw new Error('Use --dream-effort=high or --dream-effort=low');
-const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard'].includes(arg)
-  && arg !== treatmentArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
+const positional = process.argv.slice(2).filter((arg) => !['--one', '--lifecycle', '--hard', '--smoke'].includes(arg)
+  && arg !== treatmentArg && arg !== checksArg && arg !== effortArg && arg !== executionArg && arg !== fixtureArg && arg !== realJob);
 const [output, priorPath, priorSandbox, confirmedFile] = positional;
 if (executionArg && (single || lifecycle || hard || effortArg || priorPath)) throw new Error('Execution recall needs a fresh host run.');
 const out = path.resolve(output ?? `eval/runs/host-auto-${new Date().toISOString().replace(/[:.]/g, '-')}`);
@@ -75,7 +77,7 @@ const name = 'memory-host-auto-probe';
 const bundleDir = path.join(profileDir, 'node_modules', name);
 await fs.mkdir(bundleDir, { recursive: true });
 const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_HOME: home, CC_HOST_AUTO_ROOT: root, CC_HOST_AUTO_OUT: out,
-  CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
+  CC_HOST_AUTO_PREVIOUS: priorResults, CC_HOST_AUTO_ONE: single ? '1' : '', CC_HOST_AUTO_SMOKE: smoke ? '1' : '', CC_HOST_AUTO_CHECKS: checksArg?.slice('--checks='.length) ?? '1,2,3,4', CC_HOST_AUTO_LIFECYCLE: lifecycle ? '1' : '',
   CC_HOST_AUTO_CONFIRM: confirmedFile ?? '', CC_HOST_AUTO_FIXTURE: fixtureName,
   CC_HOST_AUTO_EXECUTION_RECALL: executionRecall ?? '',
   CC_HOST_AUTO_TREATMENT: treatment,
@@ -101,11 +103,12 @@ const probeArgs = [...args, '--profile', profile];
 await fs.writeFile(path.join(profileDir, 'cordis.patch.yml'), '[]\n');
 const dump = spawnSync(DSH_EXE, [...probeArgs, '--dump-config'], { env, encoding: 'utf8', windowsHide: true });
 if (dump.status !== 0) throw new Error('Could not inspect host capability IDs.');
-const disable = new Set(['tool-plugin-manager', 'tool-working-directory', 'tool-bash', 'tool-pwsh', 'tool-jobs',
-  'tool-fs', 'tool-fs-search', 'tool-skill', 'tool-agent-team', 'tool-subagent-control', 'tool-subagent',
+// The smoke run keeps the real file and shell tools; the benchmark locks them.
+const disable = new Set(['tool-plugin-manager', 'tool-working-directory', ...(smoke ? [] : ['tool-bash', 'tool-pwsh', 'tool-fs', 'tool-fs-search']), 'tool-jobs',
+  'tool-skill', 'tool-agent-team', 'tool-subagent-control', 'tool-subagent',
   'tool-subagent-fork', 'tool-workflow', 'tool-todo', 'tool-goal', 'tool-web']);
 const ids = [...dump.stdout.matchAll(/^- id: (tool-[\w-]+)\r?$/gmu)].map(([, id]) => id).filter((id) => disable.has(id));
-if (!ids.includes('tool-fs') || !ids.some((id) => id === 'tool-pwsh' || id === 'tool-bash')) {
+if (!smoke && (!ids.includes('tool-fs') || !ids.some((id) => id === 'tool-pwsh' || id === 'tool-bash'))) {
   throw new Error('Could not verify that filesystem and terminal tools are locked for the benchmark.');
 }
 await fs.writeFile(path.join(profileDir, 'cordis.patch.yml'), ids.map((id) => `- id: ${id}\n  disabled: true\n`).join(''));
@@ -126,7 +129,7 @@ console.log(`Results: ${out}`);
 try {
   // The hard set replays ten histories, several with tool calls, and runs a full manual Dream.
   // The memory cycle adds a correcting Dream and two more replays.
-  const deadline = Date.now() + (hard || realJob ? 50 : executionRecall?.startsWith('cycle') ? 30 : 12) * 60 * 1000;
+  const deadline = Date.now() + (smoke ? 45 : hard || realJob ? 50 : executionRecall?.startsWith('cycle') ? 30 : 12) * 60 * 1000;
   while (Date.now() < deadline && hostExit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {

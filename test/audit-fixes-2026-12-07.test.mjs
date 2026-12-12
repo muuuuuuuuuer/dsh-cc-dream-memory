@@ -118,27 +118,37 @@ test('import-export: overwrite restore does not leak overwritten provenance', as
   assert.equal(exported.exportedFiles.includes('project_revoked.md'), false);
 });
 
-test('applicability: Chinese postposition 除外, combined negative clauses, and multi-section procedure', () => {
-  const ex = memoryUseRules('Memory kind: procedure\nApplies when: 生产除外');
-  assert.equal(evaluateApplicability(ex, { query: '线上发布失败' }).verdict, 'scope-mismatch');
-  assert.notEqual(evaluateApplicability(ex, { query: '预发布失败' }).verdict, 'scope-mismatch');
-
-  const combined = memoryUseRules('Memory kind: procedure\nApplies when: staging only, not production');
-  assert.equal(evaluateApplicability(combined, { query: 'run in local environment' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(combined, { query: 'run in production' }).verdict, 'scope-mismatch');
-  assert.notEqual(evaluateApplicability(combined, { query: 'run in staging' }).verdict, 'scope-mismatch');
-
-  const multi = memoryUseRules('Memory kind: procedure\n## Stage\nApplies when: staging\nUse A.\n## Prod\nApplies when: production\nUse B.');
-  assert.equal(evaluateApplicability(multi, { query: 'how to deploy on production' }).verdict, 'usable');
+test('applicability is set operations on the use fields; prose is not read for environments', () => {
+  const rules = (data, body = '') => memoryUseRules(body, data);
+  const verdict = (data, query, body) => evaluateApplicability(rules(data, body), { query }).verdict;
+  const staging = { kind: 'procedure', env: ['staging'] };
+  const notProd = { kind: 'procedure', not_env: ['production'] };
+  // Each row of the table in .planning/structured-use-2026-12-09/plan.md.
+  assert.equal(evaluateApplicability(rules(staging), { query: 'staging', current: false }).verdict, 'stale');
+  assert.equal(evaluateApplicability(rules(staging), { query: 'staging', sourceChanged: true }).verdict, 'stale');
+  assert.equal(verdict(notProd, '线上发布失败'), 'scope-mismatch');
+  assert.equal(verdict(staging, 'deploy to production'), 'scope-mismatch');
+  assert.equal(verdict({ kind: 'snapshot' }, 'staging'), 'verify-first');
+  assert.equal(verdict(staging, 'deploy the release'), 'verify-first');
+  assert.equal(verdict(notProd, 'deploy the release'), 'verify-first');
+  assert.equal(verdict(staging, '预发布失败'), 'usable');
+  assert.equal(verdict(notProd, 'run in staging'), 'usable');
+  // A plain fact with an environment is filtered but never held for verification.
+  assert.equal(verdict({ env: ['staging'] }, 'deploy the release'), 'usable');
+  assert.equal(verdict({ env: ['staging'] }, 'deploy to production'), 'scope-mismatch');
+  // Words in the body no longer decide anything: neither negations nor environments.
+  assert.equal(verdict({ kind: 'procedure' }, 'deploy to production', 'Applies when: staging only, not production'), 'usable');
+  assert.equal(verdict({ kind: 'procedure', env: ['staging'] }, 'staging', 'Applies when: exit code is non-zero'), 'usable');
 });
+
 
 test('recall: literal fallback does not duplicate pinned note, and 生产除外 fastRecall blocks prod / allows staging', async (t) => {
   const env = await runtimeEnv(t, { autoRecallMaxChars: 500, autoRecallWholeStore: true });
   const { store } = env.pctx;
   // Create pinned feedback note with unique code + filler project note to exceed small-store 500 chars
-  await store.saveEntry({ name: 'pinned fix', type: 'feedback', description: 'Fix ERR_UNIQUE_99', content: 'STATUS: current\nAlways run reset_99 for ERR_UNIQUE_99.' });
-  await store.saveEntry({ name: 'large note', type: 'project', description: 'Big', content: 'STATUS: current\n' + 'x'.repeat(600) });
-  await store.saveEntry({ name: 'non-prod note', type: 'project', description: 'Non prod', content: 'STATUS: current\nApplies when: 生产除外\nUse mock auth.' });
+  await store.saveEntry({ name: 'pinned fix', type: 'feedback', description: 'Fix ERR_UNIQUE_99', content: 'Always run reset_99 for ERR_UNIQUE_99.' });
+  await store.saveEntry({ name: 'large note', type: 'project', description: 'Big', content: '' + 'x'.repeat(600) });
+  await store.saveEntry({ name: 'non-prod note', type: 'project', description: 'Non prod', content: 'Applies when: 生产除外\nUse mock auth.' });
 
   const handlers = [];
   const agentCtx = {
@@ -203,7 +213,7 @@ test('tools & runtime: cross-process isolate refresh, enabled:false blocks read/
 
 test('inject: parent isolate invalidates live child subagents', async (t) => {
   const env = await runtimeEnv(t, { subagentMemory: 'shared' });
-  await env.pctx.store.saveEntry({ name: 'fact', type: 'project', description: 'Fact', content: 'STATUS: current\nPort is 3000.' });
+  await env.pctx.store.saveEntry({ name: 'fact', type: 'project', description: 'Fact', content: 'Port is 3000.' });
 
   const makeAgent = (id, parentSession) => {
     const restricted = [];

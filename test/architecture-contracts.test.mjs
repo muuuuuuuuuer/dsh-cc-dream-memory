@@ -29,7 +29,7 @@ for (const interruptedAt of ['first-write', 'after-settlement']) {
       const { raw } = await shadowStore.readEntry(file);
       proofs.push({ file, action: 'changed', kind: 'preserved', revision: createHash('sha256').update(raw).digest('hex') });
     }
-    await pctx.state.setShadowPending({
+    await pctx.state.enqueueDreamPending({
       dir: shadowStore.paths.memoryDir, createdAt: Date.now(), runId, summary: 'Two related edits',
       files: files.map((file) => ({ file, action: 'changed' })), base,
       groups: [{ id: runId + '~1', files, dependencies: [], fingerprint: 'group' }],
@@ -132,7 +132,7 @@ test('explicit Markdown applicability filters automatic recall', async (t) => {
   const { runtime, pctx, workspaceDir, definitions } = await toolsEnv(t, { userMemory: 'project' });
   const { file } = await pctx.store.saveEntry({
     name: 'deployment', type: 'project', description: 'Deploy port',
-    content: 'Memory kind: procedure\nApplies when: staging\n\nUse port 4173.',
+    content: 'Use port 4173.', use: { kind: 'procedure', env: ['staging'] },
   });
   const question = 'How should I deploy in production?';
   const agent = { id: 'scope-test', session: { header: { cwd: workspaceDir } } };
@@ -141,7 +141,7 @@ test('explicit Markdown applicability filters automatic recall', async (t) => {
   let preStep;
   const agentCtx = { on(event, fn) { if (event === 'agent/pre-step') preStep = fn; return () => {}; } };
   const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config });
-  const decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', content: [{ type: 'text', text: question }] }] };
+  const decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: question }] }] };
   assert.strictEqual(await preStep({ messages: decision.messages }, () => decision), decision);
   stop();
   await runtime.drain();

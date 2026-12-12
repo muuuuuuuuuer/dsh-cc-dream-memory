@@ -11,12 +11,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readLedger } from '../src/verification-ledger.js';
-import { toolsEnv } from './v10-helpers.mjs';
+import { eventData, toolsEnv } from './v10-helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
 const USER = 'Release builds always run on the ops box.';
 const message = (seq, type, text, extra = {}) => ({
-  seq, type, data: { source: { kind: 'user' }, content: [{ type: 'text', text }], ...extra },
+  seq, type, data: eventData(type, { content: [{ type: 'text', text }], ...extra }),
 });
 
 function seed(env, events) {
@@ -34,7 +34,7 @@ test('a user quote without seq marks the note current and records the ledger', a
   assert.equal(saved.written, true, JSON.stringify(saved));
   assert.equal(saved.verification, 'recorded');
   assert.deepEqual(saved.citations, [{ seq: 4, role: 'user' }]);
-  assert.match((await env.pctx.store.readEntry(saved.file)).body, /^STATUS: current\n/u);
+  assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /STATUS:/u, 'status lives in the frontmatter, not the body');
   assert.equal((await readLedger(env.pctx.store)).entries[saved.file].source, 'user-citation');
 });
 
@@ -144,11 +144,11 @@ test('a passage edit with a cited user quote marks the page current and verified
   assert.equal(edited.written, true, JSON.stringify(edited));
   assert.equal(edited.verification, 'recorded');
   const { body } = await env.pctx.store.readEntry(seedNote.file);
-  assert.match(body, /^STATUS: current\n/u);
+  assert.doesNotMatch(body, /STATUS:/u);
   assert.match(body, /- Superseded: Deploys happen on Friday\./u);
 });
 
-test('legacy basis, evidence, confidence and force arguments are accepted and ignored', async (t) => {
+test('removed basis, evidence, confidence and force arguments are accepted and ignored', async (t) => {
   const env = await toolsEnv(t);
   seed(env, [message(1, 'user/message', USER)]);
   const saved = await save(env, { name: 'legacy', type: 'project', content: USER, basis: 'user-explicit', evidence: USER, confidence: 'low', force: true });
@@ -158,7 +158,7 @@ test('legacy basis, evidence, confidence and force arguments are accepted and ig
   assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /STATUS: current/u);
 });
 
-test('the tools do not refuse unknown or legacy properties in their schema', async (t) => {
+test('the tools do not refuse unknown or removed properties in their schema', async (t) => {
   const env = await toolsEnv(t);
   for (const name of ['memory_save', 'memory_update']) {
     assert.notEqual(env.definitions.get(name).parameters.additionalProperties, false);
@@ -170,8 +170,8 @@ test('the tools do not refuse unknown or legacy properties in their schema', asy
 test('string content verifies in both event shapes', async (t) => {
   const env = await toolsEnv(t);
   seed(env, [
-    { seq: 1, type: 'user/message', data: { message: { role: 'user', content: 'Plain string content in message.' } } },
-    { seq: 2, type: 'user/message', data: { source: { kind: 'user' }, content: 'Plain string content in data.' } },
+    { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: 'Plain string content in message.' } },
+    { seq: 2, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: 'Plain string content in data.' } },
   ]);
   const saved = await save(env, {
     name: 'shapes', type: 'project', content: 'A fact.',

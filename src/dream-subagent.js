@@ -6,6 +6,7 @@
  * checkpoints each submission.
  */
 
+import { USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { randomUUID } from 'node:crypto';
 import { untilAborted } from './dream-transcript.js';
 
@@ -42,6 +43,7 @@ const citation = {
     session_id: { type: 'string', description: 'The session of a cited event. Use with seq.' },
     seq: { type: 'integer', description: 'The seq shown in dream_read_session or dream_read_event for the cited event.' },
     memory_file: { type: 'string', description: 'A note filename (never a wiki page), to cite a note instead of a session event.' },
+    outcome: { type: 'string', description: 'A note filename, to cite a line of its outcome record (the host\'s record of how the recalled note went) instead of a session event.' },
     quote: { type: 'string', description: 'Text copied verbatim from that event or note. The host checks that it is there and records who said it.' },
   },
   required: ['quote'],
@@ -71,9 +73,26 @@ const submitSchema = {
           version: { type: 'string', description: 'The version dream_read_note returned, required for add, edit and replacing an existing note.' },
           citations: { type: 'array', items: citation },
           sources: { type: 'array', items: { type: 'string' }, description: 'Repo-relative paths or path#symbol (max 10) the note depends on: anchors that say where to look, not a copy of the file. Replaces the sources of the note; leave it out to keep them.' },
+          use: {
+            type: 'object',
+            description: 'Notes only. How a procedure or snapshot is used; the host decides where it applies from these fields alone, never from the text. Replaces all of them: dream_read_note shows the current ones; leave it out to keep them.',
+            properties: {
+              kind: { type: 'string', enum: USE_KINDS },
+              env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Environments it applies in; leave out for any.' },
+              not_env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Environments it must not be used in.' },
+              run: { type: 'array', items: { type: 'string' }, description: 'Actions to take: each command exactly as the tool received it, without the tool name, or "<tool> <action>" for a tool called with an action.' },
+              verify: { type: 'array', items: { type: 'string' }, description: 'Checks that show it worked, in the same form.' },
+              edit: { type: 'array', items: { type: 'string' }, description: 'Repo-relative files the remedy changes.' },
+              avoid: { type: 'array', items: { type: 'string' }, description: 'Commands the user ruled out, as they wrote them. Leave out unless the user said so.' },
+            },
+            additionalProperties: false,
+          },
           merges: { type: 'array', items: { type: 'string' }, description: 'Notes whose facts this change takes over.' },
           moved_to: { type: 'string', description: 'For delete, the note or wiki page the facts moved into.' },
-          retire: { type: 'boolean', description: 'Set true only to hide this whole page from the index and recall with a STATUS: line other than current. To retire a page, prefer delete.' },
+          status: { type: 'string', enum: ['current', 'superseded', 'retired', 'historical'], description: 'Leave out to keep the page status. Anything but current hides the page and needs retire: true.' },
+          valid_from: { type: 'string', description: 'Date the value took effect, from the evidence.' },
+          superseded_by: { type: 'string', description: 'The note that replaces this one.' },
+          retire: { type: 'boolean', description: 'Set true only to hide this whole page from the index and recall with a status other than current. To retire a page, prefer delete.' },
           rationale: { type: 'string', maxLength: 240, description: 'One short line for the reviewer. Say when the change applies and what the agent will do differently or verify next time.' },
         },
         required: ['file', 'op', 'citations'],
@@ -205,7 +224,7 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
     },
     {
       name: 'dream_submit',
-      description: 'Propose note changes, each backed by citations, and declare screened sessions. May be called several times. Call with done: true when finished.',
+      description: 'Propose note changes, each backed by citations, and declare screened sessions. Submit one note per call: a large call can arrive as invalid JSON and is lost whole. May be called several times. Call with done: true when finished.',
       parameters: submitSchema,
       execute: submit,
     },
@@ -228,6 +247,8 @@ export class SubagentTracker {
     this.waiters = new Set();
     /** Child session id -> resolvers waiting for its turn to end. */
     this.turnWaiters = new Map();
+    /** Child session id -> the error its last turn ended with ({code, message}). */
+    this.failures = new Map();
   }
 
   /** Resolve when this child's turn ends (normally, or paused or interrupted from the host). */
@@ -239,6 +260,8 @@ export class SubagentTracker {
 
   endedTurn(session, event) {
     if (event?.type !== 'turn/end' || !this.own.has(session?.id)) return;
+    const failure = event.data?.reason?.kind === 'error' ? event.data.reason.error : undefined;
+    if (failure) this.failures.set(session.id, { code: String(failure.code ?? ''), message: String(failure.message ?? '') });
     for (const resolve of this.turnWaiters.get(session.id) ?? []) resolve();
     this.turnWaiters.delete(session.id);
   }
@@ -260,13 +283,13 @@ export class SubagentTracker {
   }
 
   started(info) {
-    const key = String(info?.runId ?? info?.id ?? '');
+    const key = String(info?.runId ?? '');
     if (key === '' || this.own.has(info?.id)) return;
     this.active.set(key, info?.id);
   }
 
   ended(info) {
-    this.active.delete(String(info?.runId ?? info?.id ?? ''));
+    this.active.delete(String(info?.runId ?? ''));
     this.wake();
   }
 
@@ -338,8 +361,24 @@ export class SubagentTracker {
 }
 
 /**
+ * The raw error a failed child ended with: the host's turn/end error, or the
+ * result's own diagnostic when no turn error was seen. `undefined` for a child
+ * that did not fail.
+ * @param {{stopReason?:string, diagnostic?:string}} result
+ * @param {{code:string, message:string}} [seen]
+ * @returns {{code:string, message:string}|undefined}
+ */
+function failureOf(result, seen) {
+  if (seen) return seen;
+  if (result?.stopReason !== 'error') return undefined;
+  const message = String(result.diagnostic ?? '');
+  return { code: /\bMALFORMED_RESPONSE\b/u.exec(message)?.[0] ?? '', message };
+}
+
+/**
  * Start one child and wait for its result. At the host's activation limit it
  * waits for a running subagent to end and tries again; admission never queues.
+ * `failure` is the raw error code and message of a child that failed.
  */
 export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, graceMs = RESULT_GRACE_MS }) {
   const childId = randomUUID();
@@ -387,7 +426,7 @@ export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, t
       const stalled = turnEnded.then(() => later(graceMs,
         { stopReason: 'aborted', output: [], diagnostic: 'the child ended its turn without a result' }));
       const result = await untilAborted(Promise.race([activation.result, stalled]), signal);
-      return { childId, result };
+      return { childId, result, failure: failureOf(result, tracker.failures.get(childId)) };
     } finally {
       signal.removeEventListener('abort', stop);
       await Promise.race([(disposing ?? activation.dispose()).catch(() => {}), later(DISPOSE_WAIT_MS)]);
@@ -397,5 +436,6 @@ export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, t
     tracker.workers.delete(childId);
     tracker.own.delete(childId);
     tracker.turnWaiters.delete(childId);
+    tracker.failures.delete(childId);
   }
 }

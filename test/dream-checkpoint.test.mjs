@@ -16,7 +16,7 @@ const end = (kind) => ({ type: 'finish', reason: { kind } });
 // Two sessions, one child each: s1 holds the release command, s2 the manifest step.
 async function setup(t) {
   const env = await toolsEnv(t, { autoDreamEnabled: false });
-  const events = [first, second].map((text, i) => ({ seq: i + 1, type: 'user/message', data: { content: [{ type: 'text', text }] } }));
+  const events = [first, second].map((text, i) => ({ seq: i + 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } }));
   const of = (id) => events.filter((event) => event.seq === (id === 's1' ? 1 : 2));
   env.host.services.sessionQuery = {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: 1 } }, { header: { id: 's2', cwd: env.workspaceDir, createdAt: 2 } }],
@@ -186,7 +186,7 @@ test('an uncited tail deletion is refused and cannot remove a checkpointed draft
   const resumed = await env.runtime.dream({ pctx: env.pctx, runId, resume: true });
   assert.equal(resumed.ready, true);
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
-  assert.deepEqual(env.pctx.state.snapshot().shadowPending.reviewRecords.map(({ id }) => id), ['s1']);
+  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].reviewRecords.map(({ id }) => id), ['s1']);
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId })).ok, true);
   assert.equal((await env.pctx.store.readEntry(file)).body, first);
 });

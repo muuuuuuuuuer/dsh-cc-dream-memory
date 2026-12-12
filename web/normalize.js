@@ -279,15 +279,6 @@ export function normalizeStatus(raw) {
               typeof record.build.packageVersion === 'string' ? record.build.packageVersion : '',
           }
         : null,
-    capabilities:
-      record.capabilities && typeof record.capabilities === 'object'
-        ? {
-            dreamPipeline:
-              record.capabilities.dreamPipeline === 'v2' ? 'v2' : 'classic',
-            dreamRuns: record.capabilities.dreamRuns === true,
-            explicitSaveLedger: record.capabilities.explicitSaveLedger === true,
-          }
-        : null,
     // Dream runs (newest first) with the progress and actions shown in the panel.
     dreamRuns: Array.isArray(record.dreamRuns)
       ? record.dreamRuns
@@ -352,7 +343,6 @@ export function normalizeStatus(raw) {
         typeof stateRecord.lastDreamSummary === 'string' ? stateRecord.lastDreamSummary : '',
       lastDreamSessions: asNumber(stateRecord.lastDreamSessions, 0),
       lastDreamOps: asNumber(stateRecord.lastDreamOps, 0),
-      pendingSwitch: normalizePendingSwitch(stateRecord.shadowPending),
       dreamProposals: Array.isArray(stateRecord.dreamProposals)
         ? stateRecord.dreamProposals.map(normalizePendingSwitch).filter(Boolean) : [],
       lastError: typeof stateRecord.lastError === 'string' ? stateRecord.lastError : '',

@@ -15,7 +15,7 @@ test('the build identity names the package that is actually loaded', () => {
   for (const entry of identity.digests) assert.match(entry, /^[\w./-]+:[0-9a-f]{16}$/u);
 });
 
-test('status names the build and the capabilities this Host mounted', async (t) => {
+test('status names the build this Host mounted', async (t) => {
   const env = await httpEnv(t);
   await env.runtime.forAgent({ id: 's1' });
   const status = (await callHttp(env, { path: '/status?sessionId=s1' })).json();
@@ -23,9 +23,4 @@ test('status names the build and the capabilities this Host mounted', async (t) 
   assert.match(status.build.id, /^[0-9a-f]{12}$/u);
   assert.equal(status.build.packageVersion, buildIdentity().packageVersion);
   assert.equal(status.uiApi, 5);
-  assert.deepEqual(status.capabilities, {
-    dreamPipeline: 'v2',
-    dreamRuns: true,
-    explicitSaveLedger: true,
-  });
 });

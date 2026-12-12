@@ -53,7 +53,8 @@ async function until(check, timeout, describe) {
   throw new Error(describe);
 }
 
-function message(event) { return event.data?.message ?? event.data; }
+// A stored user message is `data` itself; the others sit under `data.message`.
+function message(event) { return event.type === 'user/message' ? event.data : event.data?.message; }
 function content(row) { return (row?.content ?? []).filter(({ type }) => type === 'text').map(({ text }) => text); }
 
 const hostProbe = Symbol.for('dsh-cc-dream-memory.host-auto-probe');
@@ -65,7 +66,8 @@ export function apply(ctx) {
   globalThis[hostProbe] = true;
   const config = { memoryRoot: path.join(workRoot, previousPath && !lifecycle ? `memory-retry-${randomUUID()}` : 'memory'), userMemory: 'project', autoExtractIdleMs: 1800,
     autoDreamEnabled: false, minHours: 0, minSessions: 5, scanThrottleMs: 1000, recallTimeoutMs: 8000,
-    recallToolEvidence: treatment !== 'dream', dreamMaxTasks: fixture.dream === 'manual' ? 12 : 5 };
+    recallToolEvidence: treatment !== 'dream', dreamMaxSessions: fixture.dream === 'manual' ? 12 : 5 };
+  if (process.env.CC_HOST_AUTO_SMOKE) config.autoExtract = false;
   if (executionRecall) {
     config.autoExtract = false;
     config.recallAfterToolFailure = executionRecall !== 'off';
@@ -188,7 +190,7 @@ async function run(ctx, runtime, config) {
           }
           return [{ seq, type, action: args?.action, ...(memoryCycle ? { command: args?.command } : {}), name: data.name }];
         }
-        if (type === 'tool/result') return [{ seq, type, exitCode: toolResultExitCode(event), text: content(message(event)).join('\n') }];
+        if (type === 'tool/result') return [{ seq, type, exitCode: toolResultExitCode(event, { ran: true }), text: content(message(event)).join('\n') }];
         if (type === 'user/message' && message(event)?.source?.kind === 'plugin:cc-memory-recall') {
           return [{ seq, type: 'recall', text: content(message(event)).join('\n') }];
         }
@@ -198,6 +200,11 @@ async function run(ctx, runtime, config) {
     };
   }
 
+  if (process.env.CC_HOST_AUTO_SMOKE) {
+    const { runSmoke } = await import('./smoke.mjs');
+    await runSmoke({ ctx, runtime, workRoot, ctl, query, model, out, save, report, progress, until, events });
+    return;
+  }
   if (memoryCycle) {
     const { runMemoryCycle } = await import('./memory-cycle.mjs');
     await runMemoryCycle({ ctx, runtime, workRoot, create, turn, save, report, noteSnapshot, progress,

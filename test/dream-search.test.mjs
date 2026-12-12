@@ -11,16 +11,16 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { MEMORY_SELECTION } from '../src/rules.js';
 import { createDreamSearch, probeSearchAvailable, searchAvailable } from '../src/dream-search.js';
-import { buildSessionTranscript, chunkTranscript, countFailedToolResults, renderTranscriptPage } from '../src/dream-session-text.js';
+import { buildSessionTranscript, chunkTranscript, countFailedToolResults, renderTranscriptPage, messageOf } from '../src/dream-session-text.js';
 import { registerScheduler } from '../src/scheduler.js';
-import { mountDreamFixture, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
 
 const text = (seq, role, body, source) => ({
   seq, type: `${role}/message`, time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role, content: [{ type: 'text', text: body }], ...(source ? { source: { kind: source } } : {}) } },
+  data: eventData(`${role}/message`, { role, content: [{ type: 'text', text: body }], ...(source ? { source: { kind: source } } : {}) }),
 });
-const call = (seq, id, name, args) => ({ seq, type: 'tool/call', time: Date.UTC(2026, 10, 20, 9, seq), data: { name, toolCallId: id, arguments: args } });
+const call = (seq, id, name, args) => ({ seq, type: 'tool/call', time: Date.UTC(2026, 10, 20, 9, seq), data: { name, callId: id, arguments: args } });
 const result = (seq, id, body, extra = {}) => ({
   seq, type: 'tool/result', time: Date.UTC(2026, 10, 20, 9, seq), data: { message: { toolCallId: id, content: [{ type: 'text', text: body }], ...extra } },
 });
@@ -67,9 +67,9 @@ test('failed tool results are counted from errors and non-zero exit codes only',
   assert.equal(countFailedToolResults([result(1, 'a', 'ok\n[exit code: 0]')]), 0);
 });
 
-test('dreamMaxTasks offers ten sessions by default', () => {
-  assert.equal(testConfig({}).dreamMaxTasks, 10);
-  assert.equal(testConfig({ dreamMaxTasks: 3 }).dreamMaxTasks, 3);
+test('dreamMaxSessions offers ten sessions by default', () => {
+  assert.equal(testConfig({}).dreamMaxSessions, 10);
+  assert.equal(testConfig({ dreamMaxSessions: 3 }).dreamMaxSessions, 3);
 });
 
 test('Dream search falls back to session events when a hit has no best match', async () => {
@@ -95,7 +95,7 @@ const NEEDLE = 'The flaky deploy needs --retry 3 every time';
  * of a session is its first such event, injected ones included.
  */
 async function setup(t, { search = true, config = {} } = {}) {
-  const env = await toolsEnv(t, { autoDreamEnabled: false, dreamMaxTasks: 1, ...config });
+  const env = await toolsEnv(t, { autoDreamEnabled: false, dreamMaxSessions: 1, ...config });
   const other = path.join(os.tmpdir(), 'cc-memory-another-project');
   const scratch = path.join(env.workspaceDir, 'runs', 'eval-1');
   execFileSync('git', ['init', '-q'], { cwd: env.workspaceDir });
@@ -120,7 +120,7 @@ async function setup(t, { search = true, config = {} } = {}) {
   const searches = [];
   const reads = [];
   const hitOf = (id, event) => ({ sessionId: id, seq: event.seq, type: event.type, time: event.time, surface: 'current',
-    snippet: (event.data?.message?.content?.[0]?.text ?? '') });
+    snippet: (messageOf(event).content?.[0]?.text ?? '') });
   const query = {
     filterSessions: async () => Object.entries(sessions).map(([id, item]) => ({ header: { id, cwd: item.cwd, createdAt: item.createdAt, ...(item.parentSession ? { parentSession: item.parentSession } : {}) } })),
     readSession: async (id) => ({ events: structuredClone(sessions[id]?.events ?? []) }),
@@ -138,13 +138,13 @@ async function setup(t, { search = true, config = {} } = {}) {
         const items = Object.entries(sessions)
           .filter(([id, item]) => (!range || ((range.from === undefined || item.createdAt >= range.from) && (range.to === undefined || item.createdAt <= range.to))) && (ids.includes(id) || request.leak))
           .flatMap(([id, item]) => {
-            const match = item.events.find((event) => (event.data?.message?.content?.[0]?.text ?? '').includes(request.query));
+            const match = item.events.find((event) => (messageOf(event).content?.[0]?.text ?? '').includes(request.query));
             return match ? [{ header: { id, cwd: item.cwd, createdAt: item.createdAt }, live: true, persisted: true, bestMatch: hitOf(id, match) }] : [];
           });
         return { items };
       },
       searchEvents: async ({ sessionId, query: needle }) => ({
-        items: (sessions[sessionId]?.events ?? []).filter((event) => (event.data?.message?.content?.[0]?.text ?? '').includes(needle)).map((event) => hitOf(sessionId, event)),
+        items: (sessions[sessionId]?.events ?? []).filter((event) => (messageOf(event).content?.[0]?.text ?? '').includes(needle)).map((event) => hitOf(sessionId, event)),
       }),
       readEvent: async ({ sessionId, seq, before = 0, after = 0 }) => {
         reads.push({ sessionId, seq, before, after });
@@ -177,7 +177,7 @@ async function setup(t, { search = true, config = {} } = {}) {
     },
   };
   const run = () => env.runtime.dream({ pctx: env.pctx, agent: parent });
-  return { ...env, sessions, searches, reads, prompts, toolNames, run, child: (fn) => { play = fn; }, pending: () => env.pctx.state.snapshot().shadowPending };
+  return { ...env, sessions, searches, reads, prompts, toolNames, run, child: (fn) => { play = fn; }, pending: () => env.pctx.state.snapshot().dreamPending[0] };
 }
 
 const readAll = async (invoke) => {
@@ -428,7 +428,7 @@ test('a Dream change can point at repository files with sources; a bad path is r
 
 async function readShadowNote(env, file) {
   const { readFile } = await import('node:fs/promises');
-  return readFile(path.join(env.pctx.state.snapshot().shadowPending.dir, file), 'utf8');
+  return readFile(path.join(env.pctx.state.snapshot().dreamPending[0].dir, file), 'utf8');
 }
 
 test('tool roles: a bash result is a tool-result, a call is a tool-call, and memory tools cannot be cited', async (t) => {

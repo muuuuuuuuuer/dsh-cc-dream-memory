@@ -1,5 +1,6 @@
 import { addAbortListener } from 'node:events';
 import { createHash } from 'node:crypto';
+import { messageOf } from './dream-session-text.js';
 
 export async function untilAborted(promise, signal) {
   if (!signal) return promise;
@@ -21,7 +22,7 @@ export function isSocialOnly(bounds, eventText) {
   if (!bounds.dialogue.length || bounds.tools.length) return false;
   for (const event of bounds.all.values()) {
     if (event.type === 'tool/call') return false;
-    const content = (event.data?.message ?? event.data)?.content;
+    const { content } = messageOf(event);
     if (Array.isArray(content) && content.some((block) => block?.type !== 'text')) return false;
   }
   return bounds.dialogue.every((event) => SOCIAL_ONLY.test(eventText(event).trim()));

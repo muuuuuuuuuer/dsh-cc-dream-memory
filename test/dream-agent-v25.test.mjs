@@ -46,10 +46,10 @@ async function dreamEnv(t) {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: now - 1000 } }],
     searchEvents: async () => ({ items: [{ seq: 7, snippet: TRANSITION }] }),
     readEvent: async () => ({
-      events: [{ seq: 7, type: 'user/message', data: { content: [{ type: 'text', text: TRANSITION }] } }],
+      events: [{ seq: 7, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: TRANSITION }] } }],
     }),
     readSession: async () => ({
-      events: [{ seq: 7, type: 'user/message', data: { content: [{ type: 'text', text: TRANSITION }] } }],
+      events: [{ seq: 7, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: TRANSITION }] } }],
     }),
   };
   return env;
@@ -95,10 +95,10 @@ test('agent searches sessions, reads memory on demand, and writes only the shado
   assert.equal(live.body.includes('Use npm for installs.'), true);
 
   const snap = env.pctx.state.snapshot();
-  assert.equal(snap.shadowPending?.runId, 'run-agent-1');
+  assert.equal(snap.dreamPending[0]?.runId, 'run-agent-1');
   // Read through the shadow store directly.
   const shadowStore = new (env.mods.store.MemoryStore)({
-    paths: { ...env.pctx.paths, memoryDir: snap.shadowPending.dir, indexFile: `${snap.shadowPending.dir}/MEMORY.md` },
+    paths: { ...env.pctx.paths, memoryDir: snap.dreamPending[0].dir, indexFile: `${snap.dreamPending[0].dir}/MEMORY.md` },
     getConfig: () => env.runtime.config,
   });
   const pending = await shadowStore.readEntry('project_deploy.md');
@@ -138,7 +138,7 @@ test('Dream records human-readable evidence for a shadow write', async (t) => {
   ]);
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-evidence-1' });
   assert.equal(result.ready, true);
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.ok(Array.isArray(pending.evidence));
   const citation = pending.evidence.find((item) => item.file === 'project_deploy.md' && item.sessionId === 's1' && item.seq === 7);
   assert.ok(citation, 'the citation is stored for human review');
@@ -156,7 +156,7 @@ test('agent with nothing to change leaves no pending shadow', async (t) => {
   assert.equal(result.ok, true);
   assert.equal(result.skipped, true);
   assert.equal(result.skipReason, 'nothing-new');
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 
 test('estimate reports workload without an enforcement limit', async (t) => {

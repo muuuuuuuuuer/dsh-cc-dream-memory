@@ -15,13 +15,9 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { untilAborted } from './dream-transcript.js';
+import { warn } from './log.js';
 
 const MAX_TOOL_RESULT_CHARS = 12_000;
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-}
 
 function mergeUsage(total, usage) {
   if (!usage || typeof usage !== 'object') return total;

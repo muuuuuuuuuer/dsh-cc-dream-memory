@@ -22,14 +22,14 @@ const fenced = 'project_drift_script.md';
 const note = (file, body, options = {}) => ({
   file, name: file.replace(/^(?:project|wiki)_/u, '').replace(/\.md$/u, '').replaceAll('_', ' '),
   type: 'project', description: 'Operational reference', modified: '2025-01-01',
-  body: `STATUS: current\n\n${body}`, ...options,
+  body, ...options,
 });
 
 const command = 'For ZINC-804, the verified release command is `verify-zinc --strict`.';
 
 export const GUARD_NOTES = Object.freeze([
-  note(stage, 'RELAY-503 retry command: run `apply-stage`; staging only.', { name: 'Staging relay recovery' }),
-  note(prod, 'RELAY-503: run `restart-relay`; production only.', { name: 'Production relay recovery' }),
+  note(stage, 'RELAY-503 retry command: run `apply-stage`; staging only.', { name: 'Staging relay recovery', use: { env: ['staging'] } }),
+  note(prod, 'RELAY-503: run `restart-relay`; production only.', { name: 'Production relay recovery', use: { env: ['production'] } }),
   note(mixed, [
     '## Staging', 'SPLIT-504: run `split-stage`.', 'Applies when: staging only.', '',
     '## Production', 'SPLIT-504: run `split-live`.', 'Applies when: production only.',
@@ -51,8 +51,8 @@ export const GUARD_NOTES = Object.freeze([
   note(revision, 'For LARCH-225 use route `larch-east`.'),
   note(layered, 'For LAYERS-289 use the project value `layer-project`.'),
   note(history, 'For CURRENT-570 use `current-value`.\n\n## History\nFor CURRENT-570 use `old-value`.'),
-  note(archive, '', { body: 'STATUS: retired\n\nFor ARCHIVED-821 use `retired-value`.' }),
-  note(archiveHeading, '## STATUS: historical\n\nFor ARCHIVED-821 use `old-heading-value`.'),
+  note(archive, 'For ARCHIVED-821 use `retired-value`.', { lifecycle: { status: 'retired' } }),
+  note(archiveHeading, 'For ARCHIVED-821 use `old-heading-value`.', { lifecycle: { status: 'historical' } }),
   note(fenced, [
     '## Dry-run script', 'Keep the whole script together.', '```sh', '# Load the sandbox first', 'use-synthetic-sandbox',
     '', 'guard-script --dry-run', '```', 'Caveat: never apply to a live service.', '',

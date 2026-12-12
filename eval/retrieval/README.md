@@ -79,7 +79,7 @@ node eval/retrieval/run.mjs --details
 node eval/retrieval/run.mjs --reference $reference
 node eval/retrieval/run.mjs --history --reference $reference
 node eval/retrieval/run.mjs --live --repeats 2 --reference $reference --details
-node eval/opt-baseline/run.mjs --check --compare eval/opt-baseline/baseline-v3.json
+node eval/opt-baseline/run.mjs --check --compare eval/opt-baseline/baseline-v4.json
 ```
 
 `--live` 使用 `DEEPSEEK_API_KEY` 和仓库已有的 DeepSeek Flash 适配器。每个查询创建新的召回钩子，交替运行两个版本。为了单独测量候选质量，实验将候选上限设为 3，关闭小库整库注入和工具证据补充，从实际的召回消息读取附件。选择器异常会使实验报错。日常回归走离线测试。

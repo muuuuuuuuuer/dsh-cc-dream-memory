@@ -3,7 +3,7 @@
 - 版本 **0.34.0**（2026-12-07）
 - 定位：DSH 插件，**实验性、可审计**的 **auto memory（自写记忆）**、**执行期召回**、**带来源 Wiki** 与 **Dream（后台整理）**；受 Claude Code 启发，不是复刻，也不声称达到或超过官方能力。
 - 数据目录：`~/.dsh/cc-memory`（独立于插件安装位置，升级/卸载不丢数据）。
-- 磁盘格式下限：**0.33.0**。0.33.0 之前的版本写下的项目目录布局、状态与账本文件、Dream 备份目录和 v1/v2 备份不再被读取，也不会被迁移；检测到旧目录时只给出提示（见 4.4 第 5 点）。
+- 磁盘格式：只读当前版本写下的格式，没有任何迁移或兼容读取。读不懂的文件一律按同一条规则处理：忽略或重建，不迁移、不崩溃（例如版本不符的工具历史索引会被重建）。
 
 ---
 
@@ -71,16 +71,17 @@
 | `src/inject.js` | 每 agent 注册 `systemPrompt.context`、原生 `agent.ctx.tools.restrict({ deny: MEMORY_TOOL_NAMES })` 隐藏禁用/隔离/受限子代理工具；监听全局 `config/rules` 失效并刷新所有活跃会话 | `registerInjection`, `buildInjectionText`, `MEMORY_TOOL_NAMES`, `CONTEXT_NAME` |
 | `src/trust.js` | 唯一决定笔记可信状态的优先级状态机（`stale > disputed > source-drifted > verified > confirmed > cited > changed > unverified`；`verified` 只来自执行验证，引文台账只产生 `confirmed`/`cited`），面板只显示它的结果（`effectiveTrust`），不自行推导 | `resolveEffectiveTrust` |
 | `src/dream-coverage.js` | 纯物理内核：跨会话工具结果盘点、Dream 覆盖度缺口统计 | `collectToolObservations`, `toolCoverageGaps` |
-| `src/write-review.js` | 正文合成：`STATUS: current` 标记、`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
+| `src/action-checks.js` | 行动时检查：`tools/post-execute` 读写锚点附注与命令退出状态回写；`tools/pre-execute` 只拒绝用户写下/确认的项目内 `not_env`/`avoid` 规则（一次，原样重发放行，每会话最多 3 次） | `registerActionChecks`, `exitStatusOf` |
+| `src/write-review.js` | 正文合成：`## History` 的 `- Superseded:` 行、按章节切分；不再判断写入该不该审 | `memoryHash`, `splitMemoryBody`, `composeCorrection` |
 | `src/policy.js` | 写入策略：重复/相反停止写入，其余 advisory | `evaluateWrite`, `loadPolicyEntries` |
 | `src/tools.js` | 4 个 `memory_*` 工具（JSON Schema + output.render）；关闭态门控 | `registerTools` |
 | `src/commands.js` | `/memory`（`status`/`dream run|status|resume|cancel`/`undo`/`session`/`import`/`export`）与 `/remember`；纯函数解析器 | `registerCommands`, `parseCommandLine`, `parseRememberInput` |
 | `src/scheduler.js` | 监听 `session/event` 的 `turn/end`；auto dream 闸门（含退避）；auto-extract（写互斥 + 每 N 轮 + 5-turn 工具循环）；跳过 subagent 会话 | `registerScheduler` |
 | `src/dream.js` | 人工收尾：把 shadow 副本切换进记忆（整目录备份 + 逐文件哈希）或丢弃，并从切换记录 undo；模型运行在 `dream-agent.js` | `DreamEngine`, `listSwitches` |
-| `src/dream-session-text.js` | 会话事件 → 带来源标签的转写：默认只保留用户消息、每条用户消息前的那一条助手回复、失败的工具调用及报错（自动抽取用这个视图）；Dream 的读取视图（`{work:true}`）另保留每次工具调用（名称加截断到 400 字符的参数）、每条工具结果（头 400 加尾 400 字符，尾部的 `[stderr]`、`[exit code: N]`、超时与截断标记保留）和全部助手消息（各截断到 1500 字符）；`countFailedToolResults` 数出报错或退出码非 0 的结果；过滤宿主注入、识别 `[user-pasted]`、日期标记、转义伪造的标签行。`renderTranscriptPage` 把它分页成带 `seq` 的文本（脱敏），供 `dream_read_session`；`chunkTranscript` 供自动抽取按字符切块 | `buildSessionTranscript`, `renderTranscriptPage`, `chunkTranscript`, `extractSessionText`, `isProbeSession` |
+| `src/dream-session-text.js` | 会话事件 → 带来源标签的转写：默认只保留用户消息、每条用户消息前的那一条助手回复、失败的工具调用及报错（自动抽取用这个视图）；Dream 的读取视图（`{work:true}`）另保留每次工具调用（名称加截断到 400 字符的参数）、每条工具结果（头 400 加尾 400 字符，尾部的 `[stderr]`、`[exit code: N]`、超时与截断标记保留）和全部助手消息（各截断到 1500 字符）；`countFailedToolResults` 数出报错或退出码非 0 的结果；过滤宿主注入、识别 `[user-pasted]`、日期标记、转义伪造的标签行。`renderTranscriptPage` 把它分页成带 `seq` 的文本（脱敏），供 `dream_read_session`；`chunkTranscript` 供自动抽取按字符切块 | `buildSessionTranscript`, `renderTranscriptPage`, `chunkTranscript`, `messageOf` |
 | `src/dream-run.js` | 运行目录与单元记录：`runId`、`.dreams/<runId>/manifest.json`、状态/取消/续跑所需字段 | `newRunId`, `writeRunManifest`, `readRunManifest`, `summarizeRun` |
-| `src/dream-agent.js` | 每轮复用一个 `standard` 宿主子智能体。prompt 给出目的说明、当前索引与笔记清单、宿主按已有信号（被纠正、被召回页标“不相关”、来源失效、久未读取）列出的可疑笔记，以及候选会话（最近未整理的会话加可疑笔记的 `source_session`，总数不超过 `dreamMaxTasks`；每行含标题（宿主标题快照，没有时用首条用户消息预览）、日期、事件数、字数与失败的工具结果数）。目的说明按价值排序：跨会话的教训（规则、条件与例外、如何验证、陷阱；工具结果是观察，助手说“已修好”只是声明）、让笔记与实际发生的事一致、保持索引小而高信号。子智能体用 `dream_read_session` 自行决定读什么；宿主能搜索时还有 `dream_search_sessions`、`dream_search_events`、`dream_read_event`（见 `src/dream-search.js`），搜索范围是本项目允许的会话，其中读过的事件可被引用但不计入已整理，用 `dream_submit` 提交带引用的改动。宿主只核对引用的存在与角色，引用不成立时整次提交退回，不做语义比对。会话读到末尾或列入 `skipped_sessions` 才算已整理。每次提交都保存草稿和检查点；整轮生成 diff 供人工审阅，`coverage()` 提供工作区对话的整理状态。 | `DreamAgent` |
-| `src/wiki.js` | **Wiki 层（只有 Dream 写）**：页面是扁平文件 `wiki_<slug>.md`、frontmatter `type: wiki`（`store.js` 的 `WIKI_TYPE`/`isWikiFile`；文件名决定类型），所以影子副本、diff、部分切换、撤销、回收站、导出都按普通文件工作。页面用 `[[文件名]]`（可不带 `.md`；`[[x]]` 也可指 `wiki_x.md`）链接页面与笔记；来源是 Dream 每个改动的引用，不要求页内 `^[…]` 标记。宿主只守硬边界并把结果回报给模型：`wikiBatchProblems` 在一次 `dream_submit` 应用前检查新页面文本里的链接在整批应用后都能解析、被删文件没有页面还在链接（整批退回并列出）；`wikiSizeProblem` 在写入时检查单页上限 `wikiPageMaxChars`，只有配置了 `wikiTotalMaxChars` 才检查总量（缩小页面总是允许）；每次提交的回复和 prompt 带 `wikiUsageLine`（页数、wiki 字数、笔记字数、单页上限）；`wikiLinkGraph`/`wikiHealth`/`wikiSuspects`/`wikiOverview` 算出链接图和 orphan/unverified/stale 信号，供状态接口的 `wiki` 对象和 Dream 提示的“Suspect wiki pages”（最多 8 页）使用；`checkCitation` 拒绝引用 wiki 页面和 `wiki_index.md`；Dream 应用页面改动时由宿主写 `verified`（UTC 日期）与 `cited`（有效引用来源，新的在前，去重，最多 20 条）；待审记录 `shadowPending.wiki = {pages:[前,后], chars:[前,后]}` 供面板显示。主会话、auto-extract、子智能体只读：`saveEntry`/`updateEntry`/`renameEntry`、面板 `writeFile`/`mergeFiles` 都以 `WIKI_READONLY`/`wiki-readonly` 拒绝，`memory_update` 在最前面拒绝（含 delete）。索引：wiki 行由宿主统一生成（`_syncWikiIndexFile`/`_syncWiki`，在页面写入、删除和 `reconcileIndex` 时运行）：`MEMORY.md` 最多列 `WIKI_INDEX_PAGES`=10 个页面（`hub: true` 优先，再按读取+召回），然后一行指向 `wiki_index.md`；`wiki_index.md` 按 `category` 分组列出全部当前页面，没有页面时删除，不进 `listEntries`、召回、状态 `entries` 和导出，导入时跳过；被页面吸收（`moved_to`）的笔记自然从索引消失；行格式仍是 `- [标题](wiki_x.md) — 简介`，因为 `mergeIndexText`/审计/对账都按这个形式解析 | `wikiLinks`, `resolveWikiLink`, `wikiUsage`, `wikiSizeProblem`, `wikiBatchProblems` |
+| `src/dream-agent.js` | 每轮复用一个 `standard` 宿主子智能体。prompt 给出目的说明、当前索引与笔记清单、宿主按已有信号（被纠正、被召回页标“不相关”、来源失效、久未读取）列出的可疑笔记，以及候选会话（最近未整理的会话加可疑笔记的 `source_session`，总数不超过 `dreamMaxSessions`；每行含标题（宿主标题快照，没有时用首条用户消息预览）、日期、事件数、字数与失败的工具结果数）。目的说明按价值排序：跨会话的教训（规则、条件与例外、如何验证、陷阱；工具结果是观察，助手说“已修好”只是声明）、让笔记与实际发生的事一致、保持索引小而高信号。子智能体用 `dream_read_session` 自行决定读什么；宿主能搜索时还有 `dream_search_sessions`、`dream_search_events`、`dream_read_event`（见 `src/dream-search.js`），搜索范围是本项目允许的会话，其中读过的事件可被引用但不计入已整理，用 `dream_submit` 提交带引用的改动。宿主只核对引用的存在与角色，引用不成立时整次提交退回，不做语义比对。会话读到末尾或列入 `skipped_sessions` 才算已整理。每次提交都保存草稿和检查点；整轮生成 diff 供人工审阅，`coverage()` 提供工作区对话的整理状态。 | `DreamAgent` |
+| `src/wiki.js` | **Wiki 层（只有 Dream 写）**：页面是扁平文件 `wiki_<slug>.md`、frontmatter `type: wiki`（`store.js` 的 `WIKI_TYPE`/`isWikiFile`；文件名决定类型），所以影子副本、diff、部分切换、撤销、回收站、导出都按普通文件工作。页面用 `[[文件名]]`（可不带 `.md`；`[[x]]` 也可指 `wiki_x.md`）链接页面与笔记；来源是 Dream 每个改动的引用，不要求页内 `^[…]` 标记。宿主只守硬边界并把结果回报给模型：`wikiBatchProblems` 在一次 `dream_submit` 应用前检查新页面文本里的链接在整批应用后都能解析、被删文件没有页面还在链接（整批退回并列出）；`wikiSizeProblem` 在写入时检查单页上限 `wikiPageMaxChars`，只有配置了 `wikiTotalMaxChars` 才检查总量（缩小页面总是允许）；每次提交的回复和 prompt 带 `wikiUsageLine`（页数、wiki 字数、笔记字数、单页上限）；`wikiLinkGraph`/`wikiHealth`/`wikiSuspects`/`wikiOverview` 算出链接图和 orphan/unverified/stale 信号，供状态接口的 `wiki` 对象和 Dream 提示的“Suspect wiki pages”（最多 8 页）使用；`checkCitation` 拒绝引用 wiki 页面和 `wiki_index.md`；Dream 应用页面改动时由宿主写 `verified`（UTC 日期）与 `cited`（有效引用来源，新的在前，去重，最多 20 条）；待审记录 `dreamPending[i].wiki = {pages:[前,后], chars:[前,后]}` 供面板显示。主会话、auto-extract、子智能体只读：`saveEntry`/`updateEntry`/`renameEntry`、面板 `writeFile`/`mergeFiles` 都以 `WIKI_READONLY`/`wiki-readonly` 拒绝，`memory_update` 在最前面拒绝（含 delete）。索引：wiki 行由宿主统一生成（`_syncWikiIndexFile`/`_syncWiki`，在页面写入、删除和 `reconcileIndex` 时运行）：`MEMORY.md` 最多列 `WIKI_INDEX_PAGES`=10 个页面（`hub: true` 优先，再按读取+召回），然后一行指向 `wiki_index.md`；`wiki_index.md` 按 `category` 分组列出全部当前页面，没有页面时删除，不进 `listEntries`、召回、状态 `entries` 和导出，导入时跳过；被页面吸收（`moved_to`）的笔记自然从索引消失；行格式仍是 `- [标题](wiki_x.md) — 简介`，因为 `mergeIndexText`/审计/对账都按这个形式解析 | `wikiLinks`, `resolveWikiLink`, `wikiUsage`, `wikiSizeProblem`, `wikiBatchProblems` |
 | `src/dream-search.js` | 对 `ctx.sessionQuery` 的薄封装：搜索跨会话（`searchSessions`/`searchEvents`）与读取事件窗口（`readEvent`）。结果只含项目允许的会话（`projectSessions` 的同项目、非委托、非 git 忽略目录，且未 `learn off`），宿主注入的事件不出现，片段含凭据则替换；没有搜索后端时 `searchAvailable` 为假，三个工具不挂载。另含 `sessionTitles`（读取宿主标题快照） | `createDreamSearch`, `searchAvailable`, `sessionTitles` |
 | `src/dream-subagent.js` | 启动/等待 Dream 子智能体；子智能体的四个工具（`dream_read_session`、`dream_list_notes`、`dream_read_note`、`dream_submit`），宿主能搜索时再加三个（`dream_search_sessions`、`dream_search_events`、`dream_read_event`）；跟踪用户子智能体（让路选项） | `runDreamChild`, `SubagentTracker`, `dreamWorkerTools` |
 | `src/dream-evidence.js` | `normalizeForMatch`（忽略大小写/空白/标点的引用匹配）、正文行级增删对比、每个改动页的来源记录（有已核对引用即 `citation`，否则 `missing` 需人工确认） | `normalizeForMatch`, `bodyLineChanges`, `citationProofs` |
@@ -96,12 +97,13 @@
 | `src/frontmatter.js` | 无第三方 YAML 的 frontmatter 解析/序列化（v7 支持可选 provenance 字段） | `parseFrontmatter`, `stringifyFrontmatter` |
 | `src/status.js` | **共用服务层**：HTTP 与 commands 的唯一状态来源；status/file/rules/toggle/dream/delete/backups/trash/restore/merge/import/export | `createStatusService` |
 | `src/secrets.js` | **v7 机密扫描**：8 类规则 + 高熵 base64；warn/deny/off | `scanSecrets`, `secretScanMode`, `secretWarnings` |
-| `src/metrics.js` | 每条笔记的使用计数：`.metrics.json` 只存 `entries[file] = {reads, recalls, lastRecallAt}`，供索引排序（注入、`store.js`）与 Dream 焦点排序使用；跨进程合并，锁用 `lock.js`；旧文件里的其它字段读取时忽略、下次写入时丢弃 | `readMetrics`, `recordRead`, `recordRecall` |
+| `src/metrics.js` | 每条笔记的使用计数：`.metrics.json` 只存 `entries[file] = {reads, recalls, lastRecallAt}`，供索引排序（注入、`store.js`）与 Dream 焦点排序使用；跨进程合并，锁用 `lock.js` | `readMetrics`, `recordRead`, `recordRecall` |
 | `src/policy.js` | **写入信号**：名称/简介相似度（`similarEntries`，不读正文），模型工具只在回执里报告近似重复，不拦写入；`/remember` 用 `evaluateWrite`（读正文、同主题极性冲突）对人仍会停下；`tokenize` 是召回、`dream_list_notes` 和 `memory_search` 共用的分词（拉丁词 + 汉字/假名/韩文 bigram） | `textSimilarity`, `similarEntries`, `evaluateWrite`, `tokenize` |
 | `src/pending-writes.js` | **已删除（v24）**：模型写入直接落盘，没有待审队列（与 Claude Code auto memory 一致） | — |
 | `src/identity.js` | **v9 项目身份**：config.projectId > workspace 标记 > git root > workspace | `resolveIdentity` |
 | `src/readiness.js` | 自动 Dream 的准入与阻塞原因，供调度器和执行器共用 | `dreamReadiness` |
-| `src/lock.js` | **v10 跨进程写锁**：`withFileLock`/`readLock`（wx + pid/ts、TTL 接管、失败降级） | `withFileLock`, `readLock` |
+| `src/lock.js` | **v10 跨进程写锁**：`withFileLock`/`readLock`（wx + pid/ts、TTL 接管、失败降级）；`serialized` 是进程内按文件排队 | `withFileLock`, `readLock`, `serialized` |
+| `src/log.js` | 全插件唯一的告警输出 | `warn` |
 | `src/import-export.js` | **v10 Claude Code 互通**：导入 CC memory 目录、导出同款 layout + `.claude/rules` | `importClaudeMemory`, `exportClaudeMemory` |
 
 ### 关键内部关系
@@ -147,10 +149,11 @@ name: user_language
 description: 用户以中文沟通，希望中文回复
 type: user            # user | feedback | project | reference
 modified: 2026-11-07T04:10:57.058Z
-# v7 provenance（可选，旧文件没有也正常）：
+# v7 provenance（可选）：
 created: 2026-11-07T04:10:57.058Z
 source_session: session-…            # 写入它的会话 id
 via: tool:memory_save                # tool:<name> | command:/remember | dream
+# 页面状态（可选，缺省即 current）：status: superseded | retired | historical；valid_from、superseded_by
 ---
 
 正文（Markdown，按需 memory_read 读取）
@@ -171,16 +174,15 @@ via: tool:memory_save                # tool:<name> | command:/remember | dream
   "sessionsSince": [{ "id": "session-…", "at": 1794… }],
   "dreamProcessedSessions": [{ "id": "session-…", "at": 1794…, "seq": 412, "partial": true }],
   "counters": { "dreams": 0, "skipped": 0, "failures": 0 },
-  "pendingProposal": "deprecated（v24 已删）",
-  "shadowPending": { "dir": "…/.dreams/shadow", "createdAt": 1794…,
+  "dreamPending": [{ "dir": "…/.dreams/<runId>/pending", "createdAt": 1794…,
                      "runId": "…", "summary": "…",
                      "counts": { "added": 0, "changed": 1, "removed": 0 },
-                     "files": [{ "file": "user_role.md", "action": "changed" }] },
+                     "files": [{ "file": "user_role.md", "action": "changed" }] }],
   "consecutiveFailures": 0
 }
 ```
 
-`dreamPending` 保存所有待审批次。`shadowPending` 提供首个批次的兼容视图。一个批次的最后一组处理后才会从队列移除。
+`dreamPending` 保存所有待审批次。一个批次的最后一组处理后才会从队列移除。
 
 `dreamProcessedSessions` 是水位线：`seq` 是已读到的最后一个事件，`partial` 表示还没读完。只有计划应用成功才写入。
 
@@ -282,7 +284,6 @@ Dream 在每轮独立的工作副本中生成改动。完成后只保留改动�
 2. 向上最多 30 层找 `.git`（目录或 worktree 的 `.git` 文件）；worktree 解析到共享主仓库，项目根归一化盘符大小写；没有则用工作目录本身。
 3. `projectDirNameOf(root)`（`src/paths.js`）先把根路径规范化（`realpath.native`、盘符大写；Windows/macOS 上路径解析不到时按小写折叠），再取 `projectSlug()` 的可读前缀（`--C-Users-me-repo-…`，与 `~/.dsh/sessions/<slug>` 同款）并追加规范化路径 sha1 的前 8 位，得到 `--C-Users-me-repo-1a2b3c4d--`。只靠 slug 会把 `my-app\api` 与 `my\app-api` 映射到同一目录，加哈希后两者分开；Windows/macOS 上 `Repo` 与 `repo` 仍归同一目录。显式 `projectId` 不加哈希。
 4. 记忆目录 = `<memoryRoot>/projects/<dir>/memory`；runtime 以最终的 **projectDir** 为缓存键，同仓库不同子目录共享 store/state。
-5. **0.33 之前的目录只检测、不迁移**。打开项目时（`src/project-dir.js` 的 `detectPre033Layout`），若当前目录不存在、而按 0.33 之前算法命名的目录（`legacyProjectSlug`，无哈希后缀）存在，插件不移动它，只在 `/status` 的 `warnings` 和控制台告警里提示：先安装 0.34、打开该项目一次完成迁移，再升级。
 
 ---
 
@@ -417,7 +418,7 @@ agent/pre-step（异步瀑布）
   - 自动 Dream 焦点：`dream-focus.js` 按“被纠正 > 来源失效”选出维护目标（`buildFocus`），经 `startDream({trigger:'auto', focus, maintenance})` 交给 Dream；列表为空且没有待整理会话则不启动，`state.lastDreamSkipReason = 'no-focus'`。每次运行（含手动）由 `buildSuspects` 另外加上召回中被标“不相关”的笔记，写进 prompt 的可疑笔记清单。宿主不判断这些笔记对不对。
   - 来源：`sources.js` 只做文件读取（路径必须在项目根内，`path#symbol` 要求符号出现在文件文本里，超过 1 MiB 的文件记 `unknown`）；召回不附加来源失效的笔记，`memory_read` 带 `sourcesCheck`/`sourcesNote`，写入回执在 `warnings` 里提示。
   - 用户层：`runtime.userContext(pctx)` 返回全局唯一的一份用户库（第二个 `MemoryStore`）；`memory_read/update/search` 先项目后用户，召回候选带 `scope:'user'`（selector 里写作 `user/<file>`），注入多一个 `<user-index>`。
-  - 会话开关：只存关闭项（`learn:false`、`isolate`），不设会话数上限；存放在项目目录的 `.session-flags.json`（`ProjectState.readSessionFlags/setSessionFlag/flagsOf` 接口不变，`state.sessionFlags` 只是内存镜像），旧 `.state.json` 里的 `sessionFlags` 在首次读取时迁移过来；`isolate` 让该会话快照为空、召回为空并禁用记忆工具；`learn:false` 让自动抽取跳过、Dream 候选会话排除，并同时写入用户级来源状态以撤回该会话。读取旧文件时，`revoke:true` 按 `learn:false`、`use:false` 按 `isolate:true` 处理，下次写入时旧键被丢弃。
+  - 会话开关：只存关闭项（`learn:false`、`isolate`），不设会话数上限；存放在项目目录的 `.session-flags.json`（`ProjectState.readSessionFlags/setSessionFlag/flagsOf` 接口不变，`state.sessionFlags` 只是内存镜像），`isolate` 让该会话快照为空、召回为空并禁用记忆工具；`learn:false` 让自动抽取跳过、Dream 候选会话排除，并同时写入用户级来源状态以撤回该会话。
   - 聊天里的召回行：`client.js` 用 `uiConversation.events.register` 认领 `source.kind === 'plugin:cc-memory-recall'` 的 `user/message`（`exclusive:true`），在 `conversation.chat.node` 槽里渲染；文件名从召回文本的 `## <scope>/<file>` 标题解析。「不相关」按会话 ID 和 `scope/file` 保存在项目 `.state.json` 的 `recallDismissals` 中，重开会话后仍生效。
   - 索引：`injectedIndex(scope,{usage})` 在超预算时把条目行按（读取+召回）次数重排后再截断，磁盘上的 `MEMORY.md` 不变。
 - 提示词始终包含 `MEMORY_INSTRUCTIONS`，说明四种类型、保存规则、Why/How、绝对日期和核验。
@@ -431,7 +432,7 @@ agent/pre-step（异步瀑布）
 
 ## 6. Dreaming 详细流程
 
-> `runtime.dream(...)` 为一轮启动一个 `standard` 子智能体。插件给每段任务重发固定规则，按页提供脱敏对话，在子智能体作用域内接收提案。插件核对 session、seq 和 quote，通过写入检查后更新影子副本和任务检查点。一轮结束时由 `state.setShadowPending` 发布差异供人工审阅。6.2 和 6.3 为历史说明。
+> `runtime.dream(...)` 为一轮启动一个 `standard` 子智能体。插件给每段任务重发固定规则，按页提供脱敏对话，在子智能体作用域内接收提案。插件核对 session、seq 和 quote，通过写入检查后更新影子副本和任务检查点。一轮结束时由 `state.enqueueDreamPending` 发布差异供人工审阅。6.2 和 6.3 为历史说明。
 
 ### 6.1 触发与闸门
 
@@ -473,13 +474,13 @@ DreamPipeline.run({force, trigger, noSessions, focus, runId, resume, inputId, in
       返回某条已有行被 claim 证实（holds）或取代（contradicts）；verifyCheck 校验后交给合并；失败只记警告
     只整理记忆（noSessions）：不读会话，一次 'cc-memory-dream-tidy' 调用提出主题重复的页面退役
  8) 宿主合并 mergeClaims()：逐条 claim 追加带 ^[source#seq, date] 的行；
-      contradicts 命中唯一行 → 替换 + STATUS: current + ## History 里记 Superseded；
+      contradicts 命中唯一行 → 替换 + ## History 里记 Superseded；
       无法定位到唯一一行的新值 → 与旧行并列提出，并在 review 里写明原因（由人决定）；
       退役：目标页没有的条目先搬过去，再删页并留 MOVED TO；被人拒绝过的事实键与退役不再提出
  9) 证据门：checkWriteOperations；逐页 secret scan；整页全部可核验时打 STATUS/VERIFIED
 10) 分支：没有任何会话完成且有失败 → status:failed；无新内容 → status:skipped
 11) 写副本：prepareShadow → applyShadowOperations → diffShadow
-      无差异 → skipped/nothing-new；有差异 → state.setShadowPending（含 proposals 与 links）→ status:ready
+      无差异 → skipped/nothing-new；有差异 → state.enqueueDreamPending（含 proposals 与 links）→ status:ready
       只推进已完成会话的水位：已读过的会话以后不再读，无论人通过还是不通过
 12) 审核（人工，见 6.4）：每个文件通过或不通过；退役页与接收其条目的页一起决定；
       通过的文件：备份 → 写回 → 移 trash → 合并索引行 → meta.json → changelog；
@@ -580,7 +581,7 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 | `recallTimeoutMs` / `recallMaxCandidates` | `6000` / `200` | 选择器超时 / 候选上限 |
 | `recallAfterToolFailure` | `true` | 允许同一宿主轮在新工具失败后的模型请求前补一次定向召回；设为 `false` 时仅在用户输入后召回 |
 | `autoRecallMaxFiles` / `autoRecallMaxChars` | `3` / `12000` | 每条消息最多附加的记忆数 / 总字符数（硬预算）；开场召回整条附上或给指针 |
-| `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时跳过 selector。带明确适用条件的笔记在当前任务命中条件后附上 |
+| `autoRecallWholeStore` | `true` | 当前生效笔记合计不超过 `autoRecallMaxChars` 时跳过 selector。带 `env` 字段或 `Applies when:` 行的程序笔记在当前任务命中后附上 |
 | `autoExtractEveryTurns` | `3` | 每 N 个主线 turn 最多抽一次 |
 | `autoExtractMaxItems` / `autoExtractMaxChars` | `5` / `12000` | 单次抽取最多写入条数 / 最近转写字符预算 |
 | `autoExtractTimeoutMs` | `60000` | 单次工具循环总超时 |
@@ -590,7 +591,7 @@ profile 只能设上表这些键，其余键一律忽略。下面是内部调节
 | `scanThrottleMs` / `lockTtlMs` | `600000` / `3600000` | 节流 / 锁 TTL |
 | `dreamReasoningEffort` | `''` | 空 = 模型自己的默认档位 |
 | `dreamAllowDelete` | `true` | 允许删除（启用后仍只软删除到 `.trash/`；v11 默认开启） |
-| `dreamMaxTasks` | `10` | 一轮 Dream 最多提供给子智能体的候选会话数（最近未整理的会话，加上可疑笔记 `source_session` 指向的会话，后者最多占一半；上限为 1 且没有待整理的最近会话时占唯一名额）。其余会话留给下一轮。键名沿用旧版，旧版含义是“依次处理的任务数” |
+| `dreamMaxSessions` | `10` | 一轮 Dream 最多提供给子智能体的候选会话数（最近未整理的会话，加上可疑笔记 `source_session` 指向的会话，后者最多占一半；上限为 1 且没有待整理的最近会话时占唯一名额）。其余会话留给下一轮 |
 | `wikiPageMaxChars` | `8000` | 一个 wiki 页面正文的字符上限（500–100000）；Dream 超出时该改动被拒，回复说明 |
 | `wikiTotalMaxChars` | `0` | 所有 wiki 页面正文合计的字符预算；0 表示不限（默认）。设为正数（最小 500，最大 1000000）时，使 wiki 增长的写入超出预算被拒，缩小页面总是允许 |
 | `dreamYieldToSubagents` | `false` | 开启后，用户自己的子智能体在跑时 Dream 先等待，开始后跑完不停；关闭则直接占一个并发名额 |
@@ -728,12 +729,12 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ## 0.12.1 首轮可见性与可续跑 Dream
 
-- **显式写入进首轮**：`/remember`、面板保存、`/memory edit`（`src/status.js` 的 `writeFile`）都是用户亲手提交的字节，写入成功后由 `recordUserConfirmedSave` 统一把写入时的确切版本记进台账（`source: 'user-explicit'`）；`memory_save`、`memory_update` 的 `citations` 里只要有一条在 `user` 事件（不是 `user-pasted`）中核验到，就写 `STATUS: current` 并走同一台账（`source: 'user-citation'`）；Dream 切换时，最终版本带有已核验 `user` 引用的页面同样记账。台账只表示“这条笔记引用了用户亲手写下的原话”（或用户自己保存），不代表内容被核对过，也不影响注入或召回，只驱动面板里的信任标记。台账按**字段**记录名称、简介、正文三份指纹（`fieldHashes`，正文忽略宿主标记），只覆盖当初写入的字节；只有整页哈希的旧记录不能说明用户确认过哪条简介，首轮一律只显示名称。读-改-写按台账文件串行，两个并发的核验都会留下。工具自己写的 STATUS/VERIFIED 不能升级任何页面。
+- **显式写入进首轮**：`/remember`、面板保存、`/memory edit`（`src/status.js` 的 `writeFile`）都是用户亲手提交的字节，写入成功后由 `recordUserConfirmedSave` 统一把写入时的确切版本记进台账（`source: 'user-explicit'`）；`memory_save`、`memory_update` 的 `citations` 里只要有一条在 `user` 事件（不是 `user-pasted`）中核验到，就走同一台账（`source: 'user-citation'`）；Dream 切换时，最终版本带有已核验 `user` 引用的页面同样记账。台账只表示“这条笔记引用了用户亲手写下的原话”（或用户自己保存），不代表内容被核对过，也不影响注入或召回，只驱动面板里的信任标记。台账按**字段**记录名称、简介、正文三份指纹（`fieldHashes`，正文忽略宿主标记），只覆盖当初写入的字节；只有整页哈希的旧记录不能说明用户确认过哪条简介，首轮一律只显示名称。读-改-写按台账文件串行，两个并发的核验都会留下。工具自己写的 STATUS/VERIFIED 不能升级任何页面。
 - **首轮索引取自 `MEMORY.md` 原文**：注入 `store.injectedIndex('project')` 的头部，默认以 200 行和 25 KB 中先到的限制为准。笔记正文可用 `memory_read` 按需打开。
 - **写入回执带版本与核验状态**：`memory_save`/`memory_update`/`/remember`/面板保存都返回 `version`（内容指纹，无变更时不翻新）与 `verification: 'recorded'|'pending'`；`pending` 表示字节已落盘但台账没更新（面板不显示「你确认过」）。
 - **Dream 运行可观测、可续跑**：每次运行在 `.dreams/<runId>/` 先落 `manifest.json`（runId、项目、模型、输入会话与单元范围、计数、用量、错误、状态），每个单元通过解析与证据校验后写 `analysis/<session>/<unitId>.json`。同一项目同时只有一个 worker，锁由 runId 持有并在每个单元后续期；`/memory dream status|cancel|resume` 与 `POST /dream {action:'status'|'cancel'|'resume', runId}` 操作同一个运行。重启、取消或失败后 `resume` 只补齐缺失单元，已完成单元不再调用模型。
 - **输入按单元切分，不再静默截断**：v2 路径按 `unitChars`（24k）切分会话，分析调用次数、单会话字符上限与 claim/patch 上限不再截断输入；一次输出被 max-tokens 截断时把该单元对半拆开重试，拆不开才记为失败并保留范围与原因。
-- **默认由宿主合并逐条结论（0.12.2）**：默认路径不再调用终场 organizer（也不再有 organizer 可选）。`dream-merge.js` 用 analyzer 已核验的 claims/verify 直接构造页面：新事实追加一行带 `^[source#seq, date]` 的引用行；`contradicts` 命中唯一一行时替换它、写入 `STATUS: current` 并把旧值记入 `## History`；没有 verdict 但页面已有一行同对象不同值的唯一测量时，同样按纠正处理；同一事实跨会话去重成一行多引用；没有 claim 命中的页面完全不动。对象/量纲对不上、命中多行、行已消失或低置信的 claim 仍进 `plan.review` 不写盘，但**当页面里留着具体旧值时，冲突会以 `- CONFLICT: "<旧>" vs "<新>" — the sources disagree; a person has to pick one. ^[cite]` 写进页面**，让人看得见分歧（标记行不带 Claim、不参与证据校验，重复运行不会叠加）。索引是**扁平**列表（`- [名字](文件) — 说明`），与 Claude Code 的 `MEMORY.md` 一致；`Related:` 行由宿主追加。analyzer 可以要求 `retire: [{file, target}]`：目标必须是本轮存在的页面、该页本轮没被改写、且不能自己搬到自己，满足时宿主删除该页并在索引留 `- [名字](旧文件) — MOVED TO [[目标]]`，否则只进 review。整库重写、页面合并与 SKILL 已被移除：重复页面靠写入时去重或手动 `/memory merge`。
+- **默认由宿主合并逐条结论（0.12.2）**：默认路径不再调用终场 organizer（也不再有 organizer 可选）。`dream-merge.js` 用 analyzer 已核验的 claims/verify 直接构造页面：新事实追加一行带 `^[source#seq, date]` 的引用行；`contradicts` 命中唯一一行时替换它并把旧值记入 `## History`；没有 verdict 但页面已有一行同对象不同值的唯一测量时，同样按纠正处理；同一事实跨会话去重成一行多引用；没有 claim 命中的页面完全不动。对象/量纲对不上、命中多行、行已消失或低置信的 claim 仍进 `plan.review` 不写盘，但**当页面里留着具体旧值时，冲突会以 `- CONFLICT: "<旧>" vs "<新>" — the sources disagree; a person has to pick one. ^[cite]` 写进页面**，让人看得见分歧（标记行不带 Claim、不参与证据校验，重复运行不会叠加）。索引是**扁平**列表（`- [名字](文件) — 说明`），与 Claude Code 的 `MEMORY.md` 一致；`Related:` 行由宿主追加。analyzer 可以要求 `retire: [{file, target}]`：目标必须是本轮存在的页面、该页本轮没被改写、且不能自己搬到自己，满足时宿主删除该页并在索引留 `- [名字](旧文件) — MOVED TO [[目标]]`，否则只进 review。整库重写、页面合并与 SKILL 已被移除：重复页面靠写入时去重或手动 `/memory merge`。
 - **应用前比对基线哈希（历史）**：claim 合并产出的 write 操作带 `baseHash`；`executePlan` 已随旧引擎删除，现在由 shadow diff 与切换时的逐文件哈希承担：切换期间记忆被人改过就整次返回 `conflict`，不会覆盖审阅期间的用户编辑。
 - **Wiki 构建不再静默截断（0.12.2）**：`splitPageBody` 按行/标题边界把超过 `wikiMaxPageChars` 的页面拆成 `x.md`/`x-2.md`…（`normalizeWikiWrites` 不再 `slice`）；organizer 超出 `wikiOrganizerMaxChars` 时在提示词中列出被略过的页面并写入 `manifest.warnings`，这些页面保持不变；extractor 丢弃的 claim 数也进警告。`POST /wiki {action:'build'}` 在正式发布成功后调用 `invalidateAllInjections('wiki-build')`，与命令路径一致；dry-run 与失败不刷新。
 - **宿主收口 Wiki 的主题、链接与冲突（0.12.3）**：发布前 `mergeWikiTopics` 把名字归一后相同的页面合成一页（逐行去重，保留每一行的引用与较全的描述），`repairWikiLinks` 把只能指向一页的悬空 `[[链接]]` 改到该页，无法唯一确定时保留并写入警告。同一句话在不同来源里出现不同数字时两条都保留，较旧的一条之后插入 `> 上一条数值已被较新的来源取代（<新日期>：<新值>）`（`markSupersededFacts`）；标记行不带引用、不参与证据校验。`manifest.pages.merged`、`manifest.links.repaired`、`manifest.superseded` 与 `manifest.conflicts` 记录本轮结果。查询侧 `validateWikiAnswer` 拒绝只引用被取代行的答案（要求同时说出新值与日期），`wikiQueryPrompt` 要求回答冲突时说明两条来源及哪条更新。
@@ -767,6 +768,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 1. **永久薄内核（Permanent Thin Kernel — 守物理事实与权限边界）**
    - 存储与并发：`store.js`、`lock.js`、`paths.js`、`frontmatter.js`、`memory-body.js`、`state.js`、`import-export.js`、`identity.js`
    - 安全与隔离：`secrets.js`、`git-ignored.js`、`session-kind.js`、`http.js`
+   - 适用性：`memory-applicability.js`。程序和快照的适用环境、命令、核验和改动文件写在 frontmatter（`kind`、`env`、`not_env`、`run`、`verify`、`edit`），宿主只做集合运算，不解析正文里的否定或环境词。任务一侧仍按词识别环境。
    - 外部真相与审计：`sources.js`（工作区代码文件 SHA-256 漂移校验）、`citation.js`（物理引用存在性与角色核验）、`dream-shadow.js` / `dream-proposals.js` / `dream.js`（隔离草稿、连通分量打包、基线复核、显式采纳与原子 Undo）、`verification-ledger.js`、`recall-outcomes.js`（真实工具退出码与复检结果账本）
 2. **透明表计（Transparent Meters — 内核观测面，模型越强杠杆越大）**
    - 提取循环（`tool-loop.js` / `auto-extract.js`）：每次工具回执末尾附 `[meter: turns_remaining=N, writes_remaining=M]`，让模型自主规划合并写入与收尾，不再悄然撞 `max-turns`。
@@ -777,9 +779,8 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
    - 中英别名展开：`src/recall-aliases.js` 的 `expandQueryTerms`、`aliasGroupsForQuery`，用在 `recall.js` 的 `rankForQuery`、`recallManifest` 和 `store-search.js` 的 `prepareSearchQuery`。笔记多到 manifest 放不下时作用最大。
    - IDF 加权：`recall.js` 的 `buildTermIdf`；`store-search.js` 的 `buildSearchIdf`，用在 `store.js` 的搜索和 `dream-agent.js` 的笔记搜索。
    - 字面兜底：`recall.js` 的 `literalCandidates`。选择器一条都没选时，按问题里的唯一标识符补一条。选择器超时或答错时仍需要它。
-   - 环境正则：`recall.js` 的 `factEnvironment`，用在 `matchExcerpt`、`failureRecallMatch` 和失败召回的 `matchesFailure`，从没有结构的正文推断 staging/production。笔记里写明的适用条件不靠它。
    - Wiki 去重：`recall.js` 的 `renderRecallItems`。Wiki 页已经给出的被引笔记不再重复附上。
-   - 声明对引用的正则复核：`dream-evidence.js` 的 `analyzeClaimSupport`，用在 `citationProofs`、`dream-agent.js` 的写入反馈和保留段落回退。
+   - 声明对引用的硬值复核：`dream-evidence.js` 的 `analyzeClaimSupport`。只查新出现的数字、版本、路径、命令、标识符和句中专名是否出现在所引原文里；`use` 字段的变化记为 `scope-change`。不再从正文推断环境、否定或规则方向。
    - 会话摘要折叠：`dream-agent.js` 的 `digest` 读模式，以及提示词里预载的短会话摘要（`buildSessionTranscript(..., { digest: true })`）。
    - 本地语言启发式：`auto-extract.js` 的 `SOCIAL_MESSAGE`（只有寒暄的轮次不提取），`tools.js` 判断历史笔记时用的旧词正则。
 
@@ -798,7 +799,7 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 
 ### 16.2 项目目录名
 
-见 4.4 第 3–5 点（哈希目录名、0.33 之前目录的检测）。`memory_save` 中带 `sources` 的 `type: user` 笔记留在项目里（来源只对这个项目有意义），回执说明“仍在项目、未进共享层”；真正写入用户层的保存会带上 `origin_project`（规范化的项目根）。
+见 4.4 第 3–4 点（哈希目录名）。`memory_save` 中带 `sources` 的 `type: user` 笔记留在项目里（来源只对这个项目有意义），回执说明“仍在项目、未进共享层”；真正写入用户层的保存会带上 `origin_project`（规范化的项目根）。
 
 ### 16.3 索引
 
@@ -821,4 +822,27 @@ Dream 的 evidence 使用操作级引用；兼容旧 `{statement,quote}`，来�
 ### 16.6 用户层与 Dream（`src/user-layer.js`）
 
 - `userMemory: 'global'` 时，Dream 的影子副本里除了项目笔记，还有共享用户笔记，名字加前缀 `user-layer--<file>`（提示词里有一段说明）。Dream 可以读、可以在项目笔记里引用它们，但不能修改：`dream_submit` 里凡是以它们为目标、或在 `moved_to`/`merges` 里出现它们的改动都会被拒绝，提示把更正写进项目笔记。共享笔记只由用户手动编辑。
-- 0.35 以前的版本里 Dream 可以提议修改共享笔记。遗留的待审批次若含这类改动，切换返回 `shared-note-read-only`，需要先拒绝它们；已应用的这类批次不能用 `/undo` 撤销，旧副本在该批次备份的 `user-layer/` 目录里，需手动恢复。
+
+### 16.7 页面状态在 frontmatter（`src/memory-body.js`）
+
+- 页面状态由 frontmatter 的 `status`（`current` 缺省、`superseded`、`retired`、`historical`）决定，`valid_from`、`superseded_by` 一并保存。`isCurrentPage` / `memoryStatusOf` 只读 frontmatter（传 `readEntry` 结果、列表项或 frontmatter 对象），不再解析正文里的 `STATUS:` 行；非 `current` 的页面不进索引、召回和默认检索。
+- 写入时 `lifecycle` 参数整体替换这三个字段，不传则保留。用户亲手的写入（引用用户原话的 `memory_save`/`memory_update`、`/remember`）按当前值生效并清除旧状态；`memory_save` 的 `historical: true` 只在抽取且引文含「旧/历史」措辞时接受；Dream 的 `status` 要求同时 `retire: true`。
+- 索引行在描述前加 `[env]` 与 `[not env]` 短标签（来自 `env` / `not_env`），计入 200 字符行预算，描述先被截断；`reconcileIndex` 会给缺标签的行补上。
+
+### 16.8 宿主工具流水线事实（静态核对 DSH app.asar，未在线实测）
+
+- 每次工具调用的顺序：`tools/pre-execute` 瀑布流 → 仅当结果是 `ask` 才弹用户权限询问 → 结果为 `allow` 时才跑 `ctx.tools.guard()` → `tools/execute` → `tools/post-execute` → `finalizeContent` → 只读的 `tools/result`。插件在 `tools/pre-execute` 里自己返回 `deny` 时，用户不会被询问；`guard` 的拒绝发生在用户批准之后。被拒绝的调用同样经过 `tools/post-execute`。
+- `tools/post-execute(exec, result, next)` 与 `tools/result(exec, result)` 收到的 `result` 是 `ToolExecutionSuccess {isError:false, value, content, meta?, additionalContexts?}` 或 `ToolExecutionFailure {isError:true, error, content}`。`bash`/`pwsh` 的 `value` 是 `{kind:'foreground', cwd, exitCode:number|null, signal, timedOut, aborted, timeoutMs, stdout:{text,truncated}, stderr:{...}, sandbox?}`（后台为 `{kind:'background', jobId}`），所以前台命令有结构化 `exitCode`；`content` 的文本末尾才有 `[exit code: N]`，退出码 0 不写标记。`parseExitStatus` 只在渲染文本上拆标记。
+
+### 16.9 行动时检查（`src/action-checks.js`）
+
+- 经 `mount('action checks', …)` 挂载 `session/event`、`tools/pre-execute`、`tools/post-execute` 三个监听；`pre-execute` 始终先 `next()`，下游已 `deny`/`cancel` 就原样返回，否则才可能把 `allow`/`ask` 换成自己的 `deny`（此时用户不会被询问）。`post-execute` 学宿主 `repeat-tool-reminder`：`const downstream = await next(); return {...downstream, additionalContexts: [...]}`。
+- 拒绝只来自项目内、账本里 `source: user-explicit` 且指纹仍匹配的笔记；`not_env` 只管该笔记自己的 `run` 命令（或其 `avoid` 项），`avoid` 按命令词前缀匹配。环境未知、用户层笔记、非用户写下的笔记、超过 3 次后的命中都只附一行。无 `exec.agent`、Dream 子会话（`runtime.forAgent` 返回空）、`isolate` 会话一律跳过；`learn: false` 的会话照常检查，但不回写结果。
+- 回写：误拦 → `recordRecallOutcomeSignal(…, 'contradicted', {record:{block}})`（走既有降级与 Dream 复查）；其余结果只累计到 `state.counters.block*`，“原检查恢复”另记 `recovered` 计数。`/memory status` 的 6 项由 `statusMeasures()` 从既有数据汇总，不新增存储。
+- 用户纠正：`memory_update` 在引用用户原话时写入后记 `state.lastCorrection`（文件与写入后哈希），`/memory undo` 先取它，用 `store.restoreFromHistory()` 从 `.history` 最新快照还原（文件已变则不动）；`superseded_by` 把旧笔记置为 `status: superseded` 并保留正文。
+
+### 16.10 过程历史与 Wiki 原句复核
+
+- `tool-evidence.js` 索引版本 3：每行附归一命令（过密钥扫描）、首条报错行、`recovery`（同会话内同命令后来以退出码 0 重跑前的其他命令与编辑文件）。宿主对成功命令不写退出标记，故“有命令、无标记、无错误”按退出码 0 记；脚本 `EXIT=` 不再被当作退出状态。每个回合结束都会索引（不再只在失败时）。
+- 失败召回每轮最多 3 次（`MAX_FAILURE_RECALLS`），每次失败一份回写记录（按失败 seq 区分）；`lastRecoveryFor` 只读索引，把同命令或同报错行的上次恢复过程作为第二条 `RECALL_SOURCE_KIND` 消息附上，标注为历史数据。`memory_search` 的 `history: true` 复用 `lookupToolEvidence`（`force`）。
+- Wiki 页 frontmatter 增加 `cited_quotes`（`文件=原句`）。被引笔记哈希变化时 `wikiModifiedSources` 先用 `normalizeForMatch` 本地核对原句：全部仍在则视为未改（不进复查），任一缺失才标记该页；页面字数上限按直接引用来源数放宽（每多一个来源加半页，至多翻倍）。

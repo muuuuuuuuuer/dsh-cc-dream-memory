@@ -1,9 +1,9 @@
 /** Human-facing /memory and /remember commands. */
 import { VERSION } from './meta.js';
 import { createStatusService, recordUserConfirmedSave } from './status.js';
-import { ensureCurrentStatus } from './write-review.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
 import { loadPolicyEntries, policyCandidate } from './tools.js';
+import { warn } from './log.js';
 
 const MEMORY_NAME = 'memory';
 const REMEMBER_NAME = 'remember';
@@ -23,11 +23,6 @@ const VALUE_FLAGS = new Set(['type', 'focus', 'format']);
 
 /** A word, a quoted span, or a lone quote character; adjacent pieces form one token. */
 const TOKEN_PATTERN = /(?:"[^"]*"|'[^']*'|[^\s"']+|["'])+/gu;
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-}
 
 /** Build one successful command result. */
 function ok(text) {
@@ -101,6 +96,19 @@ export function parseArgs(rawInput, { stopAtText = false } = {}) {
   return { positional, flags, text: raw.slice(textStart).trim() };
 }
 
+/** The six counts of `/memory status`, one line each. */
+function measureLines({ repeatedCorrections, blocks, positive, funnel, dream, wiki }) {
+  const errors = Object.entries(dream.errors).map(([code, count]) => `${code} x${count}`).join(', ');
+  return [
+    `repeated corrections: ${repeatedCorrections}`,
+    `rule blocks: ${blocks.denied} blocked, ${blocks.rerouted} rerouted, ${blocks.recovered} recovered, ${blocks.stillFailing} rerouted but still failing, ${blocks.wrong} wrong, ${blocks.held} held`,
+    `reuse: followed and passed ${positive.followedAndPassed} (${positive.followedAfterEarlierFailure} after an earlier failure of that check), original check recovered ${positive.originalCheckRecovered}`,
+    `recall funnel: ${funnel.recalled} recalled, ${funnel.acted} acted on, ${funnel.passed} passed, ${funnel.failed} failed`,
+    `Dream: ${dream.succeeded}/${dream.runs} recent runs succeeded${errors ? `; errors: ${errors}` : ''}`,
+    `wiki: ${wiki.pages} pages, ${wiki.charsPerNoteChars ?? '-'} chars per cited note char, ${wiki.invalidFacts} pages to recheck`,
+  ];
+}
+
 function formatBytes(value) {
   const bytes = Number(value);
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -156,6 +164,7 @@ function formatDreamRun(run) {
   if (run.skipReason) lines.push(`skipped: ${run.skipReason}`);
   if (run.blockedReason) lines.push(`blocked: ${run.blockedReason}`);
   if (run.error) lines.push(`error: ${errorText(run.error)}`);
+  if (run.errorDetail) lines.push(`cause: ${[run.errorDetail.code, run.errorDetail.message].filter(Boolean).join(': ')}`);
   if (run.shadowDir) lines.push('the result is waiting: review and apply it in the Dream tab');
   if (run.status === 'running') {
     lines.push(`stop: /memory dream cancel ${run.runId}`);
@@ -232,7 +241,8 @@ export function registerCommands(ctx, runtime) {
         lines.push(`last recall: ${recallStatus}${reason ? ` (${reason})` : ''}`);
       }
     }
-    if (state.shadowPending) lines.push('Dream is ready to review in the Dream tab.');
+    if (status.measures) lines.push(...measureLines(status.measures));
+    if (state.dreamPending?.length) lines.push('Dream is ready to review in the Dream tab.');
     if (state.lastExtractReason) {
       lines.push(`last extraction: ${state.lastExtractReason}, ${state.lastExtractWritten ?? 0} written${state.lastExtractIncomplete ? ' (unfinished)' : ''}`);
     }
@@ -302,6 +312,7 @@ export function registerCommands(ctx, runtime) {
       return fail(`dream undo: ${result.error || response.message || response.error || 'no-undoable-batch'}`);
     }
     invalidate(invocation);
+    if (result.correction) return ok(`undid your correction: restored ${result.correction.join(', ')}`);
     return ok(`undid dream batch ${result.batch}: restored ${result.restored?.length ?? 0}, trashed ${result.trashed?.length ?? 0}`);
   }
 
@@ -329,7 +340,7 @@ export function registerCommands(ctx, runtime) {
     for (const proposal of proposals) {
       lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
     }
-    if (status.state.shadowPending) lines.push('Review and apply the pending proposal in the Dream tab.');
+    if (status.state.dreamProposals?.length) lines.push('Review and apply the pending proposal in the Dream tab.');
     if (status.dreamRuns?.[0]) lines.push(formatDreamRun(status.dreamRuns[0]));
     else lines.push('Start with /memory dream run [--focus <text>] [--memory-only] [--wait].');
     return ok(lines.join('\n'));
@@ -441,8 +452,9 @@ export function registerCommands(ctx, runtime) {
       type,
       description,
       // The human typed this themselves, so it is the current value without a
-      // model-authored status line or a citation.
-      content: ensureCurrentStatus(text),
+      // model-authored status or a citation.
+      content: text,
+      lifecycle: {},
       source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
     });
     invalidate(invocation);

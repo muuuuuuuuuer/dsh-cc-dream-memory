@@ -9,21 +9,13 @@
  */
 import fs from 'node:fs';
 import { isProcessAlive } from './lock.js';
+import { warn } from './log.js';
 
 const DEFAULT_MIN_HOURS = 24;
 const DEFAULT_MIN_SESSIONS = 5;
 const DEFAULT_THROTTLE_MS = 600_000;
 const DEFAULT_LOCK_TTL_MS = 3_600_000;
 const BACKOFF_CAP_MS = 6 * 60 * 60 * 1000;
-
-function warn(scope, error) {
-  try {
-    // eslint-disable-next-line no-console
-    console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-  } catch {
-    /* logging must never break a status render */
-  }
-}
 
 function positiveNumber(value, fallback) {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
@@ -132,19 +124,15 @@ export function dreamReadiness(pctx, options = {}) {
   const minSessions = Math.max(1, Math.trunc(positiveNumber(config.minSessions, DEFAULT_MIN_SESSIONS)));
   const throttleWindowMs = positiveNumber(config.scanThrottleMs, DEFAULT_THROTTLE_MS);
 
-  const lastDreamAt = toTimestamp(snapshot.lastDialogueDreamAt ?? snapshot.lastDreamAt);
+  const lastDreamAt = toTimestamp(snapshot.lastDialogueDreamAt);
   const lastScanAt = toTimestamp(snapshot.lastScanAt);
   const lastAttemptAt = toTimestamp(snapshot.lastDreamAttemptAt);
   const lastAutoCancelAt = toTimestamp(snapshot.lastAutoCancelAt);
   const failures = Math.max(0, Math.trunc(positiveNumber(snapshot.consecutiveFailures, 0)));
-  // Pending drafts form a queue (`dreamPending`); `shadowPending` is its oldest
-  // entry, which is what is reported here. The gate is informational: a pending
+  // Pending drafts form a queue (`dreamPending`); its oldest entry is reported here. The gate is informational: a pending
   // draft does not block the next run. Nothing expires a draft; it leaves the
   // queue only when the human switches to it or discards it.
-  const pendingSwitch = snapshot.shadowPending && typeof snapshot.shadowPending === 'object'
-    && typeof snapshot.shadowPending.dir === 'string' && snapshot.shadowPending.dir !== ''
-    ? snapshot.shadowPending
-    : false;
+  const pendingSwitch = snapshot.dreamPending?.[0] ?? false;
   const lock = options.checkLock === false ? { held: false } : lockInfo(paths, config, now);
 
   const minHoursRemaining = lastDreamAt > 0

@@ -141,26 +141,6 @@ test('session flags survive a reset of the state file', async (t) => {
   assert.equal('sessionFlags' in JSON.parse(await fs.readFile(stateFile, 'utf8')), false);
 });
 
-test('old stored revoke and use are read as learn off and isolate on, and dropped on the next write', async (t) => {
-  const { stateFile, flagsFile } = await tmpState(t);
-  await fs.writeFile(flagsFile, JSON.stringify({ sessionFlags: {
-    withdrawn: { revoke: true }, quiet: { use: false }, plain: { use: true, revoke: false }, both: { learn: false, use: false },
-  } }));
-  const state = new ProjectState({ stateFile });
-  await state.read();
-  assert.deepEqual(state.flagsOf('withdrawn'), { learn: false });
-  assert.deepEqual(state.flagsOf('quiet'), { learn: false, isolate: true });
-  assert.deepEqual(state.flagsOf('plain'), { learn: true });
-  assert.deepEqual(await state.readSessionFlags(), { withdrawn: { learn: false }, quiet: { isolate: true }, both: { learn: false, isolate: true } });
-  await state.setSessionFlag('later', 'learn', false);
-  assert.deepEqual(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags,
-    { withdrawn: { learn: false }, quiet: { isolate: true }, both: { learn: false, isolate: true }, later: { learn: false } });
-  await state.setSessionFlag('plain', 'use', false);
-  await state.setSessionFlag('plain', 'revoke', true);
-  assert.equal(state.flagsOf('plain').learn, true);
-  assert.equal(state.flagsOf('plain').isolate, undefined);
-});
-
 test('a corrupt privacy file falls back to the latest restrictions and preserves them on the next edit', async (t) => {
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
@@ -281,7 +261,7 @@ test('a well-formed JSON document with a mistyped consent flag recovers or fails
   const { stateFile, flagsFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
   await state.setSessionFlag('withdrawn', 'learn', false);
-  const malformed = JSON.stringify({ sessionFlags: { withdrawn: { revoke: 'true' } } });
+  const malformed = JSON.stringify({ sessionFlags: { withdrawn: { learn: 'false' } } });
   await fs.writeFile(flagsFile, malformed);
   assert.equal((await new ProjectState({ stateFile }).readSessionFlags()).withdrawn.learn, false);
   await fs.writeFile(flagsFile + '.backup', malformed);

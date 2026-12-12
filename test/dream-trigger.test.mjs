@@ -5,15 +5,14 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { IMMEDIATE_DREAM, latestDreamTrigger } from '../src/dream-trigger.js';
-import { listRunManifests, newRunId, runDirOf, writeRunCheckpoint, writeRunManifest } from '../src/dream-run.js';
+import { listRunManifests } from '../src/dream-run.js';
 import { registerScheduler } from '../src/scheduler.js';
-import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
 const event = (seq, type, data) => ({ seq, type, data, time: 1796240000000 + seq });
-const message = (seq, text) => event(seq, 'user/message', { role: 'user', content: [{ type: 'text', text }] });
-const call = (seq, command) => event(seq, 'tool/call', { id: String(seq), name: 'shell', arguments: { command } });
-const reply = (seq, id, text, exit) => event(seq, 'tool/result', { toolCallId: String(id), content: [{ type: 'text', text: text + '\n[exit code: ' + exit + ']' }] });
+const message = (seq, text) => event(seq, 'user/message', { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text }] });
+const call = (seq, command) => event(seq, 'tool/call', { callId: String(seq), name: 'shell', arguments: { command } });
+const reply = (seq, id, text, exit) => event(seq, 'tool/result', { message: { toolCallId: String(id), content: [{ type: 'text', text: text + '\n[exit code: ' + exit + ']' }] } });
 const execute = promisify(execFile);
 
 test('Dream detects scoped recoveries and explicit corrections after the review watermark', () => {
@@ -33,30 +32,6 @@ test('Dream detects scoped recoveries and explicit corrections after the review 
   assert.equal(latestDreamTrigger(events, 13), -1);
 });
 
-test('structured memory respects scope and currentness, while old notes stay readable', () => {
-  const procedure = memoryUseRules('Memory kind: procedure\nApplies when: staging\nVerify with: check the release log');
-  assert.equal(evaluateApplicability(procedure, { query: 'How do I recover on prod?' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(procedure, { query: 'How do I recover in staging?' }).verdict, 'usable');
-  assert.equal(evaluateApplicability(procedure).verdict, 'verify-first');
-  assert.equal(evaluateApplicability(procedure, { query: 'staging', sourceChanged: true }).verdict, 'stale');
-  assert.equal(evaluateApplicability({ ...procedure, kind: 'snapshot' }, { query: 'staging' }).verdict, 'verify-first');
-  assert.equal(evaluateApplicability(memoryUseRules('Applies when: staging')).verdict, 'usable');
-  assert.equal(memoryUseRules('## History\nMemory kind: snapshot').kind, undefined);
-  const component = { ...procedure, appliesWhen: 'staging; component: release-api' };
-  assert.equal(evaluateApplicability(component, { query: 'staging; component: worker' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(component, { query: 'staging' }).verdict, 'verify-first');
-  // "non-zero" is an exit code; "non-production" still excludes an environment.
-  const exit = (appliesWhen) => evaluateApplicability({ ...procedure, appliesWhen }, { query: 'staging' }).verdict;
-  assert.equal(exit('a staging check exits non-zero with HERON-503'), 'usable');
-  assert.equal(exit('a non-production check exits non-zero'), 'verify-first');
-  // Excluding another environment does not hold back a task in the stated one; other exclusions still do.
-  const scoped = { ...procedure, appliesWhen: 'the staging check fails with HERON-503; do not generalize to production or other environments.' };
-  assert.equal(evaluateApplicability(scoped, { query: 'staging' }).verdict, 'usable');
-  assert.equal(evaluateApplicability(scoped, { query: 'production' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(scoped).verdict, 'verify-first');
-  assert.equal(exit('staging; never during a deploy freeze'), 'verify-first');
-});
-
 test('a late recheck can trigger Dream after the repair was already observed', () => {
   const events = [message(0, 'Check four independent commands.')];
   for (const [index, command] of ['alpha', 'bravo', 'charlie', 'delta'].entries()) {
@@ -69,7 +44,7 @@ test('a late recheck can trigger Dream after the repair was already observed', (
 });
 
 test('a success in another working directory does not establish an intervening repair', () => {
-  const withDirectory = (seq, command, cwd) => event(seq, 'tool/call', { id: String(seq), name: 'shell', arguments: { command, cwd } });
+  const withDirectory = (seq, command, workdir) => event(seq, 'tool/call', { callId: String(seq), name: 'shell', arguments: { command, workdir } });
   const events = [
     message(0, 'Check independent services.'),
     withDirectory(1, 'heron --check', 'app-a'), reply(2, 1, 'failed', 1),
@@ -85,13 +60,6 @@ test('a recovery launches full Dream at turn end before the regular interval and
   await env.pctx.state.markDreamDone();
   const dialogueAt = env.pctx.state.snapshot().lastDialogueDreamAt;
   const session = { id: 'auto-recovery', header: { id: 'auto-recovery', cwd: env.workspaceDir } };
-  const oldRun = newRunId(Date.now() - 60_000);
-  const oldDir = runDirOf(env.pctx.paths, oldRun);
-  await writeRunManifest(oldDir, { runId: oldRun, trigger: 'auto', status: 'paused' });
-  await writeRunCheckpoint(oldDir, { version: 2, capturedAt: 1, sessionIds: [session.id],
-    ranges: [{ id: session.id, lastSeq: 3, readSeq: null, fingerprint: 'old', microEvents: [2, 3] }],
-    work: [], bases: [], draft: { pages: [], index: '' }, evidence: [] });
-  assert.equal((await env.runtime.dreamRun(env.pctx, oldRun)).resumable, false);
   const file = 'check-preview.mjs';
   await writeFile(path.join(env.workspaceDir, file),
     "const valid = process.argv.at(-1) === 'current'; console.log(valid ? 'PREVIEW_OK' : 'PREVIEW_BAD_FORMAT'); process.exitCode = valid ? 0 : 4;\n");
@@ -207,7 +175,7 @@ test('an explicit correction triggers ordinary Dream with related prior sessions
   assert.equal(launches, 1);
 });
 
-test('Dream detects cross-CLI and same-CLI verified recoveries, and Chinese memory labels stay usable', () => {
+test('Dream detects cross-CLI and same-CLI verified recoveries', () => {
   const crossCli = [
     message(1, 'Run tests.'),
     call(2, 'npm test'), reply(3, 2, 'Error: ECONNREFUSED 5432', 1),
@@ -225,12 +193,4 @@ test('Dream detects cross-CLI and same-CLI verified recoveries, and Chinese memo
   assert.equal(latestDreamTrigger(threeStep), 7);
   assert.equal(latestDreamTrigger(threeStep, 5), 7);
 
-  const zhBody = [
-    '记忆类型: 操作规程',
-    '观察与有效动作: 报 HERON-503 时先执行 `heron rebuild --env staging`',
-    '适用条件: 预发布',
-    '核实方式: 重跑 `heron check --env staging` 确认退出码 0',
-  ].join('\n');
-  assert.equal(evaluateApplicability(memoryUseRules(zhBody), { query: '线上发布报错' }).verdict, 'scope-mismatch');
-  assert.equal(evaluateApplicability(memoryUseRules(zhBody), { query: '预发布报错' }).verdict, 'usable');
 });

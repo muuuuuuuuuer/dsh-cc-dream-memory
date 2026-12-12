@@ -53,7 +53,7 @@ async function dreamEnv(t, sessions = [{ id: 's1', lastSeq: 9 }]) {
     },
     searchEvents: async () => ({ items: [] }),
     readEvent: async ({ seq }) => ({ events: [{ seq, type: 'user/message',
-      data: { content: [{ type: 'text', text: 'Keep answers short. Use bullet lists. No tables.' }] } }] }),
+      data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Keep answers short. Use bullet lists. No tables.' }] } }] }),
   };
   return env;
 }

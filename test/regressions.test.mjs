@@ -159,7 +159,7 @@ function sessionRecord({ id, createdAt = 0, parentSession, origin, title, user =
   if (origin !== undefined) header.origin = origin;
   if (title !== undefined) header.title = title;
   const events = [
-    ...user.map((text) => ({ type: 'user/message', data: { content: [{ type: 'text', text }] } })),
+    ...user.map((text) => ({ type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } })),
     ...assistant.map((text) => ({
       type: 'assistant/message',
       data: { message: { content: [{ type: 'text', text }] } },

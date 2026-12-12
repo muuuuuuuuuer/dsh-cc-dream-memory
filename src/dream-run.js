@@ -9,8 +9,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-export const RUN_FORMAT_VERSION = 2;
-
 function stamp(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace(/:/g, '-');
 }
@@ -32,16 +30,12 @@ export function validRunId(runId) {
 }
 
 const checkpointFile = (dir) => path.join(dir, 'checkpoint.json');
-
-/** An old Micro-Dream checkpoint froze excerpts, without full session coverage. */
-export function isExcerptCheckpoint(checkpoint) {
-  return Array.isArray(checkpoint?.ranges) && checkpoint.ranges.some((range) => Array.isArray(range?.microEvents));
-}
+const CHECKPOINT_VERSION = 2;
 
 export async function readRunCheckpoint(dir) {
   try {
     const record = JSON.parse(await fs.readFile(checkpointFile(dir), 'utf8'));
-    if (![1, 2].includes(record?.version) || !Array.isArray(record.work) || (record.version === 1 && record.work.length === 0)
+    if (record?.version !== CHECKPOINT_VERSION || !Array.isArray(record.work)
       || !Array.isArray(record.sessionIds) || !Array.isArray(record.bases) || !Array.isArray(record.draft?.pages)
       || typeof record.draft.index !== 'string' || !Array.isArray(record.evidence)) return null;
     const valid = record.sessionIds.every((id) => typeof id === 'string' && id !== '')
@@ -52,12 +46,12 @@ export async function readRunCheckpoint(dir) {
         && (item[1] === null || typeof item[1] === 'string'))
       && record.draft.pages.every((item) => typeof item?.file === 'string' && (item.raw === null || typeof item.raw === 'string'))
       && record.evidence.every((item) => item && typeof item.quote === 'string');
-    const frozen = record.version === 1 || (Number.isFinite(record.capturedAt) && record.capturedAt > 0
+    const frozen = Number.isFinite(record.capturedAt) && record.capturedAt > 0
       && Array.isArray(record.ranges) && record.ranges.length === record.sessionIds.length
       && new Set(record.ranges.map(({ id }) => id)).size === record.sessionIds.length
       && record.ranges.every(({ id, lastSeq, fingerprint, readSeq }) => record.sessionIds.includes(id)
         && Number.isSafeInteger(lastSeq) && lastSeq >= 0 && typeof fingerprint === 'string'
-        && (readSeq === null || Number.isSafeInteger(readSeq))));
+        && (readSeq === null || Number.isSafeInteger(readSeq)));
     return valid && frozen ? record : null;
   } catch {
     return null;
@@ -65,7 +59,7 @@ export async function readRunCheckpoint(dir) {
 }
 
 export function writeRunCheckpoint(dir, record) {
-  return writeJsonAtomic(checkpointFile(dir), { version: 1, ...record });
+  return writeJsonAtomic(checkpointFile(dir), { ...record, version: CHECKPOINT_VERSION });
 }
 
 export function clearRunCheckpoint(dir) {
@@ -148,7 +142,7 @@ export async function listRunManifests(paths, limit = 20) {
     if (!manifest) continue;
     const saved = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
     out.push({ dir, runId: manifest.runId || name, manifest,
-      checkpoint: Boolean(saved) && !isExcerptCheckpoint(saved) });
+      checkpoint: Boolean(saved) });
   }
   return out;
 }
@@ -157,7 +151,6 @@ export function shapeManifest(base = {}) {
   return {
     kind: 'dream',
     mode: 'v2',
-    formatVersion: RUN_FORMAT_VERSION,
     runId: '',
     projectId: '',
     status: 'running',
@@ -190,10 +183,9 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
   if (outcome && (outcome.decision || ['running', 'paused'].includes(manifest.status))) {
     manifest = { ...manifest, ...outcome, stage: 'done' };
   }
-  // A paused run requires a readable checkpoint. Honor conflicts written by older versions.
-  if (manifest.status === 'paused' && (!checkpoint || manifest.error === 'checkpoint-conflict')) {
-    manifest = { ...manifest, status: 'failed',
-      error: manifest.error === 'checkpoint-conflict' ? manifest.error : 'checkpoint-unavailable' };
+  // A paused run requires a readable checkpoint.
+  if (manifest.status === 'paused' && !checkpoint) {
+    manifest = { ...manifest, status: 'failed', error: 'checkpoint-unavailable' };
   }
   // A manifest still marked running with no worker behind it was left by a
   // process that stopped mid-run. A published checkpoint lets it resume.
@@ -221,6 +213,7 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     applied: manifest.applied,
     decision: manifest.decision,
     error: interrupted && !resumable && !manifest.error ? 'stopped before finishing (the host process ended); run Dream again' : manifest.error,
+    ...(manifest.errorDetail ? { errorDetail: manifest.errorDetail } : {}),
     blockedReason: manifest.blockedReason,
     skipReason: manifest.skipReason,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,

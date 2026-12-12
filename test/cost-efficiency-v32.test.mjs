@@ -28,8 +28,8 @@ test('resolveDreamPreset chooses minimal when host mounts it and falls back to s
 });
 
 test('digest mode collapses DSH read-only and memory_* calls while preserving failures and work observations', () => {
-  assert.equal(isReadOnlyExplorationTool('fs_read'), true);
-  assert.equal(isReadOnlyExplorationTool('fs_grep'), true);
+  assert.equal(isReadOnlyExplorationTool('read'), true);
+  assert.equal(isReadOnlyExplorationTool('grep'), true);
   assert.equal(isReadOnlyExplorationTool('heron_ops'), false);
 
   const events = [
@@ -38,17 +38,17 @@ test('digest mode collapses DSH read-only and memory_* calls while preserving fa
   let seq = 1;
   // 12 routine read-only + memory calls with short filler assistant chatter
   for (let i = 0; i < 12; i += 1) {
-    const tool = i % 3 === 0 ? 'memory_read' : i % 3 === 1 ? 'fs_read' : 'fs_grep';
+    const tool = i % 3 === 0 ? 'memory_read' : i % 3 === 1 ? 'read' : 'grep';
     const cid = `c-ro-${i}`;
     events.push(ev(seq++, 'assistant/message', { message: { role: 'assistant', content: [{ type: 'text', text: `Checking file ${i}...` }] } }));
-    events.push(ev(seq++, 'tool/call', { id: cid, name: tool, arguments: { path: `src/file-${i}.js` } }));
-    events.push(ev(seq++, 'tool/result', { toolCallId: cid, name: tool, content: [{ type: 'text', text: `export const line${i} = ${i};\n`.repeat(20) }] }));
+    events.push(ev(seq++, 'tool/call', { callId: cid, name: tool, arguments: { file_path: `src/file-${i}.js` } }));
+    events.push(ev(seq++, 'tool/result', { message: { toolCallId: cid, content: [{ type: 'text', text: `export const line${i} = ${i};\n`.repeat(20) }] } }));
   }
   // Failure -> fix -> success turning point
-  events.push(ev(seq++, 'tool/call', { id: 'c-fail', name: 'heron_ops', arguments: { command: 'heron deploy --env staging' } }));
-  events.push(ev(seq++, 'tool/result', { toolCallId: 'c-fail', name: 'heron_ops', isError: true, content: [{ type: 'text', text: 'ERROR HERON-503: schema cache stale\n[exit code: 3]' }] }));
-  events.push(ev(seq++, 'tool/call', { id: 'c-fix', name: 'heron_ops', arguments: { command: 'heron cache purge --scope schema' } }));
-  events.push(ev(seq++, 'tool/result', { toolCallId: 'c-fix', name: 'heron_ops', content: [{ type: 'text', text: 'schema cache sc-v7 -> sc-v9\n[exit code: 0]' }] }));
+  events.push(ev(seq++, 'tool/call', { callId: 'c-fail', name: 'heron_ops', arguments: { command: 'heron deploy --env staging' } }));
+  events.push(ev(seq++, 'tool/result', { message: { toolCallId: 'c-fail', isError: true, content: [{ type: 'text', text: 'ERROR HERON-503: schema cache stale\n[exit code: 3]' }] } }));
+  events.push(ev(seq++, 'tool/call', { callId: 'c-fix', name: 'heron_ops', arguments: { command: 'heron cache purge --scope schema' } }));
+  events.push(ev(seq++, 'tool/result', { message: { toolCallId: 'c-fix', content: [{ type: 'text', text: 'schema cache sc-v7 -> sc-v9\n[exit code: 0]' }] } }));
   events.push(ev(seq++, 'assistant/message', { message: { role: 'assistant', content: [{ type: 'text', text: 'Purged schema cache and resolved HERON-503.' }] } }));
 
   const workTx = buildSessionTranscript(events, { work: true });
@@ -82,7 +82,7 @@ test('Outcome Ledger records helped/contradicted signals and surfaces contradict
     type: 'project',
     name: 'Old rule',
     description: 'Old deploy rule',
-    body: 'STATUS: current\nUse legacy deploy.',
+    body: 'Use legacy deploy.',
   });
 
   await state.recordRecallOutcomeSignal(['project_old_rule.md'], 'contradicted', 500);

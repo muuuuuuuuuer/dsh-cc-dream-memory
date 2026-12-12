@@ -10,17 +10,15 @@ function note(file, name, description, body, sources) {
 function session(id, title, day, user, scans, assistant) {
   const createdAt = START + DAY * day;
   const asText = (text) => [{ type: 'text', text }];
-  const events = [{ seq: 0, type: 'user/message', time: createdAt, data: {
-    role: 'user', source: { kind: 'user' }, content: asText(user),
-  } }];
+  const events = [{ seq: 0, type: 'user/message', time: createdAt, data: { role: 'user', source: { kind: 'user' }, content: asText(user) } }];
   for (const [command, output, exitCode = 0] of scans) {
     const callId = `${id}-${events.length}`;
     events.push({
       seq: events.length, type: 'tool/call', time: createdAt + events.length * 1000,
-      data: { id: callId, toolCallId: callId, name: 'shell', arguments: { command } },
+      data: { callId, name: 'shell', arguments: JSON.stringify({ command }) },
     }, {
       seq: events.length + 1, type: 'tool/result', time: createdAt + (events.length + 1) * 1000,
-      data: { toolCallId: callId, name: 'shell', content: asText(`${output}\n[exit code: ${exitCode}]`), isError: exitCode !== 0 },
+      data: { message: { toolCallId: callId, content: asText(`${output}\n[exit code: ${exitCode}]`), isError: exitCode !== 0 } },
     });
   }
   if (assistant) events.push({ seq: events.length, type: 'assistant/message', time: createdAt + events.length * 1000,

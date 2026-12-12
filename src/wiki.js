@@ -65,20 +65,26 @@ export function wikiLimits(config) {
  */
 export async function wikiUsage(store, files, known) {
   const names = [...(files ?? (await store.listEntries('project')).map(({ file }) => file))];
-  const read = async (file) => (known?.has(file) ? known.get(file) : (await store.readEntry(file, 'project').catch(() => null))?.body);
+  const hidden = new Set();
+  const read = async (file) => {
+    if (known?.has(file)) return known.get(file);
+    const entry = await store.readEntry(file, 'project').catch(() => null);
+    if (entry && !isCurrentPage(entry)) hidden.add(file);
+    return entry?.body;
+  };
   const pages = await mapNoteFiles(names.filter(isWikiFile), async (file) => [file, (await read(file)) ?? '']);
   const notes = await mapNoteFiles(names.filter((file) => !isWikiFile(file) && file !== WIKI_INDEX_FILE), async (file) => [file, (await read(file)) ?? '']);
   const chars = (items) => items.reduce((sum, [, body]) => sum + body.length, 0);
-  return { pages: pages.length, chars: chars(pages), notesChars: chars(notes), bodies: new Map(pages), noteBodies: new Map(notes) };
+  return { pages: pages.length, chars: chars(pages), notesChars: chars(notes), bodies: new Map(pages), noteBodies: new Map(notes), hidden };
 }
 
 /** Detect copies without guessing whether two differently worded guides mean the same thing. */
-export function duplicateWikiBody(body, { bodies, noteBodies }) {
+export function duplicateWikiBody(body, { bodies, noteBodies, hidden }) {
   const facts = currentFactsInContext(body).join('\n');
   if (!facts) return '';
   for (const entries of [bodies, noteBodies]) {
     for (const [file, existing] of entries) {
-      if (isCurrentPage(existing) && currentFactsInContext(existing).join('\n') === facts) return file;
+      if (!hidden?.has(file) && currentFactsInContext(existing).join('\n') === facts) return file;
     }
   }
   return '';
@@ -92,7 +98,7 @@ export function wikiUsageLine(usage, config) {
 
 /** New guides earn their place by saving repeated work on a particular task. */
 export function wikiCreationGuidance({ automatic = false } = {}) {
-  return 'Create a new Wiki guide when a recurring task repeatedly needs information from several sources. Name the task and explain which decisions, lookups, or checks the guide will save in rationale. A few related notes can justify a guide. Keep isolated facts, preferences, and one-off fixes in direct notes.'
+  return 'Create a new Wiki guide only when answering a recurring task needs several sources (notes, chapters or sessions) joined; a question one source answers gets no page. Name the task and explain which decisions, lookups, or checks the guide will save in rationale. A few related notes can justify a guide. Keep isolated facts, preferences, and one-off fixes in direct notes.'
     + (automatic ? ' A new automatic guide needs a rationale and verified citations from at least two distinct sessions or notes.' : '');
 }
 
@@ -106,10 +112,13 @@ export function affectsWikiLinks(files, changes) {
  * is configured and the write grows the wiki (a shrinking write is always allowed).
  * @returns {string} the reason, or '' when the write fits.
  */
-export function wikiSizeProblem({ body, previousChars = 0, usage, config }) {
-  const { page, total } = wikiLimits(config);
+export function wikiSizeProblem({ body, previousChars = 0, usage, config, sources = 0 }) {
+  const { total } = wikiLimits(config);
+  // A page that cites several notes, chapters or sessions directly may be longer: up to half a page more per extra source, at most double.
+  const base = wikiLimits(config).page;
+  const page = base + Math.min(base, Math.max(0, sources - 1) * Math.floor(base / 2));
   if (body.length > page) {
-    return `this page is ${body.length} chars; a page holds at most ${page}. Shorten it, or split the topic into pages that link each other.`;
+    return `this page is ${body.length} chars; a page holds at most ${page}${page > base ? ` (${base} plus room for its ${sources} cited sources)` : ''}. Shorten it, or split the topic into pages that link each other.`;
   }
   const after = usage.chars - previousChars + body.length;
   if (total > 0 && after > total && body.length > previousChars) {
@@ -141,14 +150,14 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
   if (deleted.size > 0) {
     const bodies = await mapNoteFiles([...before].filter(isWikiFile), async (file) => {
       const entry = await store.readEntry(file, 'project');
-      return [file, entry.body];
+      return [file, entry];
     });
     // A page the call rewrites in full is checked above; every other page keeps its old text.
     const rewritten = new Set(changes.filter(({ op }) => op === 'write').map(({ file }) => file));
     const linkers = new Map();
-    for (const [page, text] of bodies) {
-      if (deleted.has(page) || rewritten.has(page) || !isCurrentPage(text)) continue;
-      for (const target of wikiLinks(text)) {
+    for (const [page, entry] of bodies) {
+      if (deleted.has(page) || rewritten.has(page) || !isCurrentPage(entry)) continue;
+      for (const target of wikiLinks(entry.body)) {
         const file = resolveWikiLink(target, before);
         if (!deleted.has(file)) continue;
         if (!linkers.has(file)) linkers.set(file, new Set());
@@ -269,7 +278,7 @@ const LINKED_FILE_RE = /\]\(([^()\s]+\.md)\)/u;
 
 /**
  * Everything the status payload and Dream's prompt need to know about the wiki.
- * Retired pages (a STATUS other than current) are not part of it, as in the index.
+ * Retired pages (a status other than current) are not part of it, as in the index.
  * @param {{store:import('./store.js').MemoryStore, entries?:object[], config:object, now?:number}} input
  *   `entries` is the listing the caller already has; `bodies` (file -> body) the bodies it already read.
  */
@@ -277,7 +286,7 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   const entries = known ?? await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
   const usage = await wikiUsage(store, files, readBodies);
-  const pages = entries.filter(({ file }) => isWikiFile(file) && isCurrentPage(usage.bodies.get(file) ?? ''));
+  const pages = entries.filter((entry) => isWikiFile(entry.file) && isCurrentPage(entry));
   const bodies = new Map(pages.map(({ file }) => [file, usage.bodies.get(file)]));
   const broken = new Map();
   const links = wikiLinkGraph(bodies, files, broken);

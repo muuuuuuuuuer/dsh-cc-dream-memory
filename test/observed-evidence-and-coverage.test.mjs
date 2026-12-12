@@ -10,14 +10,14 @@ const mkCall = (seq, id, command, name = 'shell') => ({
   seq,
   type: 'tool/call',
   time: Date.UTC(2026, 11, 3, 10, seq),
-  data: { id, name, arguments: { command } },
+  data: { callId: id, name, arguments: { command } },
 });
 
 const mkRes = (seq, id, text, exitCode, time = Date.UTC(2026, 11, 3, 10, seq)) => ({
   seq,
   type: 'tool/result',
   time,
-  data: { toolCallId: id, content: [{ type: 'text', text: `${text}\n[exit code: ${exitCode}]` }] },
+  data: { message: { toolCallId: id, content: [{ type: 'text', text: `${text}\n[exit code: ${exitCode}]` }] } },
 });
 
 test('citation extracts lossless observedOutput and formats single-line Observed Evidence without secrets', async () => {
@@ -42,7 +42,7 @@ test('citation extracts lossless observedOutput and formats single-line Observed
 });
 
 test('mergeObservedEvidence stays inside currentBody, precedes History, and strips cleanly for claim checks', () => {
-  const body = 'STATUS: current\nStaging sync uses full vacuum when bloat is high.\n\n## History\n- Superseded: old rule';
+  const body = 'Staging sync uses full vacuum when bloat is high.\n\n## History\n- Superseded: old rule';
   const merged = mergeObservedEvidence(body, [
     '- 2026-12-03 [exit 6] `kestrel sync --env staging` -> ERROR KST-1205 (waited 120s, bloat 41%)',
     '- 2026-12-03 [exit 6] `kestrel sync --env staging` -> ERROR KST-1205 (waited 120s, bloat 41%)',
@@ -89,14 +89,14 @@ test('analyzeClaimSupport accepts template placeholders, Chinese exit codes, and
 
 test('collectToolObservations and toolCoverageGaps spot uncited non-zero results and newer successful runs', async (t) => {
   const s1Events = new Map([
-    [0, { seq: 0, type: 'user/message', time: Date.UTC(2026, 11, 3, 10, 0), data: { role: 'user', content: [{ type: 'text', text: 'Run deploy' }] } }],
+    [0, { seq: 0, type: 'user/message', time: Date.UTC(2026, 11, 3, 10, 0), data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'Run deploy' }] } }],
     [1, mkCall(1, 'd1', 'heron deploy --env staging')],
     [2, mkRes(2, 'd1', 'DEPLOY_OK build=8812 health=green', 0, Date.UTC(2026, 11, 3, 10, 1))],
     [3, mkCall(3, 'v1', 'heron verify --env staging')],
     [4, mkRes(4, 'v1', 'VERIFY_PARTIAL billing-webhook 502', 4, Date.UTC(2026, 11, 3, 10, 2))],
   ]);
   const s2Events = new Map([
-    [0, { seq: 0, type: 'user/message', time: Date.UTC(2026, 11, 3, 11, 0), data: { role: 'user', content: [{ type: 'text', text: 'Run deploy again' }] } }],
+    [0, { seq: 0, type: 'user/message', time: Date.UTC(2026, 11, 3, 11, 0), data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'Run deploy again' }] } }],
     [1, mkCall(1, 'd2', 'heron deploy --env staging')],
     [2, mkRes(2, 'd2', 'DEPLOY_OK build=8820 health=green', 0, Date.UTC(2026, 11, 3, 11, 1))],
   ]);

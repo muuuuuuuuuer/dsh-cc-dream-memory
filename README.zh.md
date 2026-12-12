@@ -25,7 +25,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 ## 0.33.0 更新
 
-- **小库快速召回与 12 KB 预算。** 默认开启 `autoRecallWholeStore`，当前有效笔记能装进 12,000 字符预算时跳过选择器。带明确适用条件的笔记等到当前任务命中条件再附带。超出预算后由模型挑选，开场召回按整篇笔记或指引交付。
+- **小库快速召回与 12 KB 预算。** 默认开启 `autoRecallWholeStore`，当前有效笔记能装进 12,000 字符预算时跳过选择器。带 `env` 字段或 `Applies when:` 行的程序笔记等到当前任务命中再附带。超出预算后由模型挑选，开场召回按整篇笔记或指引交付。
 - **Dream 保留原始证据。** Dream 把经过宿主核验的工具输出与用户原话作为 `## Observed Evidence` 随笔记保存，并统计工具事件覆盖情况。Heron 和 Kestrel 是两个独立的合成评测夹具。
 - **聊天流专用记忆工具行。** `memory_save`、`memory_update`、`memory_read`、`memory_search` 拥有紧凑的专用工具卡片，支持流式参数展示、展开查看结果与轨迹跳转。
 - **全局设置页与即时同步状态角标。** 无需先打开会话，即可在「设置 → 内置插件 → 记忆」统一管理全部 6 个全局开关与 Dream 模型。输入框旁的记忆角标在写入、切换开关、Dream 审阅或忽略召回后立即刷新，点击可直接打开记忆标签页。
@@ -65,8 +65,8 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.33.0/ds
 - 用 `/memory dream run --focus "CI 故障排查与验证"` 整理指定任务。在 **Dream** 查看证据并采纳所选改动，在 **Wiki** 打开已采纳的指南。用 `/memory undo` 撤销上次采纳。
 - 用 `/memory session isolate on` 关闭本会话的记忆使用、学习和记忆工具。
 - 在 **记忆 → 设置 → 记忆规则** 写你自己的补充，相当于记忆版的 CLAUDE.md。内置规则始终生效，同一张卡片里可以展开查看。
-- 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。0.33.0 之前生成的 v1/v2 备份无法恢复。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
-- 0.33.0 之前版本写下的记忆不会被读取或迁移。状态警告提示这一点时，先安装 0.34、打开该项目一次完成迁移，再升级。
+- 用 `/memory export <路径> --format=full` 创建完整备份，用 `/memory import <路径>` 恢复。新备份会保存手写索引和所导出笔记涉及的会话撤回记录。可以用 `/memory import ~/.claude/projects/<项目>` 导入 Claude Code 记忆。
+- 本版本只读自己写下的格式：没有迁移，也没有兼容读取；读不懂的文件会被忽略或重建。
 
 记忆保存在本机的 `$DSH_HOME/cc-memory/`。启用模型功能时，召回会把候选片段发给所配置的模型服务，Dream 会发送所选的会话和笔记。自动 Dream 默认关闭。
 

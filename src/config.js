@@ -60,7 +60,7 @@ export const TUNING = Object.freeze({
   dreamReasoningEffort: '',
   dreamAllowDelete: true,
   /** Most tasks one Dream worker processes per run; the rest wait for the next run. */
-  dreamMaxTasks: 10,
+  dreamMaxSessions: 10,
   /** Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit). */
   wikiPageMaxChars: 8_000,
   wikiTotalMaxChars: 0,
@@ -175,7 +175,6 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     recallModel: recallPair ? recallModel : '',
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
-    // A profile from before 0.35 may still say `own`; it means off now.
     subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
     autoDreamEnabled: bool(input.autoDreamEnabled, DEFAULTS.autoDreamEnabled),
     dreamAnalyzerProvider: model ? provider : '',
@@ -203,7 +202,7 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     lockTtlMs: integer(tune.lockTtlMs, TUNING.lockTtlMs, { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
     dreamReasoningEffort: text(tune.dreamReasoningEffort, TUNING.dreamReasoningEffort).trim(),
     dreamAllowDelete: bool(tune.dreamAllowDelete, TUNING.dreamAllowDelete),
-    dreamMaxTasks: integer(tune.dreamMaxTasks, TUNING.dreamMaxTasks, { min: 1, max: 20 }),
+    dreamMaxSessions: integer(tune.dreamMaxSessions, TUNING.dreamMaxSessions, { min: 1, max: 20 }),
     dreamYieldToSubagents: bool(tune.dreamYieldToSubagents, TUNING.dreamYieldToSubagents),
     wikiPageMaxChars: integer(tune.wikiPageMaxChars, TUNING.wikiPageMaxChars, { min: 500, max: 100_000 }),
     // 0 means no total limit; a limit below one useful page is raised to 500.

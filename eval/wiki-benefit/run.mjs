@@ -507,7 +507,7 @@ async function armContext(arm, baseDir, baseline) {
     autoDreamEnabled: false,
     recallMode: 'model',
   }, { tuning: {
-    dreamMaxTasks: Math.min(20, SESSIONS.length),
+    dreamMaxSessions: Math.min(20, SESSIONS.length),
     recallTimeoutMs: 25_000,
     autoExtractTimeoutMs: 30_000,
     wikiPageMaxChars: 8_000,

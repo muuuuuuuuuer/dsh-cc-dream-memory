@@ -17,8 +17,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { withFileLock } from './lock.js';
+import { serialized, withFileLock } from './lock.js';
 import { stripVerification } from './memory-body.js';
+import { useOf } from './memory-applicability.js';
 
 const RETRY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -47,6 +48,16 @@ function ledgerPath(store, scope) {
 
 function digest(value) {
   return crypto.createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex').slice(0, 16);
+}
+
+/**
+ * Hash of the fields that decide where a note's commands apply or are refused (`env`, `not_env`, `avoid`, `run`).
+ * A record that carries it proves the user held those values too; one without it proves only the text.
+ * @param {object} [data] parsed frontmatter
+ */
+export function ruleHashOf(data = {}) {
+  const use = useOf(data);
+  return digest(JSON.stringify(['env', 'not_env', 'avoid', 'run'].map((key) => use[key] ?? [])));
 }
 
 /**
@@ -114,17 +125,6 @@ async function writeLedger(store, scope, ledger) {
   await store._atomicWrite(ledgerPath(store, scope), `${JSON.stringify({ version: LEDGER_VERSION, entries: ledger.entries }, null, 2)}\n`);
 }
 
-// One ledger per scope and scope directory: two verifications racing in the same
-// scope must both survive, so the read-modify-write runs one at a time.
-const queues = new Map();
-
-function serialized(key, task) {
-  const previous = queues.get(key) ?? Promise.resolve();
-  const next = previous.then(task, task);
-  queues.set(key, next.then(() => undefined, () => undefined));
-  return next;
-}
-
 /**
  * Store one record, serialized per ledger file and stamped with today's date.
  * @returns {Promise<object>} the stored record
@@ -159,13 +159,14 @@ export async function recordVerification({
   body = '',
   date,
   source = '',
+  rulesHash,
 }) {
   if (typeof file !== 'string' || file === '') return null;
   return writeRecord({
     store,
     scope,
     file,
-    record: { ...fieldHashes({ name, description, body }), date, source },
+    record: { ...fieldHashes({ name, description, body }), date, source, ...(rulesHash ? { rulesHash } : {}) },
   });
 }
 
@@ -187,6 +188,7 @@ export async function recordVerifiedEntry({
   bodyHash,
   date,
   source = 'user-explicit',
+  rulesHash,
 }) {
   if (typeof file !== 'string' || file === '') return null;
   if (typeof bodyHash !== 'string' || bodyHash === '') {
@@ -202,6 +204,7 @@ export async function recordVerifiedEntry({
       bodyHash,
       date,
       source,
+      ...(rulesHash ? { rulesHash } : {}),
     },
   });
 }

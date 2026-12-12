@@ -7,14 +7,14 @@ import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
 import { projectSessions } from './dream-agent.js';
 import { isInjectedEvent } from './citation.js';
 import { indexToolEvidence, isDecisionEvidenceEvent } from './tool-evidence.js';
-import { isErrorResult, toolResultExitCode } from './dream-session-text.js';
 import { dreamReadiness } from './readiness.js';
 import { buildFocus } from './dream-focus.js';
 import { clearRunCheckpoint, listRunManifests } from './dream-run.js';
 import { isDelegated } from './session-kind.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import { IMMEDIATE_DREAM, latestDreamTrigger } from './dream-trigger.js';
-import { correctionFeedback, executionFeedback, isRecallCorrection } from './recall-outcomes.js';
+import { correctionFeedback, executionFeedback, followedFeedback, isRecallCorrection, verifyFailedBefore } from './recall-outcomes.js';
+import { warn } from './log.js';
 
 // runAutoExtract results that are not failures: nothing to read, nothing durable, or extraction off.
 const BENIGN_EXTRACT_REASONS = new Set([
@@ -24,11 +24,6 @@ const BENIGN_EXTRACT_REASONS = new Set([
 const EXTRACT_BACKOFF_BASE_MS = 60_000;
 const EXTRACT_BACKOFF_MAX_MS = 3_600_000;
 const EXTRACT_TIMED_RETRIES = 4;
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-}
 
 export function registerScheduler(ctx, runtime) {
   const cleanups = [];
@@ -53,7 +48,8 @@ export function registerScheduler(ctx, runtime) {
     const sessionId = typeof session?.id === 'string' ? session.id : event?.data?.sessionId;
     if (typeof sessionId !== 'string' || sessionId === '') return;
     if (event.type === 'tool/result') {
-      if (Number.isSafeInteger(event.seq) && (isErrorResult(event) || Number.isSafeInteger(toolResultExitCode(event)))) {
+      // A command that passed leaves no exit marker, so any tool result is worth indexing at turn end: the history needs the passes too.
+      if (Number.isSafeInteger(event.seq)) {
         observed.set(sessionId, event.seq);
         if (observed.size > 1024) observed.delete(observed.keys().next().value);
       }
@@ -72,7 +68,7 @@ export function registerScheduler(ctx, runtime) {
         if (direct.size > 1024) direct.delete(direct.values().next().value);
       }
       if (Number.isSafeInteger(event.seq) && isRecallCorrection(event)) {
-        const cwd = session?.header?.cwd ?? session?.cwd;
+        const cwd = session?.header?.cwd;
         runtime.track(runtime.forSessionId(sessionId, cwd).then((projectContext) => {
           if (!projectContext) return;
           const exposures = runtime.recallFeedback?.(sessionId, projectContext);
@@ -84,7 +80,7 @@ export function registerScheduler(ctx, runtime) {
     }
     const turnEvent = Symbol();
     if (runtime.config.autoExtract && runtime.config.autoExtractIdleMs > 0) activity.set(sessionId, turnEvent);
-    const cwd = session?.header?.cwd ?? session?.cwd;
+    const cwd = session?.header?.cwd;
     const at = Number(event?.time) || Date.now();
     const urgent = direct.delete(sessionId);
     const throughSeq = Number.isSafeInteger(event.seq) ? event.seq : Infinity;
@@ -138,17 +134,28 @@ export function registerScheduler(ctx, runtime) {
       const signal = [...exposures].reverse().map((exposure) => correction
         ? correctionFeedback(events, exposure, correction)
         : executionFeedback(events, exposure)).find(Boolean);
-      if (!signal) return;
-      const note = await projectContext.store.readEntry(signal.file).catch(() => null);
-      if (!note?.revision) return;
-      const at = Number(events.find(({ seq }) => seq === signal.seq)?.time) || Date.now();
-      // The note may have changed since it was recalled, often in the same turn as a reaction to the
-      // failure: the failure is then kept on the earlier version until Dream reviews it.
-      await projectContext.state.recordRecallOutcomeSignal?.([signal.file], signal.kind, at, {
-        revision: note.revision, observedRevision: signal.revision,
-        receipt: JSON.stringify([sessionId, signal.receipt]), environment: signal.environment,
-        evidence: { sessionId, seq: signal.seq }, record: signal.record,
-      });
+      const followed = correction ? null : [...exposures].reverse().map((exposure) => followedFeedback(events, exposure)).find(Boolean);
+      for (const item of [signal, followed]) {
+        if (!item) continue;
+        const note = await projectContext.store.readEntry(item.file).catch(() => null);
+        if (!note?.revision) continue;
+        const at = Number(events.find(({ seq }) => seq === item.seq)?.time) || Date.now();
+        const receipt = JSON.stringify([sessionId, item.receipt]);
+        // The note may have changed since it was recalled, often in the same turn as a reaction to the
+        // failure: the failure is then kept on the earlier version until Dream reviews it.
+        await projectContext.state.recordRecallOutcomeSignal?.([item.file], item.kind, at, {
+          revision: note.revision, observedRevision: item.revision, receipt, environment: item.environment,
+          evidence: { sessionId, seq: item.seq }, record: item.record,
+          afterFailure: item.kind === 'followed' && (item.afterFailure
+            || verifyFailedBefore(projectContext.state.snapshot?.().recallOutcomes?.[item.file], item.verifyCommand)),
+        });
+        // The original check going green again is counted apart from a verify step that passed.
+        if (item.recovered) {
+          await projectContext.state.recordRecallOutcomeSignal?.([item.file], 'recovered', at, {
+            revision: note.revision, observedRevision: item.revision, receipt: receipt + ':recovered', environment: item.environment,
+          });
+        }
+      }
     } catch (error) {
       warn('recall outcome ledger', error);
     }
@@ -202,7 +209,7 @@ export function registerScheduler(ctx, runtime) {
         return;
       }
     }
-    let snapshot = projectContext.state.snapshot();
+    const snapshot = projectContext.state.snapshot();
     const deferred = new Set(snapshot.dreamDeferredSessions.map(({ id }) => id));
     const awaiting = pendingDreamSessions(snapshot);
     const ids = snapshot.sessionsSince.map(({ id }) => id)
@@ -210,8 +217,7 @@ export function registerScheduler(ctx, runtime) {
     let turnEvents = null;
     let afterTrigger = -1;
     if (canReviewDialogue && ids.includes(sessionId)) {
-      afterTrigger = Math.max(snapshot.dreamProcessedSessions.find(({ id }) => id === sessionId)?.seq ?? -1,
-        Object.hasOwn(snapshot.legacyDreamTriggerSeqs, sessionId) ? snapshot.legacyDreamTriggerSeqs[sessionId] : -1);
+      afterTrigger = snapshot.dreamProcessedSessions.find(({ id }) => id === sessionId)?.seq ?? -1;
       if (throughSeq > afterTrigger) {
         try {
           const events = (await query.readSession(sessionId))?.events;
@@ -229,11 +235,7 @@ export function registerScheduler(ctx, runtime) {
     if (scanReady || focusInputs.get(key) !== inputs) {
       focusInputs.set(key, inputs);
       await projectContext.state.noteScan();
-      focus = await buildFocus(projectContext, { onUse: true, sessionQuery: query });
-      if (focus.settledCorrections.length > 0) {
-        await projectContext.state.settleExtractCorrections(focus.settledCorrections);
-        snapshot = projectContext.state.snapshot();
-      }
+      focus = await buildFocus(projectContext, { onUse: true });
     }
     const correctionPrefix = sessionId + ':';
     const settledCorrections = new Set(snapshot.settledCorrections.filter(({ id }) => id.startsWith(correctionPrefix))
@@ -244,7 +246,7 @@ export function registerScheduler(ctx, runtime) {
     const immediate = immediateSignal && immediateCooledDown;
     if (!immediate && focus && (focus.bypassMinSessions || (dialogueReady && readiness.gates.minHours.ok && focus.files.length > 0))) {
       const correctionSessions = canReviewDialogue
-        ? focus.correctionSessions.filter((id) => !awaiting.has(id)).slice(0, runtime.config.dreamMaxTasks) : [];
+        ? focus.correctionSessions.filter((id) => !awaiting.has(id)).slice(0, runtime.config.dreamMaxSessions) : [];
       const run = await runtime.startDream(projectContext, {
         trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance,
         noSessions: correctionSessions.length === 0, reviewSessionIds: correctionSessions, sessionId,
@@ -282,13 +284,13 @@ export function registerScheduler(ctx, runtime) {
           return { id, lookback, keys: new Map() };
         }
       }));
-      topic = selectDreamTopic(candidates, config.dreamMaxTasks, { anchorSessionId: immediate ? sessionId : undefined });
+      topic = selectDreamTopic(candidates, config.dreamMaxSessions, { anchorSessionId: immediate ? sessionId : undefined });
     }
     // minSessions=1 remains the explicit opt-in to ordinary per-session review.
     const single = !immediate && !topic && backlog.length === 0 && scanReady && config.minSessions === 1
       ? (await projectSessions({ ctx, pctx: projectContext, config, wanted: new Set(preferred) })).sessions.map(({ id }) => id)
       : [];
-    const reviewSessionIds = topic?.ids ?? (immediate ? [sessionId] : (backlog.length ? backlog : single).slice(0, config.dreamMaxTasks));
+    const reviewSessionIds = topic?.ids ?? (immediate ? [sessionId] : (backlog.length ? backlog : single).slice(0, config.dreamMaxSessions));
     if (reviewSessionIds.length === 0) {
       const reason = config.minSessions === 1 ? 'no-focus' : 'no-recurring-topic';
       if (dialogueReady && (scanReady || snapshot.lastDreamSkipReason !== reason)) await projectContext.state.markSkipped(reason);

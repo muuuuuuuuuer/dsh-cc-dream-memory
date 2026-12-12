@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import { ProjectState } from '../src/state.js';
 import { BACKUP_MANIFEST, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { buildUserPaths, buildPaths, canonicalProjectRoot, projectDirNameOf, projectSlug } from '../src/paths.js';
-import { detectPre033Layout } from '../src/project-dir.js';
 import { MemoryStore } from '../src/store.js';
 import { toolsEnv } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
@@ -46,7 +45,7 @@ test('a source-, evidence- or snapshot-linked note keeps its own index line plus
   });
   await store.writeRawEntry('project_build.md', {
     type: 'project', name: 'Build', description: 'Preview build 8812',
-    body: 'Memory kind: snapshot\nObservation: build 8812.\nApplies when: preview\nVerify with: check the log.',
+    body: 'Observation: build 8812.', use: { kind: 'snapshot', env: ['preview'], verify: ['check the log'] },
   });
   await store.writeRawEntry('project_plain.md', { type: 'project', name: 'Plain', description: 'A plain note', body: 'Body.' });
   const head = await store.injectedIndex('project');
@@ -124,48 +123,10 @@ test('on a case-insensitive platform one repository named in two cases has one d
   assert.equal(canonicalProjectRoot(path.join(tmp, 'x')).slice(0, 1), canonicalProjectRoot(path.join(tmp, 'x')).slice(0, 1).toUpperCase());
 });
 
-test('an explicit project id keeps naming the directory as before and has no pre-0.33 layout', async (t) => {
+test('an explicit project id names the directory', async (t) => {
   const tmp = await tmpDir(t);
   const paths = buildPaths({ memoryRoot: path.join(tmp, 'mem'), workspaceDir: tmp, projectId: 'shared id' });
   assert.equal(paths.projectDirName, 'shared-id');
-  assert.equal(paths.legacyProjectDirName, undefined);
-  assert.equal(await detectPre033Layout(paths), paths);
-});
-
-test('a pre-0.33 project directory is reported, not migrated, until the current directory exists', async (t) => {
-  const tmp = await tmpDir(t);
-  const memoryRoot = path.join(tmp, 'mem');
-  const workspaceDir = path.join(tmp, 'ws');
-  await fs.mkdir(workspaceDir, { recursive: true });
-  const planned = buildPaths({ memoryRoot, workspaceDir });
-  assert.equal(await detectPre033Layout(planned), planned, 'nothing on disk: no message');
-  const oldDir = path.join(memoryRoot, 'projects', planned.legacyProjectDirName);
-  await fs.mkdir(path.join(oldDir, 'memory'), { recursive: true });
-  const warn = console.warn;
-  const logged = [];
-  console.warn = (...args) => logged.push(args.join(' '));
-  let opened;
-  try {
-    opened = await detectPre033Layout(planned);
-  } finally {
-    console.warn = warn;
-  }
-  assert.match(opened.pre033Warning, /written by a version before 0\.33\. Install 0\.34/u);
-  assert.ok(logged.some((line) => line.includes(opened.pre033Warning)), logged.join('|'));
-  assert.equal(opened.projectDir, planned.projectDir);
-  await fs.stat(oldDir);
-  await assert.rejects(fs.stat(planned.projectDir), { code: 'ENOENT' });
-  // Opening the project creates the current directory; the leftover old one still warns.
-  await fs.mkdir(planned.projectDir, { recursive: true });
-  console.warn = () => {};
-  try {
-    assert.match((await detectPre033Layout(planned)).pre033Warning, /before 0\.33/u);
-  } finally {
-    console.warn = warn;
-  }
-  // 0.34 moves the old directory when it migrates; then there is no message.
-  await fs.rm(oldDir, { recursive: true });
-  assert.equal(await detectPre033Layout(planned), planned, 'migrated: no message');
 });
 
 test('opening a project through the runtime uses the hashed directory name', async (t) => {
@@ -252,8 +213,8 @@ test('full backup carries relevant project and profile revocations and preserves
   await exportFullBackup({ ...from, state, targetDir: backup });
   const manifestPath = path.join(backup, BACKUP_MANIFEST);
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-  assert.deepEqual(manifest.revokedSessions.sort(), ['global', 'local']);
-  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, revokedSessions: [null] }));
+  assert.deepEqual(manifest.learnOffSessions.sort(), ['global', 'local']);
+  await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, learnOffSessions: [null] }));
   assert.equal((await importFullBackup({ ...to, sourceDir: backup })).error, 'invalid-backup-format');
   assert.equal((await to.store.listEntries()).length, 0);
   await fs.writeFile(manifestPath, JSON.stringify(manifest));
@@ -261,7 +222,7 @@ test('full backup carries relevant project and profile revocations and preserves
   assert.deepEqual((await target.readSessionFlags()).local, { learn: false });
   assert.equal((await profile(to).readSessionFlags()).global.learn, false);
   assert.equal((await to.store.readEntry(note.file)).frontmatter.source_session, 'global');
-  delete manifest.revokedSessions;
+  delete manifest.learnOffSessions;
   await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, version: 2 }));
   const older = await storeIn(t);
   assert.equal((await importFullBackup({ ...older, sourceDir: backup })).error, 'invalid-backup-format', 'backup version 2 is no longer read');

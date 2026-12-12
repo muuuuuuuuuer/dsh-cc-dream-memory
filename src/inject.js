@@ -23,6 +23,7 @@ import { memorySourcePolicy } from './memory-source-policy.js';
 import { readMetrics } from './metrics.js';
 import { attachRecall } from './recall.js';
 import { MEMORY_SELECTION, VERIFIED_FIX_RULE } from './rules.js';
+import { warn } from './log.js';
 
 export const CONTEXT_NAME = 'cc-memory';
 export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 'memory_read', 'memory_search']);
@@ -73,11 +74,6 @@ export function memoryInstructions(options = {}) {
         'Notes other than type user are private to this project and shared by its git worktrees; user notes are shared across all projects on this machine. Do not assume another project can see the rest.',
         'All notes here (including user notes) are scoped to this project and its git worktrees.',
       );
-}
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
 }
 
 /**
@@ -142,8 +138,8 @@ export function buildInjectionText(input = {}) {
     lines.push(escapePromptTags(userHead));
     lines.push('</user-index>');
   }
-  const actualLines = Number(index.totalLines ?? index.lines ?? 0);
-  const actualBytes = Number(index.totalBytes ?? index.bytes ?? 0);
+  const actualLines = Number(index.totalLines ?? 0);
+  const actualBytes = Number(index.totalBytes ?? 0);
   if (index.overflow === true) {
     lines.push(
       `<budget-notice>MEMORY.md is over its read limit (${actualLines} lines / ${actualBytes} bytes; ` +

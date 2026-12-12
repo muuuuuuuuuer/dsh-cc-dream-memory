@@ -101,7 +101,7 @@ test('v9 identity: config projectId wins over marker, git and workspace', async 
   assert.equal(identity.projectRoot, tree.workspaceDir);
 });
 
-test('v9 identity: marker files (.cc-memory.json and .dsh-memory-project) win over git', async (t) => {
+test('v9 identity: the .cc-memory.json marker wins over git', async (t) => {
   const jsonTree = await makeTree(t, { name: 'json-marker', git: true });
   await writeFile(path.join(jsonTree.workspaceDir, '.cc-memory.json'), JSON.stringify({ projectId: 'json-project' }), 'utf8');
   const jsonIdentity = jsonTree.mods.identity.resolveIdentity({ workspaceDir: jsonTree.workspaceDir, config: configFor(jsonTree) });
@@ -109,12 +109,6 @@ test('v9 identity: marker files (.cc-memory.json and .dsh-memory-project) win ov
   assert.equal(jsonIdentity.projectId, 'json-project');
   assert.equal(typeof jsonIdentity.markerPath, 'string');
   assert.equal(jsonIdentity.markerPath, path.join(jsonTree.workspaceDir, '.cc-memory.json'));
-
-  const plainTree = await makeTree(t, { name: 'plain-marker', git: true });
-  await writeFile(path.join(plainTree.workspaceDir, '.dsh-memory-project'), '  plain-project  \n', 'utf8');
-  const plainIdentity = plainTree.mods.identity.resolveIdentity({ workspaceDir: plainTree.workspaceDir, config: configFor(plainTree) });
-  assert.equal(plainIdentity.source, 'marker');
-  assert.equal(plainIdentity.projectId, 'plain-project', 'the marker text is trimmed');
 });
 
 test('v9 identity: git root beats the bare workspace, bare workspace is the fallback', async (t) => {

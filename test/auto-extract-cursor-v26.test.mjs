@@ -59,7 +59,7 @@ test('committed coverage matches full identifiers and tolerates project context 
 
   const historic = '记住旧的 Juniper CI 发布约定：冻结周三 21:10，回滚保留 9 份，staging 路由 snow-v1。只回复收到，不要调用工具。';
   assert.equal(correctionCovered(historic, [{ quote: historic,
-    content: 'STATUS: historical\nRelease freeze: Wednesday 21:10.\nRollback: retain 9 copies.\nStaging route: snow-v1.' }]), true);
+    content: 'Release freeze: Wednesday 21:10.\nRollback: retain 9 copies.\nStaging route: snow-v1.' }]), true);
 });
 
 test('DONE without any tool call still moves the cursor', async (t) => {
@@ -205,7 +205,7 @@ test('an existing cited foreground write settles the correction before querying 
   const text = 'Correction: staging route is snow-v3.';
   const env = await extractEnv(t, [userEvent(1, text), assistantEvent(2, 'Updated.')]);
   const { file } = await env.pctx.store.saveEntry({ name: 'route', type: 'project',
-    content: 'STATUS: current\nStaging route: snow-v3.\n\n## History\n- Superseded: Staging route: snow-v1.' });
+    content: 'Staging route: snow-v3.\n\n## History\n- Superseded: Staging route: snow-v1.' });
   env.runtime.noteMemoryWrite('s1', now, { file, scope: 'project', seqs: [1] });
   const calls = scriptModel(env, () => []);
   const result = await run(env);
@@ -219,7 +219,7 @@ test('an explicitly historical extraction stays out of current retrieval', async
   const text = 'Remember the old release convention: stage used snow-v1.';
   const env = await extractEnv(t, [userEvent(1, text)]);
   scriptModel(env, (call) => call === 1 ? [{ name: 'memory_save', arguments: { name: 'old release', type: 'project',
-    content: 'STATUS: historical\nStage used snow-v1.', citations: [{ seq: 1, quote: text }] } }] : []);
+    content: 'Stage used snow-v1.', historical: true, citations: [{ seq: 1, quote: text }] } }] : []);
   assert.equal((await run(env)).written, 1);
   const [note] = await env.pctx.store.listEntries('project');
   assert.ok(note);
@@ -304,4 +304,21 @@ test('an extractor edit that only adds text keeps the index summary', async (t) 
   const note = await env.pctx.store.readEntry(file);
   assert.match(note.body, /not to Halcyon Lite/);
   assert.equal(note.frontmatter.description, 'Halcyon: staging kestrel-a, production osprey-12.');
+});
+
+test('extraction saves use fields only when the user said each value', async (t) => {
+  const text = 'Remember: in staging, deploy with `make deploy-stage`; never in production.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const save = (run, avoid) => ({ name: 'memory_save', arguments: { name: 'stage deploy', type: 'project', description: 'Staging deploy command',
+    content: 'Deploy staging with `make deploy-stage`.', citations: [{ seq: 1, quote: text }],
+    use: { kind: 'procedure', env: ['staging'], not_env: ['production'], run, avoid: avoid ?? ['make deploy-stage --force'] } } });
+  // The first try puts a command in `run` the user never wrote; the second names `avoid` words that are not theirs.
+  scriptModel(env, (call) => call === 1 ? [save(['make deploy-stage --force'], ['make wipe'])] : call === 2 ? [save(['make deploy-stage'], ['make wipe'])]
+    : call === 3 ? [save(['make deploy-stage'], [])] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  const [entry] = await env.pctx.store.listEntries();
+  const saved = await env.pctx.store.readEntry(entry.file);
+  assert.deepEqual([saved.frontmatter.env, saved.frontmatter.not_env, saved.frontmatter.run], [['staging'], ['production'], ['make deploy-stage']]);
+  assert.equal(saved.frontmatter.avoid, undefined);
 });

@@ -103,7 +103,7 @@ test('auto-extract 0-write explicit correction enqueues into correctionQueue and
   assert.equal(cov.counts.reviewed, 0);
 });
 
-test('Dream finishes past a legacy token budget and still records actual usage', async (t) => {
+test('Dream finishes past a removed token budget and still records actual usage', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: false, dreamTokenBudget: 150 });
   const sessions = {
     s1: [userEvent(0, 'Production deploys run pnpm deploy:prod.')],
@@ -167,7 +167,7 @@ test('Dream finishes past a legacy token budget and still records actual usage',
   const status = await env.runtime.dreamRun(env.pctx, result.runId);
   assert.equal(status.usage.totalTokens, 200);
   assert.equal(status.budget, undefined);
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.ok(pending.files.some((f) => f.file === 'project_prod.md'));
   assert.ok(pending.files.some((f) => f.file === 'project_staging.md'));
 });
@@ -224,7 +224,7 @@ test('Dream undo restores prior verification ledger entry for rewritten note', a
 
   const dreamRes = await env.runtime.dream({ pctx: env.pctx, agent: parent, force: true });
   assert.equal(dreamRes.ready, true, JSON.stringify(dreamRes));
-  const [proof] = env.pctx.state.snapshot().shadowPending.proofs;
+  const [proof] = env.pctx.state.snapshot().dreamPending[0].proofs;
   assert.equal(proof.highImpact, true);
   assert.deepEqual(proof.unsupportedClaims, []);
   const options = { pctx: env.pctx, agent: parent, runId: dreamRes.runId };
@@ -232,14 +232,6 @@ test('Dream undo restores prior verification ledger entry for rewritten note', a
   assert.equal(blocked.error, 'evidence-required');
   assert.deepEqual(blocked.files, [initial.file]);
   assert.equal((await env.pctx.store.readEntry(initial.file)).body, 'Staging uses Birch.');
-
-  const pending = env.pctx.state.snapshot().shadowPending;
-  const { highImpact, impactKinds, claimReviews, requiresExplicitReview, ...legacyProof } = proof;
-  await env.pctx.state.setShadowPending({ ...pending, proofs: [legacyProof] });
-  const blockedLegacy = await env.runtime.switchDream(options);
-  assert.equal(blockedLegacy.error, 'evidence-required');
-  assert.deepEqual(blockedLegacy.files, [initial.file]);
-  await env.pctx.state.setShadowPending(pending);
 
   const sw = await env.runtime.switchDream({ ...options, confirm: [initial.file] });
   assert.equal(sw.ok, true, JSON.stringify(sw));
@@ -268,7 +260,7 @@ test('full backup preserves sources, source_versions, Wiki pages, cited_versions
     name: 'server-port',
     type: 'project',
     description: 'Server listens on 8080',
-    content: 'STATUS: current\nPORT is 8080.',
+    content: 'PORT is 8080.',
     sources: ['src/cfg.js#PORT'],
     sourceVersions,
   });
@@ -278,7 +270,7 @@ test('full backup preserves sources, source_versions, Wiki pages, cited_versions
     file: savedNote.file,
     name: 'server-port',
     description: 'Server listens on 8080',
-    body: 'STATUS: current\nPORT is 8080.',
+    body: 'PORT is 8080.',
     date: '2026-11-15',
     source: 'user-explicit',
   });

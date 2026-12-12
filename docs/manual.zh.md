@@ -156,9 +156,9 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 
 **水位线**：每个会话读到哪一步（`seq`）、是否读完，都记在 state 里，**只有切换成功才推进**。没切换、失败都不移动水位线；撤销一次切换会把那批会话放回待处理，下一轮重新覆盖；只读了一部分的长会话下一轮从断点继续；已读完的会话有新内容时只读新增部分。
 
-**Wiki 页面。** Dream 还会把跨多条笔记和多个会话的主题（一种工作流、一个模块、一套环境、一类设备）综合成 wiki 页面：扁平文件 `wiki_<名称>.md`，frontmatter `type: wiki`，写明做法、适用条件与例外、如何验证、陷阱，并用 `[[文件名]]` 链接相关页面和笔记；页面做综合和链接，不照搬笔记或会话原文。只有 Dream 写 wiki：主会话、auto-extract、子智能体能读（`memory_read`、`memory_search`、召回），不能写，也不能在面板里编辑，只能删除（可撤销）；要纠正一个页面，保存一条带正确事实的笔记，Dream 会并入页面。宿主只守硬边界：新页面里的每个链接必须指向存在的页面或笔记，被页面链接的文件不能被删除，单页不超过 `wikiPageMaxChars`（默认 8000 字符），否则该次提交被退回并说明；wiki 总量默认不限（`wikiTotalMaxChars` 默认 0，设为正数才限制总量）；页面不能被引用为证据（只能引用会话、工具结果和普通笔记）；每次提交的回复都带当前用量，审阅页显示 wiki 页数与字数的前后变化。一条笔记被某页面完整覆盖时，Dream 用 `moved_to` 删除它，二者在审阅中是同一个决定（拒绝页面时笔记也保留）。`MEMORY.md` 先列最多 10 个 wiki 页面（`hub: true` 的枢纽页优先，其余按读取和召回次数），再加一行指向 `wiki_index.md`，然后是笔记。`wiki_index.md` 由宿主按页面的 `category` 分组生成，任何人都不能写，不参与召回和导出，可以用 `memory_read` 读。Dream 可以给页面设 `category`（不超过 40 字符）和 `hub`；`verified`（最近核对日期）和 `cited`（引用过的会话和笔记，最多 20 条）由宿主根据有效引用自动写入。宿主还会算出四类信号：没有被其他页面链接（`orphan`）、从未核对（`unverified`）、超过 30 天没核对（`stale`）、长期没被读取或召回（`unused`），最多 8 个页面写进 Dream 提示让它复查；面板的 **Wiki** 标签按分类列出页面，显示出链、入链、来源和这些信号。页面的第一条 `STATUS:` 决定整页是否“当前”，所以让当前页面变成 `stale/superseded/…` 的改动会被拒绝，除非该改动明确写 `retire: true`（退役请用 delete）；主会话的 `memory_save`/`memory_update` 同样拒绝，且没有覆盖开关。导出到 Claude Code 时 wiki 页面按普通 `reference` 笔记写出；导入时名为 `wiki_*.md` 的文件还原为 wiki 页面。
+**Wiki 页面。** Dream 还会把跨多条笔记和多个会话的主题（一种工作流、一个模块、一套环境、一类设备）综合成 wiki 页面：扁平文件 `wiki_<名称>.md`，frontmatter `type: wiki`，写明做法、适用条件与例外、如何验证、陷阱，并用 `[[文件名]]` 链接相关页面和笔记；页面做综合和链接，不照搬笔记或会话原文。只有 Dream 写 wiki：主会话、auto-extract、子智能体能读（`memory_read`、`memory_search`、召回），不能写，也不能在面板里编辑，只能删除（可撤销）；要纠正一个页面，保存一条带正确事实的笔记，Dream 会并入页面。宿主只守硬边界：新页面里的每个链接必须指向存在的页面或笔记，被页面链接的文件不能被删除，单页不超过 `wikiPageMaxChars`（默认 8000 字符），否则该次提交被退回并说明；wiki 总量默认不限（`wikiTotalMaxChars` 默认 0，设为正数才限制总量）；页面不能被引用为证据（只能引用会话、工具结果和普通笔记）；每次提交的回复都带当前用量，审阅页显示 wiki 页数与字数的前后变化。一条笔记被某页面完整覆盖时，Dream 用 `moved_to` 删除它，二者在审阅中是同一个决定（拒绝页面时笔记也保留）。`MEMORY.md` 先列最多 10 个 wiki 页面（`hub: true` 的枢纽页优先，其余按读取和召回次数），再加一行指向 `wiki_index.md`，然后是笔记。`wiki_index.md` 由宿主按页面的 `category` 分组生成，任何人都不能写，不参与召回和导出，可以用 `memory_read` 读。Dream 可以给页面设 `category`（不超过 40 字符）和 `hub`；`verified`（最近核对日期）和 `cited`（引用过的会话和笔记，最多 20 条）由宿主根据有效引用自动写入。宿主还会算出四类信号：没有被其他页面链接（`orphan`）、从未核对（`unverified`）、超过 30 天没核对（`stale`）、长期没被读取或召回（`unused`），最多 8 个页面写进 Dream 提示让它复查；面板的 **Wiki** 标签按分类列出页面，显示出链、入链、来源和这些信号。页面状态由 frontmatter 的 `status` 决定（缺省为当前），所以让当前页面变成 `superseded/retired/historical` 的改动会被拒绝，除非该改动明确写 `retire: true`（退役请用 delete）；主会话的 `memory_save`/`memory_update` 同样拒绝，且没有覆盖开关。导出到 Claude Code 时 wiki 页面按普通 `reference` 笔记写出；导入时名为 `wiki_*.md` 的文件还原为 wiki 页面。
 
-开始前可以用 `POST /dream {action:'estimate'}`（界面的估算按钮）查看粗略的输入 token 用量。每轮 Dream 用一个宿主子智能体（`standard` 预设）。它拿到当前索引、可疑笔记清单和最多 `dreamMaxTasks` 个候选会话（最近未整理的会话，加上可疑笔记所来自的会话），自己决定读哪些，提交带引用的改动。Dream 的主要工作依次是：提炼跨会话的教训（反复出现的错误、变通办法、做成一件事的方式及其验证；以工具结果为准，助手说“已修好”只是声明）、让笔记与实际发生的事一致、让索引保持小而高信号。它看到的会话转写包含工具调用与结果（带退出码等尾部标记），宿主能搜索时还可用 `dream_search_sessions`、`dream_search_events`、`dream_read_event` 在本项目允许的其他会话里查找；这些会话不计入已整理，读过的事件可被引用。宿主只核对引用的原话确实在对应的会话事件或笔记里，并记下是谁说的（用户、用户粘贴、助手）。会话读到末尾或被子智能体标为“没有可复用内容”才算已整理，其余留到下一轮。每次提交后插件保存检查点。运行暂停且检查点有效时，可以用 `/memory dream resume <runId>` 继续。来源变动导致检查点失效时，需启动一轮新的 Dream。
+开始前可以用 `POST /dream {action:'estimate'}`（界面的估算按钮）查看粗略的输入 token 用量。每轮 Dream 用一个宿主子智能体（`standard` 预设）。它拿到当前索引、可疑笔记清单和最多 `dreamMaxSessions` 个候选会话（最近未整理的会话，加上可疑笔记所来自的会话），自己决定读哪些，提交带引用的改动。Dream 的主要工作依次是：提炼跨会话的教训（反复出现的错误、变通办法、做成一件事的方式及其验证；以工具结果为准，助手说“已修好”只是声明）、让笔记与实际发生的事一致、让索引保持小而高信号。它看到的会话转写包含工具调用与结果（带退出码等尾部标记），宿主能搜索时还可用 `dream_search_sessions`、`dream_search_events`、`dream_read_event` 在本项目允许的其他会话里查找；这些会话不计入已整理，读过的事件可被引用。宿主只核对引用的原话确实在对应的会话事件或笔记里，并记下是谁说的（用户、用户粘贴、助手）。会话读到末尾或被子智能体标为“没有可复用内容”才算已整理，其余留到下一轮。每次提交后插件保存检查点。运行暂停且检查点有效时，可以用 `/memory dream resume <runId>` 继续。来源变动导致检查点失效时，需启动一轮新的 Dream。
 
 安全默认：自动 dream 关闭；删除默认开启但只做软删除（进 `.trash/`，可恢复）；每次改动有备份与 changelog；记忆只是背景上下文（注入文本明确「可能过时，不覆盖 AGENTS.md/CLAUDE.md 等指令」）。
 
@@ -188,7 +188,7 @@ API 端点：`GET /status`、`GET /file`、`GET /rules`、`GET /log`、`GET /sea
 记忆目录由 `src/identity.js` 决定，优先级：
 
 1. 配置 `projectId`（最明确，适合非 git 目录/多人共享）；
-2. workspace 标记文件（向上查找）：`.cc-memory.json`（`{"projectId":"my-project"}`）或 `.dsh-memory-project`（纯文本 id）；
+2. workspace 标记文件（向上查找）：`.cc-memory.json`（`{"projectId":"my-project"}`）；
 3. git 仓库根；
 4. 普通工作目录（**会提示“多个会话共享记忆”的健康警告**）。
 
@@ -317,7 +317,6 @@ profile 只能设这 14 项，其余键一律忽略。召回超时、自动抽�
 - **注册全部可清理**：prompt context、事件监听、定时器、HTTP 路由、index tap、工具、命令全部返回 disposer，统一挂在插件 `ctx.effect` 下；重载/卸载后不留监听、定时器或半注册状态（可反复 reload）。
 - **数据读取全容错**：`state.json` / `.plugin-state.json` / `memory-rules.md` 损坏或字段未知 → 回退默认并继续；索引孤儿/悬空行由 `auditIndex/reconcileIndex` 修复并记入 health warnings。
 - **数据与版本解耦**：记忆在 `~/.dsh/cc-memory`（`DATA_SCHEMA: 1`），插件升级/回滚不迁移、不删除数据。
-- **磁盘格式下限是 0.33.0**：更早版本写下的项目目录、状态与账本文件、Dream 备份目录和 v1/v2 备份不再读取，也不再迁移。若当前项目目录不存在、旧布局目录存在，`/memory status` 的警告会提示：先安装 0.34、打开该项目一次完成迁移，再升级。
 
 **健康检查**
 

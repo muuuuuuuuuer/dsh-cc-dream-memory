@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { captureShadowDraft, restoreShadowDraft, shadowPathsOf } from '../src/dream-shadow.js';
 import { MemoryStore } from '../src/store.js';
-import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 import { buildFocus } from '../src/dream-focus.js';
 import { pendingCounterexamples } from '../src/recall-outcomes.js';
 
@@ -14,7 +14,7 @@ const event = (seq, type, text) => ({
   seq,
   type,
   time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: type.split('/')[0], content: [{ type: 'text', text }] } },
+  data: eventData(type, { role: type.split('/')[0], content: [{ type: 'text', text }] }),
 });
 
 async function setupDream(t, config = {}) {
@@ -84,7 +84,7 @@ test('a Wiki guide cannot cite a note whose recalled step failed until Dream rev
     await invoke('dream_read_session', { session_id: offered });
     reply = await invoke('dream_submit', { done: true, changes: [{
       file: 'wiki_heron.md', op: 'write', type: 'wiki', description: 'Recovering HERON-503',
-      body: 'STATUS: current\nRun `heron rebuild --env staging`.', citations: [{ memory_file: file, quote }],
+      body: 'Run `heron rebuild --env staging`.', citations: [{ memory_file: file, quote }],
     }] });
   });
   await env.run();
@@ -128,7 +128,7 @@ test('Dream that edits a failed note and reads its draft again still settles the
 test('wiki rejects user-layer--* links and citations in dream_submit; restoreShadowDraft syncs wiki_index.md', async (t) => {
   const env = await setupDream(t);
   const user = await env.runtime.userContext(env.pctx);
-  const userSaved = await user.store.saveEntry({ name: 'pref', type: 'user', description: 'Pref', content: 'STATUS: current\nPrefer terse replies.' });
+  const userSaved = await user.store.saveEntry({ name: 'pref', type: 'user', description: 'Pref', content: 'Prefer terse replies.' });
   const quote = 'Always verify release builds in staging first.';
   env.sessions.s1 = [event(0, 'user/message', quote)];
 
@@ -139,14 +139,14 @@ test('wiki rejects user-layer--* links and citations in dream_submit; restoreSha
     badLinkReply = await invoke('dream_submit', {
       changes: [{
         file: 'wiki_guide.md', op: 'write', type: 'wiki', description: 'Guide',
-        body: `STATUS: current\nSee [[user-layer--${userSaved.file}]].`,
+        body: `See [[user-layer--${userSaved.file}]].`,
         citations: [{ session_id: 's1', seq: 0, quote }],
       }],
     });
     badCiteReply = await invoke('dream_submit', {
       changes: [{
         file: 'wiki_guide.md', op: 'write', type: 'wiki', description: 'Guide',
-        body: 'STATUS: current\nVerify release builds in staging first.',
+        body: 'Verify release builds in staging first.',
         citations: [{ memory_file: `user-layer--${userSaved.file}`, quote: 'Prefer terse replies.' }],
       }],
       done: true,
@@ -160,7 +160,7 @@ test('wiki rejects user-layer--* links and citations in dream_submit; restoreSha
   const shadowDir = shadowPathsOf(env.pctx.paths, path.join(env.pctx.paths.projectDir, 'sync-test'));
   const shadowStore = new MemoryStore({ paths: shadowDir, getConfig: () => env.runtime.config });
   await shadowStore.ensure();
-  await shadowStore.writeRawEntry('wiki_alpha.md', { type: 'wiki', name: 'Alpha', description: 'Alpha guide', body: 'STATUS: current\nAlpha body', wiki: { category: 'Ops' } });
+  await shadowStore.writeRawEntry('wiki_alpha.md', { type: 'wiki', name: 'Alpha', description: 'Alpha guide', body: 'Alpha body', wiki: { category: 'Ops' } });
   const draft = await captureShadowDraft(shadowStore, ['wiki_alpha.md']);
   await shadowStore.trashEntry('wiki_alpha.md', { scope: 'project' });
   assert.equal(await shadowStore.readEntry('wiki_index.md').catch(() => null), null);
@@ -195,8 +195,8 @@ test('service: deferring one proposal group and rejecting another settle each as
     await invoke('dream_read_session', { session_id: 's1' });
     await invoke('dream_submit', {
       changes: [
-        { file: 'project_note_a.md', op: 'write', body: 'STATUS: current\nNew A', citations: [{ session_id: 's1', seq: 0, quote: 'Update A to New A' }] },
-        { file: 'project_note_b.md', op: 'write', body: 'STATUS: current\nNew B', citations: [{ session_id: 's1', seq: 0, quote: 'update B to New B' }] },
+        { file: 'project_note_a.md', op: 'write', body: 'New A', citations: [{ session_id: 's1', seq: 0, quote: 'Update A to New A' }] },
+        { file: 'project_note_b.md', op: 'write', body: 'New B', citations: [{ session_id: 's1', seq: 0, quote: 'update B to New B' }] },
       ],
       done: true,
     });

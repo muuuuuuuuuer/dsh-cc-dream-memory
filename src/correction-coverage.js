@@ -23,7 +23,7 @@ export async function committedCorrectionEvidence(store, files, request) {
   if (!store || !files.length) return [];
   const historical = historicalRequest(request);
   const notes = await Promise.all([...new Set(files)].map((file) => store.readEntry(file).catch(() => null)));
-  return notes.filter((note) => note && (historical ? memoryStatusOf(note.body) === 'historical' : isCurrentPage(note.body)))
+  return notes.filter((note) => note && (historical ? memoryStatusOf(note) === 'historical' : isCurrentPage(note)))
     .map(({ body }) => ({ quote: request, content: body }));
 }
 

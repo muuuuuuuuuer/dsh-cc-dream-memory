@@ -85,7 +85,7 @@ test('a cited file change withholds the Wiki in recall and the old steps in mode
   let onStep;
   runtime.forAgent = async () => pctx;
   t.after(attachRecall({ agent: exec.agent, agentCtx: { on(_event, handler) { onStep = handler; } }, runtime, config: () => runtime.config }));
-  const messages = [{ id: 'q', role: 'user', content: [{ type: 'text', text: 'How do we deploy with the queue?' }] }];
+  const messages = [{ id: 'q', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How do we deploy with the queue?' }] }];
   const result = await onStep({ messages }, async () => ({ kind: 'enter', messages }));
   const injected = JSON.stringify(result.messages.slice(1));
   assert.match(injected, /Check memory sources:.*wiki_queue[.]md/u);
@@ -154,7 +154,7 @@ test('full import reports missing and withdrawn evidence, keeps note age and pre
   const backup = path.join(from.tmp, 'backup');
   await exportFullBackup({ ...from, targetDir: backup });
   to.host.services.sessionQuery = { filterSessions: async () => [] };
-  const response = await callHttp(to, { method: 'POST', path: '/import', body: { path: backup } });
+  const response = await callHttp(to, { method: 'POST', path: '/import', body: { sourceDir: backup } });
   assert.equal(response.statusCode, 200, response.bodyText());
   assert.deepEqual(response.json().sourceAvailability, { available: 0, unavailable: [
     { file: 'missing.md', reason: 'source-session-missing', sessions: ['old-session'] },

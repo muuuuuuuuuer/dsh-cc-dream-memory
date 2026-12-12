@@ -52,6 +52,7 @@ test('a note created during a Dream run is a conflict, not a deletion', async (t
     store,
     paths: env.pctx.paths,
     config: env.runtime.config,
+    runId: 'shadow-run',
   });
 
   const late = await store.saveEntry({
@@ -82,33 +83,6 @@ test('a note created during a Dream run is a conflict, not a deletion', async (t
   assert.equal(await exists(path.join(env.pctx.paths.memoryDir, lateFile)), true);
 });
 
-test('a manual Dream leaves the legacy pending directory intact', async (t) => {
-  const env = await toolsEnv(t, { autoDreamEnabled: false });
-  const shadowDir = path.join(env.pctx.paths.dreamsDir, 'shadow');
-  await fs.mkdir(shadowDir, { recursive: true });
-  const marker = path.join(shadowDir, 'marker.txt');
-  await fs.writeFile(marker, 'pending', 'utf8');
-  await env.pctx.state.setShadowPending({
-    dir: shadowDir,
-    createdAt: now,
-    runId: 'old-run',
-    summary: 'old pending shadow',
-    base: {},
-    files: [],
-    counts: { added: 0, changed: 0, removed: 0 },
-    sessions: [],
-    proposals: {},
-    links: {},
-    verifiedFiles: [],
-    verifiedClaims: [],
-  });
-
-  const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual' });
-  assert.notEqual(result.skipReason, 'pending-switch');
-  assert.equal(env.pctx.state.snapshot().shadowPending.runId, 'old-run');
-  assert.equal(await exists(marker), true);
-});
-
 test('Dream records session reads as complete when the last seq is reached', async (t) => {
   const env = await toolsEnv(t, { autoDreamEnabled: false });
   await env.pctx.store.saveEntry({
@@ -123,7 +97,7 @@ test('Dream records session reads as complete when the last seq is reached', asy
     listEvents: async () => [{ seq: 0, type: 'turn/start' }, { seq: 7, type: 'user/message' }],
     searchEvents: async () => ({ items: [] }),
     readEvent: async () => ({
-      events: [{ seq: 7, type: 'user/message', data: { content: [{ type: 'text', text: 'Use pnpm.' }] } }],
+      events: [{ seq: 7, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Use pnpm.' }] } }],
     }),
   };
   let call = 0;
@@ -150,7 +124,7 @@ test('Dream records session reads as complete when the last seq is reached', asy
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-read-1' });
   assert.equal(result.ready, true);
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
-  const processed = env.pctx.state.snapshot().shadowPending.reviewRecords.find((item) => item.id === 's1');
+  const processed = env.pctx.state.snapshot().dreamPending[0].reviewRecords.find((item) => item.id === 's1');
   assert.ok(processed, 'completed review waits for settlement');
   assert.equal(processed.seq, 7);
   assert.equal(processed.partial, undefined);
@@ -204,7 +178,7 @@ test('auto-extract never forwards a delete to memory_update', async (t) => {
   assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1, 'cursor should persist in project state');
 });
 
-test('Dream uses the model result when a request outlasts the legacy timeout', async (t) => {
+test('Dream uses the model result when a request outlasts dreamTimeoutMs', async (t) => {
   const env = await toolsEnv(t, {
     autoDreamEnabled: false,
     dreamTimeoutMs: 1_000,
@@ -212,7 +186,7 @@ test('Dream uses the model result when a request outlasts the legacy timeout', a
   });
   env.host.services.sessionQuery = {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: now - 1000, lastSeq: 7 } }],
-    readSession: async () => ({ events: [{ seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Keep answers short.' }] } }] }),
+    readSession: async () => ({ events: [{ seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Keep answers short.' }] } }] }),
   };
   env.host.services.llm.stream = (options) => (async function* stream() {
     yield { type: 'block-start', index: 0, blockType: 'text' };
@@ -263,7 +237,7 @@ test('Dream uses the configured provider and model', async (t) => {
   assert.deepEqual(env.host.dreamStarts[0].agentOptions, { provider: 'dream-prov', model: 'dream-model' });
 });
 
-test('the legacy dreamAgent config toggle is gone', async () => {
+test('the dreamAgent config toggle is gone', async () => {
   const { resolveConfig } = await loadModule('../src/config.js', { requireExports: ['resolveConfig'] });
   const config = testConfig({});
   assert.equal(Object.hasOwn(config, 'dreamAgent'), false);
@@ -297,7 +271,7 @@ test('a Dream run does not complete a session it never finished', async (t) => {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: now - 1000 } }],
     listEvents: async () => [{ seq: 2, type: 'user/message' }],
     searchEvents: async () => ({ items: [] }),
-    readEvent: async () => ({ events: [{ seq: 2, type: 'user/message', data: { content: [{ type: 'text', text: 'Keep the new note.' }] } }] }),
+    readEvent: async () => ({ events: [{ seq: 2, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Keep the new note.' }] } }] }),
   };
   env.host.services.llm.stream = () => streamOf([
     toolCall('w1', 'memory_write', { file: 'project_note.md', name: 'Note', type: 'project', body: 'New note.',
@@ -317,7 +291,7 @@ test('Dream reading MEMORY.md is not a conflict; a page created meanwhile still 
   const env = await toolsEnv(t, { autoDreamEnabled: false });
   const store = env.pctx.store;
   await store.saveEntry({ name: 'Existing', type: 'project', description: 'An existing note', content: 'body', source: { via: 'test' } });
-  const { base } = await prepareShadow({ store, paths: env.pctx.paths, config: env.runtime.config });
+  const { base } = await prepareShadow({ store, paths: env.pctx.paths, config: env.runtime.config, runId: 'shadow-run' });
   assert.ok(await store.readEntry('MEMORY.md', 'project').catch(() => null), 'the live index reads like a page');
   assert.deepEqual(await shadowConflicts({ store, base, files: new Set(['MEMORY.md', 'wiki_index.md']) }), []);
   const late = await store.saveEntry({ name: 'Late note', type: 'project', description: 'Created meanwhile', content: 'x', source: { via: 'test' } });

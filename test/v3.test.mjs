@@ -442,7 +442,6 @@ test('http: GET /status returns the documented status shape', async (t) => {
     'lastDreamSummary',
     'lastDreamSessions',
     'lastDreamOps',
-    'shadowPending',
     'lastError',
     'consecutiveFailures',
     'counters',

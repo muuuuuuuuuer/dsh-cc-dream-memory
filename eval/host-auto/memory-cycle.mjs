@@ -64,7 +64,7 @@ export async function runMemoryCycle({ ctx, runtime, workRoot, create, turn, sav
   };
   if (compact) {
     await runtime.saveRules(project, 'project',
-      'For the Dream reviewer: keep the new note body under 500 characters. Use short Memory kind, Observation, Applies when and Verify with lines. In Observation keep the exact error code and working fixture command, quoting both in citations. List the exact original verification command on Verify with. Omit redundant quotes, dates, and prose about what the transcript did not include.');
+      'For the Dream reviewer: keep the new note body under 500 characters. Keep a short Observation line with the exact error code and working fixture command, quoting both in citations. Give the note its use fields: kind procedure, env, run with the working command, and verify with the exact original verification command. Omit redundant quotes, dates, and prose about what the transcript did not include.');
   }
   report.initial = await noteSnapshot(project);
   assert.deepEqual(Object.keys(report.initial.notes), []);
@@ -178,7 +178,7 @@ export async function runMemoryCycle({ ctx, runtime, workRoot, create, turn, sav
     const file = group.files.find((name) => report.afterReview.notes[name]?.includes(repair));
     assert.ok(file, 'The adopted note needs the actual observed repair action.');
     const note = await project.store.readEntry(file);
-    assert.match(note.body, /Memory kind:\s*procedure/iu);
+    assert.equal(note.frontmatter.kind, 'procedure');
     assert.match(note.body, new RegExp(actionCommand('staging', repair), 'u'));
 
     for (const attempt of [1, 2]) {

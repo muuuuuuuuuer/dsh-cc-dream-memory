@@ -15,9 +15,9 @@ import path from 'node:path';
 import { withFileLock } from './lock.js';
 import { mergeUsage } from './tool-loop.js';
 import { analyzeClaimSupport, bodyLineChanges, citationProofs, supportedParagraphEdits } from './dream-evidence.js';
-import { checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine, summarizeToolOutput } from './citation.js';
+import { checkCitations as checkCitationList, eventText, isInjectedEvent, observedEvidenceLine } from './citation.js';
 import { memoryHash, replacePassage } from './write-review.js';
-import { currentBody, currentFactLines, mergeObservedEvidence, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
+import { currentBody, currentFactLines, lifecycleOf, memoryStatusOf, mergeObservedEvidence, normalizeLifecycle, statusHidingMessage, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile, mapNoteFiles } from './store.js';
 import { affectsWikiLinks, duplicateWikiBody, wikiBatchProblems, wikiCreationGuidance, wikiOverview, wikiSizeProblem, wikiUsage, wikiUsageLine } from './wiki.js';
 import { collectToolObservations, formatToolObs, toolCoverageGaps } from './dream-coverage.js';
@@ -38,14 +38,14 @@ import {
 } from './dream-shadow.js';
 import { buildDreamGroups, pendingDreams, pendingDreamSessions } from './dream-proposals.js';
 import {
-  clearRunCheckpoint, dreamRunOutcome, isExcerptCheckpoint, newRunId, readRunCheckpoint, readRunManifest, reconcileRunOutcomes,
+  clearRunCheckpoint, dreamRunOutcome, newRunId, readRunCheckpoint, readRunManifest, reconcileRunOutcomes,
   runDirOf, shapeManifest, summarizeRun, validRunId, writeRunCheckpoint, writeRunManifest,
 } from './dream-run.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { totalTokensOf } from './dream.js';
 import { freezeTranscript, isSocialOnly, untilAborted } from './dream-transcript.js';
 import { dreamWorkerTools, resolveDreamPreset, runDreamChild } from './dream-subagent.js';
-import { buildSessionTranscript, countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, localDate, renderTranscriptPage, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { buildSessionTranscript, countFailedToolResults, isReadOnlyExplorationTool, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
 import { createDreamSearch, probeSearchAvailable, sessionTitles } from './dream-search.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { detectExplicitCorrections } from './dream-topics.js';
@@ -57,11 +57,17 @@ import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-se
 import { buildFocus, buildSuspects } from './dream-focus.js';
 import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
-import { pendingCounterexamples } from './recall-outcomes.js';
+import { useOf } from './memory-applicability.js';
+import { outcomeRecordText, pendingCounterexamples } from './recall-outcomes.js';
 import { bodyHashOf } from './verification-ledger.js';
-import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
+import { oneLine, parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
+import { warn as logWarn } from './log.js';
+
+const warn = (scope, error) => logWarn(`dream-agent ${scope}`, error);
 
 const PAGE_CHARS = 8_000;
+/** The host does not retry this error by default (a tool call arrived as invalid JSON); Dream tries once more itself. */
+const RETRYABLE_CODE = 'MALFORMED_RESPONSE';
 const NOTE_LIST_PAGE_SIZE = 12;
 const MAX_EVIDENCE = 500;
 /** Rough estimate per offered session, based on earlier dialogue-only runs. */
@@ -97,7 +103,7 @@ What Dream is for, most valuable first:
 2. Notes that stay correct: check notes against what actually happened, and correct, narrow or remove those that contradict it.
 3. A small, high-signal index: the index loads into every session, so merge duplicates, drop one-off and disposable content, and keep every note, page and index line compact. MEMORY.md lists a few wiki pages first, then notes; wiki_index.md, which the host generates and you can read with dream_read_note, lists every page by category. Keep the source notes when you create or update a wiki page. Propose removal of a genuinely redundant note separately when its evidence remains available.
 
-For a reusable recovery, keep the observed failure, working action, applicable conditions and how to verify the result. Record actual observed error codes, exit codes, thresholds, versions, and latest successful run/build IDs as concrete observed facts in direct notes (never hedge real observed values as "for example" or "例如"). Whenever you cite a tool-result event on a direct note, the host automatically appends a verbatim \`## Observed Evidence\` block preserving the exact command, exit code and output — so cite each distinct failure, refusal, warning and latest successful run directly. A successful repair command alone establishes that it ran. Use Memory kind: procedure or Memory kind: snapshot, with Applies when and Verify with lines when needed. A snapshot needs a current source or check before reuse.
+For a reusable recovery, keep the observed failure, working action, applicable conditions and how to verify the result. Record actual observed error codes, exit codes, thresholds, versions, and latest successful run/build IDs as concrete observed facts in direct notes (never hedge real observed values as "for example" or "例如"). Whenever you cite a tool-result event on a direct note, the host automatically appends a verbatim \`## Observed Evidence\` block preserving the exact command, exit code and output — so cite each distinct failure, refusal, warning and latest successful run directly. A successful repair command alone establishes that it ran. Give a procedure or snapshot its use fields: kind, env and not_env for the environments it applies in and must not be used in, run for the actions taken (each command exactly as the tool received it, without the tool name, or \`<tool> <action>\` for a tool called with an action), verify for the checks that showed it worked, and edit for the files a fix changes. The host decides where a note applies from these fields alone, not from the text. When the action differs between environments, write one note per environment. A snapshot needs a current source or check before reuse.
 
 The Wiki is a project handbook for people and agents. Create one page per recurring task only when joining evidence from several notes or sessions saves a future reader a lookup or a decision. Search for an existing guide by task first. If a single note or an existing project document already answers the task, reuse it. Zero new pages is a valid outcome.
 - Name the task or symptom in the title. Use description (the one-line index entry) to say when to open it, with a task, symptom or condition the next reader would recognize. Start the body with when it applies and the first decision or next action. Then give the evidence-backed branches or sequence, exceptions and stop conditions, and how to verify completion.
@@ -109,21 +115,13 @@ You work in a shadow copy that a person reviews before it replaces the live note
 - dream_read_session reads one offered session in order, with a seq number on each message, tool call and tool result. Prefer mode: "digest" on un-preloaded sessions to collapse repetitive read-only/memory calls while keeping all user messages, failures, work tool outputs, and final assistant replies; use mode: "work" only for raw collapsed steps, and mode: "dialogue" on long 0-failure sessions. If short sessions are already shown under "Preloaded session digests" below, cite their [seq N] directly without calling dream_read_session, and list them in skipped_sessions once you have finished reviewing them (even when you cited them) so they count as reviewed. Follow next_from_seq to read on. A session counts as reviewed when you have read it to its end or listed it in skipped_sessions. The others wait for the next run.
 - dream_search_sessions, dream_search_events and dream_read_event (present only when the host can search) reach the project's other sessions beyond the offered ones. Reading an event there does not review its session, but a quote from it can be cited.
 - dream_list_notes and dream_read_note look up notes. Read a note completely and pass the version it returned before you add to, edit or replace it.
-- dream_submit proposes changes and may be called several times. Every change needs at least one citation: {session_id, seq, quote} copied verbatim from an event you read (dream_read_session or dream_read_event), or {memory_file, quote} copied verbatim from a note as it was before this run (notes you write now cannot be cited, and neither can wiki pages or wiki_index.md: cite the session, tool result or note a page drew on). The host checks that the quote is there and records who said it (user, user-pasted, assistant, tool-call, tool-result). Only a tool result is an observation: a tool call is the agent's own action, and calls and results of the memory tools (memory_save, memory_read and the like) cannot be cited. A pasted report or an assistant statement does not by itself show that the user decided something. Each change may include a short rationale stating what future mistake it prevents or what repeated investigation it saves. A change is applied when at least one of its citations checks out; citations that do not are dropped and named in the reply. If no citation of some change in the call checks out, nothing in that call is applied and the reply says why.
-- write creates a note or page, or replaces one; add inserts one fact into an existing note; edit replaces one passage and keeps the old one in history; delete removes a note (name moved_to or merges when its facts live on elsewhere). Give sources (repo-relative path or path#symbol) when a note depends on files. Name new notes <type>_<topic>.md and wiki pages wiki_<topic>.md (give a wiki page a description: it is its index line, and may add category, a short topic name of at most 40 characters that groups pages in wiki_index.md, and hub: true for the entry page of a topic, which MEMORY.md always lists; the host records cited sources and the date of the cited update). Only Dream writes wiki pages; the main session reads them. Every [[link]] in page text must name a page or note that exists when you submit, and the host reports broken links, page size and wiki size with each submit. The first STATUS: line of a note or page decides for the whole page: anything but current hides it from the index and recall, so the host rejects it unless the change sets retire: true; to retire a page delete it with moved_to or merges, and keep an old value under ## History. Use feedback for how the user wants you to work, project for decisions and ongoing work, reference for external resources, and user for lasting personal background. The host maintains the index.
+- dream_submit proposes changes and may be called several times. Every change needs at least one citation: {session_id, seq, quote} copied verbatim from an event you read (dream_read_session or dream_read_event), or {memory_file, quote} copied verbatim from a note as it was before this run (notes you write now cannot be cited, and neither can wiki pages or wiki_index.md: cite the session, tool result or note a page drew on). A count of runs, sessions or exit codes taken from a note's outcome record cites that record: {outcome, quote} with a line copied from the record shown in your focus. The host checks that the quote is there and records who said it (user, user-pasted, assistant, tool-call, tool-result). Only a tool result is an observation: a tool call is the agent's own action, and calls and results of the memory tools (memory_save, memory_read and the like) cannot be cited. A pasted report or an assistant statement does not by itself show that the user decided something. Each change may include a short rationale stating what future mistake it prevents or what repeated investigation it saves. A change is applied when at least one of its citations checks out; citations that do not are dropped and named in the reply. If no citation of some change in the call checks out, nothing in that call is applied and the reply says why.
+- write creates a note or page, or replaces one; add inserts one fact into an existing note; edit replaces one passage and keeps the old one in history; delete removes a note (name moved_to or merges when its facts live on elsewhere). Give sources (repo-relative path or path#symbol) when a note depends on files. Name new notes <type>_<topic>.md and wiki pages wiki_<topic>.md (give a wiki page a description: it is its index line, and may add category, a short topic name of at most 40 characters that groups pages in wiki_index.md, and hub: true for the entry page of a topic, which MEMORY.md always lists; the host records cited sources and the date of the cited update). Only Dream writes wiki pages; the main session reads them. Every [[link]] in page text must name a page or note that exists when you submit, and the host reports broken links, page size and wiki size with each submit. A status other than current hides the whole note or page from the index and recall, so the host rejects it unless the change sets retire: true; to retire a page delete it with moved_to or merges, and keep an old value under ## History. valid_from (a date from the evidence) and superseded_by (the note that replaces this one) are optional. Use feedback for how the user wants you to work, project for decisions and ongoing work, reference for external resources, and user for lasting personal background. The host maintains the index.
 - Keep independent, newly observed facts reviewable separately from changes to active procedures and note retirement. Prefer an additive observation note when a merge or deletion would make those facts wait for unrelated approval. Link changed pages only when the changes must take effect together. A tool's suggested follow-up is a reported hint, not an observed execution, standing rule, or user authorization.
-- Submit a small set of changes for one purpose at a time. After a failed edit, reread the current note and use one exact passage for old_text before trying again.
+- Submit one note per dream_submit call (a long body or escaped text in a large call can arrive as invalid JSON, and the whole call is lost). Keep changes for one purpose together only when each is short. After a failed edit, reread the current note and use one exact passage for old_text before trying again.
 - For "latest" or "last successful" claims, look for newer successful events for the same action and environment before settling on a value. State the actual observed time or cite the exact event. Distinguish a successful command from a separate post-operation check; keep both when both occurred.
 - Preserve useful warnings about retired commands or failed workarounds in the active text, as prohibitions supported by the evidence. Put the old affirmative rule in History.
 - When you are finished, call dream_submit with done: true, then structured_output with {finished:true}.`;
-
-function warn(scope, error) {
-  try {
-    console.warn(`[cc-memory] dream-agent ${scope}:`, error?.message ?? error);
-  } catch {
-    /* logging is best effort */
-  }
-}
 
 function textOf(value) {
   return typeof value === 'string' ? value : '';
@@ -181,6 +179,16 @@ function wikiFieldsFor(args, previous, content, valid, corrections, files) {
     const version = quotedVersions.get(file) ?? previousVersions[file];
     return version ? [`${file}=${version}`] : [];
   });
+  // The sentence each cited note was quoted for, so a later edit of that note can be checked locally.
+  const citedFiles = new Set(wikiNoteSources(fields.cited));
+  const quotes = valid.filter(({ source, quote, memoryFile }) => source === 'memory' && quote && memoryFile && citedFiles.has(memoryFile))
+    .map(({ memoryFile, quote }) => `${memoryFile}=${String(quote).replace(/\s+/gu, ' ').trim().slice(0, 200)}`);
+  const kept = (previous?.frontmatter.cited_quotes ?? []).filter((item) => {
+    const file = String(item).slice(0, String(item).indexOf('='));
+    return citedFiles.has(file) && !citedNotes.has(file);
+  });
+  const citedQuotes = [...new Set([...kept, ...quotes])].slice(0, 24);
+  if (citedQuotes.length > 0) fields.citedQuotes = citedQuotes;
   if (typeof args.category === 'string') fields.category = args.category.replace(/\s+/gu, ' ').trim().slice(0, WIKI_CATEGORY_MAX);
   if (typeof args.hub === 'boolean') fields.hub = args.hub;
   return fields;
@@ -262,15 +270,10 @@ async function listDreamNotes(store, files, args = {}) {
   });
 }
 
-function oneLine(value, max = 160) {
-  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 function candidateState(state) {
-  const raw = state?.state ?? state?.snapshot?.() ?? {};
+  const raw = state?.snapshot?.() ?? {};
   const processed = Array.isArray(raw.dreamProcessedSessions) ? raw.dreamProcessedSessions : [];
-  return new Map(processed.filter((item) => [1, 2].includes(item.coverageVersion)).map((item) => [item.id, item]));
+  return new Map(processed.map((item) => [item.id, item]));
 }
 
 /**
@@ -300,7 +303,7 @@ export async function projectSessions({ ctx, pctx, config, signal, wanted = null
   const sessions = [];
   if (projectScope === undefined) return { scopeOf, sessions };
   for (const record of Array.isArray(records) ? records : []) {
-    const header = record?.header ?? record?.session ?? record;
+    const header = record?.header;
     const id = textOf(header?.id);
     if (!id || header?.parentSession || header?.origin === 'subagent') continue;
     if (wanted && !wanted.has(id)) continue;
@@ -362,7 +365,7 @@ export function isLowSignalAutoExtracted(candidate, {
   return true;
 }
 
-function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, transcript, focus, excludeSessionId, skipDeferred = false, maxSessions }) {
+function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, focus, excludeSessionId, skipDeferred = false, maxSessions }) {
   const wanted = sessionIds ? new Set(sessionIds) : null;
   const { sessions } = inventory;
   const processed = candidateState(pctx.state);
@@ -387,7 +390,7 @@ function candidatesOf({ pctx, inventory, lookbackReviewed = false, sessionIds, t
     if (pctx.state.flagsOf?.(id).learn === false) continue;
     const mark = processed.get(id);
     const reviewed = Boolean(mark && !mark.partial && !active.has(id));
-    if (reviewed && !wanted && !(transcript && focus)) continue;
+    if (reviewed && !wanted && !focus) continue;
     const deferredAt = deferred.get(id) || 0;
     if (deferredAt && skipDeferred && !wanted) continue;
     candidates.push({ id, createdAt: Number(header?.createdAt) || 0, readSeq: mark?.seq ?? null, checkedAt: mark?.at ?? 0,
@@ -468,7 +471,10 @@ function sourceHash(candidate, through) {
  * another allowed project session that the child read with dream_read_event, or
  * in a note.
  */
-function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, wikiCorrections, allowNote, onMutate, onPageRead }) {
+/** Outcome record characters shown with a note in dream_read_note. */
+const OUTCOME_RECORD_CHARS = 1500;
+
+function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, wikiCorrections, allowNote, outcomeText, onMutate, onPageRead }) {
   const pageReads = new Map();
   // Every version read in full: reading an edited draft afterwards does not undo an earlier full read.
   const fullReads = new Set();
@@ -488,6 +494,15 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
     if (covered === length) fullReads.add(JSON.stringify([file, version]));
   }
 
+  /** The live note's outcome record, cut at a line so every line shown can be quoted. */
+  async function outcomeRecordFor(file) {
+    const live = await liveStore.readEntry(file).catch(() => null);
+    const text = live ? outcomeText?.(live.file, live.revision) ?? '' : '';
+    if (text.length <= OUTCOME_RECORD_CHARS) return text;
+    const cut = text.lastIndexOf('\n', OUTCOME_RECORD_CHARS);
+    return cut > 0 ? text.slice(0, cut) : '';
+  }
+
   async function readNote(args) {
     const file = textOf(args.file);
     if (file === '') return 'ERROR: file is required';
@@ -501,12 +516,20 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
       if (offset > 0 && args.version !== version) return 'ERROR: page version changed; start at offset 0';
       const description = entry.frontmatter.description.slice(0, 250);
       const cited = entry.frontmatter.cited?.filter((source) => !scanSecrets(source).matches.length);
+      // The first page shows the use fields (a submitted `use` replaces all of them) and the
+      // outcome record, whose lines a change may cite as {outcome, quote}.
+      const use = offset === 0 ? useOf(entry.frontmatter) : {};
+      const outcomes = offset === 0 ? await outcomeRecordFor(entry.file) : '';
       const header = { file: entry.file, version, description: scanSecrets(description).matches.length ? '' : description,
-        ...(offset === 0 && cited?.length ? { cited: cited.map((source) => source.slice(0, 120)) } : {}) };
-      const headerChars = JSON.stringify({ ...header, next: Number.MAX_SAFE_INTEGER }).length + 1;
+        ...(offset === 0 && cited?.length ? { cited: cited.map((source) => source.slice(0, 120)) } : {}),
+        ...(offset === 0 ? lifecycleOf(entry.frontmatter) : {}),
+        ...(Object.keys(use).length ? { use } : {}) };
+      // Plain lines, not JSON, so a quote copied from them matches the record.
+      const record = outcomes ? `Outcome record (cite a line as {outcome: ${JSON.stringify(entry.file)}, quote}):\n${outcomes}\n---\n` : '';
+      const headerChars = JSON.stringify({ ...header, next: Number.MAX_SAFE_INTEGER }).length + 1 + record.length;
       const end = textPageEnd(entry.body, offset, PAGE_CHARS - headerChars);
       const next = end < entry.body.length ? end : null;
-      const text = JSON.stringify({ ...header, next }) + '\n' + entry.body.slice(offset, end);
+      const text = JSON.stringify({ ...header, next }) + '\n' + record + entry.body.slice(offset, end);
       pendingNotePages.set(notePageKey(args), { file: entry.file, offset, end, version, length: entry.body.length, hash: memoryHash(text) });
       return text;
     } catch (error) {
@@ -554,7 +577,16 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
       }
       const baseContent = !previous ? body.replace(REMEMBER_REQUEST, '').trim() : body;
       if (baseContent === '') return 'ERROR: the note needs a durable fact';
-      const hiding = args.retire === true ? '' : statusHidingPage(previous?.body, baseContent);
+      let lifecycle;
+      if (args.status !== undefined || args.valid_from !== undefined || args.superseded_by !== undefined) {
+        try {
+          lifecycle = normalizeLifecycle({ ...lifecycleOf(previous?.frontmatter), ...(args.status !== undefined ? { status: args.status } : {}),
+            ...(args.valid_from !== undefined ? { valid_from: args.valid_from } : {}), ...(args.superseded_by !== undefined ? { superseded_by: args.superseded_by } : {}) });
+        } catch (error) {
+          return `ERROR: ${file}: ${error.message}`;
+        }
+      }
+      const hiding = args.retire === true ? '' : statusHidingPage(previous ?? undefined, lifecycle?.status ?? 'current');
       if (hiding) return `ERROR: ${file}: ${statusHidingMessage(hiding)}`;
       // On direct notes, deterministically preserve verbatim tool-result
       // observations from verified citations so exact exit codes, thresholds,
@@ -563,7 +595,8 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
       const content = observedLines.length > 0 ? mergeObservedEvidence(baseContent, observedLines) : baseContent;
       if (wiki) {
         if (!previous && !description) return `ERROR: ${file}: a wiki page needs a description; say when to open it in the index`;
-        const problem = wikiSizeProblem({ body: content, previousChars: previous?.body.length ?? 0, usage: await wikiUsage(shadowStore, files), config });
+        const problem = wikiSizeProblem({ body: content, previousChars: previous?.body.length ?? 0, usage: await wikiUsage(shadowStore, files), config,
+          sources: new Set(valid.filter(({ verified }) => verified).map(({ memoryFile, sessionId }) => memoryFile || (sessionId && `session:${sessionId}`)).filter(Boolean)).size });
         if (problem) return `ERROR: ${file}: ${problem}`;
       }
       // The single active fact is already the best short index entry.
@@ -603,6 +636,8 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
         scope: 'project',
         sources,
         sourceVersions,
+        ...(!wiki && args.use !== undefined ? { use: args.use } : {}),
+        ...(lifecycle ? { lifecycle } : {}),
         // Omitted fields keep the page's current value (new pages get the
         // store defaults); an empty string must not blank them.
         expectedHash: targeted ? args.version : undefined,
@@ -672,6 +707,15 @@ function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, 
         return '';
       }
     },
+    outcome: async (requested) => {
+      try {
+        const file = await canonicalNoteName(liveStore, requested);
+        const entry = await liveStore.readEntry(file);
+        return await allowNote(entry) ? { file, text: outcomeText?.(file, entry.revision) ?? '' } : '';
+      } catch {
+        return '';
+      }
+    },
   });
 
   return { applyChange, checkCitations, plannedBody, readNote, pageReads, fullReads, noteDelivered };
@@ -717,15 +761,31 @@ export class DreamAgent {
       if (!controller.signal.aborted) controller.abort(Object.assign(new Error('Dream run timed out'), { code: 'DREAM_TIMEOUT' }));
     }, timeoutMs);
     timeoutTimer.unref?.();
-    const promise = this.#run({ ...options, runId, signal: controller.signal })
-      .catch((error) => ({ ran: false, error: error?.message ?? String(error), runId }))
+    const entry = { runId, controller, promise: null };
+    const promise = this.#runWithRetry(entry, options, controller.signal)
+      .catch((error) => ({ ran: false, error: error?.message ?? String(error), runId: entry.runId }))
       .finally(() => {
         clearTimeout(timeoutTimer);
         external?.removeEventListener('abort', onAbort);
         this.active.delete(key);
       });
-    this.active.set(key, { runId, controller, promise });
+    entry.promise = promise;
+    this.active.set(key, entry);
     return { ok: true, started: true, runId, status: 'running', done: promise };
+  }
+
+  /**
+   * One run, and one more try when its child stopped on `MALFORMED_RESPONSE`:
+   * from the checkpoint when the run has one (the draft and the settled sessions
+   * are kept, so nothing is written twice), otherwise as a new run.
+   */
+  async #runWithRetry(entry, options, signal) {
+    const first = await this.#run({ ...options, runId: entry.runId, signal });
+    if (first?.status !== 'paused' || first.errorDetail?.code !== RETRYABLE_CODE || signal.aborted) return first;
+    const resumed = await this.#run({ ...options, runId: entry.runId, signal, resume: true, retry: true });
+    if (resumed?.error !== 'not-resumable') return resumed;
+    entry.runId = newRunId();
+    return this.#run({ ...options, runId: entry.runId, signal, resume: false, retry: true });
   }
 
   liveRunIds() {
@@ -775,9 +835,8 @@ export class DreamAgent {
     const dir = runDirOf(paths, wanted);
     const manifest = await readRunManifest(dir);
     if (!manifest) return { ok: true, running: false, runId: wanted, status: 'unknown' };
-    const saved = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
-    const checkpoint = isExcerptCheckpoint(saved) ? null : saved;
-    const progress = checkpoint?.version === 2 ? {
+    const checkpoint = ['running', 'paused'].includes(manifest.status) ? await readRunCheckpoint(dir) : null;
+    const progress = checkpoint ? {
       reviewRanges: checkpoint.ranges.map(({ id, readSeq, lastSeq }) => ({
         id, throughSeq: checkpoint.work.find((record) => record.id === id)?.seq ?? readSeq, lastSeq,
       })),
@@ -837,7 +896,7 @@ export class DreamAgent {
   async estimate({ pctx, noSessions = false } = {}) {
     if (!pctx?.paths) throw new Error('no-project');
     // Metadata only: an estimate must not load session logs.
-    const candidates = noSessions ? [] : candidatesOf({ pctx, maxSessions: this.config.dreamMaxTasks,
+    const candidates = noSessions ? [] : candidatesOf({ pctx, maxSessions: this.config.dreamMaxSessions,
       inventory: await projectSessions({ ctx: this.ctx, pctx, config: this.config }) });
     // Estimate the workload per offered session, or one pass over the notes.
     const tasks = Math.max(1, candidates.length);
@@ -890,7 +949,7 @@ export class DreamAgent {
       + (incomplete ? ' | auto-extract hit its write limit; check dialogue for missed durable facts' : '');
   }
 
-  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, agent, sessionId, reviewSessionIds, childReasoningEffort, proposalScope = '', sessionThroughSeq } = {}) {
+  async #run({ pctx, runId, signal: loopSignal, trigger = 'manual', reason = '', noSessions = false, focus = '', maintenance = [], resume = false, retry = false, agent, sessionId, reviewSessionIds, childReasoningEffort, proposalScope = '', sessionThroughSeq } = {}) {
     const startedAt = Date.now();
     const config = this.config;
     const base = {
@@ -940,7 +999,7 @@ export class DreamAgent {
       if (resume && dreamRunOutcome(state, runId)) return finish({ ok: false, error: 'not-resumable' });
       let checkpoint = resume && previous && ['running', 'paused'].includes(previous.status)
         ? await readRunCheckpoint(runDir) : null;
-      if (resume && (!checkpoint || isExcerptCheckpoint(checkpoint))) return finish({ ok: false, error: 'not-resumable' });
+      if (resume && !checkpoint) return finish({ ok: false, error: 'not-resumable' });
       if (!resume && previous) return finish({ ok: false, error: 'run-id-in-use' });
       const previousTotal = totalTokensOf(previous?.usage) ?? 0;
       let usage = checkpoint ? (previousTotal >= (totalTokensOf(checkpoint.usage) ?? 0) ? previous.usage : checkpoint.usage) : null;
@@ -975,10 +1034,10 @@ export class DreamAgent {
       const maintenanceTargets = checkpointableFocus && Array.isArray(maintenance) ? maintenance : [];
       // Notes whose recall outcomes this run was given to review.
       const reviewingOutcomes = new Set(maintenanceTargets.filter(({ recall }) => recall).map(({ file }) => file));
-      const transcript = checkpoint ? checkpoint.version === 2 : typeof this.ctx?.get?.('sessionQuery')?.readSession === 'function';
-      const delegation = transcript ? this.#delegation(pctx, { agent, sessionId }) : null;
+      const canReadSessions = typeof this.ctx?.get?.('sessionQuery')?.readSession === 'function';
+      const delegation = canReadSessions ? this.#delegation(pctx, { agent, sessionId }) : null;
       // Dream runs only as host subagents; there is no model loop inside the plugin.
-      if (!delegation && !(transcript && checkpoint?.work.length)) {
+      if (!delegation && !(canReadSessions && checkpoint?.work.length)) {
         if (checkpoint) return finish({ ok: false, status: 'paused', resumable: true, error: 'subagent-unavailable' });
         return finish({ skipped: true, skipReason: 'subagent-unavailable' });
       }
@@ -999,7 +1058,7 @@ export class DreamAgent {
         budgetLimit: undefined,
         budgetSpent: undefined,
         runId,
-        projectId: paths.projectDirName || paths.projectId || '',
+        projectId: paths.projectDirName,
         trigger: previous?.trigger ?? trigger,
         reason: previous?.reason ?? reason,
         models: { agent: provider && modelId ? `${provider}/${modelId}` : 'subagent', ...(reasoningEffort ? { reasoningEffort } : {}) },
@@ -1022,18 +1081,20 @@ export class DreamAgent {
         await writeRunCheckpoint(runDir, record);
         checkpoint = record;
       };
-      const pause = async (why) => {
-        await save({ status: 'paused', error: why, usage: usage ?? {}, finishedAt: Date.now() });
+      const pause = async (why, failure) => {
+        // The raw error stays with the run: `why` alone only says that the child failed.
+        await save({ status: 'paused', error: why, ...(failure ? { errorDetail: failure } : {}), usage: usage ?? {}, finishedAt: Date.now() });
         await clearShadow(paths, runId).catch(() => {});
         if (automatic && why === 'subagent-aborted') {
           await state.markAutoDreamCancelled?.().catch(() => {});
         } else {
-          if (automatic && why !== 'subagent-unavailable') {
-            await state.markDreamFailed?.(why).catch(() => {});
+          // A retryable failure is tried once more before it counts against the run.
+          if (automatic && why !== 'subagent-unavailable' && !(failure?.code === RETRYABLE_CODE && !retry)) {
+            await state.markDreamFailed?.(failure ? `${why}: ${failure.code || 'error'} ${failure.message}`.trim() : why).catch(() => {});
           }
           await state.noteScan?.().catch(() => {});
         }
-        return finish({ ok: true, status: 'paused', resumable: true, error: why, usage });
+        return finish({ ok: true, status: 'paused', resumable: true, error: why, ...(failure ? { errorDetail: failure } : {}), usage });
       };
       const clearCheckpoint = () => clearRunCheckpoint(runDir).catch((error) => warn('remove checkpoint', error));
       const finishNoChanges = async (coverage, records, checked = []) => {
@@ -1078,7 +1139,7 @@ export class DreamAgent {
         });
         const lookbackIds = new Set(checkpoint?.lookback ?? []);
         const selection = {
-          ctx: this.ctx, pctx, config, signal: loopSignal, transcript, focus: automatic ? '' : requestedFocus, skipDeferred: automatic,
+          ctx: this.ctx, pctx, config, signal: loopSignal, focus: automatic ? '' : requestedFocus, skipDeferred: automatic,
           excludeSessionId: reason === 'eval' && config.evalMode ? pctx.sessionId : undefined,
         };
         let candidates = [];
@@ -1091,11 +1152,11 @@ export class DreamAgent {
             if (inventory) {
               candidates = candidatesOf({ ...selection, inventory, sessionIds,
                 lookbackReviewed: ['verified-workflow', 'targeted-maintenance', IMMEDIATE_DREAM].includes(manifest.reason) })
-                .slice(0, checkpoint ? sessionIds.length : config.dreamMaxTasks);
+                .slice(0, checkpoint ? sessionIds.length : config.dreamMaxSessions);
               if (!checkpoint) for (const item of candidates) if (item.lookback) lookbackIds.add(item.id);
             }
           } else {
-            const cap = config.dreamMaxTasks;
+            const cap = config.dreamMaxSessions;
             // Suspect source sessions get up to half the slots, or the single
             // slot when no unreviewed session is waiting.
             const named = [...new Set(suspects.flatMap(({ sourceSession, reviewSessions }) => [...(reviewSessions ?? []), sourceSession]).filter(Boolean))]
@@ -1106,7 +1167,7 @@ export class DreamAgent {
             candidates = [...lookups, ...recent.filter(({ id }) => !lookups.some((item) => item.id === id))].slice(0, cap);
             for (const item of candidates) if (item.lookback) lookbackIds.add(item.id);
           }
-          if (transcript && candidates.length > 0) {
+          if (candidates.length > 0) {
             await loadCandidateTranscripts(candidates, { sessionQuery: this.ctx.get('sessionQuery'), scopeOf: inventory.scopeOf,
               workspaceDir: pctx.workspaceDir, ranges: checkpoint?.ranges, signal: loopSignal,
               boundary: Number.isSafeInteger(sessionThroughSeq) ? { id: sessionId, seq: sessionThroughSeq } : null });
@@ -1170,8 +1231,7 @@ export class DreamAgent {
           }
         }
         const activeReviewable = candidates.filter(({ lookback }) => !lookback);
-        const coverageVersion = transcript ? 2 : 1;
-        const emptySessions = settled.map(({ id, bounds, hasNewEvents }) => ({ id, seq: bounds.lastSeq, complete: true, capturedAt, coverageVersion, hasNewEvents }));
+        const emptySessions = settled.map(({ id, bounds, hasNewEvents }) => ({ id, seq: bounds.lastSeq, complete: true, capturedAt, hasNewEvents }));
         const alreadyReviewed = !correctedAtStart.length && !candidates.some(({ lookback, bounds }) => lookback && bounds) && candidateState(state).size > 0;
         if (!checkpoint && !noSessions && !focus && !offered.length && (trigger === 'auto' || settled.length || alreadyReviewed)) {
           // A purely social or empty batch needs neither a shadow snapshot nor a child.
@@ -1196,11 +1256,11 @@ export class DreamAgent {
             return failConflict();
           }
           await restoreShadowDraft(shadowStore, checkpoint.draft);
-        } else if (transcript) {
+        } else {
           const ranges = candidates.filter(({ bounds }) => bounds).map(({ id, bounds, readSeq }) =>
             ({ id, lastSeq: bounds.lastSeq, fingerprint: bounds.fingerprint, readSeq }));
           await persistCheckpoint({
-            version: 2, capturedAt, ranges, lookback: [...lookbackIds],
+            capturedAt, ranges, lookback: [...lookbackIds],
             sessionIds: ranges.map(({ id }) => id), work: [], bases: Object.entries(shadowBase),
             draft: await captureShadowDraft(shadowStore, []), evidence: [], corrected: correctedAtStart,
           });
@@ -1257,6 +1317,8 @@ export class DreamAgent {
           candidates,
           readEvents,
           wikiCorrections: stateAtStart.wikiCorrections ?? {},
+          outcomeText: (file, revision) => outcomeRecordText(stateAtStart.recallOutcomes?.[file], revision,
+            (id) => pctx.state?.flagsOf?.(id).learn !== false),
           onMutate: () => { uncheckedWrites = true; },
           onPageRead: (file) => readFiles.add(file),
         });
@@ -1607,7 +1669,8 @@ export class DreamAgent {
                   shadowStore.readEntry(change.file).catch(() => null),
                 ]);
                 if (!draft) return '';
-                const { unsupportedClaims } = analyzeClaimSupport({ before: previous?.body, after: draft.body, quotes: valid });
+                const { unsupportedClaims } = analyzeClaimSupport({ before: previous?.body, after: draft.body, quotes: valid,
+                  beforeUse: previous?.frontmatter, afterUse: draft.frontmatter });
                 return unsupportedClaims.length ? oneLine(`${change.file} needs claim review: ${unsupportedClaims.join('; ')}`, 500) : '';
               }))).filter(Boolean);
               replies.push(...claimFeedback.slice(0, 5));
@@ -1728,6 +1791,7 @@ export class DreamAgent {
           const wikiStartUsage = await wikiUsage(shadowStore, noteFiles);
           const prompt = [
             CHILD_SYSTEM,
+            retry ? 'The previous attempt of this run stopped on a tool call with invalid JSON. Submit one note per dream_submit call and keep each body short.' : '',
             scopeInstruction,
             roleBoundary,
             correctionQueue.length > 0
@@ -1766,7 +1830,7 @@ export class DreamAgent {
               : '',
             search ? '' : 'Searching other sessions is not available in this host: judge only from the offered sessions.',
             readable.length
-              ? 'Offered sessions (data you may read with dream_read_session; at most ' + config.dreamMaxTasks + ' per run):\n'
+              ? 'Offered sessions (data you may read with dream_read_session; at most ' + config.dreamMaxSessions + ' per run):\n'
                 + orderedReadable.map((item) => this.#sessionLine(item, suspects, titles.get(item.id), { extractSeqs, extractOffsets, extractIncomplete })).join('\n')
               : scope === 'wiki'
                 ? 'No sessions are offered. Use the current notes to maintain useful guides and look for recurring tasks with complementary evidence.'
@@ -1793,7 +1857,7 @@ export class DreamAgent {
           ].filter(Boolean).join('\n\n');
 
           const agentPreset = await resolveDreamPreset(this.ctx);
-          const { result } = await runDreamChild({
+          const { result, failure } = await runDreamChild({
             subagents: delegation.subagents,
             tracker: this.runtime.subagents,
             parent: delegation.parent,
@@ -1811,7 +1875,7 @@ export class DreamAgent {
           const stopped = result?.stopReason !== 'completed'
             ? 'subagent-' + (result?.stopReason || 'error')
             : result.structured?.finished !== true ? 'subagent-no-result' : 'stop';
-          return { turns: submissions, stopped };
+          return { turns: submissions, stopped, failure: stopped === 'stop' ? undefined : failure };
         };
         const loop = await runChild();
         // The run record keeps what the run actually used, whatever its outcome.
@@ -1827,7 +1891,7 @@ export class DreamAgent {
         loopSignal.throwIfAborted();
 
         // A failed child only leaves previously checkpointed work; the run can resume.
-        if (loop.stopped !== 'stop') return pause(loop.stopped);
+        if (loop.stopped !== 'stop') return pause(loop.stopped, loop.failure);
         if (work.size > 0 && uncheckedWrites) return pause('unchecked-draft');
 
         // Diff against the snapshot: only what the agent changed counts. A note
@@ -1854,7 +1918,7 @@ export class DreamAgent {
         const reviewedSessions = [...work.values()].map(({ id, seq }) => {
           const { bounds, hasNewEvents } = candidates.find((item) => item.id === id);
           const complete = bounds.required.every((event) => event <= seq);
-          return { id, seq: complete ? bounds.lastSeq : seq, complete, capturedAt, coverageVersion, hasNewEvents };
+          return { id, seq: complete ? bounds.lastSeq : seq, complete, capturedAt, hasNewEvents };
         });
         const records = [...reviewedSessions, ...emptySessions].filter(({ id }) => !blockedSessions.has(id));
         const settledReads = records.map(({ hasNewEvents, ...record }) => hasNewEvents ? { ...record, complete: false } : record);
@@ -1886,7 +1950,7 @@ export class DreamAgent {
           const { file, action, unsupportedClaims, claimReviews } = proof;
           if (action !== 'changed' || isWikiFile(file) || linked.has(file) || unsupportedClaims.length === 0) continue;
           const [before, after] = await Promise.all([store.readEntry(file), shadowStore.readEntry(file)]);
-          if (!currentBody(before.body).trim() || statusHidingPage(before.body, after.body)) continue;
+          if (!currentBody(before.body).trim() || statusHidingPage(before, memoryStatusOf(after))) continue;
           const body = supportedParagraphEdits({ before: before.body, after: after.body, claimReviews });
           if (body === null) continue;
           const quotes = evidence.filter((item) => item.file === file && item.verified === true);
@@ -1943,7 +2007,7 @@ export class DreamAgent {
         const draftDir = await sealDreamDraft(paths, runId, shadowStore, changedFiles);
         const baseFiles = new Set([...changedFiles, ...groups.flatMap(({ dependencies }) => dependencies), ...readFiles]);
         const pendingBase = Object.fromEntries(Object.entries(shadowBase).filter(([file]) => baseFiles.has(file)));
-        await state.setShadowPending({
+        await state.enqueueDreamPending({
           dir: draftDir,
           createdAt: Date.now(),
           runId,

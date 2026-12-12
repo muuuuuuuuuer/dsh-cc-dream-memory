@@ -11,13 +11,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadCases, eventText, scoreCase } from '../eval/mt-moon/lib.mjs';
-import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
 const cases = await loadCases();
 
 const toEvent = (event, seq) => ({
   seq, type: `${event.role}/message`, time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: event.role, content: [{ type: 'text', text: eventText(event) }], ...(event.injected ? { source: { kind: event.injected } } : {}) } },
+  data: eventData(`${event.role}/message`, { role: event.role, content: [{ type: 'text', text: eventText(event) }], ...(event.injected ? { source: { kind: event.injected } } : {}) }),
 });
 
 async function setup(t, testCase) {
@@ -126,7 +126,7 @@ for (const testCase of cases) {
     assert.match(replies[0], new RegExp(`^WROTE ${fix.file}`, 'u'));
     assert.equal(result.ready, true, result.error);
     // Who said what: the fix rests on the roles the fixture names.
-    const { evidence } = env.pctx.state.snapshot().shadowPending;
+    const { evidence } = env.pctx.state.snapshot().dreamPending[0];
     assert.deepEqual(evidence.map(({ sessionId, seq, role, verified }) => [sessionId, seq, role, verified]).sort(),
       fix.citations.map(({ session, seq, role }) => [session, seq, role, true]).sort());
     assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: [fix.file] })).ok, true);

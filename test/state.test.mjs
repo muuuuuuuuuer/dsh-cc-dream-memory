@@ -52,16 +52,6 @@ test('load() on a corrupt state file falls back to defaults instead of throwing'
   assert.equal(state.snapshot().lastDreamAt, 0);
 });
 
-test('excerpt watermarks suppress repeat triggers without claiming full Dream coverage', async (t) => {
-  const { state, paths } = await newState(t);
-  await mkdir(path.dirname(paths.stateFile), { recursive: true });
-  await writeFile(paths.stateFile, JSON.stringify({ legacyDreamTriggerSeqs: { prior: 12, invalid: -1 } }));
-  await state.load();
-  await state.ensureSession('new');
-  assert.deepEqual(state.snapshot().legacyDreamTriggerSeqs, { prior: 12 });
-  assert.deepEqual(state.snapshot().dreamProcessedSessions, []);
-});
-
 test('a busy state lock rejects a competing mutation instead of losing a successful write', async (t) => {
   const { state, paths } = await newState(t);
   const { ProjectState } = await stateModule();
@@ -213,10 +203,10 @@ test('snapshot() is a defensive copy', async (t) => {
 test('a pending dream copy persists until the human settles it', async (t) => {
   const { state, paths } = await newState(t);
   const pending = { dir: 'C:/data/.dreams/shadow', createdAt: '2026-11-13T10:00:00.000Z', runId: 'run-1', counts: { added: 1, changed: 0, removed: 0 } };
-  await state.setShadowPending(pending);
-  assert.deepEqual(state.snapshot().shadowPending, pending);
+  await state.enqueueDreamPending(pending);
+  assert.deepEqual(state.snapshot().dreamPending[0], pending);
   const onDisk = JSON.parse(await readFile(paths.stateFile, 'utf8'));
-  assert.deepEqual(onDisk.shadowPending, pending);
+  assert.deepEqual(onDisk.dreamPending[0], pending);
   await state.settleShadowPending('run-1', 'rejected');
-  assert.equal(state.snapshot().shadowPending, null);
+  assert.equal(state.snapshot().dreamPending.length, 0);
 });

@@ -54,7 +54,7 @@ test('memory_read and automatic recall expose objective outcome meters for the c
   const env = await toolsEnv(t);
   await env.pctx.store.writeRawEntry('project_meter.md', {
     scope: 'project', type: 'project', name: 'Meter note', description: 'HERON-503 fix',
-    body: 'STATUS: current\nHERON-503: run `heron rebuild`.',
+    body: 'HERON-503: run `heron rebuild`.',
   });
   const entry = await env.pctx.store.readEntry('project_meter.md');
   await env.pctx.state.recordRecallOutcomeSignal(['project_meter.md'], 'helped', 1000, {
@@ -112,11 +112,11 @@ test('cited tool-result evidence preserves toolName so claim support accepts nam
   const shadowStore = new MemoryStore({ paths, getConfig: () => cfg });
   await shadowStore.writeRawEntry('project_fixture.md', {
     scope: 'project', type: 'project', name: 'Fixture recovery', description: 'Desc',
-    body: 'STATUS: current\nObserved via `release_cycle_fixture`: `HERON-503` recovers with `heron release --env staging --action ops_qm7v2n4r`.',
+    body: 'Observed via `release_cycle_fixture`: `HERON-503` recovers with `heron release --env staging --action ops_qm7v2n4r`.',
   });
   const events = new Map([
-    [19, { seq: 19, type: 'tool/call', data: { id: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action ops_qm7v2n4r' } } }],
-    [20, { seq: 20, type: 'tool/result', data: { toolCallId: 'c1', content: [{ type: 'text', text: 'Error: HERON-503\nManifest rebuilt.\n[exit code: 0]' }] } }],
+    [19, { seq: 19, type: 'tool/call', data: { callId: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action ops_qm7v2n4r' } } }],
+    [20, { seq: 20, type: 'tool/result', data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: 'Error: HERON-503\nManifest rebuilt.\n[exit code: 0]' }] } } }],
   ]);
   const checked = await checkCitations([{ session_id: 's1', seq: 20, quote: 'Error: HERON-503' }], { session: () => events });
   assert.equal(checked.evidence.length, 1);

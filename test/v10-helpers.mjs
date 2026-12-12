@@ -80,7 +80,7 @@ async function scriptedDreamTask(host, spec, callTool) {
   host.dreamDone ??= new Set();
   let done = Boolean(session && host.dreamDone.delete(session));
   let summary = '';
-  const messages = [{ role: 'user', content: [{ type: 'text', text: spec.prompt[0].text }] }];
+  const messages = [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: spec.prompt[0].text }] }];
   for (let turn = 0; turn < 60; turn += 1) {
     const calls = [];
     for await (const chunk of host.services.llm.stream({ provider: 'fake', model: 'fake', messages, purpose: 'cc-memory-dream', signal: spec.signal })) {
@@ -269,6 +269,10 @@ export function fakeHost({ workspaceDir, plan = null, usage = null } = {}) {
   };
   return host;
 }
+
+/** The host's stored shape: a user message is `data` itself, the others sit under `data.message`. */
+export const eventData = (type, message) => (type === 'user/message'
+  ? { source: { kind: 'user' }, ...message } : { message });
 
 /**
  * Give the fake host a transcript with these user messages, so a write can carry
@@ -462,11 +466,12 @@ export function writePlanOf(operations, extra = {}) {
 }
 
 /** Minimal memory file text with frontmatter. */
-export function memoryFile({ name, type = 'user', description = '', modified = new Date().toISOString(), created, via, sourceSession } = {}, body = 'body') {
+export function memoryFile({ name, type = 'user', description = '', modified = new Date().toISOString(), created, via, sourceSession, status } = {}, body = 'body') {
   const lines = ['---', `name: ${name}`, `description: ${description}`, `type: ${type}`, `modified: ${modified}`];
   if (created) lines.push(`created: ${created}`);
   if (sourceSession) lines.push(`source_session: ${sourceSession}`);
   if (via) lines.push(`via: ${via}`);
+  if (status) lines.push(`status: ${status}`);
   lines.push('---', '', body, '');
   return lines.join('\n');
 }

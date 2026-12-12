@@ -84,7 +84,7 @@ test('v11 policy: possible-duplicate is advisory (write + candidates, not blocke
   assert.equal(typeof similar.candidates[0].file, 'string');
 });
 
-test('v11 policy: a legacy confidence:"low" argument is ignored', async (t) => {
+test('v11 policy: a removed confidence:"low" argument is ignored', async (t) => {
   const env = await toolsEnv(t);
   const save = env.definitions.get('memory_save');
   const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };

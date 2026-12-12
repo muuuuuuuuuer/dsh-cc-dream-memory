@@ -106,21 +106,21 @@ test('rejecting a Dream proposal settles it as rejected while deferring settles 
     files: [{ file: 'project_b.md', action: 'added' }],
     counts: { added: 1, changed: 0, removed: 0 },
     sessions: ['s1'],
-    reviewRecords: [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }],
+    reviewRecords: [{ id: 's1', seq: 0, complete: true }],
     proposals: { 'project_b.md': ['added project_b.md: New fact.'] },
     proofs: [{ file: 'project_b.md', action: 'added', kind: 'citation', unsupportedClaims: [], revision: 'rev-b' }],
     evidence: [{ file: 'project_b.md', sessionId: 's1', seq: 0, role: 'user', quote: 'New fact.', verified: true }],
     links: {},
   };
   await writeProposed();
-  await state.setShadowPending(pending, { runId: pending.runId, status: 'ready', finishedAt: Date.now() });
+  await state.enqueueDreamPending(pending, { runId: pending.runId, status: 'ready', finishedAt: Date.now() });
 
   const deferred = await env.runtime.discardDream({ pctx: env.pctx, runId: pending.runId });
   assert.equal(deferred.decision, 'deferred');
 
   // Recreate shadow & reject all changes via switchDream(reject).
   await writeProposed();
-  await state.setShadowPending(pending, { runId: pending.runId, status: 'ready', finishedAt: Date.now() });
+  await state.enqueueDreamPending(pending, { runId: pending.runId, status: 'ready', finishedAt: Date.now() });
 
   const rejected = await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, reject: ['project_b.md'] });
   assert.equal(rejected.decision, 'rejected');

@@ -11,7 +11,6 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
-import { detectPre033Layout } from './project-dir.js';
 import { resolveIdentity } from './identity.js';
 import { MemoryStore, renameWithRetry } from './store.js';
 import { DreamEngine } from './dream.js';
@@ -23,11 +22,7 @@ import { ProjectState } from './state.js';
 import { withFileLock } from './lock.js';
 import { loadRules, saveRulesFile } from './rules.js';
 import { isAutoMemoryDisabledByEnv, resolveConfig } from './config.js';
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-}
+import { warn } from './log.js';
 
 /** Case-folded canonical path key on Windows/macOS so differing path casing shares one cache entry. */
 function canonicalMapKey(dir) {
@@ -262,11 +257,11 @@ export class MemoryRuntime {
     }, { strict: true, reclaimDeadOwner: true });
   }
 
-  /** Persist native keys in the profile and keep a local fallback for legacy hosts. */
+  /** Persist profile keys in the profile; keys outside the profile schema go to the local overrides file. */
   async setOverrides(patch) {
     const cleanPatch = runtimeOverrides(patch);
     const native = Object.keys(cleanPatch).filter((key) => this._nativeConfigKeys.has(key));
-    const legacy = Object.keys(cleanPatch).filter((key) => !this._nativeConfigKeys.has(key));
+    const local = Object.keys(cleanPatch).filter((key) => !this._nativeConfigKeys.has(key));
     const editor = this.ctx?.get?.('configEditor');
     const entry = this.ctx?.fiber?.entry;
     if (native.length > 0) {
@@ -274,10 +269,10 @@ export class MemoryRuntime {
       await editor.edit(entry, (current) => ({ ...current, ...nativePatch }));
     }
     this._syncVolatileConfig();
-    for (const key of legacy) this._volatileSupersedes.delete(key);
+    for (const key of local) this._volatileSupersedes.delete(key);
     const next = await this._editOverrides((current) => {
       for (const key of native) delete current[key];
-      for (const key of legacy) current[key] = cleanPatch[key];
+      for (const key of local) current[key] = cleanPatch[key];
     });
     this.invalidateAllInjections('config');
     return next;
@@ -366,22 +361,36 @@ export class MemoryRuntime {
 
   rememberRecallFeedback(sessionId, key, patch, projectContext) {
     const recent = this.recallFeedback(sessionId, projectContext);
-    const previous = recent.find((item) => item.key === key);
-    const merged = { ...previous, ...patch, key };
-    if (Array.isArray(previous?.opening) || Array.isArray(patch?.opening)) {
-      const seen = new Set();
-      const combined = [];
-      for (const item of [...(previous?.opening ?? []), ...(patch?.opening ?? [])]) {
-        if (!item || typeof item !== 'object') continue;
-        const id = `${item.scope ?? 'project'}:${item.file ?? ''}:${item.revision ?? ''}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        combined.push(item);
+    const combine = (previous, extra) => {
+      const merged = { ...previous, ...extra, key };
+      if (Array.isArray(previous?.opening) || Array.isArray(extra?.opening)) {
+        const seen = new Set();
+        const combined = [];
+        for (const item of [...(previous?.opening ?? []), ...(extra?.opening ?? [])]) {
+          if (!item || typeof item !== 'object') continue;
+          const id = `${item.scope ?? 'project'}:${item.file ?? ''}:${item.revision ?? ''}`;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          combined.push(item);
+        }
+        merged.opening = combined;
       }
-      merged.opening = combined;
+      return merged;
+    };
+    // Each failure of one message is a record of its own (its note and its checks); a new opening
+    // delivery joins every record of the message.
+    const ofKey = recent.filter((item) => item.key === key);
+    let records;
+    if (patch.failure) {
+      const same = ofKey.find((item) => item.failure?.seq === patch.failure.seq) ?? ofKey.find((item) => !item.failure);
+      const base = same ?? { opening: ofKey.at(-1)?.opening };
+      records = [combine(base, patch)];
+      for (const item of ofKey) if (item !== same) records.unshift(item);
+    } else {
+      records = ofKey.length > 0 ? ofKey.map((item) => combine(item, patch)) : [combine(undefined, patch)];
     }
     this._recallFeedback.delete(sessionId);
-    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), merged].slice(-4));
+    this._recallFeedback.set(sessionId, [...recent.filter((item) => item.key !== key), ...records].slice(-8));
     while (this._recallFeedback.size > this.maxSessionCache) {
       this._recallFeedback.delete(this._recallFeedback.keys().next().value);
     }
@@ -484,9 +493,7 @@ export class MemoryRuntime {
       if (!liveCwd) {
         try {
           const wd = this.ctx.get?.('workingDirectory');
-          if (typeof wd?.current === 'function') liveCwd = await wd.current(agent) ?? '';
-          else if (typeof wd?.get === 'function') liveCwd = await wd.get(agent) ?? '';
-          else if (typeof wd?.ensure === 'function') liveCwd = await wd.ensure(agent) ?? '';
+          if (typeof wd?.ensure === 'function') liveCwd = await wd.ensure(agent) ?? '';
         } catch {
           liveCwd = '';
         }
@@ -734,7 +741,7 @@ export class MemoryRuntime {
       return shared;
     }
     const promise = (async () => {
-      const paths = await detectPre033Layout(planned);
+      const paths = planned;
       // Live provider: runtime toggles must reach an already-open store.
       const store = new MemoryStore({
         paths, getConfig: () => this.config,

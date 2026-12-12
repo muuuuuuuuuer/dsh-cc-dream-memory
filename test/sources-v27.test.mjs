@@ -105,8 +105,8 @@ test('memory_save refuses a source outside the project root', async (t) => {
 test('recall does not attach a note whose sources are broken', async (t) => {
   const env = await runtimeEnv(t, { recallMode: 'model', userMemory: 'project' });
   await writeFile(path.join(env.workspaceDir, 'live.js'), 'export const live = 1;\n');
-  const good = await env.pctx.store.saveEntry({ name: 'anchored', type: 'project', description: 'anchored note', content: 'STATUS: current\nAnchored fact.', sources: ['live.js#live'] });
-  const bad = await env.pctx.store.saveEntry({ name: 'drifted', type: 'project', description: 'drifted note', content: 'STATUS: current\nDrifted fact.', sources: ['live.js#removed'] });
+  const good = await env.pctx.store.saveEntry({ name: 'anchored', type: 'project', description: 'anchored note', content: 'Anchored fact.', sources: ['live.js#live'] });
+  const bad = await env.pctx.store.saveEntry({ name: 'drifted', type: 'project', description: 'drifted note', content: 'Drifted fact.', sources: ['live.js#removed'] });
   env.host.services.llm = {
     stream: () => streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [good.file, bad.file] }) }, { type: 'finish', reason: { kind: 'stop' } }]),
   };

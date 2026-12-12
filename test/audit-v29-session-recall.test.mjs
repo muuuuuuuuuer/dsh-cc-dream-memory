@@ -174,7 +174,7 @@ test('attachRecall records distinguishable lastRecall statuses for invalid-reply
     name: 'release-port',
     type: 'project',
     description: 'Service listens on 8090',
-    content: 'STATUS: current\nService listens on port 8090.',
+    content: 'Service listens on port 8090.',
   });
   env.runtime.forAgent = async () => env.pctx;
 
@@ -224,7 +224,7 @@ test('enabling isolation while the selector runs prevents its attachment', async
   const agent = { id: 'in-flight-isolation' };
   attachRecall({ agent, agentCtx: { on(_event, handler) { hook = handler; return () => {}; } },
     runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'How do I run the workflow?' }] }];
+  const messages = [{ role: 'user', source: { kind: 'user' }, id: 'u1', content: [{ type: 'text', text: 'How do I run the workflow?' }] }];
   const result = hook({ messages }, async () => ({ kind: 'enter', messages }));
   await started.promise;
   await env.pctx.state.setSessionFlag(agent.id, 'isolate', true);

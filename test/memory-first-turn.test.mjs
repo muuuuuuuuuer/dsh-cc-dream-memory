@@ -56,7 +56,7 @@ test('v23 first turn: an explicit save is current, verified, and shows its summa
 
   const entry = await env.pctx.store.readEntry(saved.file);
   const meta = (await env.pctx.store.listEntries('project')).find((item) => item.file === saved.file);
-  assert.match(entry.body, /^STATUS: current\n/, 'the user statement is the active value');
+  assert.doesNotMatch(entry.body, /STATUS:/, 'the user statement is the active value without a body marker');
   const ledger = await readLedger(env.pctx.store);
   assert.equal(ledger.entries[saved.file].source, 'user-citation');
   assert.equal(
@@ -99,7 +99,7 @@ test('v23 first turn: /remember marks the note current and verified', async (t) 
   const [entry] = await pctx.store.listEntries('project');
   assert.ok(entry, 'the command writes one note');
   const body = (await pctx.store.readEntry(entry.file)).body;
-  assert.match(body, /^STATUS: current\n/);
+  assert.doesNotMatch(body, /STATUS:/);
   const ledger = await readLedger(pctx.store);
   assert.equal(ledger.entries[entry.file].source, 'user-explicit');
 
@@ -151,7 +151,7 @@ test('v23 first turn: an explicit correction refreshes the summary and keeps it 
   assert.match(after.text, new RegExp(`- \\[deploy target\\]\\(${escapeRe(saved.file)}\\) — 部署目标`));
 });
 
-test('v23 first turn: a legacy project keeps every note findable with its summaries', async (t) => {
+test('v23 first turn: a project of 11 notes keeps every note findable with its summaries', async (t) => {
   const env = await toolsEnv(t);
   for (let index = 1; index <= 11; index += 1) {
     await env.pctx.store.saveEntry({
@@ -163,13 +163,13 @@ test('v23 first turn: a legacy project keeps every note findable with its summar
   }
   const nav = await navigationIndex(env);
   const lines = nav.text.trimEnd().split('\n');
-  assert.equal(lines.length, 11, 'every legacy note is still listed');
+  assert.equal(lines.length, 11, 'every note is still listed');
   for (const line of lines) assert.match(line, /^- \[旧笔记 \d+\]\(project_[^)]+\.md\) — 第 \d+ 条的简介$/);
 });
 
 test('v23 continuation: recall names the rest and search caps at 100', async (t) => {
   const clipped = buildRecallText(
-    [{ file: 'long.md', body: `STATUS: current\n${'事实。'.repeat(400)}` }],
+    [{ file: 'long.md', body: `${'事实。'.repeat(400)}` }],
     { maxChars: 1200 },
   );
   assert.match(clipped, /use memory_read for the rest/);
@@ -282,7 +282,7 @@ test('v23 ledger: a whole-page record from the old format is not trusted', async
     name: 'old verified',
     type: 'project',
     description: '旧格式记录的简介',
-    content: 'STATUS: current\n旧格式正文。',
+    content: '旧格式正文。',
   });
   const entry = await env.pctx.store.readEntry(saved.file);
   const legacyHash = createHash('sha256')

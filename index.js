@@ -19,6 +19,7 @@ import { registerInjection } from './src/inject.js';
 import { registerTools } from './src/tools.js';
 import { registerCommands } from './src/commands.js';
 import { registerScheduler } from './src/scheduler.js';
+import { registerActionChecks } from './src/action-checks.js';
 import { registerHttpApi } from './src/http.js';
 import { VERSION } from './src/meta.js';
 
@@ -88,6 +89,7 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
     }
     mount('slash commands', () => registerCommands(ctx, runtime));
     mount('dream scheduler', () => registerScheduler(ctx, runtime));
+    mount('action checks', () => registerActionChecks(ctx, runtime));
     mount('web api', () => registerHttpApi(ctx, runtime));
     try {
       const dispose = runtime.subagents.attach(ctx);

@@ -37,9 +37,18 @@ export const FRONTMATTER_FIELDS = Object.freeze([
   'created',
   'source_session',
   'via',
+  'status',
+  'valid_from',
+  'superseded_by',
+  'kind',
+  'env',
+  'not_env',
+  'run',
+  'verify',
+  'edit',
+  'avoid',
 ]);
 
-const OPENING = /^---[ \t]*\r?\n/;
 const BODY = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/;
 const KEY_VALUE = /^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/;
 /** Scalars that would need quoting to stay one plain YAML scalar. */
@@ -62,8 +71,14 @@ function stripBom(text) {
  * @param {string} text
  * @returns {string}
  */
-function normalizeNewlines(text) {
-  return text.replace(/\r\n?/g, '\n');
+export function normalizeNewlines(text) {
+  return String(text ?? '').replace(/\r\n?/g, '\n');
+}
+
+/** Collapse whitespace to single spaces; cut to `max` characters with an ellipsis when `max` is given. */
+export function oneLine(value, max) {
+  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 /**
@@ -89,8 +104,9 @@ function decodeScalar(raw) {
   return value;
 }
 
-/** List-valued fields: repo-relative anchors, their recorded fingerprints, and wiki citations. */
-const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions', 'evidence_sessions']);
+/** List-valued fields: repo-relative anchors, their recorded fingerprints, wiki citations, and how a note is used. */
+const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions', 'cited_quotes', 'evidence_sessions',
+  'env', 'not_env', 'run', 'verify', 'edit', 'avoid']);
 
 /** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {
@@ -198,29 +214,11 @@ function encodeScalar(value) {
 /**
  * Build canonical, stable frontmatter + body text.
  *
- * `stringifyFrontmatter(parsed)` is also accepted: when the first argument is a
- * `parseFrontmatter()` result and no body is supplied, its fields and body are
- * used.
- *
- * @param {Record<string, unknown>|{data?:Record<string,string>,frontmatter?:Record<string,string>,body?:string}} dataOrParsed
+ * @param {Record<string, unknown>} data
  * @param {string} [body]
  * @returns {string} UTF-8 memory file text ending in a single newline.
  */
-export function stringifyFrontmatter(dataOrParsed, body) {
-  let data;
-  let content;
-  if (
-    dataOrParsed !== null &&
-    typeof dataOrParsed === 'object' &&
-    body === undefined &&
-    ('frontmatter' in dataOrParsed || 'data' in dataOrParsed)
-  ) {
-    data = dataOrParsed.frontmatter ?? dataOrParsed.data ?? {};
-    content = dataOrParsed.body;
-  } else {
-    data = dataOrParsed;
-    content = body;
-  }
+export function stringifyFrontmatter(data, body) {
   const fields = [];
   const seen = new Set();
   for (const key of FRONTMATTER_FIELDS) {
@@ -241,6 +239,6 @@ export function stringifyFrontmatter(dataOrParsed, body) {
     .map(([key, value]) => `${key}: ${Array.isArray(value) ? JSON.stringify(value.map(String)) : encodeScalar(value)}`)
     .join('\n');
   const prefix = header === '' ? '---\n---\n' : `---\n${header}\n---\n`;
-  const text = normalizeNewlines(String(content ?? '')).replace(/^\n+/, '').replace(/\n+$/, '');
+  const text = normalizeNewlines(String(body ?? '')).replace(/^\n+/, '').replace(/\n+$/, '');
   return text === '' ? prefix : `${prefix}\n${text}\n`;
 }

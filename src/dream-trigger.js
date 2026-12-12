@@ -1,6 +1,6 @@
 import { eventText, isInjectedEvent } from './citation.js';
 import { isDirectMemoryEvent } from './dream-topics.js';
-import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { EDIT_TOOL_RE, countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
 import { environmentConflict, environmentsIn } from './memory-applicability.js';
 
 export const IMMEDIATE_DREAM = 'immediate-event';
@@ -8,24 +8,20 @@ export const IMMEDIATE_DREAM = 'immediate-event';
 const CORRECTION = /^\s*(?:actually\b|correction\b|that(?:'s| is) (?:wrong|incorrect)\b|(?:不对|错了|更正|纠正一下)[\s，、。:：！!])/iu;
 const ENV_FLAG = /(?:--(?:env(?:ironment)?|lane|target)(?:\s+|=)|\b(?:NODE_ENV|DEPLOY_ENV)=)["']?([\w-]+)/giu;
 const RECENT_EVENTS = 200;
-const EDIT_TOOL = /^(?:fs_(?:write|edit|replace|patch)|apply_patch)$/iu;
 
 function commandOf(event) {
   const data = event.data ?? {};
   if (!data.name || isMemoryToolName(data.name) || isReadOnlyExplorationTool(data.name)) return null;
-  if (EDIT_TOOL.test(data.name)) return { event, edit: true };
-  let args = data.arguments ?? data.args;
-  if (typeof args === 'string' && args.trimStart().startsWith('{')) {
-    try { args = JSON.parse(args); } catch { return null; }
-  }
-  const command = (typeof args === 'string' ? args : args?.command ?? args?.cmd)?.trim();
+  if (EDIT_TOOL_RE.test(data.name)) return { event, edit: true };
+  const args = parseToolArguments(event);
+  const command = toolCommandOf(args).trim();
   if (!command || /[;&|\r\n]/u.test(command)) return null;
   const parts = command.split(/\s+/u).filter((word) => !word.includes('='));
   const task = (parts[1]?.startsWith('-') ? parts.slice(0, 1) : parts.slice(0, 2)).join(' ');
   if (!task) return null;
   const envFlags = [...command.matchAll(ENV_FLAG)].map((match) => match[1].toLowerCase()).sort();
   const envScope = environmentsIn(command);
-  const cwd = args?.cwd ?? args?.workdir ?? '';
+  const cwd = args?.workdir ?? '';
   const scope = JSON.stringify([data.name, cwd, envScope, envFlags, task]);
   return { event, command, scope, envScope, envFlags, cwd };
 }
@@ -62,7 +58,7 @@ export function latestDreamTrigger(events, after = -1, settledCorrections = new 
       }
     } else if (event.type === 'tool/call') {
       const call = commandOf(event);
-      const id = toolCallIdOf(event) || event.data?.id;
+      const id = toolCallIdOf(event);
       if (call && id) calls.set(id, call);
     } else if (event.type === 'tool/result') {
       const call = calls.get(toolCallIdOf(event));
@@ -75,7 +71,7 @@ export function latestDreamTrigger(events, after = -1, settledCorrections = new 
       if (countFailedToolResults([event])) {
         failures.set(call.scope, { ...call, result: event });
         pendingVerify.delete(call.scope);
-      } else if (toolResultExitCode(event) === 0) {
+      } else if (toolResultExitCode(event, { ran: Boolean(call.command) }) === 0) {
         const pending = pendingVerify.get(call.scope);
         if (pending && call.command === pending.failureCommand && call.event.seq > pending.afterSeq) {
           pendingVerify.delete(call.scope);

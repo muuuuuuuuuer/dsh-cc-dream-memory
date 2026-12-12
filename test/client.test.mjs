@@ -336,7 +336,7 @@ async function dreamTabHarness({ estimate, localeActive = 'en', estimateError = 
   const bodies = [];
   const payload = makeStatusPayload({
     config: { enabled: true, autoMemoryEnabled: true },
-    state: { shadowPending: pending, lastDreamMode: 'shadow' },
+    state: { dreamProposals: pending ? [pending] : [], lastDreamMode: 'shadow' },
     dreamRuns: dreamRuns ?? [],
   });
   const client = await loadClient({
@@ -1064,7 +1064,7 @@ test('client v4: counts, op kinds, project label and attention count', async () 
   assert.equal(internals.projectLabel({ projectId: 'rent-calculator' }), 'rent-calculator');
 
   const status = internals.normalizeStatus({
-    state: { shadowPending: { dir: '/tmp/shadow/B', createdAt: '2026-11-13T00:00:00.000Z', counts: { added: 1, changed: 0, removed: 0 }, files: [{ file: 'release.md', action: 'added' }] } },
+    state: { dreamProposals: [{ dir: '/tmp/shadow/B', createdAt: '2026-11-13T00:00:00.000Z', counts: { added: 1, changed: 0, removed: 0 }, files: [{ file: 'release.md', action: 'added' }] }] },
   });
   assert.equal(internals.attentionCount(status), 1, 'one dream result waiting to be switched');
   assert.equal(internals.attentionCount(internals.normalizeStatus({})), 0);
@@ -1093,7 +1093,7 @@ test('client v4: every literal t() key used by client.js exists in both dictiona
 
   for (const source of ['default', 'project', 'global']) keys.add('rules.source.' + source);
   for (const trust of ['all', 'verified', 'confirmed', 'cited', 'changed', 'disputed', 'source-drifted', 'unverified', 'stale']) keys.add('trust.' + trust);
-  for (const status of ['stale', 'superseded', 'disputed', 'review-needed', 'retired']) keys.add('status.' + status);
+  for (const status of ['superseded', 'retired', 'historical']) keys.add('status.' + status);
   for (const note of ['appliesWhen', 'verify', 'exception', 'observed']) keys.add('notes.' + note);
 
   for (const key of keys) {
@@ -1130,12 +1130,11 @@ test('client v5: the panel reads the server trust state and never recomputes it'
   assert.equal(status.entries[0].current, true);
 });
 
-test('client v5: splitBody separates conditions, conflicts and earlier values and drops typed stamps', async () => {
+test('client v5: splitBody separates conditions, conflicts and earlier values; status and stamp lines stay body text', async () => {
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
   const parts = internals.splitBody([
     'STATUS: current',
     'VERIFIED: 2026-11-10',
-    'VERIFIED AGAINST: abc123',
     'Read timeout is 15 seconds.',
     'APPLIES WHEN: calling the billing API',
     'EXCEPTION: batch jobs use 90 seconds',
@@ -1147,13 +1146,14 @@ test('client v5: splitBody separates conditions, conflicts and earlier values an
     '## History',
     '- 5 seconds before October',
   ].join('\n'));
-  assert.equal(parts.status, 'current');
+  assert.equal('status' in parts, false);
   assert.deepEqual(Array.from(parts.notes, (note) => note.key), ['appliesWhen', 'exception']);
   assert.equal(parts.conflicts.length, 1);
   assert.deepEqual(Array.from(parts.superseded), ['10 seconds (until 2026-11-01) — session abc', '5 seconds before October']);
   assert.match(parts.rest, /Read timeout is 15 seconds\./);
   assert.match(parts.rest, /STATUS: inside code stays/);
-  assert.doesNotMatch(parts.rest, /VERIFIED/);
+  assert.match(parts.rest, /STATUS: current/);
+  assert.match(parts.rest, /VERIFIED: 2026-11-10/);
 });
 
 test('client v5: the header says what a new conversation loads', async () => {

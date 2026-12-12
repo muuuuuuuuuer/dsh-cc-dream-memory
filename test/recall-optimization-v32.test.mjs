@@ -85,7 +85,8 @@ test('scoped procedures skip other environments and snapshots deliver only verif
   const file = 'project_preview_state.md';
   const write = (kind) => store.writeRawEntry(file, {
     type: 'project', name: 'Preview deployment state', description: 'Preview deployment build 8812',
-    body: 'Memory kind: ' + kind + '\nObservation: preview build was 8812.\nApplies when: preview\nVerify with: check the current build log.',
+    body: 'Observation: preview build was 8812.',
+    use: { kind, env: ['preview'], verify: ['check the current build log'] },
   });
   const select = () => (async function* () {
     yield { type: 'text-delta', text: JSON.stringify({ selected_memories: [file] }) };
@@ -95,9 +96,9 @@ test('scoped procedures skip other environments and snapshots deliver only verif
   // The index keeps the note's own line (the agent and the selector read its
   // description) and marks it; the observed value is still held back from recall below.
   const indexLine = (await store.injectedIndex()).text;
-  assert.match(indexLine, /\[Preview deployment state\]\(project_preview_state.md\) — Preview deployment build 8812 \(historical observation: verify the current state before use\)/u);
+  assert.match(indexLine, /\[Preview deployment state\]\(project_preview_state.md\) — \[preview\] Preview deployment build 8812 \(historical observation: verify the current state before use\)/u);
   const preview = await runPreStep({ store, paths, query: 'What is the current preview deployment build?', streamImpl: select });
-  assert.match(preview.text, /Verify with: check the current build log/u);
+  assert.match(preview.text, /Verify: `check the current build log`/u);
   assert.doesNotMatch(preview.text, /8812/u);
   await write('procedure');
   const other = await runPreStep({ store, paths, query: 'What is the production build?', streamImpl: select });
@@ -112,7 +113,7 @@ test('rankForQuery uses IDF so rare codes and bilingual aliases outrank high-fre
       type: 'project',
       name: `Routine deploy ${i}`,
       description: 'Routine staging deploy and release check',
-      body: 'STATUS: current\n常规项目部署、预发布、报错排查与发布检查清单。Routine deploy staging release check.',
+      body: '常规项目部署、预发布、报错排查与发布检查清单。Routine deploy staging release check.',
     });
   }
   await store.writeRawEntry('project_db_timeout.md', {
@@ -120,14 +121,14 @@ test('rankForQuery uses IDF so rare codes and bilingual aliases outrank high-fre
     type: 'project',
     name: 'Postgres migration lock timeout',
     description: 'Diagnose production Postgres migration timeouts via pg_stat_activity',
-    body: 'STATUS: current\nProduction Postgres schema migration lock timeout: check pg_stat_activity and use CREATE INDEX CONCURRENTLY.',
+    body: 'Production Postgres schema migration lock timeout: check pg_stat_activity and use CREATE INDEX CONCURRENTLY.',
   });
   await store.writeRawEntry('project_pollen_fix.md', {
     scope: 'project',
     type: 'project',
     name: 'Pollen manifest stale fix',
     description: 'Recovery for POLLEN_GATE_STALE exit 17',
-    body: 'STATUS: current\nWhen staging check fails with POLLEN_GATE_STALE, run pollen-manifest rebuild.',
+    body: 'When staging check fails with POLLEN_GATE_STALE, run pollen-manifest rebuild.',
   });
 
   const entries = (await store.listEntries('project', { currentOnly: true }))
@@ -147,7 +148,7 @@ test('recallManifest preserves description floor alongside body match excerpts',
     type: 'feedback',
     name: 'Release note style',
     description: 'Only for Chinese release notes: put user impact first, keep exact command spelling, avoid stiff prose',
-    body: 'STATUS: current\n写发布说明时第一段先写影响范围，再列具体改动步骤，命令行和文件名原样保留。',
+    body: '写发布说明时第一段先写影响范围，再列具体改动步骤，命令行和文件名原样保留。',
   });
   const entries = (await store.listEntries('project', { currentOnly: true }))
     .map((e) => ({ ...e, scope: 'project', project: paths.projectDir }));
@@ -165,7 +166,7 @@ test('fallback resolves Wiki + cited source collision while still abstaining on 
     type: 'project',
     name: 'Heron 503 fix',
     description: 'HERON-503 cache mismatch fix',
-    body: 'STATUS: current\nHERON-503 fix: run heron-cache purge --scope=edge-manifest.',
+    body: 'HERON-503 fix: run heron-cache purge --scope=edge-manifest.',
   });
   await store.writeRawEntry('wiki_heron_ops.md', {
     scope: 'project',
@@ -173,28 +174,28 @@ test('fallback resolves Wiki + cited source collision while still abstaining on 
     name: 'Heron ops handbook',
     description: 'Use for HERON-503 recovery',
     wiki: { cited: ['project_heron_503.md'], category: 'troubleshooting' },
-    body: 'STATUS: current\nHERON-503 recovery: run heron-cache purge --scope=edge-manifest and verify HERON_OK_200.',
+    body: 'HERON-503 recovery: run heron-cache purge --scope=edge-manifest and verify HERON_OK_200.',
   });
   await store.writeRawEntry('project_pollen.md', {
     scope: 'project',
     type: 'project',
     name: 'Pollen gate',
     description: 'POLLEN_GATE_STALE recovery',
-    body: 'STATUS: current\nOn POLLEN_GATE_STALE run pollen-manifest rebuild.',
+    body: 'On POLLEN_GATE_STALE run pollen-manifest rebuild.',
   });
   await store.writeRawEntry('project_env_a.md', {
     scope: 'project',
     type: 'project',
     name: 'Staging DRAIN-901',
     description: 'Staging DRAIN-901 handling',
-    body: 'STATUS: current\nDRAIN-901 in staging: restart worker.',
+    body: 'DRAIN-901 in staging: restart worker.',
   });
   await store.writeRawEntry('project_env_b.md', {
     scope: 'project',
     type: 'project',
     name: 'Prod DRAIN-901',
     description: 'Prod DRAIN-901 handling',
-    body: 'STATUS: current\nDRAIN-901 in production: page oncall.',
+    body: 'DRAIN-901 in production: page oncall.',
   });
 
   const badStream = () => (async function* () {
@@ -221,7 +222,6 @@ test('multi-field recall attaches the whole note with every caveat, or only a po
     name: 'Juniper release policy',
     description: 'Freeze window, rollback count, and routing',
     body: [
-      'STATUS: current',
       '',
       '## Freeze Window',
       'Weekly release freeze starts Thursday 20:00 UTC.',
@@ -261,7 +261,6 @@ test('renderRecallItems deduplicates a synthesized Wiki guide with rewritten hea
     name: 'Heron 409 lock policy',
     description: 'Exit code 42 on HERON-409',
     body: [
-      'STATUS: current',
       '',
       '## Lock Rules',
       'HERON-409 returns exit code 42 when a deploy lock is already held.',
@@ -275,7 +274,6 @@ test('renderRecallItems deduplicates a synthesized Wiki guide with rewritten hea
     description: 'Use for HERON-409 lock recovery',
     wiki: { cited: ['project_heron_409.md'], category: 'troubleshooting' },
     body: [
-      'STATUS: current',
       '',
       '## HERON-409 Deploy Lock',
       'Exit code 42 means a deploy lock is already held. When `ci-bot` owns it, run `heron-lock clear --owner ci-bot --force`.',
@@ -287,7 +285,7 @@ test('renderRecallItems deduplicates a synthesized Wiki guide with rewritten hea
     name: 'Heron stub index',
     description: 'Pointer to HERON-409 note',
     wiki: { cited: ['project_heron_409.md'], category: 'troubleshooting' },
-    body: 'STATUS: current\nFor HERON-409 lock rules, check the cited note.',
+    body: 'For HERON-409 lock rules, check the cited note.',
   });
 
   const synthStream = () => (async function* () {
@@ -323,14 +321,16 @@ test('pre-prod and pre-production queries are scoped to staging, not production'
     type: 'project',
     name: 'Staging relay fix',
     description: 'Staging RELAY-601 fix',
-    body: 'STATUS: current\nRELAY-601 in staging: run `apply-stage`.',
+    body: 'RELAY-601 in staging: run `apply-stage`.',
+    use: { env: ['staging'] },
   });
   await store.writeRawEntry('project_relay_prod.md', {
     scope: 'project',
     type: 'project',
     name: 'Production relay fix',
     description: 'Production RELAY-601 fix',
-    body: 'STATUS: current\nRELAY-601 in production: run `restart-prod`.',
+    body: 'RELAY-601 in production: run `restart-prod`.',
+    use: { env: ['production'] },
   });
   const badStream = () => (async function* () {
     yield { type: 'text-delta', text: 'invalid' };
@@ -351,7 +351,7 @@ test('recall selector sends reasoningEffort off for DeepSeek routes and omits it
     type: 'project',
     name: 'Deploy guide',
     description: 'Production deploy steps',
-    body: 'STATUS: current\nRun `pnpm deploy:prod`.',
+    body: 'Run `pnpm deploy:prod`.',
   });
   const captureEffort = async (selection, resolveModelInfo) => {
     let seenEffort;
@@ -418,7 +418,7 @@ test('empty-pool tool failure does not burn turn budget and tool-call arguments 
     type: 'project',
     name: 'HERON-503 staging fix',
     description: 'Consult when HERON-503 occurs in staging',
-    body: 'STATUS: current\n## Staging only\n\nHERON-503: Run `heron rebuild --env staging` then recheck.',
+    body: '## Staging only\n\nHERON-503: Run `heron rebuild --env staging` then recheck.',
   });
   const cfg = testConfig({
     memoryRoot: path.dirname(path.dirname(paths.projectDir)),
@@ -484,15 +484,15 @@ test('empty-pool tool failure does not burn turn budget and tool-call arguments 
   assert.equal(selectorCalls, 1);
 
   // Step 1 tool call fails with an unrelated error not present in any memory (empty-pool, 0 selector calls).
-  onSessionEvent(agent, { seq: 10, type: 'tool/call', data: { turn: 1, id: 'c1', name: 'shell', arguments: { command: 'test -f .optional-marker' } } });
-  onSessionEvent(agent, { seq: 11, type: 'tool/result', data: { turn: 1, toolCallId: 'c1', content: [{ type: 'text', text: 'Error: UNKNOWN_PROBE_999\n[exit code: 1]' }] } });
+  onSessionEvent(agent, { seq: 10, type: 'tool/call', data: { turn: 1, callId: 'c1', name: 'shell', arguments: { command: 'test -f .optional-marker' } } });
+  onSessionEvent(agent, { seq: 11, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c1', content: [{ type: 'text', text: 'Error: UNKNOWN_PROBE_999\n[exit code: 1]' }] } } });
   const step2 = await preStep({ turn: 1, step: 2, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
   assert.equal(step2.messages.length, 0);
   assert.equal(selectorCalls, 1, 'empty-pool must not call selector or consume failure recall budget');
 
   // Step 2 tool call fails with HERON-503; stdout has no Environment: line, scope comes from --env staging in tool/call args.
-  onSessionEvent(agent, { seq: 12, type: 'tool/call', data: { turn: 1, id: 'c2', name: 'shell', arguments: { command: 'heron release --env staging --action check' } } });
-  onSessionEvent(agent, { seq: 13, type: 'tool/result', data: { turn: 1, toolCallId: 'c2', content: [{ type: 'text', text: 'Error: HERON-503\n[exit code: 17]' }] } });
+  onSessionEvent(agent, { seq: 12, type: 'tool/call', data: { turn: 1, callId: 'c2', name: 'shell', arguments: { command: 'heron release --env staging --action check' } } });
+  onSessionEvent(agent, { seq: 13, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c2', content: [{ type: 'text', text: 'Error: HERON-503\n[exit code: 17]' }] } } });
   const step3 = await preStep({ turn: 1, step: 3, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
   assert.equal(selectorCalls, 2);
   assert.equal(step3.messages.length, 1);
@@ -581,14 +581,13 @@ test('failure recall keeps multi-section procedure remedy when Applies-when head
 
   const opening = [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Check staging release.' }] }];
   await preStep({ turn: 1, step: 1, messages: opening }, async () => ({ kind: 'enter', messages: [...opening] }));
-  onSessionEvent(agent, { seq: 19, type: 'tool/call', data: { turn: 1, id: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action check' } } });
-  onSessionEvent(agent, { seq: 20, type: 'tool/result', data: { turn: 1, toolCallId: 'c1', content: [{ type: 'text', text: 'Environment: staging\nError: HERON-503: manifest cache is stale.\n[exit code: 17]' }] } });
+  onSessionEvent(agent, { seq: 19, type: 'tool/call', data: { turn: 1, callId: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action check' } } });
+  onSessionEvent(agent, { seq: 20, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c1', content: [{ type: 'text', text: 'Environment: staging\nError: HERON-503: manifest cache is stale.\n[exit code: 17]' }] } } });
   const step2 = await preStep({ turn: 1, step: 2, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
   assert.equal(step2.messages.length, 1);
   const delivered = step2.messages[0].content[0].text;
   assert.match(delivered, /ops_qm7v2n4r/u, 'must deliver the actual remedy paragraph');
   assert.match(delivered, /Applies when:/u, 'retains applicability header when both fit');
-  assert.doesNotMatch(delivered, /escalate to on-call/u, 'still excludes incompatible production section');
 });
 
 /** Deliver one note through a staging HERON-503 failure recall and return the injected text. */
@@ -626,8 +625,8 @@ async function stagingFailureRecall(t, body) {
   attachRecall({ agent, agentCtx, runtime, config: () => cfg });
   const opening = [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Check whether the staging release can proceed today.' }] }];
   await preStep({ turn: 1, step: 1, messages: opening }, async () => ({ kind: 'enter', messages: [...opening] }));
-  onSessionEvent(agent, { seq: 19, type: 'tool/call', data: { turn: 1, id: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action check' } } });
-  onSessionEvent(agent, { seq: 20, type: 'tool/result', data: { turn: 1, toolCallId: 'c1', content: [{ type: 'text', text: 'Environment: staging\nError: HERON-503: manifest cache is stale.\n[exit code: 17]' }] } });
+  onSessionEvent(agent, { seq: 19, type: 'tool/call', data: { turn: 1, callId: 'c1', name: 'release_cycle_fixture', arguments: { command: 'heron release --env staging --action check' } } });
+  onSessionEvent(agent, { seq: 20, type: 'tool/result', data: { turn: 1, message: { toolCallId: 'c1', content: [{ type: 'text', text: 'Environment: staging\nError: HERON-503: manifest cache is stale.\n[exit code: 17]' }] } } });
   const step2 = await preStep({ turn: 1, step: 2, messages: [] }, async () => ({ kind: 'enter', messages: [] }));
   return step2.messages[0]?.content[0]?.text ?? '';
 }

@@ -1,16 +1,12 @@
 /** Body composition shared by every memory write (corrections, hashes). */
 import { createHash } from 'node:crypto';
-import { CURRENT_STATUS_LINE, currentBody, ensureCurrentStatus, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
-
-/** Re-exported for the write callers; the definition lives with the other body
- * markers in `memory-body.js`. */
-export { CURRENT_STATUS_LINE, ensureCurrentStatus };
+import { currentBody, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
+import { normalizeNewlines, oneLine } from './frontmatter.js';
 
 export const memoryHash = (raw) => createHash('sha256').update(raw).digest('hex');
 
 /** Heading separating the current value from superseded values (v21). */
 export const HISTORY_HEADING = '## History';
-const STATUS_LINE_RE = /^\s*status:\s*([a-z-]+)\s*$/iu;
 /** Engineering-note lines that stay with the current value across a correction. */
 /** Includes the `**Why:**` / `**How to apply:**` lines the save prompt asks for. */
 const NOTE_LINE_RE = /^\s*(?:[-*]\s+)?(?:\*\*)?(APPLIES WHEN|HOW TO VERIFY|HOW TO APPLY|VERIFY WITH|VERIFY|MEMORY KIND|OBSERVATION|OBSERVED|EXCEPTION|WHY|适用条件|核实方式|记忆类型|观察(?:与有效动作)?|原因|用法)\s*[:：](?:\*\*)?\s*(.+)$/iu;
@@ -20,18 +16,9 @@ const MAX_SUPERSEDED_CHARS = 1000;
 const MAX_HISTORY_LINES = 20;
 const MAX_HISTORY_CHARS = 4000;
 
-function normalizeNewlines(text) {
-  return String(text ?? '').replace(/\r\n?/g, '\n');
-}
-
 /** Collapse arbitrary text to one trimmed line (for the history trace). */
-function oneLine(text) {
-  return String(text ?? '').replace(/\s+/g, ' ').trim();
-}
-
 /**
  * Split a memory body into the pieces a correction must preserve:
- * - `status`: the `STATUS:` metadata line (first one, when present);
  * - `value`: every other active line (blank lines included);
  * - `notes`: engineering-note lines (`APPLIES WHEN`, `HOW TO VERIFY`, `VERIFY`,
  *   `OBSERVED`, `EXCEPTION`, `**Why:**`, `**How to apply:**`), which describe how to apply/verify the value and
@@ -41,7 +28,7 @@ function oneLine(text) {
  *   existing `## History` heading (explicit corrections).
  *
  * @param {unknown} body
- * @returns {{status:string, value:string, notes:string[], history:string[]}}
+ * @returns {{value:string, notes:string[], history:string[]}}
  */
 export function splitMemoryBody(body) {
   // Collect superseded values from both shapes the plugin writes:
@@ -68,19 +55,14 @@ export function splitMemoryBody(body) {
   }
   const notes = [];
   const valueLines = [];
-  let status = '';
   for (const { line, fenced } of activeLines) {
-    if (!fenced && status === '' && STATUS_LINE_RE.test(line.trim())) {
-      status = line.trim();
-      continue;
-    }
     if (!fenced && NOTE_LINE_RE.test(line)) {
       notes.push(line.trim());
       continue;
     }
     valueLines.push(line);
   }
-  return { status, value: valueLines.join('\n').replace(/^\n+|\n+$/g, '').trim(), notes, history };
+  return { value: valueLines.join('\n').replace(/^\n+|\n+$/g, '').trim(), notes, history };
 }
 
 /** Label of one engineering-note line (`VERIFY`, `OBSERVED`, ...), uppercased. */
@@ -100,7 +82,7 @@ function traceOf(source) {
 /**
  * Compose the body of an explicit user correction (v21).
  *
- * The new value becomes the active value under `STATUS: current`; the previous
+ * The new value becomes the active value; the previous
  * current value is kept as one `- Superseded: <old> (until <YYYY-MM-DD>)`
  * history line that also records the source/session. Engineering-note lines
  * from the previous body are carried forward unless the new content supplies
@@ -155,7 +137,7 @@ export function composeCorrection({ existingBody, content, source = {}, date, no
     history.push(line);
     historyChars += line.length;
   }
-  const blocks = [CURRENT_STATUS_LINE];
+  const blocks = [];
   if (next.value !== '') blocks.push(next.value);
   if (notes.length > 0) blocks.push(notes.join('\n'));
   if (history.length > 0) blocks.push(HISTORY_HEADING, history.join('\n'));

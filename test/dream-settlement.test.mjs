@@ -12,7 +12,7 @@ const reports = 'project_reports.md';
 async function setup(t, options = {}, sourceFacts = facts) {
   const env = await toolsEnv(t, { autoDreamEnabled: false, ...options });
   const events = new Map(Object.entries(sourceFacts).map(([id, text]) => [id, {
-    seq: 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] },
   }]));
   env.host.services.sessionQuery = {
     filterSessions: async () => [...events.keys()].map((id) => ({ header: { id, cwd: env.workspaceDir } })),

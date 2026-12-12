@@ -11,10 +11,9 @@ import { isCurrentPage } from './memory-body.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { memoryHash, splitMemoryBody } from './write-review.js';
 import { scanSecrets } from './secrets.js';
-import { committedCorrectionEvidence, correctionCovered, usesSupersededValue } from './correction-coverage.js';
-import { eventRole, eventText, isInjectedEvent } from './citation.js';
+import { usesSupersededValue } from './correction-coverage.js';
 import { pendingDreams, pendingDreamSessions } from './dream-proposals.js';
-import { describeRecallConcern, describeVerifiedProcedure, pendingCounterexamples, recallOutcomeEvidence, recallOutcomeSuspects,
+import { describeRecallConcern, describeVerifiedProcedure, outcomeRecordText, pendingCounterexamples, recallOutcomeEvidence, recallOutcomeSuspects,
   verifiedEnvironments } from './recall-outcomes.js';
 
 const LIMITS = { corrected: 8, broken: 5, 'wiki-correction': 8, 'execution-feedback': 3, 'verified-procedure': 3 };
@@ -26,10 +25,10 @@ export async function buildFocus(pctx, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const wikiOnly = opts.wikiOnly === true;
   const [entries, metrics] = await Promise.all([pctx.store.listEntries('project'), readMetrics(pctx.paths)]);
-  return focusFrom(pctx, entries, metrics, pctx.state.snapshot(), wikiOnly, opts.onUse === true, opts.sessionQuery);
+  return focusFrom(pctx, entries, metrics, pctx.state.snapshot(), wikiOnly, opts.onUse === true);
 }
 
-async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onUse = false, sessionQuery) {
+async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onUse = false) {
   const awaiting = onUse ? pendingDreamSessions(snapshot) : new Set();
   const pendingMaintenance = new Set(onUse ? pendingDreams(snapshot).flatMap((batch) =>
     (batch.maintenance ?? []).filter(({ file }) => batch.files?.some((item) => item.file === file)).map(({ key }) => key)) : []);
@@ -45,7 +44,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     const confirmedCurrent = Boolean(currentVersion && snapshot.wikiCorrections?.[entry.file] === currentVersion);
     if (!confirmedCurrent) return { entry, reason: 'corrected' };
     const note = await pctx.store.readEntry(entry.file).catch(() => null);
-    if (!note || !isCurrentPage(note.body)) return undefined;
+    if (!note || !isCurrentPage(note)) return undefined;
     const before = splitMemoryBody(note.body).history.flatMap((line) => {
       const match = /^[-*]\s+Superseded:\s*(.+?)(?:\s+\(until \d{4}-\d{2}-\d{2}\).*)?$/iu.exec(line);
       return match ? [match[1]] : [];
@@ -74,7 +73,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     if (onUse && !usedWithExpiredSource(entry) && !disputed.length) return undefined;
     const correctedCited = wikiCorrectionSources(entry.cited, snapshot.wikiCorrections).filter((file) => knownFiles.has(file));
     const modifiedCited = entry.citedVersions
-      ? (await pctx.store.wikiModifiedSources(entry.cited, entry.citedVersions)).filter((file) => knownFiles.has(file))
+      ? (await pctx.store.wikiModifiedSources(entry.cited, entry.citedVersions, undefined, entry.citedQuotes)).filter((file) => knownFiles.has(file))
       : [];
     const related = [...new Set([...correctedCited, ...modifiedCited])];
     const missing = wikiNoteSources(entry.cited).filter((file) => !knownFiles.has(file));
@@ -101,7 +100,7 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     if (counts[reason] >= LIMITS[reason]) continue;
     const { file } = entry;
     const note = await pctx.store.readEntry(file).catch(() => null);
-    if (!note || note.revision !== entry.revision || (related && !isCurrentPage(note.body))) continue;
+    if (!note || note.revision !== entry.revision || (related && !isCurrentPage(note))) continue;
     const sources = check ?? ((!onUse || usedWithExpiredSource(entry))
       ? await checkSources(pctx.paths.workspaceRoot || pctx.paths.projectRoot, entry.sources, { withRevision: true, expectedVersions: entry.sourceVersions })
       : { items: [], broken: [] });
@@ -131,9 +130,14 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     counts[reason] += 1;
   }
   const files = selected.map(({ file, reason }) => ({ file, reason }));
-  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, disputed, siblings, observations }) => {
-    if (reason === 'verified-procedure') return `- ${file}: ${describeVerifiedProcedure(observations)}`;
-    if (observations) return `- ${file}: ${describeRecallConcern(observations)}`;
+  // The host's record itself, so a count or exit code in the note can cite it.
+  const outcomeRecord = (file, revision) => {
+    const text = outcomeRecordText(snapshot.recallOutcomes?.[file], revision, (id) => pctx.state.flagsOf(id).learn !== false);
+    return text ? `\n  Outcome record (cite a line with {outcome: "${file}", quote}):\n  ${text.split('\n').join('\n  ')}` : '';
+  };
+  const parts = selected.map(({ file, reason, brokenSources, related, modifiedCited, missing, unchecked, disputed, siblings, observations, recall }) => {
+    if (reason === 'verified-procedure') return `- ${file}: ${describeVerifiedProcedure(observations)}${outcomeRecord(file, recall?.revision)}`;
+    if (observations) return `- ${file}: ${describeRecallConcern(observations)}${outcomeRecord(file, recall?.revision)}`;
     if (related) {
       const modifiedSet = new Set(modifiedCited ?? []);
       const userUpdated = related.filter((name) => !modifiedSet.has(name) || snapshot.wikiCorrections?.[name]);
@@ -157,36 +161,16 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
   });
   const queue = wikiOnly ? [] : (snapshot.correctionQueue ?? [])
     .filter(({ sessionId }) => pctx.state.flagsOf(sessionId).learn !== false);
-  // Older builds could record a committed write and still enqueue its correction.
-  const sessions = new Map();
-  const settledCorrections = await mapNoteFiles(queue, async (item) => {
-    const saved = snapshot.extractWrittenSessions?.[item.sessionId];
-    if (!saved || saved.lastSeq < item.seq || !item.snippet) return undefined;
-    let request = item.snippet;
-    if (request.length >= 180) {
-      if (typeof sessionQuery?.readSession !== 'function') return undefined;
-      if (!sessions.has(item.sessionId)) {
-        sessions.set(item.sessionId, Promise.resolve().then(() => sessionQuery.readSession(item.sessionId)).catch(() => null));
-      }
-      const session = await sessions.get(item.sessionId);
-      const event = session?.events?.find(({ seq }) => seq === item.seq);
-      if (event?.type !== 'user/message' || isInjectedEvent(event) || eventRole(event) !== 'user') return undefined;
-      request = eventText(event);
-      if (scanSecrets(request).matches.length) return undefined;
-    }
-    const projectFiles = saved.files.map((file) => file.replace(/^project\//u, '')).filter((file) => knownFiles.has(file));
-    const written = await committedCorrectionEvidence(pctx.store, projectFiles, request);
-    return correctionCovered(request, written) ? item : undefined;
-  });
-  const settledIds = new Set(settledCorrections.map(({ id }) => id));
-  const pendingCorrections = queue.filter(({ id, sessionId }) => !settledIds.has(id) && !awaiting.has(sessionId)).slice(-5);
+  const pendingCorrections = queue.filter(({ sessionId }) => !awaiting.has(sessionId)).slice(-5);
   const queueLines = pendingCorrections.map((item) =>
     `- session ${item.sessionId} (seq ${item.seq}, topic ${item.topic}): explicit correction missed by auto-extract — ${JSON.stringify(item.snippet)}`);
   const text = (files.length === 0 && queueLines.length === 0) ? ''
     : `For maintenance, check these items in priority order. Anchor failures are lookup results. Verify the fact and its scope before changing or retiring it.${queueLines.length ? ' For missed corrections, read the offered source session and cite the original user event.' : ''}\n${[...parts, ...queueLines].join('\n')}`;
   // A failed use of a cited note waits for the same Dream as the note's own review.
+  // A recalled step that failed is reviewed now, not after the session and time gates.
   const bypassMinSessions = selected.some(({ reason, siblings, brokenSources, related, missing, unchecked }) =>
-    (reason === 'wiki-correction' && (related.length || missing.length || unchecked.length))
+    reason === 'execution-feedback'
+    || (reason === 'wiki-correction' && (related.length || missing.length || unchecked.length))
     || brokenSources.length > 0
     || (reason === 'corrected' && Array.isArray(siblings) && siblings.length > 0))
     || queueLines.length > 0;
@@ -194,7 +178,6 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     files,
     text,
     bypassMinSessions,
-    settledCorrections,
     correctionSessions: [...new Set([...pendingCorrections.map(({ sessionId }) => sessionId),
       ...selected.flatMap(({ observations }) => observations?.map(({ sessionId }) => sessionId) ?? [])])],
     maintenance: selected.map(({ file, version, key, related, recall }) => ({ file, version, key, ...(related ? { related } : {}), ...(recall ? { recall } : {}) })),

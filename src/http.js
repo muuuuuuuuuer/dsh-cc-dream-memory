@@ -18,22 +18,12 @@
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { BAD_REQUEST_CODES, DEFAULT_LOG_LINES, createStatusService, readTail } from './status.js';
+import { BAD_REQUEST_CODES, DEFAULT_LOG_LINES, createStatusService, lossless, readTail } from './status.js';
 
 /** URL prefix served to the browser. */
 export const API_PREFIX = '/api/cc-memory';
 /** Body limit accepted by the JSON endpoints. */
 const MAX_BODY_BYTES = 256 * 1024;
-
-/** Convert any result into lossless JSON before sending it. */
-function lossless(value) {
-  try {
-    const text = JSON.stringify(value ?? null);
-    return text === undefined ? null : JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
 
 /** Constant-time string comparison. */
 function sameToken(provided, expected) {

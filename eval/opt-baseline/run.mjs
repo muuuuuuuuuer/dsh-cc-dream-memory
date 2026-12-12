@@ -11,8 +11,8 @@
  *   node eval/opt-baseline/run.mjs
  *   node eval/opt-baseline/run.mjs --live
  *   node eval/opt-baseline/run.mjs --live --save eval/opt-baseline/baseline-next.json
- *   node eval/opt-baseline/run.mjs --compare eval/opt-baseline/baseline-v3.json
- *   node eval/opt-baseline/run.mjs --live --timeout=6000 --compare eval/opt-baseline/baseline-v3.json
+ *   node eval/opt-baseline/run.mjs --compare eval/opt-baseline/baseline-v4.json
+ *   node eval/opt-baseline/run.mjs --live --timeout=6000 --compare eval/opt-baseline/baseline-v4.json
  */
 
 import { execSync } from 'node:child_process';
@@ -200,6 +200,8 @@ async function writeNotes(store, paths, workspaceDir, allNotes, { checkSources, 
       body: note.body,
       sources: note.sources,
       sourceVersions,
+      use: note.use,
+      lifecycle: note.lifecycle,
       ...(note.type === 'wiki' ? { wiki: { cited: note.cited, category: note.category, hub: note.hub } } : {}),
       source: { via: 'opt-baseline-seed' },
     });

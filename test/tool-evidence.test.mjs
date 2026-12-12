@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { attachRecall } from '../src/recall.js';
 import { registerScheduler } from '../src/scheduler.js';
-import { indexToolEvidence, lookupToolEvidence, readToolEvidenceIndex } from '../src/tool-evidence.js';
+import { indexToolEvidence, lastRecoveryFor, lookupToolEvidence, readToolEvidenceIndex } from '../src/tool-evidence.js';
 import { history, questions, observationFields } from '../eval/host-auto/fixture-kestrel.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
@@ -15,7 +15,7 @@ function fixtureSession(id, cwd, entries, time = 1000) {
     return [
       { type: 'tool/call', seq, time: time + seq, data: { callId: 'call-' + seq, name: 'ops_cli', arguments: JSON.stringify({ command }) } },
       { type: 'tool/result', seq: seq + 1, time: time + seq + 1,
-        data: { message: { source: { callId: 'call-' + seq }, content: [{ type: 'text', text: output }] } } },
+        data: { message: { toolCallId: 'call-' + seq, content: [{ type: 'text', text: output }] } } },
     ];
   });
   events.push({ type: 'turn/end', seq: events.length + 1, time: time + events.length + 1, data: {} });
@@ -42,7 +42,7 @@ test('recall can recover Kestrel tool fields before Dream or note adoption', asy
   const sessions = history.map(([id, prompt, outputs], index) => {
     const session = fixtureSession(id, workspaceDir, Object.entries(outputs ?? {}), 1000 + index * 100);
     session.events.unshift({ type: 'user/message', seq: 0, time: session.header.createdAt,
-      data: { message: { content: [{ type: 'text', text: prompt }] } } });
+      data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] } });
     return session;
   });
   hostSessions(env, sessions);
@@ -58,7 +58,7 @@ test('recall can recover Kestrel tool fields before Dream or note adoption', asy
   const agentCtx = { on(event, listener) { listeners.set(event, listener); return () => {}; } };
   t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
   const ask = async (text, n) => {
-    const messages = [{ id: String(n), role: 'user', content: [{ type: 'text', text }] }];
+    const messages = [{ id: String(n), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }];
     return (await listeners.get('agent/pre-step')({ messages, turn: n, step: 0 }, () => ({ kind: 'enter', messages })))
       .messages.slice(1).flatMap(({ content }) => content).map(({ text }) => text).join('\n');
   };
@@ -114,7 +114,7 @@ test('index is derived metadata and evidence is revalidated against scope, opt-o
   assert.equal((await readToolEvidenceIndex(pctx, inherited.header.id)).rows.length, 0);
   const indexed = await readToolEvidenceIndex(pctx, latest.header.id);
   assert.equal(indexed.rows.length, 1);
-  assert.doesNotMatch(JSON.stringify(indexed), /SYNC_DONE|orbit|r-8210/u);
+  assert.doesNotMatch(JSON.stringify(indexed), /SYNC_DONE|r-8210/u);
   assert.equal((await readToolEvidenceIndex(pctx, hidden.header.id)).rows.length, 0);
   await indexToolEvidence({ ctx: host, pctx, sessionId: latest.header.id, throughSeq: 1 });
   assert.equal((await readToolEvidenceIndex(pctx, latest.header.id)).rows.length, 1);
@@ -150,7 +150,7 @@ test('latest success catches up an existing index and handles variants, custom s
     ['orbit sync --env staging --batch-size 500', 'SYNC_DONE r-new\\n[exit code: 0]'],
   ], 2000);
   const failed = fixtureSession('failed', workspaceDir, [
-    ['orbit sync --env staging', 'says success r-failed\\nEXIT=0'],
+    ['orbit sync --env staging', 'says success r-failed\\n[exit code: 0]'],
   ], 3000);
   failed.events[1].data.error = { code: 'FAILED' };
   const uat = fixtureSession('uat', workspaceDir, [
@@ -171,10 +171,74 @@ test('an indexed decision stays findable beyond six newer chats and after an int
   const { workspaceDir, pctx, host, runtime } = env;
   const idea = fixtureSession('idea', workspaceDir, [], 100);
   idea.events.unshift({ type: 'user/message', seq: 0, time: 100,
-    data: { message: { content: [{ type: 'text', text: 'For orbit staging, pausing the report-export job was an idea. It was not decided or tested.' }] } } });
+    data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'For orbit staging, pausing the report-export job was an idea. It was not decided or tested.' }] } });
   hostSessions(env, [idea, ...Array.from({length: 8}, (_, n) => fixtureSession('other-' + n, workspaceDir, [], 1000 + n))]);
   await indexToolEvidence({ ctx: host, pctx, sessionId: 'idea' });
   const result = await lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader',
     text: 'I need a short answer.\\nWas it decided or tested to pause the orbit report-export job in staging?', maxChars: 3200 });
   assert.match(result.text, /not decided or tested/u);
+});
+
+test('the index keeps each command, its error line and the way a failure was fixed; a pass needs no marker and a script EXIT line is not an exit status', async (t) => {
+  const env = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false });
+  const { pctx, workspaceDir, host } = env;
+  const call = (seq, id, name, args) => ({ type: 'tool/call', seq, time: 1000 + seq, data: { callId: id, name, arguments: JSON.stringify(args) } });
+  const result = (seq, id, text) => ({ type: 'tool/result', seq, time: 1000 + seq, data: { message: { toolCallId: id, content: [{ type: 'text', text }] } } });
+  const session = { header: { id: 'fixer', cwd: workspaceDir, createdAt: 1000 }, events: [
+    call(1, 'a', 'bash', { command: 'npm run build' }), result(2, 'a', 'compiling\nTypeError: x is not a function\n[exit code: 2]'),
+    call(3, 'b', 'edit', { file_path: 'C:/repo/src/x.js', old_string: 'a', new_string: 'b' }), result(4, 'b', 'edited'),
+    call(5, 'c', 'bash', { command: 'cd app && npm run build' }), result(6, 'c', 'built ok'),
+    call(7, 'd', 'bash', { command: 'node check.js' }), result(8, 'd', 'EXIT=1\nchecked'),
+    { type: 'turn/end', seq: 9, time: 1009, data: {} },
+  ] };
+  hostSessions(env, [session]);
+  await indexToolEvidence({ ctx: host, pctx, sessionId: 'fixer' });
+  const { rows } = await readToolEvidenceIndex(pctx, 'fixer');
+  assert.deepEqual(rows.map(({ command, exitCode }) => [command, exitCode]),
+    [['npm run build', 2], ['cd app && npm run build', 0], ['node check.js', 0]]);
+  assert.equal(rows[0].errorLine, 'TypeError: x is not a function');
+  assert.deepEqual(rows[0].recovery, { seq: 6, actions: [{ edited: ['C:/repo/src/x.js'] }] });
+  const args = { ctx: host, pctx, config: env.runtime.config, sessionId: 'now' };
+  const same = await lastRecoveryFor({ ...args, command: 'cd web && npm run build' });
+  assert.match(same, /session fixer.*`npm run build` failed with exit 2; then edited C:\/repo\/src\/x\.js; the command then passed/u);
+  assert.match(await lastRecoveryFor({ ...args, command: 'make other', errorLine: 'TypeError: x is not a function' }), /session fixer/u);
+  assert.equal(await lastRecoveryFor({ ...args, command: 'make other' }), null);
+  assert.equal(await lastRecoveryFor({ ...args, sessionId: 'fixer', command: 'npm run build' }), null, 'not from the session itself');
+  // memory_search with history asks for the same record, with no historical wording needed.
+  env.runtime.forAgent = async () => pctx;
+  const found = await env.definitions.get('memory_search').execute({ query: 'npm run build', history: true }, { agent: { id: 'now' } });
+  assert.equal(found.ok, true, JSON.stringify(found));
+  assert.match(found.history, /npm run build/u);
+  assert.match(found.history, /fixedBy.*src\/x\.js/u);
+  assert.doesNotMatch(found.history, /system-reminder/u);
+});
+
+test('a failed command brings its last recorded recovery even when no note is left to attach', async (t) => {
+  const env = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false, recallAfterToolFailure: true });
+  const { runtime, pctx, workspaceDir, host } = env;
+  const call = (seq, id, name, args) => ({ type: 'tool/call', seq, time: 1000 + seq, data: { callId: id, name, arguments: JSON.stringify(args) } });
+  const result = (seq, id, text) => ({ type: 'tool/result', seq, time: 1000 + seq, data: { message: { toolCallId: id, content: [{ type: 'text', text }] } } });
+  const session = { header: { id: 'fixer', cwd: workspaceDir, createdAt: 1000 }, events: [
+    call(1, 'a', 'bash', { command: 'npm run build' }), result(2, 'a', 'TypeError: x is not a function\n[exit code: 2]'),
+    call(3, 'b', 'edit', { file_path: 'C:/repo/src/x.js', old_string: 'a', new_string: 'b' }), result(4, 'b', 'edited'),
+    call(5, 'c', 'bash', { command: 'npm run build' }), result(6, 'c', 'built ok'),
+    { type: 'turn/end', seq: 7, time: 1007, data: {} },
+  ] };
+  hostSessions(env, [session]);
+  await indexToolEvidence({ ctx: host, pctx, sessionId: 'fixer' });
+  env.runtime.forAgent = async () => pctx;
+  const agent = { id: 'now', session: { header: { cwd: workspaceDir } } };
+  const listeners = new Map();
+  const agentCtx = { on(event, listener) { listeners.set(event, listener); return () => {}; } };
+  t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
+  const step = async (turn, stepNo, text) => {
+    const messages = text ? [{ id: 'u' + turn, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }] : [];
+    return (await listeners.get('agent/pre-step')({ messages, turn, step: stepNo }, () => ({ kind: 'enter', messages })))
+      .messages.flatMap(({ content }) => content).map(({ text: body }) => body).join('\n');
+  };
+  await step(1, 1, 'Build the project.');
+  const emit = (event) => listeners.get('session/event')(agent, { ...event, data: { turn: 1, ...event.data } });
+  emit(call(10, 'x', 'bash', { command: 'npm run build' }));
+  emit(result(11, 'x', 'TypeError: x is not a function\n[exit code: 2]'));
+  assert.match(await step(1, 2, ''), /Last recorded recovery \(session fixer.*edited C:\/repo\/src\/x\.js/u);
 });

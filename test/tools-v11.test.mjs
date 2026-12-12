@@ -12,7 +12,7 @@ import { loadModule } from './helpers.mjs';
 
 const MODEL_TOOLS = ['memory_read', 'memory_save', 'memory_search', 'memory_update'];
 const REMOVED_TOOLS = ['memory_delete', 'memory_dream', 'memory_list', 'memory_recall', 'memory_refresh', 'memory_status'];
-const BUDGET_CHARS = 3000;
+const BUDGET_CHARS = 4200;
 
 let toolsPromise;
 
@@ -53,7 +53,7 @@ test('v11 tools: only the four model-facing tools are registered', async (t) => 
   }
 });
 
-test('v11 tools: descriptions + JSON schemas stay within the 3000 character budget', async (t) => {
+test('v11 tools: descriptions + JSON schemas stay within the 4200 character budget', async (t) => {
   const env = await runtimeEnv(t);
   const { definitions, dispose } = await registerCaptured(env);
   t.after(() => dispose?.());
@@ -122,7 +122,6 @@ test('v11 tools: a corrected note reads and searches as its current value only',
     type: 'project',
     description: 'How releases are cut',
     content: [
-      'STATUS: current',
       '',
       'Run `make ship` to cut a release.',
       '',

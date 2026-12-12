@@ -53,7 +53,7 @@ async function dreamEnv(t, overrides = {}, make = toolsEnv) {
     searchEvents: async () => ({ items: [{ seq: 7, snippet: QUOTE }] }),
     listEvents: async () => [7, 8, 9].map((seq) => ({ seq })),
     readEvent: async ({ seq }) => ({
-      events: seq === 7 ? [{ seq: 7, type: 'user/message', data: { content: [{ type: 'text', text: `${QUOTE} last week. ${RELEASE}` }] } }] : [{ seq, type: 'user/message', data: { content: [{ type: 'text', text: seq === 8 ? ciSource[0].quote : deletion[0].quote }] } }],
+      events: seq === 7 ? [{ seq: 7, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `${QUOTE} last week. ${RELEASE}` }] } }] : [{ seq, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: seq === 8 ? ciSource[0].quote : deletion[0].quote }] } }],
     }),
   };
   return env;
@@ -73,7 +73,7 @@ test('a Dream write carrying a secret is refused and never reaches the copy', as
   // The replay refuses it, and the copy the child wrote it into is thrown away.
   assert.equal(result.error, 'unfinished-writes');
   assert.equal(await exists(path.join(env.pctx.paths.dreamsDir, 'shadow', 'reference_aws.md')), false);
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   assert.equal(await exists(file(env, 'reference_aws.md')), false);
 });
 
@@ -147,7 +147,7 @@ test('only citations that hold count as evidence; the rest are left out of the r
     [],
   ]);
   assert.equal((await dream(env, 'run-evidence')).ready, true);
-  const evidence = env.pctx.state.snapshot().shadowPending.evidence;
+  const evidence = env.pctx.state.snapshot().dreamPending[0].evidence;
   assert.deepEqual(evidence.map((item) => [item.source, item.verified, item.role]), [['citation', true, 'user']]);
 
   const diff = await env.mods.status.createStatusService(env.runtime).dreamDiff(env.pctx, 'run-evidence', 'project_deploy.md');
@@ -155,7 +155,7 @@ test('only citations that hold count as evidence; the rest are left out of the r
 });
 
 for (const dreamCostMode of ['warn', 'block']) {
-  test(`legacy ${dreamCostMode} settings allow Dream to finish and preserve the draft`, async (t) => {
+  test(`removed ${dreamCostMode} settings allow Dream to finish and preserve the draft`, async (t) => {
     const env = await dreamEnv(t, { dreamMaxTotalTokens: 1_000, dreamCostMode });
     const steps = [
       [{ name: 'memory_write', arguments: { file: 'project_deploy.md', body: 'Use pnpm release.', citations: correction } }],

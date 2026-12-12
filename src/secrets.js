@@ -61,11 +61,6 @@ export const SECRET_RULES = Object.freeze([
   },
 ]);
 
-/** Rule names that are hard refusals (exported for callers/tests). */
-export const DENY_RULES = Object.freeze(
-  SECRET_RULES.filter((rule) => rule.severity === 'deny').map((rule) => rule.rule),
-);
-
 /** First 12 characters of a match, for logs and warnings. */
 function excerptOf(match) {
   return String(match).slice(0, EXCERPT_CHARS);

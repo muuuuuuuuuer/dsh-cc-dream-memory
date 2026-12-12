@@ -108,14 +108,14 @@ test('a pending record whose copy is gone stops blocking runs', async (t) => {
     proposals: {},
     links: {},
   };
-  await env.state.setShadowPending(pending);
+  await env.state.enqueueDreamPending(pending);
   assert.equal(await env.state.dropStaleShadowPending(), true, 'the missing directory is dropped');
-  assert.equal(env.state.snapshot().shadowPending, null);
+  assert.equal(env.state.snapshot().dreamPending.length, 0);
 
   await fs.mkdir(pending.dir, { recursive: true });
-  await env.state.setShadowPending(pending);
+  await env.state.enqueueDreamPending(pending);
   assert.equal(await env.state.dropStaleShadowPending(), false, 'a live copy is left for the reviewer');
-  assert.equal(env.state.snapshot().shadowPending?.runId, 'run-1');
+  assert.equal(env.state.snapshot().dreamPending[0]?.runId, 'run-1');
 });
 
 test('a delegated session cannot write memory through /memory', async (t) => {

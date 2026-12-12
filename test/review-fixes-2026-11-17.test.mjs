@@ -50,11 +50,11 @@ test('a failed switch state write rolls back pages and index and allows the same
   assert.equal(switched.ok, false);
   assert.equal((await pctx.store.readEntry(page.file)).raw, before);
   assert.equal(await pctx.store.indexText(), beforeIndex);
-  assert.equal(pctx.state.snapshot().shadowPending.runId, runId);
+  assert.equal(pctx.state.snapshot().dreamPending[0].runId, runId);
   assert.deepEqual(await listSwitches(pctx.paths), [], 'rolled-back writes must not become undoable switches');
   assert.equal((await runtime.switchDream({ pctx, runId })).ok, true);
   assert.equal((await pctx.store.readEntry(page.file)).frontmatter.description, groundedDescription);
-  assert.equal(pctx.state.snapshot().shadowPending, null);
+  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
 });
 
 test('undo restores the changed index hook while preserving unrelated index edits', async (t) => {
@@ -137,7 +137,7 @@ for (const stopReason of ['error', 'max-tokens']) {
   for (const changed of [false, true]) {
     test(`Dream preserves unread work when its child stops with ${stopReason}, changed=${changed}`, async (t) => {
       const env = await toolsEnv(t, { autoDreamEnabled: false });
-      const event = { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Use blue deployment.' }] } };
+      const event = { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Use blue deployment.' }] } };
       env.host.services.sessionQuery = {
         filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: Date.now() - 1000 } }],
         readSession: async () => ({ events: [event] }),
@@ -153,7 +153,7 @@ for (const stopReason of ['error', 'max-tokens']) {
       assert.equal(result.status, 'paused');
       assert.equal(result.error, 'subagent-' + stopReason);
       const state = env.pctx.state.snapshot();
-      assert.equal(state.shadowPending, null);
+      assert.equal(state.dreamPending.length, 0);
       assert.deepEqual(state.dreamProcessedSessions, []);
       assert.ok(state.sessionsSince.some(({ id }) => id === 's1'));
       assert.equal((await env.runtime.dreamRun(env.pctx, runId)).resumable, true);
@@ -166,7 +166,7 @@ test('stale pending cleanup cannot clear a newer run published after its missing
   const { pctx, runtime } = env;
   const stale = new ProjectState(pctx.paths);
   await stale.load();
-  const old = stale.snapshot().shadowPending;
+  const old = stale.snapshot().dreamPending[0];
   assert.equal((await runtime.discardDream({ pctx, runId: old.runId })).ok, true);
   const stat = fs.stat;
   let observedMissing;
@@ -189,11 +189,11 @@ test('stale pending cleanup cannot clear a newer run published after its missing
   try {
     await missing;
     await fs.mkdir(old.dir, { recursive: true });
-    await pctx.state.setShadowPending({ ...old, runId: 'run-new-pending' });
+    await pctx.state.enqueueDreamPending({ ...old, runId: 'run-new-pending' });
     release();
     assert.equal(await dropping, false);
     await pctx.state.read();
-    assert.equal(pctx.state.snapshot().shadowPending.runId, 'run-new-pending');
+    assert.equal(pctx.state.snapshot().dreamPending[0].runId, 'run-new-pending');
   } finally {
     release();
     await dropping;
@@ -203,7 +203,7 @@ test('stale pending cleanup cannot clear a newer run published after its missing
 
 test('an inaccessible shadow directory keeps its pending review', async (t) => {
   const { pctx } = await pendingDream(t, 'run-stat-permission');
-  const pending = pctx.state.snapshot().shadowPending;
+  const pending = pctx.state.snapshot().dreamPending[0];
   const stat = fs.stat;
   fs.stat = async (file, ...args) => {
     if (file === pending.dir) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
@@ -211,7 +211,7 @@ test('an inaccessible shadow directory keeps its pending review', async (t) => {
   };
   try {
     assert.equal(await pctx.state.dropStaleShadowPending(), false);
-    assert.equal(pctx.state.snapshot().shadowPending.runId, pending.runId);
+    assert.equal(pctx.state.snapshot().dreamPending[0].runId, pending.runId);
   } finally {
     fs.stat = stat;
   }
@@ -221,7 +221,7 @@ test('cleanup rechecks a missing directory after acquiring the state lock', asyn
   const env = await toolsEnv(t);
   const state = env.pctx.state;
   const pending = { runId: 'run-recreated-directory', dir: path.join(env.tmp, 'recreated-shadow'), createdAt: 1 };
-  await state.setShadowPending(pending);
+  await state.enqueueDreamPending(pending);
   const readForMutation = state._readForMutation;
   state._readForMutation = async function () {
     const fresh = await readForMutation.call(this);
@@ -230,7 +230,7 @@ test('cleanup rechecks a missing directory after acquiring the state lock', asyn
   };
   try {
     assert.equal(await state.dropStaleShadowPending(), false);
-    assert.equal(state.snapshot().shadowPending.runId, pending.runId);
+    assert.equal(state.snapshot().dreamPending[0].runId, pending.runId);
   } finally {
     state._readForMutation = readForMutation;
   }
@@ -240,11 +240,12 @@ test('retired memories cannot consume the selector candidate budget', async (t) 
   const env = await toolsEnv(t, { recallMode: 'model', autoRecallWholeStore: false, recallMaxCandidates: 1 });
   const retired = await env.pctx.store.saveEntry({
     name: 'Rollback deployment', type: 'project', description: 'Rollback deployment method',
-    content: 'STATUS: superseded\nOld approach.',
+    content: 'Old approach.',
+    lifecycle: { status: 'superseded' },
   });
   const current = await env.pctx.store.saveEntry({
     name: 'Recovery method', type: 'project', description: 'How to recover',
-    content: 'STATUS: current\nUse the stable backup to roll back.',
+    content: 'Use the stable backup to roll back.',
   });
   let hook;
   let offered = '';
@@ -257,7 +258,7 @@ test('retired memories cannot consume the selector candidate budget', async (t) 
     agent: {}, agentCtx: { on: (_event, callback) => { hook = callback; } },
     runtime: { ctx: env.host, forAgent: () => env.pctx }, config: () => env.config,
   });
-  const messages = [{ role: 'user', id: 'message-1', content: [{ type: 'text', text: 'Rollback deployment' }] }];
+  const messages = [{ role: 'user', source: { kind: 'user' }, id: 'message-1', content: [{ type: 'text', text: 'Rollback deployment' }] }];
   const result = await hook({ messages }, async () => ({ kind: 'enter', messages }));
   assert.ok(!offered.includes(retired.file));
   assert.ok(offered.includes(current.file));

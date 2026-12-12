@@ -8,15 +8,11 @@
  */
 import { createHash } from 'node:crypto';
 import { eventText, isInjectedEvent, summarizeToolOutput } from './citation.js';
-import { isErrorResult, isMemoryToolName, localDate, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { isErrorResult, isMemoryToolName, localDate, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
-
-function oneLine(value, max = 160) {
-  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
 
 function sortedJson(value) {
   if (Array.isArray(value)) return value.map(sortedJson);
@@ -26,11 +22,8 @@ function sortedJson(value) {
 
 function invocationOf(call) {
   const name = textOf(call?.data?.name);
-  let args = call?.data?.arguments ?? call?.data?.args;
-  if (typeof args === 'string' && args.trimStart().startsWith('{')) {
-    try { args = JSON.parse(args); } catch { return { name, command: '', key: '' }; }
-  }
-  const command = typeof args === 'string' ? args : textOf(args?.command ?? args?.cmd);
+  const args = parseToolArguments(call);
+  const command = toolCommandOf(args);
   const key = name && args != null ? JSON.stringify([name, sortedJson(args)]) : '';
   return { name, key, command: command.length <= 2048 && scanSecrets(command).matches.length === 0 ? command.trim() : '' };
 }
@@ -48,16 +41,15 @@ export function physicalToolResults(events, { minSeq = 0, createdAt = 0 } = {}) 
   for (const event of events) {
     if (!Number.isSafeInteger(event?.seq) || isInjectedEvent(event)) continue;
     if (event.type === 'tool/call') {
-      const id = toolCallIdOf(event) || textOf(event.data?.id);
+      const id = toolCallIdOf(event);
       if (id) calls.set(id, event);
       continue;
     }
     if (event.type !== 'tool/result' || event.seq < minSeq) continue;
     const call = calls.get(toolCallIdOf(event));
     const { name, command, key } = invocationOf(call?.seq < event.seq ? call : undefined);
-    const resultName = event.data?.name ?? event.data?.toolName ?? event.data?.message?.toolName;
-    if (isMemoryToolName(name) || isMemoryToolName(resultName)) continue;
-    const code = toolResultExitCode(event);
+    if (isMemoryToolName(name)) continue;
+    const code = toolResultExitCode(event, { ran: Boolean(command) });
     const failed = isErrorResult(event) || (Number.isSafeInteger(code) && code !== 0);
     if (!failed && !Number.isSafeInteger(code)) continue;
     const exitCode = Number.isSafeInteger(code) ? code : null;

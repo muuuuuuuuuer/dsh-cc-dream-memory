@@ -15,7 +15,7 @@ const update = (env, file, content, caller = exec) =>
 const read = (env, file) => env.definitions.get('memory_read').execute({ file }, exec);
 
 function cite(env, ...quotes) {
-  const events = quotes.map((text, index) => ({ seq: index + 1, type: 'user/message', data: { content: [{ type: 'text', text }] } }));
+  const events = quotes.map((text, index) => ({ seq: index + 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } }));
   env.host.services.sessionQuery = {
     filterSessions: async () => [{ header: { id: 'fixture-source', cwd: env.workspaceDir } }],
     listEvents: async () => events,
@@ -108,7 +108,7 @@ test('a corrected memory can be recalled again in the same session', async (t) =
   attachRecall({ agent: exec.agent, agentCtx: { on: (_, fn) => { hook = fn; } },
     runtime: env.runtime, config: () => env.runtime.config });
   const step = async (id) => {
-    const messages = [{ id, role: 'user', content: [{ type: 'text', text: 'When to release?' }] }];
+    const messages = [{ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'When to release?' }] }];
     return (await hook({ messages }, async () => ({ kind: 'enter', messages }))).messages;
   };
   assert.match((await step('one')).at(-1).content[0].text, /Friday/);
@@ -120,8 +120,8 @@ for (const cutoff of ['max-tokens', 'max-turns']) {
   test('extractor preserves unread work after ' + cutoff, async (t) => {
     const env = await toolsEnv(t, { autoExtract: true });
     env.host.services.sessionQuery.readSession = async () => ({ events: [
-      { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember that we run a release review every Thursday before noon.' }] } },
-      { seq: 2, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember that my reports always start with next steps.' }] } },
+      { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember that we run a release review every Thursday before noon.' }] } },
+      { seq: 2, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember that my reports always start with next steps.' }] } },
     ] });
     if (cutoff === 'max-tokens') {
       env.host.services.llm.stream = () => streamOf([{ type: 'finish', reason: { kind: cutoff } }]);
@@ -151,14 +151,14 @@ test('Dream source pages omit injected text and exclude it from citation checks'
   const source = env.host.dreamSourcePages.join('\n');
   assert.match(source, /Check the release notes/u);
   assert.doesNotMatch(source, /French/u);
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 test('switch holds the same lock as ordinary writes and rollback preserves other pages', async (t) => {
   const env = await toolsEnv(t);
   const a = await save(env, 'A', 'Original A.');
   const b = await save(env, 'B', 'Original B.');
   const { prepareShadow, switchShadow } = await import('../src/dream-shadow.js');
-  const { shadowStore, base } = await prepareShadow({ ...env.pctx, config: env.runtime.config });
+  const { shadowStore, base } = await prepareShadow({ ...env.pctx, config: env.runtime.config, runId: 'shadow-run' });
   await shadowStore.writeRawEntry(a.file, { body: 'Dream A.' });
   const readShadow = shadowStore.readEntry.bind(shadowStore);
   let sharedLockHeld = false;
@@ -235,7 +235,7 @@ test('manual merge detects a changed source and rolls back its other changes', a
 
 test('Dream estimate loads no logs', async (t) => {
   const env = await toolsEnv(t);
-  const events = [1, 20].map(seq => ({ seq, type: 'user/message', data: { content: [{ type: 'text', text: 'Message ' + seq }] } }));
+  const events = [1, 20].map(seq => ({ seq, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Message ' + seq }] } }));
   let loads = 0;
   env.host.services.sessionQuery = {
     filterSessions: async () => Array.from({ length: 24 }, (_, i) => ({ header: { id: 's' + i, createdAt: i, cwd: env.workspaceDir } })),
@@ -262,7 +262,7 @@ test('a rejected extraction update keeps the input eligible for retry', async (t
   const env = await toolsEnv(t, { autoExtract: true });
   const { file } = await save(env, 'Release', 'Release Thursday.');
   env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'Remember this correction: from now on the project releases only on Monday.' }] } },
+    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember this correction: from now on the project releases only on Monday.' }] } },
   ] });
   model(env, [[['memory_update', { file, old_text: 'Release Sunday.', content: 'Release Monday.', citations: [{ seq: 1, quote: 'the project releases only on Monday' }] }]]]);
   const run = () => runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
@@ -275,7 +275,7 @@ test('merge preserves active sections after a source with history', async (t) =>
   const env = await toolsEnv(t);
   const a = await save(env, 'A', 'New fact A.\n\n## History\n\n- Superseded: Old fact A.');
   const b = await save(env, 'B', 'Current fact B.');
-  const retired = await save(env, 'Retired', 'STATUS: retired\nHistorical fact C.');
+  const retired = await env.pctx.store.saveEntry({ name: 'Retired', content: 'Historical fact C.', type: 'project', lifecycle: { status: 'retired' } });
   const service = env.mods.status.createStatusService(env.runtime);
   const merged = await service.mergeFiles(env.pctx, {
     files: [a.file, b.file, retired.file], type: 'project', name: 'Merged',
@@ -297,14 +297,14 @@ test('Dream refuses a fact change that has no citation', async (t) => {
   model(env, [[['memory_write', { file, body: 'Friday.' }]]]);
   const pending = await dream(env);
   assert.notEqual(pending.ready, true);
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   assert.equal(await body(env, file), 'Thursday.');
 });
 
 test('deferring a sourced Dream keeps the reviewed session eligible without rejecting its proposal', async (t) => {
   const env = await toolsEnv(t);
   const quote = 'The project now releases on Monday.';
-  const event = { seq: 4, type: 'user/message', data: { content: [{ type: 'text', text: quote }] } };
+  const event = { seq: 4, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: quote }] } };
   env.host.services.sessionQuery = {
     filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir } }],
     listEvents: async () => [event],
@@ -330,7 +330,7 @@ test('automatic extraction resumes within a long event and reaches the final sho
   const env = await toolsEnv(t, { autoExtract: true, autoExtractMaxChars: 2000 });
   const text = 'a'.repeat(3300) + ' Last clue: Friday.';
   env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text }] } },
+    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } },
   ] });
   const requests = model(env, []);
   const run = () => runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
@@ -349,7 +349,7 @@ test('a cited rewrite reaches review with its evidence bound to the page revisio
   const [citations] = cite(env, 'We now release on Monday.');
   model(env, [[['memory_write', { file, body: 'We now release on Monday.', citations }]]]);
   assert.equal((await dream(env)).ready, true);
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.equal(pending.evidence.length, 1);
   assert.equal(pending.evidence[0].revision, pending.proofs[0].revision);
   assert.equal(pending.evidence[0].role, 'user');

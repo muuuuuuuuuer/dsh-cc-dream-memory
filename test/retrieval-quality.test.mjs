@@ -88,28 +88,28 @@ test('explicit search indexes sources/category and uses corpus IDF to surface ra
       type: 'project',
       name: `Staging deploy check ${i}`,
       description: 'Routine staging deploy check and verification',
-      body: 'STATUS: current\nStandard staging deploy check runs every week.',
+      body: 'Standard staging deploy check runs every week.',
     });
   }
   await store.writeRawEntry('project_pollen.md', {
     type: 'project',
     name: 'Pollen gate',
     description: 'Gate recovery note',
-    body: 'STATUS: current\nOn POLLEN_GATE_STALE rebuild the manifest.',
+    body: 'On POLLEN_GATE_STALE rebuild the manifest.',
   });
   await store.writeRawEntry('project_anchored.md', {
     type: 'project',
     name: 'Gateway settings',
     description: 'Default ingress behavior',
     sources: ['src/edge-settings.js#DEFAULT_ROUTE'],
-    body: 'STATUS: current\nKeep the ingress aligned with the workspace constant.',
+    body: 'Keep the ingress aligned with the workspace constant.',
   });
   await store.writeRawEntry('wiki_triage.md', {
     type: 'wiki',
     name: 'Incident handbook',
     description: 'Step-by-step response workflow',
     wiki: { category: 'troubleshooting', hub: true, cited: ['project_pollen.md'] },
-    body: 'STATUS: current\nFollow the triage checklist.',
+    body: 'Follow the triage checklist.',
   });
 
   const rareHits = await store.search('staging deploy check POLLEN_GATE_STALE', { currentOnly: true, limit: 3 });
@@ -129,21 +129,21 @@ test('rankForQuery boosts 1-hop Wiki/cited neighbors, caps synonym flooding, and
       type: 'project',
       name: `Deploy release publish ${i}`,
       description: '发布 部署 上线 deploy release rollout publish checklist',
-      body: 'STATUS: current\nDeploy release rollout ship publish 发布 部署 上线.',
+      body: 'Deploy release rollout ship publish 发布 部署 上线.',
     });
   }
   await store.writeRawEntry('project_heron_raw.md', {
     type: 'project',
     name: 'Heron error observation',
     description: 'Exact HERON-503 purge command',
-    body: 'STATUS: current\nWhen HERON-503 fires, run `heron-cache purge --scope=edge-manifest`.',
+    body: 'When HERON-503 fires, run `heron-cache purge --scope=edge-manifest`.',
   });
   await store.writeRawEntry('wiki_heron_guide.md', {
     type: 'wiki',
     name: 'Heron operator handbook',
     description: 'End-to-end Heron rollout verification and escalation guide',
     wiki: { category: 'operations', hub: true, cited: ['project_heron_raw.md'] },
-    body: 'STATUS: current\nSee [[project_heron_raw]] for exact purge flags and verify edge health after rollout.',
+    body: 'See [[project_heron_raw]] for exact purge flags and verify edge health after rollout.',
   });
 
   const entries = (await store.listEntries('project', { currentOnly: true }))
@@ -171,7 +171,6 @@ test('recall preserves direct note caveats omitted by Wiki, normalizes selector 
     name: 'Lock force clear',
     description: 'HERON-409 lock clearing rule',
     body: [
-      'STATUS: current',
       'On HERON-409 run `heron-lock clear --owner ci-bot --force`.',
       'Caveat: Never force-unlock when held by an individual engineer; ping #heron-ops first.',
     ].join('\n'),
@@ -181,13 +180,13 @@ test('recall preserves direct note caveats omitted by Wiki, normalizes selector 
     name: 'Lock guide',
     description: 'Use for HERON-409 lock contention',
     wiki: { cited: ['project_lock_note.md'], category: 'ops' },
-    body: 'STATUS: current\nOn HERON-409 run `heron-lock clear --owner ci-bot --force`.',
+    body: 'On HERON-409 run `heron-lock clear --owner ci-bot --force`.',
   });
   await store.writeRawEntry('project_receipt_parser.md', {
     type: 'project',
     name: 'Receipt wire contract',
     description: 'Mobile receipt parser contract',
-    body: 'STATUS: current\nThe parser calls `billing.parseReceiptWindow()` to read the receipt deadline.',
+    body: 'The parser calls `billing.parseReceiptWindow()` to read the receipt deadline.',
   });
 
   const runRecall = async (query, streamImpl) => {

@@ -37,14 +37,15 @@ import {
   retrievalTokens,
 } from './retrieval-terms.js';
 import { expandQueryTerms } from './recall-aliases.js';
-import { scanSecrets, secretScanDecision } from './secrets.js';
+import { scanSecrets } from './secrets.js';
 import { resolveModel, streamText, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
 import { wikiNoteSources } from './wiki-citations.js';
-import { contentToText, isMemoryToolName, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
-import { declaredEnvironments, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED } from './memory-applicability.js';
-import { recalledEvidence, recallOutcomesForContext, recallOutcomeWeight, recallUserKey } from './recall-outcomes.js';
+import { contentToText, EDIT_TOOL_RE, exitCodeOf, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf } from './dream-session-text.js';
+import { declaredEnvironments, environmentBits, environmentName, environmentsIn, environmentConflict, evaluateApplicability, memoryUseRules, PRODUCTION, STAGING, UNRESTRICTED, useLine, useOf } from './memory-applicability.js';
+import { pendingCounterexamples, recalledEvidence, recallOutcomesForContext, recallOutcomeWeight, recallUserKey, runsRecalledCommand } from './recall-outcomes.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { lookupToolEvidence } from './tool-evidence.js';
+import { sourceFieldsOf } from './store.js';
+import { lastRecoveryFor, lookupToolEvidence } from './tool-evidence.js';
 import { isDelegated } from './session-kind.js';
 
 /** `source.kind` of attached memories; Dream ignores it like any injected context. */
@@ -63,6 +64,8 @@ const DEFAULT_MAX_CANDIDATES = 200;
 const QUERY_MAX_CHARS = 4_000;
 const FOLLOW_UP_CONTEXT_CHARS = 600;
 const FAILURE_RECALL_MAX_CHARS = 2_000;
+/** Each new, different failure of one turn may bring notes once more, this many times. */
+const MAX_FAILURE_RECALLS = 3;
 const FAILURE_OUTPUT_WINDOW = 1_600;
 const FOLLOW_UP = /(?:^\s*(?:and|also|what about|how about|why did it|where is it)\b|\b(?:that|those|same|previous)\b|那条|那个|那一步|那几|刚才|前面|上面|同样|这个|这些|它的|具体命令|还有吗|然后呢|那.+呢[？?]?$|^[^，。？！?!]{1,12}呢[？?]?$)/iu;
 const MANIFEST_DESCRIPTION_CHARS = 160;
@@ -106,14 +109,6 @@ function clippedRecallKey(entry, match) {
 /** The currentness marker and predicate live with the body rules. */
 export { currentBody, isCurrentPage, memoryStatusOf };
 
-function factEnvironment(fact) {
-  const heading = environmentsIn(fact.heading);
-  if (heading && heading !== UNRESTRICTED) return heading;
-  const text = fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text;
-  if (CAVEAT_LINE.test(text) && !/^(?:Applies when|适用条件|何时适用)/iu.test(text)) return 0;
-  return environmentsIn(text);
-}
-
 const PASSAGE_BREAK = /^\s*(?:$|#{1,6}\s)/u;
 
 /** Find the source paragraph and any trailing caveats in its section. */
@@ -143,11 +138,12 @@ function matchedPassage(lines, match) {
   return { start, end, text: match.heading ? `### ${match.heading}\n${excerpt}` : excerpt };
 }
 
-/** Section heading of one attached memory. */
+/** Section heading of one attached memory, then its use fields on one line. */
 function recallHeader(item) {
   const updated = typeof item?.modified === 'string' && item.modified !== '' ? ` (updated ${item.modified.slice(0, 10)})` : '';
   const meter = item?.outcomeMeter ? ` ${item.outcomeMeter}` : '';
-  return `## ${item?.scope ? `${item.scope}/` : ''}${String(item?.file ?? '')}${updated}${meter}`;
+  const use = item?.verifyFirst ? '' : useLine(memoryUseRules('', item?.frontmatter));
+  return `## ${item?.scope ? `${item.scope}/` : ''}${String(item?.file ?? '')}${updated}${meter}${use ? `\n${use}` : ''}`;
 }
 
 /** Clip raw body text to a character budget, leaving the read-more pointer. */
@@ -217,7 +213,7 @@ export function buildRecallText(items, { maxChars = DEFAULT_MAX_CHARS, attached,
   const cap = Number.isFinite(capValue) && capValue >= 0 ? Math.trunc(capValue) : DEFAULT_MAX_CHARS;
   if (Array.isArray(attached)) attached.length = 0;
   const present = (Array.isArray(items) ? items : [])
-    .filter((item) => typeof item?.body === 'string' && item.body.trim() !== '' && isCurrentPage(item.body))
+    .filter((item) => typeof item?.body === 'string' && item.body.trim() !== '' && isCurrentPage(item))
     .map((item) => ({ item, header: escapeRecallTags(recallHeader(item)), body: escapeRecallTags(currentBody(item.body)) }))
     .filter(({ body }) => body.trim() !== '');
   if (present.length === 0 || cap === 0) return '';
@@ -374,6 +370,7 @@ async function readRecallItem(store, entry) {
       project: entry.project,
       modified: typeof entry.modified === 'string' ? entry.modified : '',
       body: read.body,
+      frontmatter: useOf(read.frontmatter),
       citedNotes: wikiNoteSources(entry.cited),
       ...(entry.type === 'wiki' ? { applicability: manifestDescription(entry, MANIFEST_DESCRIPTION_CHARS) } : {}),
       revision: read.revision ?? entry.revision,
@@ -406,24 +403,14 @@ function bodyQueryTerms(terms) {
 function fastRecallCondition(query) {
   const queryTerms = new Set(bodyQueryTerms([...tokenize(query)]));
   const observed = declaredEnvironments(query);
-  const postExclusion = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
-  const prefixExclusion = /(?:\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上))[^,;。.；)]*/giu;
+  // A note limited to some environments waits until the task names one of them;
+  // other conditions in its `Applies when:` line are matched by words.
   return ({ useRules }) => {
+    const env = environmentBits(useRules?.env);
+    if (env && (!observed || (observed & ~env))) return false;
     if (!useRules?.appliesWhen) return true;
-    const clauses = useRules.multiAppliesWhen ?? [useRules.appliesWhen];
-    return clauses.some((clause) => {
-      const scope = declaredEnvironments(clause);
-      const positiveClause = clause.replace(postExclusion, ' ').replace(prefixExclusion, ' ');
-      const hasEnvironment = Boolean(scope || /非(?:生产|生產|线上|線上)/u.test(clause));
-      const required = declaredEnvironments(positiveClause);
-      if (hasEnvironment && !observed) return false;
-      if (required && (observed & ~required)) return false;
-      if (evaluateApplicability({ appliesWhen: clause }, { query, observedEnvironment: observed }).verdict === 'scope-mismatch') return false;
-      // With a known environment, also look for any other named condition.
-      const text = positiveClause.replace(/\b(?:only|staging|stage environment|pre[- ]?prod(?:uction)?|prod(?:uction)?|preview|local(?:host| development| environment)?|component)\b|仅限|只在|只限|预发布|预生产|預發佈|預生產|生产|生產|线上|線上|预览环境|預覽環境|本地|组件/giu, ' ');
-      const terms = bodyQueryTerms([...tokenize(text)]);
-      return terms.length ? terms.some((term) => queryTerms.has(term)) : hasEnvironment;
-    });
+    const terms = bodyQueryTerms([...tokenize(useRules.appliesWhen)]);
+    return terms.length === 0 || terms.some((term) => queryTerms.has(term));
   };
 }
 
@@ -704,18 +691,8 @@ export function rankForQuery(entries, query) {
 /** `null` allows metadata-only recall; `undefined` means every match was shown. */
 function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0, groups = []) {
   const facts = entry.facts ?? [];
-  const scoped = scope === STAGING || scope === PRODUCTION;
-  const scopes = scoped ? facts.map(factEnvironment) : [];
-  const incompatible = new Set(scopes.flatMap((environment, index) =>
-    environmentConflict(scope, environment) ? [facts[index].paragraphStart] : []));
-  // A paragraph with both environments can describe a comparison or a caveat.
-  // Keep it whole, and score its individual facts against the requested scope.
-  for (const [index, fact] of facts.entries()) {
-    if (scopes[index] & scope) incompatible.delete(fact.paragraphStart);
-  }
-  const onlyOppositeScope = scoped && !scopes.some((environment) => environment & scope)
-    && (incompatible.size > 0 || environmentConflict(scope, environmentsIn(`${entry.name} ${entry.description}`)));
-  if (onlyOppositeScope) return false;
+  // The note's own fields say where it applies; its prose is not read for that.
+  if ((scope === STAGING || scope === PRODUCTION) && environmentConflict(scope, environmentBits(entry.env))) return false;
   const aliasFlat = groups.length > 0 ? groups.flat() : expanded;
   const allTerms = termOverlap(wanted, entry.bodyTerms) > 0 ? wanted
     : termOverlap(aliasFlat, entry.bodyTerms) > 0 ? aliasFlat : [];
@@ -725,13 +702,12 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
   let hasSeenMatch = false;
   const factTokens = facts.map((fact) => retrievalTokens(fact.text));
   for (const [index, fact] of facts.entries()) {
-    if (incompatible.has(fact.paragraphStart)) continue;
     const exactScore = termOverlap(allTerms, factTokens[index], 1, idf);
     if (exactScore === 0) continue;
     const aliasBonus = groups.length > 0
       ? conceptGroupOverlap(groups, factTokens[index], 0.35, idf)
       : termOverlap(expanded, factTokens[index], 0.35, idf);
-    const overlap = (scopes[index] === scope && scoped ? exactScore * 2 : exactScore) + aliasBonus;
+    const overlap = exactScore + aliasBonus;
     if (overlap <= score) continue;
     if (shown.has(clippedRecallKey(entry, fact))) {
       hasSeenMatch = true;
@@ -740,7 +716,7 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
     score = overlap;
     best = index;
   }
-  if (best < 0) return hasSeenMatch ? undefined : incompatible.size ? false : null;
+  if (best < 0) return hasSeenMatch ? undefined : null;
   const match = entry.facts[best];
   // Find up to 2 complementary passages in the same note covering remaining query terms.
   const covered = new Set();
@@ -756,7 +732,7 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
     let extraScore = 0;
     let extraBest = -1;
     for (const [index, fact] of (entry.facts ?? []).entries()) {
-      if (usedParagraphs.has(fact.paragraphStart) || incompatible.has(fact.paragraphStart)) continue;
+      if (usedParagraphs.has(fact.paragraphStart)) continue;
       if (shown.has(clippedRecallKey(entry, fact))) continue;
       const overlap = termOverlap(remaining, factTokens[index], 1, idf);
       if (overlap <= extraScore) continue;
@@ -794,7 +770,6 @@ function matchExcerpt(entry, wanted, shown, expanded = [], idf = null, scope = 0
     line: match.line,
     paragraphStart: match.paragraphStart,
     heading: match.heading,
-    ...(incompatible.size ? { excerptOnly: true } : {}),
     excerpt: [text, condition].filter(Boolean).join(' ').replace(/\s+/gu, ' '),
     ...(extraMatches.length > 0 ? { extraMatches } : {}),
   };
@@ -1101,8 +1076,7 @@ function fitQuery(text, limit) {
 
 function lastUserQuery(messages) {
   if (!Array.isArray(messages)) return null;
-  const utterances = messages.filter((message) => message?.role === 'user'
-    && (message.source?.kind === undefined || message.source.kind === 'user'));
+  const utterances = messages.filter((message) => message?.role === 'user' && message.source?.kind === 'user');
   const message = utterances.at(-1);
   const textOf = (value) => (Array.isArray(value?.content) ? value.content : [])
     .filter((block) => block?.type === 'text' && typeof block.text === 'string')
@@ -1116,30 +1090,24 @@ function lastUserQuery(messages) {
     scope: environmentsIn(text) || environmentsIn(previous) };
 }
 
-const EDIT_TOOL_RE = /^(?:fs_(?:write|edit|replace|patch)|apply_patch)$/iu;
 const HEADER_RULE_LINE_RE = /^\s*(?:[-*]\s+)?(?:Memory kind|Applies when|Verify with|记忆类型|适用条件|核实方式)\s*[:：]/iu;
 
-function failureRecallMatch(entry, match, matchesFailure, scope) {
+function failureRecallMatch(entry, match, matchesFailure) {
   const facts = entry.facts ?? [];
   const byParagraph = new Map();
   for (const fact of facts) {
     if (!byParagraph.has(fact.paragraphStart)) byParagraph.set(fact.paragraphStart, []);
     byParagraph.get(fact.paragraphStart).push(fact);
   }
-  const compatibleParagraph = (paraFacts) => paraFacts.every((fact) => {
-    const env = factEnvironment(fact);
-    return !env || !environmentConflict(scope, env);
-  });
   const ownText = (fact) => (fact.heading ? fact.text.slice(fact.heading.length + 3) : fact.text);
   const isRuleOnly = (paraFacts) => paraFacts.length > 0 && paraFacts.every((fact) => HEADER_RULE_LINE_RE.test(ownText(fact)));
   const primaryFacts = byParagraph.get(match.paragraphStart) ?? [];
   const primaryIsRuleOnly = isRuleOnly(primaryFacts);
-  // With no section for another environment, the note can be sent whole.
-  const wholeProse = [...byParagraph.values()].every(compatibleParagraph);
+  // A note has one environment scope, checked before this point, so it can be sent whole.
+  const wholeProse = true;
   const companions = [];
   for (const [paraStart, paraFacts] of byParagraph) {
     if (paraStart === match.paragraphStart) continue;
-    if (!compatibleParagraph(paraFacts)) continue;
     // A heading naming the error would make every paragraph under it match; the paragraph itself must.
     const hit = paraFacts.find((fact) => matchesFailure({ ...fact, text: ownText(fact) }));
     if (hit) companions.push({ fact: hit, hasFailureHit: true, paraFacts });
@@ -1164,31 +1132,35 @@ function failureRecallMatch(entry, match, matchesFailure, scope) {
 
 function toolCallScope(data) {
   if (!data || EDIT_TOOL_RE.test(data.name ?? '')) return 0;
-  let args = data.arguments ?? data.args;
-  if (typeof args === 'string' && args.trimStart().startsWith('{')) {
-    try { args = JSON.parse(args); } catch { return 0; }
-  }
+  const args = parseToolArguments({ data });
   if (typeof args === 'string') return environmentsIn(args);
   if (!args || typeof args !== 'object') return 0;
-  const parts = [args.environment, args.env, args.target, args.lane, args.command, args.cmd]
+  const parts = [args.environment, args.env, args.target, args.lane, args.command]
     .filter((value) => typeof value === 'string' && value.length > 0 && value.length <= 2_000);
   return parts.length > 0 ? environmentsIn(parts.join(' ')) : 0;
+}
+
+/** The shell command of a tool call, when it has one. */
+function toolCallCommand(data) {
+  const args = parseToolArguments({ data });
+  const command = toolCommandOf(args);
+  return command.length <= 2_000 ? command.trim() : '';
 }
 
 function failureRecallSignal(event, toolInfo, turn) {
   const tool = typeof toolInfo === 'string' ? toolInfo : toolInfo?.name ?? '';
   const callScope = typeof toolInfo === 'object' ? (toolInfo?.scope ?? 0) : 0;
   const data = event.data;
-  const result = data.message ?? data;
+  const result = data.message ?? {};
   const content = contentToText(result.content);
   const sample = content.length <= FAILURE_OUTPUT_WINDOW * 2 ? content
     : `${content.slice(0, FAILURE_OUTPUT_WINDOW)}\n${content.slice(-FAILURE_OUTPUT_WINDOW)}`;
   if (/\[killed by signal:|\[sandbox: file access denied/iu.test(sample)) return null;
-  const exitCode = toolResultExitCode({ data: { content: sample } });
+  const exitCode = exitCodeOf({ content: sample });
   const errorLine = sample.split(/\r?\n/u).find((line) =>
     /^\s*(?:\[error\]|error(?:\s|:)|failed(?:\s|:)|(?:[A-Za-z]{2,}(?:Error|Exception))\s*:)/iu.test(line));
   const exception = errorLine?.match(/^\s*([A-Za-z]{2,}(?:Error|Exception))\s*:/u)?.[1];
-  const isError = result.isError === true || data.isError === true || result.error != null || data.error != null;
+  const isError = result.isError === true || data.error != null;
   const nonzero = Number.isSafeInteger(exitCode) && exitCode !== 0;
   if (!isError && !nonzero && (!errorLine || exitCode === 0)) return null;
   if (scanSecrets(sample).matches.length) return null;
@@ -1206,7 +1178,9 @@ function failureRecallSignal(event, toolInfo, turn) {
   const query = [fresh.map((id) => id.toUpperCase()).join(' '), exception,
     nonzero ? `exit code ${exitCode}` : '', tool, scopeLabel].filter(Boolean).join(' ');
   const signature = `${query}|${scope}`;
-  return { query, scope, signature, identifiers: fresh, exitCode: nonzero ? exitCode : undefined, exception, seq: event.seq, callId: toolCallIdOf(event) };
+  return { query, scope, signature, identifiers: fresh, exitCode: nonzero ? exitCode : undefined, exception, seq: event.seq, callId: toolCallIdOf(event),
+    command: typeof toolInfo === 'object' ? toolInfo?.command ?? '' : '',
+    ...(errorLine ? { errorLine: errorLine.replace(/\s+/gu, ' ').trim().slice(0, 160) } : {}) };
 }
 
 /**
@@ -1233,11 +1207,11 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
     if (['tool/call', 'tool/result'].includes(event.type) && Number.isSafeInteger(event.seq)) {
       activeTurn.lastToolSeq = Math.max(activeTurn.lastToolSeq ?? -1, event.seq);
     }
-    if (activeTurn.attempted) return;
+    if (activeTurn.attempts >= MAX_FAILURE_RECALLS) return;
     if (event.type === 'tool/call') {
-      const id = toolCallIdOf(event) || data.id;
+      const id = toolCallIdOf(event);
       if (typeof id === 'string' && /^[a-z][a-z0-9_-]{0,63}$/iu.test(data.name ?? '') && !isMemoryToolName(data.name)) {
-        activeTurn.tools.set(id, { name: data.name, scope: toolCallScope(data) });
+        activeTurn.tools.set(id, { name: data.name, scope: toolCallScope(data), command: toolCallCommand(data) });
       }
     } else if (event.type === 'tool/result') {
       const id = toolCallIdOf(event);
@@ -1315,10 +1289,10 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       if (turn && turn.key !== lastTurn) {
         lastTurn = turn.key;
         const sameHostTurn = Number.isSafeInteger(payload.turn) && activeTurn?.hostTurn === payload.turn;
-        const attempted = sameHostTurn && activeTurn.attempted === true;
+        const attempts = sameHostTurn ? activeTurn.attempts ?? 0 : 0;
         const seenFailures = sameHostTurn ? (activeTurn.seenFailures ?? new Set()) : new Set();
         activeTurn = effective.recallAfterToolFailure !== false && Number.isSafeInteger(payload.turn) && Number.isSafeInteger(payload.step)
-          ? { ...turn, hostTurn: payload.turn, openingStep: payload.step, tools: new Map(), attempted, seenFailures } : undefined;
+          ? { ...turn, hostTurn: payload.turn, openingStep: payload.step, tools: new Map(), attempts, seenFailures } : undefined;
         if (activeTurn && stopEvents === null) stopEvents = agentCtx.on('session/event', observeToolEvent) ?? (() => {});
         ({ query, scope } = turn);
       } else {
@@ -1326,7 +1300,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           activeTurn = undefined;
           return decision;
         }
-        if (!activeTurn?.failure || activeTurn.attempted || payload.step <= activeTurn.openingStep) return decision;
+        if (!activeTurn?.failure || activeTurn.attempts >= MAX_FAILURE_RECALLS || payload.step <= activeTurn.openingStep) return decision;
         failure = activeTurn.failure;
         activeTurn.failure = undefined;
         activeTurn.seenFailures.add(failure.signature);
@@ -1401,6 +1375,16 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         if (row.contradicted > 0) parts.push(`contradicted=${row.contradicted}`);
         return parts.length > 0 ? `[outcomes: ${parts.join(', ')}]` : '';
       };
+      // A failure or correction of this version in this environment that Dream has not reviewed:
+      // the note is then offered for verification first, from the first such failure on.
+      const unreviewedFailure = (entry) => {
+        if (entry.scope !== 'project') return null;
+        const scope = useContext.observedEnvironment ?? declaredEnvironments(useContext.query);
+        const environment = environmentName(scope);
+        if (!environment && scope) return null;
+        return pendingCounterexamples(feedbackRows[entry.file], entry.revision)
+          .findLast((item) => !item.earlier && (item.environment ?? '') === environment) ?? null;
+      };
       const seen = (key) => shown.has(key);
       const selectionShown = new Set(shown);
       const failureIds = new Set(failure?.identifiers);
@@ -1408,9 +1392,9 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
       const failureExit = failure?.exitCode === undefined ? null
         : new RegExp(`(?:\\bexit(?:[ _]?code| status)?|退出码)\\s*[:=：]?\\s*${failure.exitCode}(?![\\d.])`, 'iu');
       const failureException = failure?.exception && new RegExp(`\\b${failure.exception}\\b`, 'iu');
+      const ranNoteCommand = (entry) => Boolean(failure?.command) && [...(entry.useRules?.run ?? []), ...(entry.useRules?.verify ?? [])]
+        .some((command) => runsRecalledCommand(failure.command, command));
       const matchesFailure = (fact) => {
-        const applicability = factEnvironment(fact);
-        if (applicability && ((scope !== STAGING && scope !== PRODUCTION) || environmentConflict(scope, applicability))) return false;
         return failureIds.size > 0
           ? extractTechnicalIdentifiers(fact.text.toUpperCase()).some((id) => failureIds.has(id))
           : failureExit?.test(fact.text) || failureException?.test(fact.text);
@@ -1421,7 +1405,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           const labelled = { ...entry, scope, project: ctx.paths?.projectDir,
             outcomeWeight: scope === 'project' ? recallOutcomeWeight(feedbackRows[entry.file], entry.revision, useContext) : 0 };
           if (evaluateApplicability(entry.useRules, useContext).verdict === 'scope-mismatch') continue;
-          if (failure && ((failureTerms.length > 0 && !failureTerms.some((terms) => terms.every((term) => entry.bodyTerms?.has(term))))
+          // A failed command the note lists in `run` or `verify` brings the note, whatever the error text says.
+          if (failure && !ranNoteCommand(entry) && ((failureTerms.length > 0 && !failureTerms.some((terms) => terms.every((term) => entry.bodyTerms?.has(term))))
             || !entry.facts?.some(matchesFailure))) continue;
           // A cited source can change without the note changing. Allow the selector to request a recheck.
           if (entry.cited?.length || entry.sources?.length) {
@@ -1454,6 +1439,14 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         }, project);
       };
 
+      // Alongside the remedy, how the same command was fixed last time, from the recorded history.
+      const recoveryMessages = async () => {
+        const recovery = failure && runtime.ctx && !isDelegated(agent)
+          ? await lastRecoveryFor({ ctx: runtime.ctx, pctx: project, config: effective, sessionId: agent.id, command: failure.command,
+            errorLine: failure.errorLine, signal: payload.signal }).catch(() => null) : null;
+        return recovery ? [{ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `${WRAPPER_OPEN}\n${recovery}\n${WRAPPER_CLOSE}` }],
+          source: { kind: RECALL_SOURCE_KIND } }] : [];
+      };
       if (candidates.length === 0) {
         // Whole-store recall can already have delivered the remedy this turn.
         // Attribute it only when a unique current note and an exact failure
@@ -1467,12 +1460,33 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           if (delivered && !exposure.failure) rememberExecution([delivered]);
         }
         recordOutcome({ status: 'empty-pool', attached: [], offered: 0, totalCandidates: 0, omittedByBudget: 0 });
-        return finish();
+        // The note may already have gone out; the recovery is separate evidence.
+        const extra = await recoveryMessages();
+        return finish(extra.length ? { ...decision, messages: [...decision.messages, ...extra] } : decision);
       }
-      if (failure && activeTurn) activeTurn.attempted = true;
+      if (failure && activeTurn) activeTurn.attempts += 1;
       const entries = rankForQuery(candidates, query);
 
-      const attachItems = (items, warnings) => {
+      // A Wiki page has no use fields: the steps its cited notes declare are watched while it is
+      // recalled, and an outcome is recorded on the note whose step ran.
+      const citedEvidence = async (attached, known) => {
+        const have = new Set(known.map(({ file, revision }) => JSON.stringify([file, revision])));
+        const found = [];
+        for (const { item, mode } of attached) {
+          if (mode === 'pointer' || item.scope !== 'project' || !item.citedNotes?.length) continue;
+          for (const file of item.citedNotes) {
+            const note = await cachedRead({ file, scope: 'project' });
+            const recalled = note && isCurrentPage(note) ? recalledEvidence({ item: note, text: note.body, mode: 'passages' }) : null;
+            const key = recalled && JSON.stringify([file, recalled.revision]);
+            if (!recalled || (!recalled.commands.length && !recalled.edits) || have.has(key)) continue;
+            have.add(key);
+            found.push(recalled);
+          }
+        }
+        return found;
+      };
+
+      const attachItems = async (items, warnings) => {
         let notice = '';
         if (warnings.length) {
           const advisory = 'A cited source changed or could not be confirmed. Recheck before relying on these notes, including earlier recalls in this conversation. To clear it, verify the note against the current file, then call memory_update with recheckSources: true (or fix the note).';
@@ -1501,7 +1515,8 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           const files = attached.filter(({ item, mode }) => item.scope === scope && mode !== 'pointer').map(({ item }) => item.file);
           if (files.length > 0) runtime.track?.(recordRecall(ctx.paths, files));
         }
-        const evidence = attached.map(recalledEvidence).filter(Boolean);
+        const delivered = attached.map(recalledEvidence).filter(Boolean);
+        const evidence = [...delivered, ...await citedEvidence(attached, delivered)];
         if (evidence.length && (runtime.sessionFlags?.(project, agent.id)?.learn !== false)) {
           if (!failure) {
             // The step that delivered each note: actions before it were not taken on the note's advice.
@@ -1510,6 +1525,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             rememberExecution(evidence);
           }
         }
+        const extra = await recoveryMessages();
         return {
           attachedFiles: attached.map(({ item }) => refOf(item)),
           delivery: attached.map(({ item, mode }) => ({ file: refOf(item), mode })),
@@ -1518,6 +1534,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
             messages: [
               ...decision.messages,
               { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: RECALL_SOURCE_KIND } },
+              ...extra,
             ],
           },
         };
@@ -1543,16 +1560,22 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         for (const entry of ranked) {
           if (items.length >= limit) break;
           const item = await cachedRead(entry);
-          if (item === null || item.revision !== entry.revision || !isCurrentPage(item.body) || !await allowedSource(item)) continue;
+          if (item === null || item.revision !== entry.revision || !isCurrentPage(item) || !await allowedSource(entry)) continue;
           const layer = entry.scope === 'user' ? user : project;
-          const { needsReview: sourceChanged } = await layer.store.checkEntrySources(entry, {
+          const { needsReview: sourceChanged } = await layer.store.checkEntrySources(sourceFieldsOf(entry), {
             sourceRoot: project.paths?.workspaceRoot || project.paths?.projectRoot,
             wikiCorrections: layer.state?.snapshot?.().wikiCorrections ?? {},
           });
           if (entry.scope === 'project' && (entry.cited?.length || entry.sources?.length)) {
             projectSourceChecks.push({ ...entry, needed: Boolean(sourceChanged) });
           }
-          const use = evaluateApplicability(memoryUseRules(item.body), { ...useContext, sourceChanged });
+          let use = evaluateApplicability(memoryUseRules(item.body, item.frontmatter), { ...useContext, sourceChanged });
+          const failed = use.verdict === 'usable' ? unreviewedFailure(item) : null;
+          if (failed) {
+            const step = failed.action ?? failed.verification;
+            use = { verdict: 'verify-first', reason: `A recalled step of this note ${failed.block ? 'was blocked, then the unchanged command passed (exit 0)'
+              : failed.kind === 'contradicted' ? 'was corrected by the user' : 'failed'} in ${failed.environment || 'an unconfirmed environment'}${step ? `: ${JSON.stringify(step.command)}${Number.isSafeInteger(step.exitCode) ? ` exited ${step.exitCode}` : ''}` : ''}. Check that it applies before you rely on it.` };
+          }
           if (use.verdict === 'stale') {
             sourceWarnings.push({ scope: entry.scope, file: entry.file });
             continue;
@@ -1562,12 +1585,17 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           if (failure) {
             // Attach the applicable failure paragraph and any scope-compatible
             // companion procedure steps so structured notes keep their remedy.
-            if (!match || !entry.facts?.some((fact) => fact.paragraphStart === match.paragraphStart && matchesFailure(fact))) continue;
-            match = failureRecallMatch(entry, match, matchesFailure, scope);
+            if (match && entry.facts?.some((fact) => fact.paragraphStart === match.paragraphStart && matchesFailure(fact))) {
+              match = failureRecallMatch(entry, match, matchesFailure);
+            } else if (ranNoteCommand(entry)) {
+              match = undefined;
+            } else {
+              continue;
+            }
           }
           if (seen(recallKey(item)) || seen(clippedRecallKey(item, match)) || scanSecrets(currentBody(item.body)).matches.length !== 0) continue;
           const verifyFirst = use.verdict === 'verify-first'
-            ? [use.reason, use.appliesWhen && `Applies when: ${use.appliesWhen}`, use.verifyWith && `Verify with: ${use.verifyWith}`].filter(Boolean).join('\n')
+            ? [use.reason, useLine(memoryUseRules(item.body, item.frontmatter))].filter(Boolean).join('\n')
             : '';
           const outcomeMeter = formatOutcomeMeter(item);
           items.push({ ...item, match, ...(verifyFirst ? { verifyFirst } : {}), ...(outcomeMeter ? { outcomeMeter } : {}) });
@@ -1601,7 +1629,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
           });
           return finish();
         }
-        const { attachedFiles, delivery, nextDecision } = attachItems([], filteredSources);
+        const { attachedFiles, delivery, nextDecision } = await attachItems([], filteredSources);
         recordOutcome({
           offered: 0,
           totalCandidates: entries.length,
@@ -1648,7 +1676,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         for (const entry of wanted) {
           if (chosen.length >= slots) break;
           const item = await cachedRead(entry);
-          if (!item || !isCurrentPage(item.body)) continue;
+          if (!item || !isCurrentPage(item)) continue;
           const size = recallHeader(item).length + 3 + currentBody(item.body).trim().length;
           if (chars + size > maxChars / 2) continue;
           chars += size;
@@ -1724,7 +1752,7 @@ export function attachRecall({ agent, agentCtx, runtime, config, shown = new Set
         }
         if (payload?.signal?.aborted || recallDisabled(diagBase)) return decision;
         const filteredSources = sourceWarnings.filter(allowed).map(refOf);
-        const { attachedFiles, delivery, nextDecision } = attachItems(items.filter(allowed), filteredSources);
+        const { attachedFiles, delivery, nextDecision } = await attachItems(items.filter(allowed), filteredSources);
         const finalStatus = attachedFiles.length > 0 ? 'attached' : (filteredSources.length > 0 ? 'filtered-out' : failureStatus || 'no-match');
         recordOutcome({ ...diagBase, status: finalStatus, ...(failureStatus ? { reason: failureStatus } : {}), filteredSources, attached: attachedFiles, delivery }, { skipObservations: late });
         return finish(nextDecision);

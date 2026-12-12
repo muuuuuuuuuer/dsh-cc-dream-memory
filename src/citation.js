@@ -8,7 +8,8 @@
  * quote is the model's call.
  */
 import { normalizeForMatch, splitEvidenceClauses } from './dream-evidence.js';
-import { contentToText, isMemoryToolName, localDate, looksPasted, toolCallIdOf, toolResultExitCode } from './dream-session-text.js';
+import { contentToText, editedPaths, isMemoryToolName, localDate, looksPasted, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
 import { isWikiName } from './store.js';
 
@@ -26,11 +27,6 @@ const ROLE_ORDER = ['user', 'user-pasted', 'tool-result', 'assistant', 'tool-cal
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
-function oneLine(value, max) {
-  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 /** Keep the surrounding clause when the selected words omit a qualifier. */
 function citationContext(text, wanted) {
   const matching = splitEvidenceClauses(text).filter((clause) => normalizeForMatch(clause).includes(wanted));
@@ -42,19 +38,15 @@ function citationContext(text, wanted) {
 
 /** True for plugin-injected prompt material, which is not independent evidence. */
 export function isInjectedEvent(event) {
-  const data = event?.data ?? event ?? {};
-  const source = data?.message?.source ?? data?.source;
-  const kind = source?.kind;
-  return event?.type === 'system/message'
-    || (typeof kind === 'string' && kind.startsWith('plugin:'))
-    || ((event?.type === 'user/message' || (data.message ?? data).role === 'user')
-      && kind !== undefined && kind !== 'user');
+  if (event?.type === 'system/message') return true;
+  const kind = messageOf(event).source?.kind;
+  if (event?.type === 'user/message') return kind !== 'user';
+  return typeof kind === 'string' && kind.startsWith('plugin:');
 }
 
 export function eventText(event) {
   const data = event?.data ?? event ?? {};
-  const message = data.message ?? data;
-  const text = contentToText(message?.content);
+  const text = contentToText(messageOf(event).content);
   // A tool call has no text, only arguments. Dream's work view shows them, so a quote from them must hold.
   if (text === '' && event?.type === 'tool/call' && data.arguments != null) {
     return typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments);
@@ -79,7 +71,7 @@ function linkedToolCall(event, events) {
   const id = toolCallIdOf(event);
   if (id === '') return undefined;
   for (const other of events.values()) {
-    if (other?.type === 'tool/call' && other.seq < event.seq && (toolCallIdOf(other) || textOf(other?.data?.id)) === id && !isInjectedEvent(other)) return other;
+    if (other?.type === 'tool/call' && other.seq < event.seq && (toolCallIdOf(other)) === id && !isInjectedEvent(other)) return other;
   }
   return undefined;
 }
@@ -89,18 +81,13 @@ function toolOrigin(event, events) {
   const data = event?.data ?? {};
   if (event?.type === 'tool/call') return textOf(data.name);
   if (event?.type !== 'tool/result') return '';
-  const names = [data.name, data.toolName, data.message?.toolName];
-  const memoryTool = names.find(isMemoryToolName);
-  if (memoryTool) return memoryTool;
-  return textOf(linkedToolCall(event, events)?.data?.name) || names.find((name) => typeof name === 'string' && name !== '') || '';
+  return textOf(linkedToolCall(event, events)?.data?.name);
 }
 
 function commandOf(call) {
-  let args = call?.data?.arguments;
-  if (typeof args === 'string' && args.startsWith('{')) {
-    try { args = JSON.parse(args); } catch { return ''; }
-  }
-  const command = typeof args === 'string' ? args : textOf(args?.command ?? args?.cmd);
+  const args = parseToolArguments(call);
+  if (args === null) return '';
+  const command = toolCommandOf(args);
   return command.length <= 2048 && scanSecrets(command).matches.length === 0 ? command.trim().replace(/\s+/gu, ' ') : '';
 }
 
@@ -155,7 +142,7 @@ export function observedEvidenceLine(evidence) {
  *   the text a note says now (omit it where notes are not citable).
  * @returns {Promise<{evidence?:object, problem?:string}>}
  */
-export async function checkCitation(citation, { session, note, resolveNote, requireSeq = false, requireToolOrigin }) {
+export async function checkCitation(citation, { session, note, outcome, resolveNote, requireSeq = false, requireToolOrigin }) {
   const quote = oneLine(textOf(citation?.quote), MAX_QUOTE);
   const wanted = normalizeForMatch(quote);
   if (scanSecrets(quote).matches.length > 0) return { problem: 'the quote contains a sensitive passage' };
@@ -164,7 +151,18 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
   if (quote.length < minimum || wanted.length < minNormalized) {
     return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
   }
-  const requestedFile = textOf(citation?.memory_file ?? citation?.memoryFile);
+  const outcomeFile = textOf(citation?.outcome);
+  if (outcomeFile !== '') {
+    // The host's own record of how a recalled note went: counts and exit codes it saw.
+    if (!outcome) return { problem: 'outcome records cannot be cited here' };
+    const record = await outcome(outcomeFile);
+    const file = typeof record === 'object' && record ? record.file : outcomeFile;
+    const text = typeof record === 'string' ? record : record?.text ?? '';
+    if (!text) return { problem: `${outcomeFile} has no outcome record` };
+    if (!normalizeForMatch(text).includes(wanted)) return { problem: `the outcome record of ${file} does not contain the quote` };
+    return { evidence: { outcomeFile: file, quote, source: 'outcome', verified: true, role: 'host-record', ...citationContext(text, wanted) } };
+  }
+  const requestedFile = textOf(citation?.memory_file);
   if (requestedFile !== '') {
     const memoryFile = resolveNote ? await resolveNote(requestedFile) : requestedFile;
     // A page is a synthesis, not a source: citing it would let errors compound across pages.
@@ -177,11 +175,11 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     return { evidence: { memoryFile, quote, source: 'memory', verified: true, ...citationContext(sourceText, wanted),
       ...(bodyHash ? { sourceBodyHash: bodyHash } : {}) } };
   }
-  const sessionId = textOf(citation?.session_id ?? citation?.sessionId);
+  const sessionId = textOf(citation?.session_id);
   const given = citation?.seq !== undefined && citation?.seq !== null && citation?.seq !== '';
   const seq = typeof citation?.seq === 'string' && /^\d+$/u.test(citation.seq) ? Number(citation.seq) : citation?.seq;
   if (!sessionId || ((given || requireSeq) && (!Number.isSafeInteger(seq) || seq < 0))) {
-    return { problem: requireSeq ? 'a citation needs session_id and seq, or memory_file' : 'seq must be an integer when given' };
+    return { problem: requireSeq ? 'a citation needs session_id and seq, memory_file, or outcome' : 'seq must be an integer when given' };
   }
   const events = await session(sessionId);
   if (!events) return { problem: `session ${sessionId} was not offered` };
@@ -189,6 +187,8 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
     const exitCode = event.type === 'tool/result' ? toolResultExitCode(event) : undefined;
     const linkedCall = linkedToolCall(event, events);
     const toolCommand = commandOf(linkedCall);
+    // The files an edit tool changed: its result often names them only in part, or not at all.
+    const editedFiles = linkedCall ? editedPaths(linkedCall.data?.name, parseToolArguments(linkedCall)) : [];
     const toolName = toolOrigin(event, events).trim();
     const rawEventText = eventText(event);
     const role = eventRole(event);
@@ -198,6 +198,7 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
       ...(Number.isSafeInteger(exitCode) ? { exitCode } : {}),
       ...(toolName ? { toolName } : {}),
       ...(toolCommand ? { toolCommand } : {}),
+      ...(editedFiles.length ? { editedFiles } : {}),
       ...(observedOutput ? { observedOutput } : {}),
       ...(Number.isSafeInteger(event.time) ? { eventTime: event.time } : {}) } };
   };

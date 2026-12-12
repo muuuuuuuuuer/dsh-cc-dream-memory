@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isInside } from './paths.js';
 
 export const MAX_SOURCES = 10;
 /** Larger files are not read for a symbol; the check says `unknown`, never broken. */
@@ -15,11 +16,6 @@ const MAX_SYMBOL_FILE_BYTES = 1024 * 1024;
 
 function invalid(message) {
   return Object.assign(new Error(message), { code: 'INVALID_SOURCES' });
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
 function hashSnippet(text) {

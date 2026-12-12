@@ -1,6 +1,6 @@
 /**
  * Read-only data the redesigned Memory page needs: per-entry trust facts on
- * `/status` (hot set, host ledger, STATUS marker), pending-write details and
+ * `/status` (hot set, host ledger, page status), pending-write details and
  * the Dream v2 coverage carried by the plan preview.
  */
 import test from 'node:test';
@@ -15,12 +15,12 @@ async function seed(env, file, meta, body) {
   await writeFile(path.join(env.pctx.paths.memoryDir, file), memoryFile(meta, body), 'utf8');
 }
 
-test('status: entries carry ledger and STATUS trust facts', async (t) => {
+test('status: entries carry ledger and page status trust facts', async (t) => {
   const env = await httpEnv(t);
   const store = env.pctx.store;
-  await seed(env, 'project_verified.md', { name: 'Verified', type: 'project', description: 'verified' }, 'STATUS: current\nfact');
-  await seed(env, 'project_edited.md', { name: 'Edited', type: 'project', description: 'changed' }, 'STATUS: current\nold fact');
-  await seed(env, 'project_stale.md', { name: 'Stale', type: 'project', description: 'old' }, 'STATUS: stale\nold');
+  await seed(env, 'project_verified.md', { name: 'Verified', type: 'project', description: 'verified' }, 'fact');
+  await seed(env, 'project_edited.md', { name: 'Edited', type: 'project', description: 'changed' }, 'old fact');
+  await seed(env, 'project_stale.md', { name: 'Stale', type: 'project', description: 'old', status: 'retired' }, 'old');
   await seed(env, 'user_plain.md', { name: 'Plain', type: 'user', description: 'no markers' }, 'plain note');
   for (const file of ['project_verified.md', 'project_edited.md']) {
     const read = await store.readEntry(file, 'project');
@@ -29,7 +29,7 @@ test('status: entries carry ledger and STATUS trust facts', async (t) => {
       body: read.body, date: '2026-11-10', source: 'dream',
     });
   }
-  await seed(env, 'project_edited.md', { name: 'Edited', type: 'project', description: 'changed' }, 'STATUS: current\nnew fact');
+  await seed(env, 'project_edited.md', { name: 'Edited', type: 'project', description: 'changed' }, 'new fact');
 
   const status = (await callHttp(env, { path: '/status?sessionId=s1' })).json();
   assert.equal(status.ok, true);
@@ -39,8 +39,8 @@ test('status: entries carry ledger and STATUS trust facts', async (t) => {
   assert.equal(byFile['project_edited.md'].verified, null, 'an edit voids the ledger record');
   assert.equal(byFile['project_edited.md'].verifiedOutdated, true);
   assert.equal(byFile['project_stale.md'].current, false);
-  assert.equal(byFile['project_stale.md'].status, 'stale');
-  assert.equal(byFile['user_plain.md'].status, '');
+  assert.equal(byFile['project_stale.md'].status, 'retired');
+  assert.equal(byFile['user_plain.md'].status, 'current');
   assert.equal(byFile['user_plain.md'].current, true);
   assert.equal(byFile['user_plain.md'].verifiedOutdated, false);
 });
@@ -54,7 +54,7 @@ test('status: carries the UI data contract version', async (t) => {
 
 test('panel status skips Dream coverage and reuses the entry listing for the audit', async (t) => {
   const env = await httpEnv(t);
-  await seed(env, 'project_note.md', { name: 'Note', type: 'project' }, 'STATUS: current\nfact');
+  await seed(env, 'project_note.md', { name: 'Note', type: 'project' }, 'fact');
   let enumerations = 0;
   const listEntries = env.pctx.store.listEntries.bind(env.pctx.store);
   env.pctx.store.listEntries = (...args) => {

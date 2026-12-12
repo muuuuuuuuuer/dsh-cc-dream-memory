@@ -24,7 +24,7 @@ const TESTING = 'Integration tests always hit the real database.';
 const DAY = 24 * 60 * 60 * 1000;
 const event = (seq, text) => ({
   seq, type: 'user/message', time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: 'user', content: [{ type: 'text', text }] } },
+  data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text }] },
 });
 const cite = (seq, quote, session_id = 's1') => ({ session_id, seq, quote });
 const noteCite = (memory_file, quote) => ({ memory_file, quote });
@@ -72,7 +72,7 @@ async function dreamSetup(t, config = {}) {
     ...env, parent, prompts,
     child: (fn) => { play = fn; },
     run: (options = {}) => env.runtime.dream({ pctx: env.pctx, agent: env.parent ?? parent, ...options }),
-    pending: () => env.pctx.state.snapshot().shadowPending,
+    pending: () => env.pctx.state.snapshot().dreamPending[0],
   };
 }
 
@@ -527,8 +527,8 @@ test('a Wiki page and the update to its cited note share one proposal', async (t
     });
     const draft = await env.run({ noSessions: true });
     assert.equal(draft.ready, true, JSON.stringify(draft));
-    const [group] = state.snapshot().shadowPending.groups;
-    assert.equal(state.snapshot().shadowPending.groups.length, 1);
+    const [group] = state.snapshot().dreamPending[0].groups;
+    assert.equal(state.snapshot().dreamPending[0].groups.length, 1);
     assert.deepEqual([...group.files].sort(), [source, file]);
     const adopted = await env.runtime.switchDream({
       pctx: env.pctx, runId: group.id, confirm: [file, source], ...(deferNote ? { defer: [source] } : {}),
@@ -561,7 +561,7 @@ test('a confirmed note correction holds its Wiki until a cited revision is adopt
   });
   await store.writeRawEntry('project_release.md', { type: 'project', body: 'Production currently uses make release.' });
   // The only transcript has already been reviewed. The correction must create its own maintenance work.
-  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }]);
+  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true }]);
   const correct = async (content) => service.writeFile(env.pctx, {
     file: 'project_release.md', content,
     expectedHash: (await service.file(env.pctx, 'project_release.md', 'project')).expectedHash,
@@ -674,7 +674,7 @@ test('manual Dream can retry a held Wiki that an automatic review left unresolve
   const env = await dreamSetup(t);
   const { store } = env.pctx;
   await writePage(store, 'release', { cited: ['project_release.md'] });
-  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true, coverageVersion: 2 }]);
+  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true }]);
   await env.pctx.state.noteCorrected('project_release.md', { confirmed: true });
   env.child(async (invoke) => {
     await invoke('dream_read_note', { file: 'wiki_release.md' });

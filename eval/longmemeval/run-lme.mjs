@@ -142,7 +142,7 @@ async function dream(q, dir, sessions, record) {
   const reviewed = new Set();
   const sourceIds = new Set(sessions.map(({ id }) => id));
   let idle = 0;
-  const maxRuns = Math.ceil(sessions.length / runtime.config.dreamMaxTasks) + 6;
+  const maxRuns = Math.ceil(sessions.length / runtime.config.dreamMaxSessions) + 6;
   let coverage = await runtime.dreamCoverage(pctx);
   for (const session of coverage.sessions) if (session.status === 'done') reviewed.add(session.id);
   for (let attempt = 0; attempt < maxRuns; attempt += 1) {

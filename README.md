@@ -27,7 +27,7 @@ See the Cedar example run in DSH Web with DeepSeek Flash. [First-recall recordin
 
 ## What’s new in 0.33.0
 
-- **Fast recall for small memories.** With `autoRecallWholeStore` enabled and a 12,000-character budget, opening recall skips the selector when the current notes fit. Notes with explicit applicability wait for a matching task. Larger stores use model selection. Opening recall delivers whole notes or pointers.
+- **Fast recall for small memories.** With `autoRecallWholeStore` enabled and a 12,000-character budget, opening recall skips the selector when the current notes fit. Procedure notes with an `env` field or an `Applies when:` line wait for a matching task. Larger stores use model selection. Opening recall delivers whole notes or pointers.
 - **Stronger physical evidence in Dream notes.** Dream attaches verbatim host-verified quotes (`## Observed Evidence`) from tool results and user messages, tracks physical tool-event coverage, and includes separate Heron and Kestrel synthetic fixtures for evaluation.
 - **Dedicated memory tool rows in chat.** `memory_save`, `memory_update`, `memory_read`, and `memory_search` render compact native tool rows with streaming targets, expandable details, and trajectory inspect links.
 - **Global Settings tab and instant composer chip.** Configure all six memory switches and the Dream model under **Settings → Built-in plugins → Memory** even before opening a conversation. The composer Memory chip refreshes immediately after saves, toggles, or Dream reviews and jumps straight to the Memory tab when clicked.
@@ -67,8 +67,8 @@ Enable the plugin, restart DeepSeek Harness and open a new chat.
 - Start `/memory dream run --focus "CI diagnosis and verification"`. Review the evidence and accept the changes you want in **Dream**. Open accepted guides in **Wiki**. Use `/memory undo` to roll back the last switch.
 - Use `/memory session isolate on` to turn off memory use, learning and memory tools for that chat.
 - Add your own guidance under **Memory → Settings → What to remember**, like a CLAUDE.md for memory. The built-in rules are always on, and you can read them there.
-- Run `/memory export <path> --format=full` to back up plugin data, then `/memory import <path>` to restore. New backups include the curated index and withdrawals for sessions referenced by exported notes. Backups made before 0.33.0 (format v1/v2) cannot be restored. Use `/memory import ~/.claude/projects/<your-project>` to import a Claude Code memory folder.
-- Memory written by a version before 0.33.0 is not read or migrated. If the status warnings say so, install 0.34, open the project once so it migrates, then upgrade.
+- Run `/memory export <path> --format=full` to back up plugin data, then `/memory import <path>` to restore. New backups include the curated index and withdrawals for sessions referenced by exported notes. Use `/memory import ~/.claude/projects/<your-project>` to import a Claude Code memory folder.
+- This version reads only the formats it writes: there is no migration and no compatibility reader, and a file it cannot read is ignored or rebuilt.
 
 Notes are stored under `$DSH_HOME/cc-memory/`. With model features enabled, recall sends candidate text and Dream sends selected session and note text to the configured provider. Automatic Dream is off by default.
 

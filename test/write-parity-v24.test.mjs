@@ -56,7 +56,7 @@ test('v24 write: a near-duplicate is advisory, not blocking', async (t) => {
   assert.equal((await env.pctx.store.listEntries()).length, 2);
 });
 
-test('v24 write: legacy basis, evidence, confidence and force arguments are ignored', async (t) => {
+test('v24 write: removed basis, evidence, confidence and force arguments are ignored', async (t) => {
   const env = await toolsEnv(t);
   seedUserMessages(env, 'API 路由都用 kebab-case。');
   const saved = await env.definitions.get('memory_save').execute(
@@ -95,7 +95,7 @@ test('v24 write: a cited user statement is marked current and recorded', async (
   assert.equal(saved.verification, 'recorded');
   assert.deepEqual(saved.citations, [{ seq: 1, role: 'user' }]);
   const entry = await env.pctx.store.readEntry(saved.file);
-  assert.match(entry.body, /^STATUS: current\n/);
+  assert.doesNotMatch(entry.body, /STATUS:/);
   const ledger = await readLedger(env.pctx.store);
   assert.equal(ledger.entries[saved.file].source, 'user-citation');
 });

@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
-import { matchesRecord, readLedger, recordVerification, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
+import { matchesRecord, readLedger, recordVerification, ruleHashOf, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
 import { RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
 import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream-proposals.js';
 import { checkCitations } from './citation.js';
@@ -28,18 +28,9 @@ import {
   shadowConflicts,
   shadowPathsOf,
   switchShadow as commitShadow,
+  hashText,
 } from './dream-shadow.js';
-
-/** Hash of one file's text. */
-function hashText(value) {
-  return crypto.createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex');
-}
-
-/** Message of an unknown thrown value. */
-function errorMessage(error) {
-  if (error && typeof error === 'object' && typeof error.message === 'string') return error.message;
-  return String(error);
-}
+import { warn } from './log.js';
 
 /** Directory-name timestamp for one backup batch. */
 function timestampName(ms) {
@@ -48,15 +39,6 @@ function timestampName(ms) {
 
 /** Switch batches and run folders kept under `.dreams/`; older ones are deleted after a switch. */
 const DREAM_KEEP = 30;
-
-/** Best-effort warning; never throws. */
-function warn(scope, error) {
-  try {
-    console.warn(`[dsh-cc-memory] ${scope}: ${errorMessage(error)}`);
-  } catch {
-    // stderr may be unavailable
-  }
-}
 
 /** Total tokens of one usage object (falls back to input+output). */
 export function totalTokensOf(usage) {
@@ -90,8 +72,8 @@ function proposalsOf(pending, files) {
 }
 
 async function removePendingDraft(paths, pending) {
-  const dir = validRunId(pending.runId) && pending.groups?.length
-    ? path.join(paths.dreamsDir, pending.runId, 'pending') : path.join(paths.dreamsDir, 'shadow');
+  if (!validRunId(pending.runId)) return;
+  const dir = path.join(paths.dreamsDir, pending.runId, 'pending');
   if (path.resolve(pending.dir) !== path.resolve(dir)) return;
   await fs.rm(dir, { recursive: true, force: true });
 }
@@ -254,10 +236,6 @@ export class DreamEngine {
       message: 'Review and explicitly confirm, defer, or reject: ' + unconfirmed.map(({ file }) => file).join(', ') };
     const confirmedWithoutSource = passed.filter((item) => !sourced(item)).map(({ file }) => file);
     const passedFiles = new Set(passed.map((item) => item.file));
-    // Dream no longer changes shared user notes; reject such a change from an older proposal.
-    const sharedChanged = passed.filter(({ file }) => isUserLayerFile(file)).map(({ file }) => file);
-    if (sharedChanged.length > 0) return { ok: false, error: 'shared-note-read-only', files: sharedChanged,
-      message: 'Dream does not change shared user notes. Reject: ' + sharedChanged.join(', ') };
     // A change may quote a shared user note; its citation is checked against the user store.
     const citesShared = boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
     const userStore = citesShared ? (await this.runtime.userContext?.(pctx))?.store : undefined;
@@ -380,6 +358,7 @@ export class DreamEngine {
           name: entry.frontmatter.name,
           description: entry.frontmatter.description,
           body: entry.body,
+          rulesHash: ruleHashOf(entry.frontmatter),
           source: 'user-citation',
         });
       } catch {
@@ -487,10 +466,6 @@ export class DreamEngine {
         }
         conflicts.push({ file: name, expected, actual, reason: 'edited since the switch' });
       }
-    }
-    // A batch from before 0.35 may have changed shared user notes; their old copies are in `<dir>/user-layer/`.
-    for (const item of Array.isArray(meta.userLayer) ? meta.userLayer : []) {
-      if (typeof item?.name === 'string') conflicts.push({ file: `user-layer--${item.name}`, reason: 'restore this shared note by hand from the batch backup' });
     }
     if (conflicts.length > 0) return { ok: false, error: 'conflict', conflicts };
     const restored = [];

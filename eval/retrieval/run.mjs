@@ -29,7 +29,7 @@ async function attach(v, query, ctx) {
     config: () => ({ ...v.config, recallMaxCandidates: 3, autoRecallWholeStore: false,
       recallToolEvidence: false, recallTimeoutMs: 10000, recallWaitMs: 0 }),
   });
-  const messages = [{ id: 'question', role: 'user', content: [{ type: 'text', text: query }] }];
+  const messages = [{ id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: query }] }];
   const result = await hook({ messages }, async () => ({ kind: 'enter', messages }));
   await Promise.all(background);
   if (decision?.selectorStatus !== 'ok') throw new Error(query + ': ' + JSON.stringify(decision));

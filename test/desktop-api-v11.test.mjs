@@ -126,11 +126,11 @@ test('Dream preview reads the existing copy and index without switching', async 
   const env = await httpEnv(t);
   const { store, state, paths } = env.pctx;
   const saved = await store.saveEntry({ name: 'Release note', type: 'project', content: 'Old release command' });
-  const { shadowStore } = await prepareShadow({ store, paths, config: env.runtime.config });
+  const { shadowStore } = await prepareShadow({ store, paths, config: env.runtime.config, runId: 'pending-1' });
   await shadowStore.updateEntry(saved.file, { content: 'New release command' });
-  await writeFile(path.join(shadowDirOf(paths), 'MEMORY.md'), 'Updated index');
-  await state.setShadowPending({
-    dir: shadowDirOf(paths),
+  await writeFile(path.join(shadowDirOf(paths, 'pending-1'), 'MEMORY.md'), 'Updated index');
+  await state.enqueueDreamPending({
+    dir: shadowDirOf(paths, 'pending-1'),
     runId: 'pending-1',
     files: [{ file: saved.file, action: 'changed' }],
   });

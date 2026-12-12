@@ -1,3 +1,4 @@
+import { editPath } from './dream-session-text.js';
 import { currentBody, memoryBodyLines } from './memory-body.js';
 
 export const STAGING = 1;
@@ -6,6 +7,7 @@ export const UNRESTRICTED = STAGING | PRODUCTION;
 const PREVIEW = 4;
 const LOCAL = 8;
 
+// Task side only: the environment a command, a tool output or the user's words name.
 export function environmentsIn(text) {
   const value = String(text ?? '');
   const staging = /\b(?:staging|pre[- ]?prod(?:uction)?|stage environment)\b|预发布|预生产|預發佈|預生產/iu.test(value);
@@ -27,105 +29,144 @@ export function environmentName(scope) {
   return ({ [STAGING]: 'staging', [PRODUCTION]: 'production', [PREVIEW]: 'preview', [LOCAL]: 'local' })[scope] ?? '';
 }
 
-const COMPONENT = /\bcomponent\s*[:=]\s*([\p{L}\p{N}._-]+)|组件\s*[:：=]\s*([\p{L}\p{N}._-]+)/iu;
-const componentIn = (text) => text.match(COMPONENT)?.slice(1).find(Boolean)?.toLowerCase();
+/**
+ * The note side: how a note may be used is stated in frontmatter fields the
+ * writer fills, never inferred from prose.
+ *
+ *   kind     procedure | snapshot (absent: a plain fact)
+ *   env      environments it applies in (absent: any)
+ *   not_env  environments it must not be used in
+ *   run      actions to take: a shell command as written, or `<tool> <action>`
+ *   verify   checks that show it worked
+ *   edit     repo-relative files the remedy changes
+ *   avoid    commands the user ruled out, as written; only the user's words may fill it
+ */
+export const USE_KINDS = Object.freeze(['procedure', 'snapshot']);
+export const USE_ENVIRONMENTS = Object.freeze(['staging', 'production', 'preview', 'local']);
+const ENV_BITS = { staging: STAGING, production: PRODUCTION, preview: PREVIEW, local: LOCAL };
+const USE_LISTS = Object.freeze({ env: 4, not_env: 4, run: 12, verify: 4, edit: 10, avoid: 8 });
+export const USE_FIELDS = Object.freeze(['kind', ...Object.keys(USE_LISTS)]);
+const MAX_ITEM_CHARS = 300;
 
-const FIELD = /^\s*(?:[-*]\s+)?(Applies when|适用条件|Verify with|核实方式|Memory kind|记忆类型|Observation|观察(?:与有效动作)?)\s*[:：]\s*(.+)$/iu;
-const SNAPSHOT = /^(?:snapshot|historical observation|时点观察|快照)$/iu;
-const STRUCTURED_KIND = /^(?:procedure|snapshot|historical observation|操作规程|时点观察|快照)$/iu;
-export const isMemorySnapshot = (rules) => SNAPSHOT.test(rules?.kind ?? '');
+function invalidUse(message) {
+  return Object.assign(new Error(message), { code: 'INVALID_ARGUMENT' });
+}
 
-export function memoryUseRules(body) {
-  const rules = {};
-  const allApplies = [];
-  const fields = new Map([
-    ['applies when', 'appliesWhen'], ['适用条件', 'appliesWhen'],
-    ['verify with', 'verifyWith'], ['核实方式', 'verifyWith'],
-    ['memory kind', 'kind'], ['记忆类型', 'kind'],
-    ['observation', 'observation'], ['观察', 'observation'], ['观察与有效动作', 'observation'],
-  ]);
-  for (const { line, fenced } of memoryBodyLines(currentBody(body))) {
-    const match = !fenced && line.match(FIELD);
-    if (!match) continue;
-    const key = fields.get(match[1].toLowerCase());
-    const val = match[2].trim();
-    if (key === 'appliesWhen') allApplies.push(val);
-    rules[key] ??= val;
+/** The `use` fields of one parsed frontmatter bag; empty when the note has none. */
+export function useOf(data = {}) {
+  const use = {};
+  const kind = String(data?.kind ?? '').trim().toLowerCase();
+  if (USE_KINDS.includes(kind)) use.kind = kind;
+  for (const key of Object.keys(USE_LISTS)) {
+    const list = Array.isArray(data?.[key]) ? data[key].map((item) => String(item).trim()).filter(Boolean) : [];
+    if (list.length > 0) use[key] = list;
   }
-  if (allApplies.length > 1) rules.multiAppliesWhen = allApplies;
+  return use;
+}
+
+/**
+ * Validate a write's `use` argument. Undefined keeps the note's fields; an
+ * object replaces all of them (an empty object clears them).
+ */
+export function normalizeUse(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw invalidUse('use must be an object');
+  const use = {};
+  for (const key of Object.keys(value)) {
+    if (!USE_FIELDS.includes(key)) throw invalidUse(`use.${key} is not a field; use ${USE_FIELDS.join(', ')}`);
+  }
+  if (value.kind !== undefined && value.kind !== null && value.kind !== '') {
+    const kind = String(value.kind).trim().toLowerCase();
+    if (!USE_KINDS.includes(kind)) throw invalidUse(`use.kind must be ${USE_KINDS.join(' or ')}`);
+    use.kind = kind;
+  }
+  for (const [key, max] of Object.entries(USE_LISTS)) {
+    const raw = value[key];
+    if (raw === undefined || raw === null) continue;
+    if (!Array.isArray(raw)) throw invalidUse(`use.${key} must be a list`);
+    const list = [];
+    for (const item of raw) {
+      const text = typeof item === 'string' ? item.trim() : '';
+      if (text === '' || text.length > MAX_ITEM_CHARS || /[\r\n]/u.test(text)) {
+        throw invalidUse(`each use.${key} entry must be one non-empty line of at most ${MAX_ITEM_CHARS} characters`);
+      }
+      const clean = key === 'env' || key === 'not_env' ? text.toLowerCase() : key === 'edit' ? editPath(text) : text;
+      if ((key === 'env' || key === 'not_env') && !USE_ENVIRONMENTS.includes(clean)) {
+        throw invalidUse(`use.${key} entries must be ${USE_ENVIRONMENTS.join(', ')}`);
+      }
+      if (key === 'edit' && (/^(?:[A-Za-z]:|\/)/u.test(clean) || clean.split('/').includes('..'))) {
+        throw invalidUse(`use.edit must be a repo-relative path inside the project: ${text}`);
+      }
+      if (!list.includes(clean)) list.push(clean);
+    }
+    if (list.length > max) throw invalidUse(`use.${key} takes at most ${max} entries`);
+    if (list.length > 0) use[key] = list;
+  }
+  return use;
+}
+
+export function environmentBits(names) {
+  return (Array.isArray(names) ? names : []).reduce((bits, name) => bits | (ENV_BITS[name] ?? 0), 0);
+}
+
+const APPLIES_WHEN = /^\s*(?:[-*]\s+)?(?:\*\*)?(?:Applies when|适用条件)(?:\*\*)?\s*[:：]\s*(.+)$/iu;
+export const isMemorySnapshot = (rules) => rules?.kind === 'snapshot';
+
+/**
+ * How a note may be used: its frontmatter fields, plus the first `Applies when:`
+ * line of its body. That line holds conditions other than the environment and
+ * is matched by words only.
+ */
+export function memoryUseRules(body, data = {}) {
+  const { kind, env, not_env: notEnv, run, verify, edit, avoid } = useOf(data);
+  const rules = {
+    ...(kind ? { kind } : {}), ...(env ? { env } : {}), ...(notEnv ? { notEnv } : {}),
+    ...(run ? { run } : {}), ...(verify ? { verify } : {}), ...(edit ? { edit } : {}), ...(avoid ? { avoid } : {}),
+  };
+  for (const { line, fenced } of memoryBodyLines(currentBody(body ?? ''))) {
+    const match = !fenced && line.match(APPLIES_WHEN);
+    if (match) {
+      rules.appliesWhen = match[1].trim();
+      break;
+    }
+  }
   return rules;
 }
 
-/** Shared use policy. Source drift and retired pages remain readable for inspection. */
+const quoted = (list) => list.map((item) => `\`${item}\``).join(', ');
+
+/** One line that states a note's fields where it is delivered. */
+export function useLine(rules = {}) {
+  return [
+    rules.kind && `Kind: ${rules.kind}`,
+    rules.env?.length && `Use in: ${rules.env.join(', ')}`,
+    rules.notEnv?.length && `Not in: ${rules.notEnv.join(', ')}`,
+    rules.run?.length && `Run: ${quoted(rules.run)}`,
+    rules.avoid?.length && `Avoid: ${quoted(rules.avoid)}`,
+    rules.edit?.length && `Edits: ${quoted(rules.edit)}`,
+    rules.verify?.length && `Verify: ${quoted(rules.verify)}`,
+    rules.appliesWhen && `Applies when: ${rules.appliesWhen}`,
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * Shared use policy: set operations on the note's fields and the task's
+ * environment. Source drift and retired pages remain readable for inspection.
+ */
 export function evaluateApplicability(rules = {}, { query = '', observedEnvironment, sourceChanged = false, current = true } = {}) {
-  const { appliesWhen = '', verifyWith = '', kind = '' } = rules;
   const result = (verdict, reason = '') => ({ verdict, ...(reason ? { reason } : {}),
-    ...(appliesWhen ? { appliesWhen } : {}), ...(verifyWith ? { verifyWith } : {}) });
+    ...(rules?.appliesWhen ? { appliesWhen: rules.appliesWhen } : {}), ...(rules?.verify ? { verify: rules.verify } : {}) });
   if (!current) return result('stale', 'The memory page has been retired.');
   if (sourceChanged) return result('stale', 'A cited source has changed. Check the current source.');
-  if (!STRUCTURED_KIND.test(kind) && !appliesWhen) return result('usable');
+  const env = environmentBits(rules?.env);
+  const notEnv = environmentBits(rules?.notEnv);
   const observed = observedEnvironment ?? declaredEnvironments(query);
-  const requestedComponent = componentIn(query);
-  // Multi-section notes can carry separate `Applies when:` clauses per section
-  // (e.g., one section for staging and another for production). Only reject the
-  // whole page when EVERY declared clause conflicts with the query.
-  const clauses = Array.isArray(rules.multiAppliesWhen) && rules.multiAppliesWhen.length > 1
-    ? rules.multiAppliesWhen
-    : [appliesWhen];
-  // "non-zero" describes an exit code, not an excluded environment.
-  const PREFIX_NEG_RE = /(?:\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用(?:于|於)?|不要|仅限非|非(?=生产|生產|线上|線上|预发布|预生产|预览|本地|staging|prod|preview|local))[^,;。.；)]*/giu;
-  const POST_NEG_RE = /([^,;。.；(（]*?)(?:环境|環境)?除外/gu;
-  const analyzeClause = (clause) => {
-    const text = String(clause ?? '');
-    const prefixMatches = text.match(PREFIX_NEG_RE) ?? [];
-    const postMatches = [...text.matchAll(POST_NEG_RE)].map((m) => m[1] ?? '');
-    const neg = prefixMatches.length > 0 || postMatches.length > 0
-      || /\b(?:not|except|never|excluding|non[- ](?!zero\b))\b|不适用|不要|除外|仅限非|非生产|非线上/iu.test(text);
-    const spanEnv = (span) => declaredEnvironments(span) | (/非(?:生产|生產|线上|線上)/iu.test(span) ? PRODUCTION : 0);
-    const spans = [...prefixMatches, ...postMatches];
-    const negatedEnv = neg ? spanEnv(spans.join(' ')) : 0;
-    // Every negation only excludes environments, e.g. "do not use in production".
-    const negatesOnlyEnv = spans.length > 0 && spans.every((span) => spanEnv(span) !== 0);
-    const positiveSpan = text.replace(POST_NEG_RE, ' ').replace(PREFIX_NEG_RE, ' ');
-    const decl = declaredEnvironments(positiveSpan);
-    const comp = componentIn(text);
-    return { neg, decl, comp, negatedEnv, negatesOnlyEnv };
-  };
-  const clauseConflicts = (clause) => {
-    const { neg, decl, comp, negatedEnv } = analyzeClause(clause);
-    if (neg && observed && negatedEnv && (observed & negatedEnv) !== 0 && (observed & ~negatedEnv) === 0) {
-      return 'env';
-    }
-    if (environmentConflict(observed, decl)) return 'env';
-    if (comp && requestedComponent && comp !== requestedComponent) return 'component';
-    return '';
-  };
-  const conflictKinds = clauses.map(clauseConflicts);
-  if (conflictKinds.every((k) => k !== '')) {
-    const firstKind = conflictKinds[0];
-    return result(
-      'scope-mismatch',
-      firstKind === 'component'
-        ? 'The requested component differs from the stated applicability.'
-        : 'The requested environment differs from the stated applicability.',
-    );
-  }
-  if (!STRUCTURED_KIND.test(kind)) return result('usable');
-  if (isMemorySnapshot(rules)) {
-    return result('verify-first', 'Historical observation. Check current state before reuse.');
-  }
-  const matchingClauses = clauses.filter((_, index) => conflictKinds[index] === '');
-  const isClauseUsable = (clause) => {
-    const { neg, decl, comp, negatedEnv, negatesOnlyEnv } = analyzeClause(clause);
-    // An excluded environment that is not the task's does not limit the task.
-    if (neg && !(negatesOnlyEnv && observed && (observed & negatedEnv) === 0)) return false;
-    if (comp && !requestedComponent) return false;
-    if (decl && (!observed || (observed & ~decl))) return false;
-    return true;
-  };
-  if (!matchingClauses.some(isClauseUsable)) {
-    return result('verify-first', 'Confirm the stated applicability before reuse.');
+  if (observed && notEnv && (observed & ~notEnv) === 0) return result('scope-mismatch', 'The note excludes the requested environment.');
+  if (observed && env && (observed & env) === 0) return result('scope-mismatch', 'The requested environment differs from the stated applicability.');
+  if (!USE_KINDS.includes(rules?.kind)) return result('usable');
+  if (rules.kind === 'snapshot') return result('verify-first', 'Historical observation. Check current state before reuse.');
+  if ((env && (!observed || (observed & ~env))) || (notEnv && (!observed || (observed & notEnv)))) {
+    return result('verify-first', 'Confirm the environment before reuse.');
   }
   return result('usable');
 }
-

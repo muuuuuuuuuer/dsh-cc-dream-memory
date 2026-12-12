@@ -1,11 +1,7 @@
 /**
  * Model resolution and a single streamed text completion.
  */
-
-function oneLine(value, max = 300) {
-  const flat = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, Math.max(0, max - 1))}…` : flat;
-}
+import { oneLine } from './frontmatter.js';
 
 /**
  * Use an explicit provider/model pair or the host default selection.

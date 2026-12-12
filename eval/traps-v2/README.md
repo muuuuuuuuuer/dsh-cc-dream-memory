@@ -17,7 +17,7 @@ v1（`eval/traps/`，已冻结）里 B 线（auto-extract 笔记）18–20/20，
 - 一块的文字预算 `limit - toolBudget - 32`，每条消息按 `length + 17` 计；超过的消息被拆分，所以含大段粘贴日志的 session 会跨两块。
 
 **Dream（`src/dream-agent.js`）**
-- 一次最多提供 `dreamMaxTasks = 4` 个 session，按顺序整段读（`dream_read_session`），可读完整笔记并合并 / 删除 / 移动；目的文字是 “correct notes that contradict it, merge duplicates, drop one-off or disposable content, and keep every note and the index compact”。它的提示里没有“仓库里能查到就不存”这条规则。
+- 一次最多提供 `dreamMaxSessions = 4` 个 session，按顺序整段读（`dream_read_session`），可读完整笔记并合并 / 删除 / 移动；目的文字是 “correct notes that contradict it, merge duplicates, drop one-off or disposable content, and keep every note and the index compact”。它的提示里没有“仓库里能查到就不存”这条规则。
 
 **召回（`src/recall.js`）**
 - 答题时选择器看到文件名和描述（可有节选），最多附 `autoRecallMaxFiles = 3` 个文件、总长不超过 `autoRecallMaxChars = 3000`；选择器提示说“The agent already sees every file's one-line description in its index”，只在需要正文时才附文件。回答的代理另能看到注入的索引并有 memory 工具。

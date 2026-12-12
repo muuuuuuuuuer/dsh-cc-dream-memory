@@ -4,12 +4,12 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
 const MOVE = 'I moved from Rust to Go this year, so I write Go now.';
 const event = (seq, type, text) => ({
   seq, type, time: Date.UTC(2026, 10, 20, 9, seq),
-  data: { message: { role: type.split('/')[0], content: [{ type: 'text', text }] } },
+  data: eventData(type, { role: type.split('/')[0], content: [{ type: 'text', text }] }),
 });
 const USER_FILE = 'user_role.md';
 const SHADOW_NAME = 'user-layer--user_role.md';
@@ -39,19 +39,19 @@ async function setup(t, config = {}) {
   };
   const user = await env.runtime.userContext(env.pctx);
   if (user) {
-    await user.store.saveEntry({ name: 'role', type: 'user', description: 'who I am', content: 'STATUS: current\nUser is a Rust engineer.' });
+    await user.store.saveEntry({ name: 'role', type: 'user', description: 'who I am', content: 'User is a Rust engineer.' });
   }
   return {
     ...env, parent, starts, user,
     run: (options = {}) => env.runtime.dream({ pctx: env.pctx, agent: parent, ...options }),
-    pending: () => env.pctx.state.snapshot().shadowPending,
+    pending: () => env.pctx.state.snapshot().dreamPending[0],
     child: (fn) => { play = fn; },
   };
 }
 
 const edit = (over = {}) => ({
   file: SHADOW_NAME, op: 'write', name: 'role', type: 'user', description: 'who I am',
-  body: 'STATUS: current\nUser is a Go engineer.', citations: [cite], ...over,
+  body: 'User is a Go engineer.', citations: [cite], ...over,
 });
 const propose = (changes) => (invoke) => invoke('dream_submit', { changes, done: true });
 
@@ -95,6 +95,6 @@ test('Dream cannot change a shared note: edit, delete, create, merge and move ar
   });
   await env.run();
   for (const reply of replies) assert.match(reply, /shared user notes are read-only for Dream/u);
-  assert.equal(env.pending(), null, 'nothing is proposed');
+  assert.equal(env.pending(), undefined, 'nothing is proposed');
   assert.match((await env.user.store.readEntry(USER_FILE)).body, /Rust engineer/u);
 });

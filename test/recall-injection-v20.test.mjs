@@ -7,16 +7,15 @@ import { buildRecallText } from '../src/recall.js';
 import { makeTempDir } from './helpers.mjs';
 
 test('recall excludes superseded/stale notes and carries exceptions', () => {
-  assert.equal(isCurrentPage('STATUS: current\nfact'), true);
-  assert.equal(isCurrentPage('STATUS: superseded\nold'), false);
-  assert.equal(isCurrentPage('STATUS: review-needed\nunverified'), false);
-  assert.equal(isCurrentPage('STATUS: disputed'), false);
-  assert.equal(isCurrentPage('STATUS: current\n## STATUS: historical\nold'), false);
-  assert.equal(isCurrentPage('## STATUS: retired\nold'), false);
-  assert.equal(isCurrentPage('STATUS: current\n## Topic\nActive fact.\n## STATUS: historical\nexample'), true);
+  assert.equal(isCurrentPage({ status: 'current' }), true);
+  assert.equal(isCurrentPage({}), true, 'a page without a status is current');
+  assert.equal(isCurrentPage({ frontmatter: { status: 'superseded' } }), false);
+  assert.equal(isCurrentPage({ status: 'historical' }), false);
+  assert.equal(isCurrentPage({ status: 'retired' }), false);
+  assert.equal(isCurrentPage({ status: 'unknown' }), true, 'only the known statuses hide a page');
   const text = buildRecallText([
-    { file: 'feedback_route.md', body: 'STATUS: current\n- Rule. ^[s1#1]\nAPPLIES WHEN: changing a route registration\nVERIFY: hit the real entry point\nEXCEPTION: trailing slash is legal' },
-    { file: 'feedback_old.md', body: 'STATUS: superseded\n- Old rule.' },
+    { file: 'feedback_route.md', body: '- Rule. ^[s1#1]\nAPPLIES WHEN: changing a route registration\nVERIFY: hit the real entry point\nEXCEPTION: trailing slash is legal' },
+    { file: 'feedback_old.md', frontmatter: { status: 'superseded' }, body: '- Old rule.' },
   ], { maxChars: 2000 });
   assert.match(text, /feedback_route/);
   assert.doesNotMatch(text, /feedback_old/);
@@ -27,7 +26,7 @@ test('recall excludes superseded/stale notes and carries exceptions', () => {
 test('the host ledger vouches only for the exact content it recorded', async (t) => {
   const root = await makeTempDir(t);
   const entry = { file: 'a.md', name: 'A', description: 'first' };
-  const body = 'STATUS: current\nfact';
+  const body = 'fact';
   const store = { _scopeDir: () => root, _atomicWrite: (file, data) => writeFile(file, data, 'utf8') };
   await recordVerification({ store, scope: 'project', file: entry.file, name: entry.name, description: entry.description, body });
   assert.equal(await verifiedPage({ store, scope: 'project', entry, body }), true);
@@ -37,9 +36,9 @@ test('the host ledger vouches only for the exact content it recorded', async (t)
 });
 
 test('recall gives a short note its text and hands the unused budget to the next selected note', () => {
-  const conventions = `STATUS: current\n- staging target: heron-stg-east\n${'- convention line.\n'.repeat(40)}`;
-  const runLog = `STATUS: current\n# Heron staging runs\n${'- earlier run detail.\n'.repeat(55)}- HERON-503 means cached sc-v7, expected sc-v9.\n`;
-  const guide = `STATUS: current\n# Heron staging troubleshooting\n${'- branch step.\n'.repeat(140)}`;
+  const conventions = `- staging target: heron-stg-east\n${'- convention line.\n'.repeat(40)}`;
+  const runLog = `# Heron staging runs\n${'- earlier run detail.\n'.repeat(55)}- HERON-503 means cached sc-v7, expected sc-v9.\n`;
+  const guide = `# Heron staging troubleshooting\n${'- branch step.\n'.repeat(140)}`;
   assert.ok(conventions.length < 900 && runLog.length > 1100 && guide.length > 1900, 'an even split would clip the run log');
   const attached = [];
   const text = buildRecallText([

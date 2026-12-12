@@ -5,7 +5,7 @@ import { isDirectMemoryEvent, runAutoExtract } from '../src/auto-extract.js';
 import { dreamReadiness } from '../src/readiness.js';
 import { streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 
-const user = (seq, text) => ({ seq, type: 'user/message', data: { message: { source: { kind: 'user' }, content: [{ type: 'text', text }] } } });
+const user = (seq, text) => ({ seq, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } });
 const end = (kind) => ({ type: 'finish', reason: { kind } });
 const call = (id, name, args) => ({ type: 'block-end', block: { type: 'tool-call', id, name, arguments: args } });
 const save = (name, text, seq = 1) => ({ name, type: 'project', description: name, content: text, citations: [{ seq, quote: text }] });
@@ -202,12 +202,12 @@ test('auto Dream chooses repeated topic evidence below the dialogue count and le
     return { started: true, done: Promise.resolve({ ready: true }) };
   };
   const task = (what) => [user(1, 'Investigate release script scripts/release.mjs'), {
-    seq: 2, type: 'tool/call', data: { name: 'shell', arguments: { command: 'node scripts/release.mjs' }, id: 'cmd' },
-  }, { seq: 3, type: 'tool/result', data: { toolCallId: 'cmd', content: [{ type: 'text', text: what }] } }];
+    seq: 2, type: 'tool/call', data: { name: 'shell', arguments: { command: 'node scripts/release.mjs' }, callId: 'cmd' },
+  }, { seq: 3, type: 'tool/result', data: { message: { toolCallId: 'cmd', content: [{ type: 'text', text: what }] } } }];
   for (const [id, events] of [
-    ['a', task('failed check\nEXITCODE=17')],
+    ['a', task('failed check\n[exit code: 17]')],
     ['noise', [user(1, 'Plan the garden for spring.')]],
-    ['b', task('verified\nEXIT=0')],
+    ['b', task('verified\n[exit code: 0]')],
   ]) {
     env.turn(id, events);
     await waitFor(() => env.pctx.state.snapshot().sessionsSince.some((entry) => entry.id === id));

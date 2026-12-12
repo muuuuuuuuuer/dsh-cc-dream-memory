@@ -277,9 +277,3 @@ export function aliasGroupsForQuery(query) {
   }
   return [...groups.values()].filter(({ aliases }) => aliases.size > 0);
 }
-
-// One vote per concept in explicit search, even when a glossary contains
-// several translations from the same group.
-export function crossLanguageGroups(query) {
-  return aliasGroupsForQuery(query).map(({ cross }) => cross).filter((set) => set.size > 0);
-}

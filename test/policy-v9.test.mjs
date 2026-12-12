@@ -392,7 +392,7 @@ test('v9 tools: memory_save reports duplicates and still writes them', async (t)
   assert.equal(legacy.reasons, undefined);
 });
 
-test('v9 tools: possible-duplicate is advisory and a legacy force argument is ignored', async (t) => {
+test('v9 tools: possible-duplicate is advisory and a removed force argument is ignored', async (t) => {
   const env = await toolsEnv(t, { policyDuplicateThreshold: 0.99, policySuggestThreshold: 0.01 });
   seedUserMessages(env, 'The project prefers tabs for indentation everywhere.', 'The project prefers tabs for indentation in all source files.');
   await env.pctx.store.saveEntry({

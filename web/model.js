@@ -7,7 +7,7 @@ export const MEMORY_TYPES = [...NOTE_TYPES, 'wiki'];
 
 export const TRUST_FILTERS = ['verified', 'unverified', 'stale'];
 
-export const STATUS_NAMES = ['stale', 'superseded', 'disputed', 'review-needed', 'retired'];
+export const STATUS_NAMES = ['superseded', 'retired', 'historical'];
 
 const TYPE_COLORS = {
   user: 'var(--dsw-alias-trajectory-accent,#3b82f6)',
@@ -130,16 +130,14 @@ const NOTE_KEYS = {
 };
 
 /**
- * Split a memory body into what the reader shows separately: the `STATUS:`
- * marker, condition notes (APPLIES WHEN / VERIFY / OBSERVED / EXCEPTION),
- * `CONFLICT:` lines, earlier values (`- Superseded:` lines and a
- * `## History` section) and the remaining Markdown. Stamp lines
- * (VERIFIED, VERIFIED AGAINST, USER CONFIRMED, CONFIRMED) are dropped: the
- * host ledger, not a typed line, decides what is verified.
+ * Split a memory body into what the reader shows separately: condition notes
+ * (APPLIES WHEN / VERIFY / OBSERVED / EXCEPTION), `CONFLICT:` lines, earlier
+ * values (`- Superseded:` lines and a `## History` section) and the remaining
+ * Markdown.
  */
 export function splitBody(body) {
   const lines = String(body === undefined || body === null ? '' : body).replace(/\r\n/g, '\n').split('\n');
-  const out = { status: '', notes: [], conflicts: [], superseded: [], rest: '' };
+  const out = { notes: [], conflicts: [], superseded: [], rest: '' };
   const rest = [];
   let fence = false;
   let inHistory = false;
@@ -164,12 +162,6 @@ export function splitBody(body) {
       if (value !== '') out.superseded.push(value);
       continue;
     }
-    const status = /^\s*STATUS:\s*([A-Za-z-]+)/.exec(line);
-    if (status) {
-      out.status = status[1].toLowerCase();
-      continue;
-    }
-    if (/^\s*(VERIFIED AGAINST|VERIFIED|USER CONFIRMED|CONFIRMED)\s*:/i.test(line)) continue;
     const note = /^\s*(APPLIES WHEN|HOW TO VERIFY|VERIFY|OBSERVED|EXCEPTION):\s*(.+)$/i.exec(line);
     if (note) {
       out.notes.push({ key: NOTE_KEYS[note[1].toUpperCase()] || 'verify', value: note[2].trim() });
@@ -215,13 +207,12 @@ export function projectLabel(project) {
 }
 
 export function planWaiting(status) {
-  const state = status && status.state ? status.state : {};
-  return Boolean(state.pendingSwitch && state.pendingSwitch.dir);
+  return attentionCount(status) > 0;
 }
 
 /** Independent Dream proposals awaiting a decision. */
 export function attentionCount(status) {
-  return status?.state?.dreamProposals?.length || (planWaiting(status) ? 1 : 0);
+  return status?.state?.dreamProposals?.length ?? 0;
 }
 
 export function loadSummary(status, t) {

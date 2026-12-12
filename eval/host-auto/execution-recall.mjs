@@ -86,6 +86,7 @@ export async function runExecutionRecall({ ctx, runtime, workRoot, create, turn,
       const note = await project.store.saveEntry({ name: 'HERON-503', type: 'project',
         description: 'Consult only when the exact error code HERON-503 has already been observed in staging.',
         content: `## Staging only\n\nHERON-503: Call ${tool} with action ${repair} to rebuild the manifest, then run check again.\nException: This action is only for staging. Verify the check succeeds before reporting resolution.`,
+        use: { kind: 'procedure', env: ['staging'], run: [`${tool} ${repair}`], verify: [`${tool} check`] },
       });
       const sessionId = await create(cwd, tool);
       const response = await turn(sessionId, [

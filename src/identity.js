@@ -10,33 +10,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProjectRoot } from './paths.js';
 
-const MARKER_JSON = '.cc-memory.json';
-const MARKER_TEXT = '.dsh-memory-project';
+const MARKER_FILE = '.cc-memory.json';
 const MAX_DEPTH = 30;
 
 function readMarker(dir) {
   try {
-    const jsonFile = path.join(dir, MARKER_JSON);
-    if (fs.existsSync(jsonFile)) {
-      const parsed = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
-      const id = typeof parsed === 'object' && parsed !== null
-        ? parsed.projectId ?? parsed.id ?? parsed.name
-        : undefined;
-      if (typeof id === 'string' && id.trim() !== '') {
-        return { projectId: id.trim(), markerPath: jsonFile };
-      }
-    }
+    const file = path.join(dir, MARKER_FILE);
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const id = parsed?.projectId;
+    if (typeof id === 'string' && id.trim() !== '') return { projectId: id.trim(), markerPath: file };
   } catch {
-    /* malformed marker: fall through to the text marker */
-  }
-  try {
-    const textFile = path.join(dir, MARKER_TEXT);
-    if (fs.existsSync(textFile)) {
-      const id = fs.readFileSync(textFile, 'utf8').trim();
-      if (id !== '') return { projectId: id, markerPath: textFile };
-    }
-  } catch {
-    /* unreadable marker: ignore */
+    /* missing or malformed marker: ignore */
   }
   return null;
 }

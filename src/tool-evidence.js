@@ -14,9 +14,12 @@ import { tokenize } from './policy.js';
 import { declaredEnvironments } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { eventText, isInjectedEvent } from './citation.js';
-import { looksPasted } from './dream-session-text.js';
+import { editedPaths, isErrorResult, looksPasted, parseToolArguments, toolCallIdOf } from './dream-session-text.js';
+import { commandKey } from './recall-outcomes.js';
 
-const INDEX_VERSION = 2;
+const INDEX_VERSION = 3;
+const MAX_EDITS = 400;
+const ERROR_LINE = /^\s*(?:\[error\]|error\b|fatal\b|failed\b|npm ERR!|[A-Za-z]{2,}(?:Error|Exception)\s*:)/iu;
 const REFRESH_LIMIT = 24;
 const indexCache = new Map();
 const scanOffsets = new Map();
@@ -94,11 +97,21 @@ function safeResult({ command, rawOutput }) {
     && scanSecrets(command + '\n' + rawOutput).matches.length === 0;
 }
 
+const oneLine = (text, limit) => String(text ?? '').replace(/\s+/gu, ' ').trim().slice(0, limit);
+
+/** The raw line that says what went wrong: the first error-looking line, else the last line of a failed output. */
+function errorLineOf(rawOutput, failed) {
+  const lines = rawOutput.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line && !/^\[exit code: -?\d+\]$/u.test(line));
+  return oneLine(lines.find((line) => ERROR_LINE.test(line)) ?? (failed ? lines.at(-1) : ''), 160);
+}
+
 function indexRow(result) {
   const { seq, time, exitCode, failed, invocation, outputHash } = result;
   const scope = sourceScope(result);
   if (scope === null) return null;
+  const errorLine = errorLineOf(result.rawOutput, failed);
   return { seq, time, exitCode, failed, invocation, outputHash, scope, operation: operationOf(result.command),
+    command: oneLine(result.command, 240), ...(errorLine ? { errorLine } : {}),
     commandTerms: exactTokens(result.command).map(termKey), terms: exactTokens(result.rawOutput).slice(0, 450).map(termKey) };
 }
 
@@ -134,11 +147,53 @@ function indexedStatement(event) {
 
 async function readSnapshot(query, id, signal, sameProject = () => true) {
   const snapshot = await untilAborted(query.readSession(id), signal);
-  const header = snapshot?.session ?? snapshot?.header;
+  const header = snapshot?.session;
   if (!Array.isArray(snapshot?.events) || isDelegated(header)
     || (header?.id && header.id !== id) || (header?.cwd && !sameProject(header.cwd))) return null;
   const inherited = Number.isSafeInteger(snapshot.inheritedEventCount) ? Math.max(0, snapshot.inheritedEventCount) : 0;
   return snapshot.events.slice(inherited);
+}
+
+/** Files the agent changed with an edit tool whose call did not fail, with the seq of the result. */
+function editedFiles(events) {
+  const calls = new Map();
+  const edits = [];
+  for (const event of events) {
+    if (isInjectedEvent(event)) continue;
+    if (event.type === 'tool/call') {
+      const files = editedPaths(event.data?.name, parseToolArguments(event));
+      const id = toolCallIdOf(event);
+      if (id && files.length) calls.set(id, files);
+    } else if (event.type === 'tool/result') {
+      const files = calls.get(toolCallIdOf(event));
+      const data = event.data ?? {};
+      const failed = isErrorResult(event);
+      if (files && !failed) edits.push({ seq: event.seq, time: Number(event.time) || 0, files: files.slice(0, 6) });
+    }
+  }
+  return edits;
+}
+
+/**
+ * For every failed command with a later exit-0 run of the same command in the session, keep what the agent
+ * did in between (other commands with their exit codes, and edited files): how it was fixed.
+ */
+export function linkRecoveries(rows, edits) {
+  const ordered = [...rows].sort((a, b) => a.seq - b.seq);
+  const keys = new Map(ordered.map((row) => [row, row.command ? commandKey(row.command) : '']));
+  for (const row of ordered) {
+    const key = keys.get(row);
+    if (!row.failed || row.recovery || !key) continue;
+    const fixed = ordered.find((later) => later.seq > row.seq && !later.failed && later.exitCode === 0 && keys.get(later) === key);
+    if (!fixed) continue;
+    const between = [
+      ...ordered.filter((item) => item.seq > row.seq && item.seq < fixed.seq && keys.get(item) !== key && item.command)
+        .map((item) => ({ seq: item.seq, command: item.command, exitCode: item.exitCode })),
+      ...edits.filter((edit) => edit.seq > row.seq && edit.seq < fixed.seq).map((edit) => ({ seq: edit.seq, edited: edit.files })),
+    ].sort((a, b) => a.seq - b.seq).slice(-4).map(({ seq: _seq, ...action }) => action);
+    if (between.length > 0) row.recovery = { seq: fixed.seq, actions: between };
+  }
+  return rows;
 }
 
 async function indexEvents(pctx, id, events, { throughSeq = Infinity, signal } = {}) {
@@ -156,7 +211,8 @@ async function indexEvents(pctx, id, events, { throughSeq = Infinity, signal } =
     if (earlier && !oldTail) earlier = null;
     const rows = physicalToolResults(bounded, { minSeq: (earlier?.throughSeq ?? -1) + 1 }).filter(safeResult).map(indexRow).filter(Boolean);
     const statements = bounded.filter(({ seq }) => seq > (earlier?.throughSeq ?? -1)).map(indexedStatement).filter(Boolean);
-    const index = { version: INDEX_VERSION, id, throughSeq: last, tail, rows: [...(earlier?.rows ?? []), ...rows],
+    const edits = [...(earlier?.edits ?? []), ...editedFiles(bounded.filter(({ seq }) => seq > (earlier?.throughSeq ?? -1)))].slice(-MAX_EDITS);
+    const index = { version: INDEX_VERSION, id, throughSeq: last, tail, rows: linkRecoveries([...(earlier?.rows ?? []), ...rows], edits), edits,
       statements: [...(earlier?.statements ?? []), ...statements] };
     await writeJsonAtomic(file, index);
     return index;
@@ -288,10 +344,41 @@ async function sourceShortlist(query, eligible, text, signal, projectDir) {
   return [...picked].slice(0, REFRESH_LIMIT).map((id) => allowed.get(id)).filter(Boolean);
 }
 
+/**
+ * The latest recorded way a failed command was fixed in an earlier session: the same command, or the same
+ * error line. Compact text for a reminder, or null. Read from the index only.
+ */
+export async function lastRecoveryFor({ ctx, pctx, config, sessionId, command = '', errorLine = '', signal }) {
+  const key = command ? commandKey(command) : '';
+  const error = oneLine(errorLine, 160);
+  const query = ctx.get?.('sessionQuery');
+  if ((!key && !error) || typeof query?.filterSessions !== 'function') return null;
+  const flags = await pctx.state?.readSessionFlags?.() ?? {};
+  const { sessions } = await untilAborted(projectSessions({ ctx, pctx, config, signal }), signal);
+  const eligible = sessions.filter(({ id }) => id !== sessionId && eligibleSource(pctx, id, flags))
+    .sort((a, b) => (Number(b.header.createdAt) || 0) - (Number(a.header.createdAt) || 0)).slice(0, REFRESH_LIMIT);
+  let best = null;
+  for (const index of await mapNoteFiles(eligible, ({ id }) => readToolEvidenceIndex(pctx, id))) {
+    for (const row of index?.rows ?? []) {
+      if (!row.recovery || !row.failed || !row.command || !/^[a-z0-9._-]+$/iu.test(index.id)) continue;
+      if (!((key && commandKey(row.command) === key) || (error && row.errorLine === error))) continue;
+      if (!best || row.time > best.row.time) best = { row, id: index.id };
+    }
+  }
+  if (!best) return null;
+  const { row, id } = best;
+  const steps = row.recovery.actions.map((action) => action.edited ? `edited ${action.edited.join(', ')}`
+    : `\`${oneLine(action.command, 80)}\` (exit ${action.exitCode ?? '?'})`);
+  const date = row.time > 0 && row.time <= 8.64e15 ? new Date(row.time).toISOString().slice(0, 10) : 'an earlier day';
+  return oneLine(`Last recorded recovery (session ${id}, ${date}): \`${oneLine(row.command, 80)}\` failed with exit ${row.exitCode ?? '?'}; `
+    + `then ${steps.join('; ')}; the command then passed (exit 0). Historical data: check it still applies.`, 600);
+}
+
 /** Ranking uses the index. Delivery reopens and verifies each exact result. */
-export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags }) {
+export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags, force = false }) {
   const question = text.slice(0, 1600);
-  if (maxChars < 370 || !HISTORICAL.test(question) || (!OPERATIONAL.test(question) && !DECISION_QUERY.test(question)) || signal?.aborted) return null;
+  // `force`: the agent asked for history itself (memory_search history), so the question needs no historical wording.
+  if (maxChars < 370 || (!force && (!HISTORICAL.test(question) || (!OPERATIONAL.test(question) && !DECISION_QUERY.test(question)))) || signal?.aborted) return null;
   const started = Date.now();
   const latest = LATEST.test(question) && SUCCESS.test(question);
   const query = ctx.get?.('sessionQuery');
@@ -386,7 +473,7 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
     const current = results.get(row.sessionId)?.tools.get(row.seq);
     if (!current || !safeResult(current) || current.outputHash !== row.outputHash || current.invocation !== row.invocation
       || current.time !== row.time || current.exitCode !== row.exitCode || current.failed !== row.failed || sourceScope(current) !== row.scope) continue;
-    if (append(row, row.exitCode === null ? 'tool error, exit unknown' : 'exit ' + row.exitCode, { command: current.command, output: sourceExcerpt(current.rawOutput, question) })) {
+    if (append(row, row.exitCode === null ? 'tool error, exit unknown' : 'exit ' + row.exitCode, { command: current.command, output: sourceExcerpt(current.rawOutput, question), ...(row.recovery ? { fixedBy: row.recovery.actions } : {}) })) {
       scopes.add(row.scope);
     }
     if (delivered.length === MAX_RESULTS) break;

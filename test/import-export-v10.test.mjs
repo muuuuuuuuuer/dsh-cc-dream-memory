@@ -43,7 +43,7 @@ test('v10 import: HTTP POST /import reads CC memory dir (index + files, no front
   const res = await callHttp(env, {
     method: 'POST',
     path: '/import',
-    body: { path: sourceDir },
+    body: { sourceDir },
     origin: 'http://127.0.0.1:61784',
   });
   assert.equal(res.statusCode, 200, res.bodyText());
@@ -60,11 +60,11 @@ test('v10 import: HTTP POST /import reads CC memory dir (index + files, no front
   assert.ok(plain, `the no-frontmatter file is imported: ${JSON.stringify(entries.map((e) => e.file))}`);
   const read = await env.pctx.store.readEntry(plain.file);
   assert.equal(read.frontmatter.via, 'import:claude', 'imports are attributed via import:claude');
-  assert.equal(read.frontmatter.type, 'reference', 'imports default to reference type');
+  assert.equal(read.frontmatter.type, 'project', 'an untyped import takes the store rule: filename prefix, else project');
   assert.match(read.frontmatter.description, /Plain note|plain note/i, 'description derived from the first line/index');
 
   // Token still required.
-  assert.equal((await callHttp(env, { method: 'POST', path: '/import', body: { path: sourceDir }, token: 'bad' })).statusCode, 401);
+  assert.equal((await callHttp(env, { method: 'POST', path: '/import', body: { sourceDir }, token: 'bad' })).statusCode, 401);
 });
 
 test('v10 import: direct importClaudeMemory module also imports and reports errors', async (t) => {
@@ -126,7 +126,7 @@ test('v10 export: HTTP POST /export writes a Claude-compatible memory dir plus r
   const res = await callHttp(env, {
     method: 'POST',
     path: '/export',
-    body: { path: targetDir },
+    body: { targetDir },
     origin: 'http://127.0.0.1:61784',
   });
   assert.equal(res.statusCode, 200, res.bodyText());
@@ -155,7 +155,7 @@ test('v10 export: HTTP POST /export writes a Claude-compatible memory dir plus r
   const bad = await callHttp(env, {
     method: 'POST',
     path: '/import',
-    body: { path: path.join(env.tmp, 'missing-claude-dir') },
+    body: { sourceDir: path.join(env.tmp, 'missing-claude-dir') },
   });
   assert.equal(bad.statusCode === 200 ? bad.json().ok : false, false, 'a missing import path is refused');
 });

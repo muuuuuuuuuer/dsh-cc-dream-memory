@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { streamOf, toolsEnv } from './v10-helpers.mjs';
+import { eventData, streamOf, toolsEnv } from './v10-helpers.mjs';
 
 const message = (seq, role, text) => ({
   seq, type: role === 'tool' ? 'tool/result' : role + '/message',
-  data: { message: { role, content: [{ type: 'text', text }] } },
+  data: eventData(role + '/message', { role, content: [{ type: 'text', text }] }),
 });
 const call = (name, args) => ({ type: 'block-end', block: { type: 'tool-call', id: name, name, arguments: args } });
 const end = (kind) => ({ type: 'finish', reason: { kind } });
@@ -93,14 +93,14 @@ test('a long running request stays active until the user cancels it', async (t) 
   await env.runtime.cancelDreamRun(env.pctx, run.runId);
   const result = await run.done;
   assert.equal(result.error, 'cancelled');
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 
 test('an exact user correction becomes a reviewable Markdown note with its exception', async (t) => {
   const env = await setup(t);
   const body = '纠正一下，默认用 pnpm release，staging 仍用 npm release。';
   const quoted = body + '记住它。';
-  env.events.at(-1).data.message.content[0].text = quoted;
+  env.events.at(-1).data.content[0].text = quoted;
   const file = 'project_release.md';
   let sent = 0;
   env.host.services.llm.stream = () => {
@@ -118,15 +118,14 @@ test('an exact user correction becomes a reviewable Markdown note with its excep
   await assert.rejects(env.pctx.store.readEntry(file), { code: 'NOT_FOUND' });
   assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
   assert.equal((await env.pctx.store.readEntry(file)).body, body);
-  assert.equal(env.pctx.state.snapshot().dreamProcessedSessions[0].coverageVersion, 2);
 });
 
 test('citations alone cannot turn a transcript into a note body', async (t) => {
   const env = await setup(t);
   const first = '这个项目的内部代号是 Aurora，但仓库里不会写这个名字';
   const second = '补充：Aurora 只在内部沟通使用，不要写进 README。';
-  env.events[0].data.message.content[0].text = first + '；记住它。';
-  env.events.at(-1).data.message.content[0].text = second;
+  env.events[0].data.content[0].text = first + '；记住它。';
+  env.events.at(-1).data.content[0].text = second;
   const file = 'project_aurora.md';
   env.host.services.llm.stream = () => streamOf([
     call('memory_write', { file, citations: [
@@ -138,7 +137,7 @@ test('citations alone cannot turn a transcript into a note body', async (t) => {
   ]);
   const result = await env.runtime.dream({ pctx: env.pctx, force: true });
   assert.equal(result.error, 'unfinished-writes');
-  assert.equal(env.pctx.state.snapshot().shadowPending, null);
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   await assert.rejects(env.pctx.store.readEntry(file), { code: 'NOT_FOUND' });
 });
 
@@ -153,7 +152,7 @@ for (const supported of [true, false]) {
       sent += 1;
       if (sent > 1) return streamOf([end('stop')]);
       return streamOf([
-        call('memory_write', { file, body: supported ? quote : 'Staging deploys use yarn.', citations: [{ session_id: 's1', seq: 3, quote }] }),
+        call('memory_write', { file, body: supported ? quote : 'Staging deploys use `yarn release`.', citations: [{ session_id: 's1', seq: 3, quote }] }),
         { type: 'usage', usage: { totalTokens: 13_500 } },
         end('tool-calls'),
       ]);
@@ -170,7 +169,7 @@ for (const supported of [true, false]) {
       assert.equal(blocked.ok, false);
       assert.equal(blocked.error, 'evidence-required');
       assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [file] })).ok, true);
-      assert.equal((await env.pctx.store.readEntry(file)).body, 'Staging deploys use yarn.');
+      assert.equal((await env.pctx.store.readEntry(file)).body, 'Staging deploys use `yarn release`.');
     }
     assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
   });

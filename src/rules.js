@@ -25,7 +25,7 @@ export const MEMORY_SELECTION = 'Record what a future session cannot recover fro
  * turn extractor may cite only the user's words, and Dream has its own
  * recovery guidance, so neither gets this line.
  */
-export const VERIFIED_FIX_RULE = 'After a fix is verified by a passing test, a command result or another check you ran, save a procedure note: the failure signature (the error or symptom as it appeared), the action that worked, when it applies and when it does not, and how it was verified. A fix that was only attempted or only claimed is not a procedure.';
+export const VERIFIED_FIX_RULE = 'After a fix is verified by a passing test, a command result or another check you ran, save a procedure note: the failure signature (the error or symptom as it appeared), the action that worked, when it applies and when it does not, and how it was verified. Put the environments, the actions as run, the checks and any files the fix changed in its use fields (kind procedure); the host decides where it applies from those fields alone. When the action differs between environments, save one note per environment. A fix that was only attempted or only claimed is not a procedure.';
 
 /** Upper bound accepted for one rules override (characters). */
 export const RULES_MAX_CHARS = 8000;

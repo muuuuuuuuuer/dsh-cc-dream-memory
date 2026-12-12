@@ -5,25 +5,25 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isLowSignalAutoExtracted } from '../src/dream-agent.js';
 import { buildFocus, buildSuspects } from '../src/dream-focus.js';
-import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage } from '../src/dream-session-text.js';
+import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage, messageOf } from '../src/dream-session-text.js';
 import { MEMORY_SELECTION } from '../src/rules.js';
 import { attachRecall } from '../src/recall.js';
 import { dreamTopicSignals, selectDreamTopic } from '../src/dream-topics.js';
 import { registerScheduler } from '../src/scheduler.js';
-import { mountDreamFixture, playDreamTasks, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
+import { eventData, mountDreamFixture, playDreamTasks, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 
 const msg = (seq, role, text) => ({
   seq,
   type: `${role}/message`,
   time: Date.UTC(2026, 10, 20, 10, seq),
-  data: { message: { role, content: [{ type: 'text', text }] } },
+  data: eventData(`${role}/message`, { role, content: [{ type: 'text', text }] }),
 });
 
 const toolCall = (seq, id, name, args = {}) => ({
   seq,
   type: 'tool/call',
   time: Date.UTC(2026, 10, 20, 10, seq),
-  data: { name, toolCallId: id, arguments: args },
+  data: { name, callId: id, arguments: args },
 });
 
 const toolResult = (seq, id, text, extra = {}) => ({
@@ -61,18 +61,18 @@ async function dreamEnv(t, config = {}, sessionMap = null) {
       const items = Object.entries(sessions)
         .filter(([id]) => ids.includes(id))
         .flatMap(([id, item]) => {
-          const match = item.events.find((e) => (e.data?.message?.content?.[0]?.text ?? '').includes(request.query));
+          const match = item.events.find((e) => (messageOf(e).content?.[0]?.text ?? '').includes(request.query));
           return match ? [{
             header: { id, cwd: env.workspaceDir, createdAt: item.createdAt ?? 1 },
-            bestMatch: { sessionId: id, seq: match.seq, type: match.type, time: match.time, snippet: match.data.message.content[0].text },
+            bestMatch: { sessionId: id, seq: match.seq, type: match.type, time: match.time, snippet: messageOf(match).content[0].text },
           }] : [];
         });
       return { items };
     },
     searchEvents: async ({ sessionId, query: needle }) => ({
       items: (sessions[sessionId]?.events ?? [])
-        .filter((e) => (e.data?.message?.content?.[0]?.text ?? '').includes(needle))
-        .map((e) => ({ sessionId, seq: e.seq, type: e.type, time: e.time, snippet: e.data.message.content[0].text })),
+        .filter((e) => (messageOf(e).content?.[0]?.text ?? '').includes(needle))
+        .map((e) => ({ sessionId, seq: e.seq, type: e.type, time: e.time, snippet: messageOf(e).content[0].text })),
     }),
   };
   env.host.services.sessionQuery = query;
@@ -339,29 +339,6 @@ test('verified workflow selection keeps environment and chronology and ignores a
   assert.deepEqual(selectDreamTopic([failed, production, tooEarly, verified], 5)?.ids, ['failed', 'verified']);
 });
 
-test('scheduler settles a legacy correction with a committed result without starting Dream', async (t) => {
-  const correction = '更正：staging 路由改为 snow-v3。只回复收到，不要调用工具。';
-  const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false }, {
-    release: { events: [msg(1, 'user', correction), msg(2, 'assistant', '收到。')] },
-  });
-  const note = await env.pctx.store.saveEntry({ name: 'Release route', type: 'project',
-    content: 'STATUS: current\nStaging route: snow-v3.\n\n## History\n- Superseded: Staging route: snow-v1.' });
-  await env.pctx.state.noteCorrected(note.file, { confirmed: true });
-  await env.pctx.state.noteExtractSeq('release', 2, undefined, { incompleteAt: 1, writtenCount: 1, writtenFiles: [note.file] });
-  await env.pctx.state.noteExplicitCorrection({ sessionId: 'release', seq: 1, topic: 'deploy-env', snippet: correction });
-  let starts = 0;
-  const startDream = env.runtime.startDream.bind(env.runtime);
-  env.runtime.startDream = (...args) => { starts += 1; return startDream(...args); };
-  t.after(registerScheduler(env.host, env.runtime));
-  env.host.emit('session/event', { id: 'release', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
-  await env.runtime.drain();
-  const state = env.pctx.state.snapshot();
-  assert.equal(state.extractIncomplete.release, undefined);
-  assert.equal(state.correctionQueue.length, 0);
-  assert.equal(state.settledCorrections.length, 1);
-  assert.equal(starts, 0);
-});
-
 test('targeted Dream opens the cited user session for genuinely missed corrections', async (t) => {
   const correction = 'Correction: staging route is snow-v3.';
   const env = await dreamEnv(t, { autoDreamEnabled: true, autoExtract: false }, {
@@ -458,8 +435,8 @@ test('automatic Dream does NOT locally settle when tools, dismissals, suspects, 
 test('candidatesOf and Offered sessions prioritize dismissals and failures ahead of auto-extracted sessions', async (t) => {
   const offeredIn = (text) => [...text.matchAll(/^- (\S+) \| /gmu)].map((m) => m[1]);
 
-  // 1. dreamMaxTasks: 1 picks recallDismissal -> unextracted -> auto-extracted
-  const eCap = await dreamEnv(t, { autoExtract: true, dreamMaxTasks: 1 }, {
+  // 1. dreamMaxSessions: 1 picks recallDismissal -> unextracted -> auto-extracted
+  const eCap = await dreamEnv(t, { autoExtract: true, dreamMaxSessions: 1 }, {
     s_extracted: { createdAt: Date.UTC(2026, 10, 1), events: [msg(0, 'user', 'A'), msg(1, 'assistant', 'B')] },
     s_unextracted: { createdAt: Date.UTC(2026, 10, 2), events: [msg(0, 'user', 'C'), msg(1, 'assistant', 'D')] },
     s_dismissed: { createdAt: Date.UTC(2026, 10, 3), events: [msg(0, 'user', 'E'), msg(1, 'assistant', 'F')] },
@@ -471,7 +448,7 @@ test('candidatesOf and Offered sessions prioritize dismissals and failures ahead
 
   // Next run after s_dismissed is skipped/reviewed picks s_unextracted before s_extracted
   eCap.setChild(async () => ({ stopReason: 'completed', output: [], structured: { done: true, skipped_sessions: ['s_dismissed'], changes: [] } }));
-  const eCap2 = await dreamEnv(t, { autoExtract: true, dreamMaxTasks: 1 }, {
+  const eCap2 = await dreamEnv(t, { autoExtract: true, dreamMaxSessions: 1 }, {
     s_extracted: { createdAt: Date.UTC(2026, 10, 1), events: [msg(0, 'user', 'A'), msg(1, 'assistant', 'B')] },
     s_unextracted: { createdAt: Date.UTC(2026, 10, 2), events: [msg(0, 'user', 'C'), msg(1, 'assistant', 'D')] },
   });
@@ -480,7 +457,7 @@ test('candidatesOf and Offered sessions prioritize dismissals and failures ahead
   assert.deepEqual(offeredIn(eCap2.prompts[0]), ['s_unextracted']);
 
   // Single-event session extracted at seq: 0 is also treated as already extracted (tier 2)
-  const eCapZero = await dreamEnv(t, { autoExtract: true, dreamMaxTasks: 1 }, {
+  const eCapZero = await dreamEnv(t, { autoExtract: true, dreamMaxSessions: 1 }, {
     s_extracted_zero: { createdAt: Date.UTC(2026, 10, 1), events: [msg(0, 'user', 'Single message')] },
     s_unextracted: { createdAt: Date.UTC(2026, 10, 2), events: [msg(0, 'user', 'Unextracted message')] },
   });
@@ -489,7 +466,7 @@ test('candidatesOf and Offered sessions prioritize dismissals and failures ahead
   assert.deepEqual(offeredIn(eCapZero.prompts[0]), ['s_unextracted']);
 
   // 2. Within one batch, failed tools / dismissals appear first in Offered sessions, and #sessionLine only tags zero-failure auto-extracted sessions
-  const eBatch = await dreamEnv(t, { autoExtract: true, dreamMaxTasks: 5 }, {
+  const eBatch = await dreamEnv(t, { autoExtract: true, dreamMaxSessions: 5 }, {
     s_ok_ext: { createdAt: Date.UTC(2026, 10, 1), events: [msg(0, 'user', 'A'), msg(1, 'assistant', 'B')] },
     s_fail_ext: { createdAt: Date.UTC(2026, 10, 2), events: [msg(0, 'user', 'Run'), toolCall(1, 'c1', 'bash'), toolResult(2, 'c1', 'err\n[exit code: 1]')] },
     s_plain: { createdAt: Date.UTC(2026, 10, 3), events: [msg(0, 'user', 'Plain'), msg(1, 'assistant', 'Reply')] },
@@ -537,7 +514,7 @@ test('buildFocus and buildSuspects reserve follow-up for active superseded value
   const envC = await toolsEnv(t);
   const noteC1 = await envC.pctx.store.saveEntry({
     name: 'atlas release deploy', type: 'project', description: 'Atlas production release deploy command',
-    content: 'STATUS: current\nProduction: use snow-v3.\n\n## History\n- Superseded: Production: use snow-v1.',
+    content: 'Production: use snow-v3.\n\n## History\n- Superseded: Production: use snow-v1.',
   });
   const noteC2 = await envC.pctx.store.saveEntry({
     name: 'atlas release command', type: 'project', description: 'Atlas production release deploy script',
@@ -545,7 +522,7 @@ test('buildFocus and buildSuspects reserve follow-up for active superseded value
   });
   await envC.pctx.state.noteCorrected(noteC1.file, { confirmed: true });
   const stage = await envC.pctx.store.saveEntry({ name: 'atlas staging', type: 'project', content: 'Staging: use snow-v1.' });
-  const historical = await envC.pctx.store.saveEntry({ name: 'atlas old', type: 'project', content: 'STATUS: historical\nProduction: use snow-v1.' });
+  const historical = await envC.pctx.store.saveEntry({ name: 'atlas old', type: 'project', content: 'Production: use snow-v1.', lifecycle: { status: 'historical' } });
   const warning = await envC.pctx.store.saveEntry({ name: 'atlas warning', type: 'project', content: 'Production: never use snow-v1.' });
   const similar = await envC.pctx.store.saveEntry({ name: 'atlas release guide', type: 'project',
     description: 'Atlas production release deploy command', content: 'Production: use snow-v4.' });
@@ -605,10 +582,10 @@ test('buildFocus and buildSuspects reserve follow-up for active superseded value
 // ------------------------------------------------ 4. Fold large read-only exploration outputs
 
 test('isReadOnlyExplorationTool and work-view folding behavior', () => {
-  for (const name of ['read_file', 'Read', 'grep', 'GREP_SEARCH', 'list_dir', 'view_file', 'glob', 'find_by_name', 'tree']) {
+  for (const name of ['read', 'grep', 'glob']) {
     assert.equal(isReadOnlyExplorationTool(name), true, name);
   }
-  for (const name of ['bash', 'pwsh', 'edit', 'write', 'memory_read', '']) {
+  for (const name of ['bash', 'pwsh', 'edit', 'write', 'memory_read', 'Read', 'read_file', '']) {
     assert.equal(isReadOnlyExplorationTool(name), false, name);
   }
 
@@ -618,29 +595,29 @@ test('isReadOnlyExplorationTool and work-view folding behavior', () => {
   const secretRead = `config:\n${'a'.repeat(220)}\ntoken: sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD`;
   const events = [
     msg(0, 'user', 'Inspect the repo'),
-    toolCall(1, 'c1', 'read_file', { path: 'a.js' }),
+    toolCall(1, 'c1', 'read', { path: 'a.js' }),
     toolResult(2, 'c1', bigRead),
     toolCall(3, 'c2', 'grep', { pattern: 'foo' }),
     toolResult(4, 'c2', shortRead),
-    toolCall(5, 'c3', 'view_file', { path: 'missing.js' }),
+    toolCall(5, 'c3', 'read', { path: 'missing.js' }),
     toolResult(6, 'c3', `${'ENOENT '.repeat(40)}not found`, { isError: true }),
-    toolCall(7, 'c4', 'list_dir', { path: '.' }),
+    toolCall(7, 'c4', 'glob', { pattern: '*' }),
     toolResult(8, 'c4', `${'x'.repeat(220)}\n[exit code: 1]`),
     toolCall(9, 'c5', 'bash', { command: 'pnpm test' }),
     toolResult(10, 'c5', bigBash),
     toolCall(11, 'c6', 'bash', { command: 'pnpm fail' }),
     toolResult(12, 'c6', 'failed\n[exit code: 2]'),
-    toolCall(13, 'c7', 'read_file', { path: '.env' }),
+    toolCall(13, 'c7', 'read', { path: '.env' }),
     toolResult(14, 'c7', secretRead),
   ];
 
   const workPage = renderTranscriptPage(buildSessionTranscript(events, { work: true }), { limit: 100 }).text;
-  assert.match(workPage, new RegExp(`\\[seq 2\\] \\[tool-result\\] read_file: \\[ok, ${bigRead.trim().length} chars read-only output folded\\]`, 'u'));
+  assert.match(workPage, new RegExp(`\\[seq 2\\] \\[tool-result\\] read: \\[ok, ${bigRead.trim().length} chars read-only output folded\\]`, 'u'));
   assert.match(workPage, /\[seq 4\] \[tool-result\] grep: const x = 1;/u);
-  assert.match(workPage, /\[seq 6\] \[tool-error\] view_file: ENOENT/u);
-  assert.doesNotMatch(workPage, /view_file: \[ok/u);
-  assert.match(workPage, /\[seq 8\] \[tool-error\] list_dir:/u);
-  assert.doesNotMatch(workPage, /list_dir: \[ok/u);
+  assert.match(workPage, /\[seq 6\] \[tool-error\] read: ENOENT/u);
+  assert.doesNotMatch(workPage, /read: \[ok\] ENOENT/u);
+  assert.match(workPage, /\[seq 8\] \[tool-error\] glob:/u);
+  assert.doesNotMatch(workPage, /glob: \[ok/u);
   assert.match(workPage, /\[seq 10\] \[tool-result\] bash: output/u);
   assert.doesNotMatch(workPage, /bash: \[ok/u);
   assert.match(workPage, /\[seq 12\] \[tool-error\] bash: failed/u);
@@ -650,12 +627,12 @@ test('isReadOnlyExplorationTool and work-view folding behavior', () => {
   // work: false remains unchanged (excludes non-isError exit code 1)
   const extractPage = renderTranscriptPage(buildSessionTranscript(events, { work: false }), { limit: 100 }).text;
   assert.doesNotMatch(extractPage, /\[seq 12\]/u);
-  assert.match(extractPage, /\[seq 6\] \[tool-error\] view_file: ENOENT/u);
+  assert.match(extractPage, /\[seq 6\] \[tool-error\] read: ENOENT/u);
 });
 
 // ------------------------------------------------ 5. Optional rationale on dream_submit
 
-test('dream_submit captures sanitized rationale on shadowPending and omits it when absent or unchanged', async (t) => {
+test('dream_submit captures sanitized rationale on the pending batch and omits it when absent or unchanged', async (t) => {
   // With rationale, secret rationale, and reverted file
   const env = await dreamEnv(t, {}, {
     s1: {
@@ -722,12 +699,12 @@ test('dream_submit captures sanitized rationale on shadowPending and omits it wh
   });
   const run = await env.run();
   assert.equal(run.ready, true, run.error);
-  const pending = env.pctx.state.snapshot().shadowPending;
+  const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.deepEqual(pending.rationales, {
     'project_release.md': 'Prevents running npm release in production by mistake.',
   });
 
-  // Without rationale: shadowPending has no rationales key
+  // Without rationale: the pending batch has no rationales key
   const envNoRat = await dreamEnv(t);
   envNoRat.setChild(async (_task, invoke) => {
     await invoke('dream_read_session', { session_id: 's1' });
@@ -746,7 +723,7 @@ test('dream_submit captures sanitized rationale on shadowPending and omits it wh
   });
   const run2 = await envNoRat.run();
   assert.equal(run2.ready, true, run2.error);
-  const pending2 = envNoRat.pctx.state.snapshot().shadowPending;
+  const pending2 = envNoRat.pctx.state.snapshot().dreamPending[0];
   assert.equal(Object.hasOwn(pending2, 'rationales'), false);
 });
 
@@ -759,7 +736,7 @@ test('Dream roleBoundary allows single-session durable facts for unextracted ses
       tools: [toolResult(2, 'c1', 'file content')],
       all: new Map([
         [0, msg(0, 'user', 'Inspect config')],
-        [1, toolCall(1, 'c1', 'read_file', { path: 'a.js' })],
+        [1, toolCall(1, 'c1', 'read', { path: 'a.js' })],
         [2, toolResult(2, 'c1', 'file content')],
         [3, msg(3, 'assistant', 'Done.')],
       ]),
@@ -799,7 +776,7 @@ test('Dream roleBoundary allows single-session durable facts for unextracted ses
   const makeEvents = (n, tag) => Array.from({ length: n }, (_, i) => (
     i % 2 === 0 ? msg(i, 'user', `${tag} turn ${i}`) : msg(i, 'assistant', `${tag} reply ${i}`)
   ));
-  const eBig = await dreamEnv(t, { autoExtract: true, dreamMaxTasks: 10 }, {
+  const eBig = await dreamEnv(t, { autoExtract: true, dreamMaxSessions: 10 }, {
     big1: { createdAt: Date.UTC(2026, 10, 1), events: makeEvents(500, 'BIG1') },
     big2: { createdAt: Date.UTC(2026, 10, 2), events: makeEvents(500, 'BIG2') },
     small3: { createdAt: Date.UTC(2026, 10, 3), events: makeEvents(20, 'SMALL3') },

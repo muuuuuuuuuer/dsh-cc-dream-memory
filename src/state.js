@@ -15,6 +15,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { withFileLock } from './lock.js';
 import { renameWithRetry } from './store.js';
+import { warn } from './log.js';
 
 const STATE_VERSION = 1;
 const MAX_SESSIONS = 200;
@@ -30,8 +31,9 @@ const EXTRACT_DAILY_LIMIT = 30;
 const MAX_RECALL_OUTCOMES = 200;
 const MAX_RECALL_RECEIPTS = 512;
 const MAX_RECALL_EXPOSURE_SESSIONS = 32;
-const MAX_RECALL_EXPOSURES_PER_SESSION = 2;
+const MAX_RECALL_EXPOSURES_PER_SESSION = 8;
 
+export const BLOCK_COUNTERS = Object.freeze(['blockDenied', 'blockRerouted', 'blockRecovered', 'blockStillFailing', 'blockWrong', 'blockHeld']);
 const RECALL_ENVIRONMENTS = ['staging', 'production', 'preview', 'local'];
 const recordString = (value, limit = 300) => typeof value === 'string' ? value.slice(0, limit) : '';
 
@@ -47,7 +49,8 @@ function normalizeRecallObservations(items, rowRevision) {
   for (const item of (Array.isArray(items) ? items : []).slice(-40).reverse()) {
     if (!['helped', 'failed', 'contradicted'].includes(item?.kind) || typeof item.sessionId !== 'string' || !item.sessionId
       || !Number.isSafeInteger(item.seq) || item.seq < 0) continue;
-    const revision = typeof item.revision === 'string' && item.revision ? item.revision : rowRevision;
+    const revision = typeof item.revision === 'string' ? item.revision : '';
+    if (revision === '') continue;
     // An earlier version's observation stays only until Dream has reviewed it.
     if (revision !== rowRevision && (item.reviewed === true || item.kind === 'helped')) continue;
     const environment = RECALL_ENVIRONMENTS.includes(item.environment) ? item.environment : '';
@@ -57,8 +60,9 @@ function normalizeRecallObservations(items, rowRevision) {
     const steps = Object.fromEntries(['baseline', 'action', 'verification']
       .map((name) => [name, normalizeRecordStep(item[name])]).filter(([, step]) => step));
     const correction = recordString(item.correction);
+    const block = recordString(item.block);
     const observation = { kind: item.kind, environment, sessionId: item.sessionId, seq: item.seq,
-      ...(revision ? { revision } : {}), ...steps, ...(correction ? { correction } : {}),
+      ...(revision ? { revision } : {}), ...steps, ...(correction ? { correction } : {}), ...(block ? { block } : {}),
       ...(item.reviewed === true ? { reviewed: true } : {}) };
     observations.push(observation);
     kept.push(observation);
@@ -71,23 +75,27 @@ function normalizeRecallOutcomes(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([file, row]) => typeof file === 'string' && file.endsWith('.md') && row && typeof row === 'object')
+      .filter(([file, row]) => typeof file === 'string' && file.endsWith('.md') && row && typeof row === 'object'
+        && typeof row.revision === 'string' && row.revision)
       .map(([file, row]) => [file, {
         helped: extractionCount(row.helped),
         contradicted: extractionCount(row.contradicted),
         lastAt: Number(row.lastAt) || 0,
-        ...(typeof row.revision === 'string' && row.revision ? {
+        ...({
           revision: row.revision,
           failed: extractionCount(row.failed),
           executed: extractionCount(row.executed),
+          recovered: extractionCount(row.recovered),
+          followed: extractionCount(row.followed),
+          followedAfterFailure: extractionCount(row.followedAfterFailure),
           ...(row.observations?.length ? { observations: normalizeRecallObservations(row.observations, row.revision) } : {}),
           ...(typeof row.evidence?.sessionId === 'string' && Number.isSafeInteger(row.evidence.seq)
             ? { evidence: { sessionId: row.evidence.sessionId, seq: row.evidence.seq } } : {}),
           ...(Array.isArray(row.verifiedReviewed) && row.verifiedReviewed.length ? { verifiedReviewed: [...new Set(row.verifiedReviewed
             .filter((name) => name === '' || RECALL_ENVIRONMENTS.includes(name)))] } : {}),
-        } : {}),
+        }),
       }])
-      .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0 || row.observations?.length > 0)
+      .filter(([, row]) => row.helped > 0 || row.contradicted > 0 || row.failed > 0 || row.executed > 0 || row.recovered > 0 || row.followed > 0 || row.observations?.length > 0)
       .sort((a, b) => b[1].lastAt - a[1].lastAt || a[0].localeCompare(b[0]))
       .slice(0, MAX_RECALL_OUTCOMES),
   );
@@ -122,9 +130,10 @@ function emptyState() {
     // Scheduling only. A deferred review has not consumed any source events.
     dreamDeferredSessions: [],
     counters: { dreams: 0, skipped: 0, failures: 0 },
+    // The user's latest explicit correction, for `/memory undo`: files and the hash each had right after it.
+    lastCorrection: null,
     // The pending memory copy a finished dream produced. `null` means no
     // switch is waiting; the human either switches to the copy or discards it.
-    shadowPending: null,
     dreamPending: [],
     dreamRunOutcomes: [],
     lastDreamDecision: null,
@@ -142,7 +151,6 @@ function emptyState() {
     // Recent recall exposures per session (bounded) so outcome attribution
     // survives plugin reload or host restart mid-conversation.
     recallExposures: {},
-    legacyDreamTriggerSeqs: {},
     // Per-session extraction cursors survive a Host restart. The in-memory
     // runtime map is only the fast path.
     extractSeqs: {},
@@ -178,29 +186,16 @@ function emptyState() {
   };
 }
 
-/**
- * Only the off values are kept; an id with no off value has no record. Old
- * files are read once as the new switches: `revoke: true` is learn off and
- * `use: false` is isolate on.
- */
+/** Only the off values are kept; an id with no off value has no record. */
 function normalizeSessionFlags(value) {
   return Object.fromEntries(
     Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {})
       .map(([id, flags]) => [id, {
-        ...(flags?.learn === false || flags?.revoke === true ? { learn: false } : {}),
-        ...(flags?.isolate === true || flags?.use === false ? { isolate: true } : {}),
+        ...(flags?.learn === false ? { learn: false } : {}),
+        ...(flags?.isolate === true ? { isolate: true } : {}),
       }])
       .filter(([id, flags]) => id !== '' && Object.keys(flags).length > 0),
   );
-}
-
-/** Console warning that never throws. */
-function warn(scope, error) {
-  try {
-    console.warn(`[cc-memory] ${scope}: ${error?.message ?? error}`);
-  } catch {
-    // stderr may be unavailable
-  }
 }
 
 /** Read a text file; `undefined` when it is missing. A transient lock error is retried, then thrown. */
@@ -261,10 +256,13 @@ function normalize(raw) {
           id: entry.id,
           at: Number(entry.at) || 0,
           seq: Math.max(0, Math.trunc(Number(entry.seq) || 0)),
-          ...([1, 2].includes(entry.coverageVersion) ? { coverageVersion: entry.coverageVersion } : {}),
           ...(entry.partial === true ? { partial: true } : {}),
         }))
     : [];
+  state.lastCorrection = Array.isArray(raw.lastCorrection?.files) && Number.isFinite(raw.lastCorrection.at)
+    ? { at: raw.lastCorrection.at, files: raw.lastCorrection.files
+      .filter((item) => typeof item?.file === 'string' && /^[a-f0-9]{64}$/u.test(item.hash ?? '')).slice(0, 4)
+      .map(({ file, hash }) => ({ file, hash })) } : null;
   state.counters = { ...base.counters, ...(raw.counters && typeof raw.counters === 'object' ? raw.counters : {}) };
   state.dreamDeferredSessions = Array.isArray(raw.dreamDeferredSessions)
     ? raw.dreamDeferredSessions.filter((item) => typeof item?.id === 'string' && Number.isFinite(item.at)).slice(-MAX_SESSIONS)
@@ -287,9 +285,6 @@ function normalize(raw) {
   state.recallOutcomes = normalizeRecallOutcomes(raw.recallOutcomes);
   state.recallOutcomeReceipts = (Array.isArray(raw.recallOutcomeReceipts) ? raw.recallOutcomeReceipts : [])
     .filter((key) => typeof key === 'string').slice(-MAX_RECALL_RECEIPTS);
-  // Avoid re-triggering a previously reviewed excerpt without counting it as full session coverage.
-  state.legacyDreamTriggerSeqs = Object.fromEntries(Object.entries(raw.legacyDreamTriggerSeqs ?? {})
-    .filter(([id, seq]) => id && Number.isSafeInteger(seq) && seq >= 0).slice(-MAX_SESSIONS));
   state.lastDialogueDreamAt = Number(raw.lastDialogueDreamAt) || 0;
   for (const key of [
     'lastDreamSummary',
@@ -358,17 +353,12 @@ function normalize(raw) {
     ? raw.settledCorrections.filter((item) => typeof item?.id === 'string' && Number.isFinite(item.at)).slice(-100) : [];
   state.recallSourceChecks = Object.fromEntries(Object.entries(raw.recallSourceChecks ?? {})
     .filter(([file, revision]) => file.endsWith('.md') && typeof revision === 'string').slice(-MAX_MAINTENANCE));
-  const pending = Array.isArray(raw.dreamPending) ? raw.dreamPending : [raw.shadowPending];
-  setDreamQueue(state, pending.filter((item) => typeof item?.dir === 'string' && item.dir !== ''));
+  const pending = Array.isArray(raw.dreamPending) ? raw.dreamPending : [];
+  state.dreamPending = pending.filter((item) => typeof item?.dir === 'string' && item.dir !== '');
   state.dreamRunOutcomes = Array.isArray(raw.dreamRunOutcomes)
     ? raw.dreamRunOutcomes.filter((item) => typeof item?.runId === 'string' && ['ready', 'done', 'failed'].includes(item.status)).slice(-20)
     : [];
   return state;
-}
-
-function setDreamQueue(state, queue) {
-  state.dreamPending = queue;
-  state.shadowPending = queue[0] ?? null;
 }
 
 function applyDreamCoverage(state, drop, reads) {
@@ -378,17 +368,14 @@ function applyDreamCoverage(state, drop, reads) {
     if (typeof read?.id !== 'string' || read.id === '') continue;
     const seq = Math.max(0, Math.trunc(Number(read.seq) || 0));
     const partial = read.complete !== true;
-    const coverageVersion = read.capturedAt ? (read.coverageVersion === 2 ? 2 : 1) : undefined;
     const existing = processed.find((item) => item.id === read.id);
     if (existing) {
-      existing.seq = coverageVersion && ![1, 2].includes(existing.coverageVersion) ? seq : Math.max(Number(existing.seq) || 0, seq);
-      if (coverageVersion) existing.coverageVersion = Math.max(coverageVersion, existing.coverageVersion || 0);
+      existing.seq = Math.max(Number(existing.seq) || 0, seq);
       existing.at = Date.now();
       if (partial) existing.partial = true;
       else delete existing.partial;
     } else {
-      processed.push({ id: read.id, at: Date.now(), seq, ...(partial ? { partial: true } : {}),
-        ...(coverageVersion ? { coverageVersion } : {}) });
+      processed.push({ id: read.id, at: Date.now(), seq, ...(partial ? { partial: true } : {}) });
     }
     if (read.capturedAt) captured.set(read.id, read.capturedAt);
     drop.add(read.id);
@@ -554,7 +541,7 @@ export class ProjectState {
       const flags = JSON.parse(raw)?.sessionFlags;
       if (!flags || typeof flags !== 'object' || Array.isArray(flags)
         || Object.values(flags).some((value) => !value || typeof value !== 'object' || Array.isArray(value)
-          || ['use', 'learn', 'isolate', 'revoke'].some((key) => Object.hasOwn(value, key) && typeof value[key] !== 'boolean'))) {
+          || ['learn', 'isolate'].some((key) => Object.hasOwn(value, key) && typeof value[key] !== 'boolean'))) {
         throw new Error('invalid session flags');
       }
       return normalizeSessionFlags(flags);
@@ -667,8 +654,8 @@ export class ProjectState {
     await this._mutate((state) => {
       state.dreamProcessedSessions = (Array.isArray(state.dreamProcessedSessions) ? state.dreamProcessedSessions : [])
         .filter((entry) => !restore.has(entry.id) || (reviewed.has(entry.id) && entry.seq > reviewed.get(entry.id).seq));
-      if (pendingRunId) setDreamQueue(state, state.dreamPending.map((item) =>
-        item.runId === pendingRunId ? { ...item, appliedSome: false } : item));
+      if (pendingRunId) state.dreamPending = state.dreamPending.map((item) =>
+        item.runId === pendingRunId ? { ...item, appliedSome: false } : item);
       recordRunDecision(state, runId, 'undone');
     });
   }
@@ -747,13 +734,13 @@ export class ProjectState {
   }
 
   /**
-   * Persist a revision-bound outcome once. Keep legacy rows readable.
+   * Persist a revision-bound outcome once.
    * `revision` is the note's current version, `observedRevision` the one the outcome was seen on.
    * An outcome seen on an earlier version is kept only as a failure or correction awaiting Dream.
    */
-  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, observedRevision = revision, receipt, evidence, environment, record } = {}) {
-    if (!['helped', 'contradicted', ...(revision ? ['executed', 'failed'] : [])].includes(kind)) return;
-    const earlier = Boolean(revision) && observedRevision !== revision;
+  async recordRecallOutcomeSignal(files, kind, now = Date.now(), { revision, observedRevision = revision, receipt, evidence, environment, record, afterFailure } = {}) {
+    if (!revision || !['helped', 'contradicted', 'executed', 'failed', 'recovered', 'followed'].includes(kind)) return;
+    const earlier = observedRevision !== revision;
     if (earlier && !(observedRevision && evidence && (kind === 'failed' || kind === 'contradicted'))) return;
     const names = [...new Set((Array.isArray(files) ? files : [])
       .map((file) => String(file ?? '').trim())
@@ -763,21 +750,20 @@ export class ProjectState {
       state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
       for (const file of names) {
         const prior = state.recallOutcomes[file];
-        if (!revision && prior?.revision) continue;
         const key = receipt && JSON.stringify([file, observedRevision, receipt]);
         if (key && state.recallOutcomeReceipts.includes(key)) continue;
         // Counts start over on a new revision; failures Dream has not reviewed carry over.
-        const carried = revision && prior?.revision && prior.revision !== revision
+        const carried = prior?.revision && prior.revision !== revision
           ? (prior.observations ?? []).filter((item) => item.kind !== 'helped' && !item.reviewed)
-            .map((item) => ({ ...item, revision: item.revision ?? prior.revision }))
           : [];
         const row = prior?.revision === revision && prior ? prior : { helped: 0, contradicted: 0, lastAt: 0,
-          ...(revision ? { revision } : {}), ...(carried.length ? { observations: carried } : {}) };
+          revision, ...(carried.length ? { observations: carried } : {}) };
         // Counts belong to the current version; an earlier version's failure is an observation only.
         if (!earlier) row[kind] = (row[kind] ?? 0) + 1;
+        if (!earlier && kind === 'followed' && afterFailure) row.followedAfterFailure = (row.followedAfterFailure ?? 0) + 1;
         row.lastAt = Math.max(row.lastAt, Number(now) || Date.now());
         if (!earlier && evidence && (kind === 'failed' || kind === 'contradicted')) row.evidence = evidence;
-        if (revision && evidence && kind !== 'executed') {
+        if (evidence && !['executed', 'recovered', 'followed'].includes(kind)) {
           row.observations = [...(row.observations ?? []),
             { ...record, kind, environment, sessionId: evidence.sessionId, seq: evidence.seq, revision: observedRevision }];
         }
@@ -786,6 +772,32 @@ export class ProjectState {
       }
       state.recallOutcomes = normalizeRecallOutcomes(state.recallOutcomes);
       state.recallOutcomeReceipts = state.recallOutcomeReceipts.slice(-MAX_RECALL_RECEIPTS);
+    });
+  }
+
+  /** Remember the user's explicit correction so `/memory undo` can put it back. */
+  async noteUserCorrection(files) {
+    await this._mutate((state) => {
+      state.lastCorrection = { at: Date.now(), files: files.slice(0, 4) };
+    });
+  }
+
+  /** The correction `/memory undo` should revert (no older than a day), cleared as it is taken. */
+  async takeUserCorrection() {
+    let taken = null;
+    await this._mutate((state) => {
+      const { lastCorrection } = state;
+      if (lastCorrection && Date.now() - lastCorrection.at < 24 * 60 * 60 * 1000) taken = lastCorrection;
+      state.lastCorrection = null;
+    });
+    return taken;
+  }
+
+  /** Count one outcome of an enforced rule (`blockDenied`, `blockRerouted`, ...); shown by /memory status. */
+  async countBlock(kind) {
+    if (!BLOCK_COUNTERS.includes(kind)) return;
+    await this._mutate((state) => {
+      state.counters[kind] = (Number(state.counters[kind]) || 0) + 1;
     });
   }
 
@@ -921,17 +933,17 @@ export class ProjectState {
    * Record the pending copy produced by a finished run: its directory, the
    * baseline hashes it was built from, and the file-level diff the panel shows.
    */
-  async setShadowPending(pending = null, outcome, maintenance = []) {
+  async enqueueDreamPending(pending = null, outcome, maintenance = []) {
     await this._mutate((state) => {
       if (!pending || typeof pending.dir !== 'string' || !pending.dir) {
-        setDreamQueue(state, []);
+        state.dreamPending = [];
         return;
       }
       const next = [...state.dreamPending];
       const index = next.findIndex((item) => item.runId === pending.runId || item.dir === pending.dir);
       if (index < 0) next.push({ ...pending });
       else next[index] = { ...pending };
-      setDreamQueue(state, next);
+      state.dreamPending = next;
       if (outcome) {
         recordRunOutcome(state, outcome);
         recordDreamMaintenance(state, maintenance);
@@ -980,7 +992,7 @@ export class ProjectState {
       state.dreamRejected = [...new Set([...state.dreamRejected, ...rejected])].slice(-MAX_REJECTED);
       if (decision === 'applied' || decision === 'partially-applied') {
         const observed = new Map((Array.isArray(pending.corrected) ? pending.corrected : [])
-          .map((item) => typeof item === 'string' ? [item, null] : [item?.file, item?.version ?? null]));
+          .map((item) => [item?.file, item?.version ?? null]));
         state.correctedFiles = state.correctedFiles.filter((file) => {
           if ((groupOnly || decision === 'partially-applied') && appliedFiles && !appliedFiles.has(file)) return true;
           if (!observed.has(file) || observed.get(file) !== (state.correctionVersions[file] ?? null)) return true;
@@ -993,8 +1005,8 @@ export class ProjectState {
       const appliedSome = pending.appliedSome || decision === 'applied' || decision === 'partially-applied';
       const leftSome = pending.leftSome || decision !== 'applied';
       if (!remaining) recordRunDecision(state, runId, appliedSome && leftSome ? 'partially-applied' : decision);
-      setDreamQueue(state, state.dreamPending.flatMap((item) => item !== pending
-        ? [item] : remaining ? [{ ...remaining, appliedSome, leftSome }] : []));
+      state.dreamPending = state.dreamPending.flatMap((item) => item !== pending
+        ? [item] : remaining ? [{ ...remaining, appliedSome, leftSome }] : []);
     });
   }
 
@@ -1021,7 +1033,7 @@ export class ProjectState {
         if (same && await missing(current.dir)) dropped = true;
         else queue.push(current);
       }
-      setDreamQueue(state, queue);
+      state.dreamPending = queue;
     });
     return dropped;
   }
@@ -1155,9 +1167,14 @@ export class ProjectState {
     await this._mutate((state) => {
       const current = state.recallExposures && typeof state.recallExposures === 'object' ? { ...state.recallExposures } : {};
       const existing = Array.isArray(current[sessionId]) ? current[sessionId] : [];
-      const previous = existing.find((item) => item?.key === exposure.key);
-      const next = [...existing.filter((item) => item && item.key !== exposure.key),
-        mergeExposure(previous, exposure)].slice(-MAX_RECALL_EXPOSURES_PER_SESSION);
+      // One record per failure of a message; the opening delivery is carried into each.
+      const ofKey = existing.filter((item) => item?.key === exposure.key);
+      const previous = exposure.failure
+        ? ofKey.find((item) => item.failure?.seq === exposure.failure.seq) ?? ofKey.find((item) => !item.failure)
+        : ofKey[0];
+      const base = previous ?? (exposure.failure && ofKey.length ? { opening: ofKey.at(-1).opening } : undefined);
+      const next = [...existing.filter((item) => item && item !== previous), mergeExposure(base, exposure)]
+        .slice(-MAX_RECALL_EXPOSURES_PER_SESSION);
       delete current[sessionId];
       current[sessionId] = next;
       const keys = Object.keys(current);

@@ -15,7 +15,7 @@
 | `run.mjs`、`scenarios.*.json`、`rubrics/`、`freeze.mjs`、`validate.mjs`、`assert-harness.mjs`、`rescore.mjs` | 本页描述的冻结回归（A/B/C 配对） |
 | [`host-auto/`](host-auto/README.md) | 宿主自动抽取、自动召回与自动 Dream 的真实宿主实测 |
 | [`retrieval/`](retrieval/README.md) | 召回与检索测评 |
-| [`opt-baseline/`](opt-baseline/README.md) | 离线召回门禁（`test/recall-baseline.test.mjs` 读取 `baseline-v3.json`） |
+| [`opt-baseline/`](opt-baseline/README.md) | 离线召回门禁（`test/recall-baseline.test.mjs` 读取 `baseline-v4.json`） |
 | [`mt-moon/`](mt-moon/README.md) | Dream 据 transcript 改正错笔记的回归用例 |
 | [`longmemeval/`](longmemeval/README.md) | LongMemEval-S：无插件 / 记忆 / 记忆 + Dream |
 | [`wiki-benefit/`](wiki-benefit/README.md) | Wiki 手册评测 |

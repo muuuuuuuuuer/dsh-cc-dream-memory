@@ -16,14 +16,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { writeJsonAtomic } from './dream-run.js';
-import { withFileLock } from './lock.js';
+import { serialized, withFileLock } from './lock.js';
+import { warn } from './log.js';
 
 const METRICS_VERSION = 1;
-
-function warn(scope, error) {
-  // eslint-disable-next-line no-console
-  console.warn(`[cc-memory] ${scope}:`, error?.message ?? error);
-}
 
 /** Non-negative integer, or 0. */
 function nonNegativeInt(value) {
@@ -76,20 +72,6 @@ export async function readMetrics(paths) {
     if (!isMissing(error) && !(error instanceof SyntaxError)) warn('read metrics', error);
     return emptyMetrics();
   }
-}
-
-const queues = new Map();
-
-/** Run one task after every earlier task for the same file settled. */
-function serialized(key, task) {
-  const mapKey = process.platform === 'win32' || process.platform === 'darwin' ? String(key).toLowerCase() : key;
-  const next = (queues.get(mapKey) ?? Promise.resolve()).then(task, task);
-  const tail = next.then(() => undefined, () => undefined);
-  queues.set(mapKey, tail);
-  tail.then(() => {
-    if (queues.get(mapKey) === tail) queues.delete(mapKey);
-  });
-  return next;
 }
 
 /** Read-merge-write one mutation under the in-process queue and the file lock. Never rejects. */

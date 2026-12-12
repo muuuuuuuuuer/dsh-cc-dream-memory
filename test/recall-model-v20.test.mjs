@@ -44,7 +44,7 @@ test('one later recall follows an actual new failure in the same native turn', a
     content: '## Staging\n\nHERON-503: refresh the manifest before retrying.\nException: use only in staging.' });
   const step = (step, messages = [], turn = 3) => agentCtx.preStep(messages, undefined, undefined, { turn, step });
   const deliver = (id, text, { tool = 'pwsh', turn = 3, session = 'session-1' } = {}) => {
-    agentCtx.emit(session, { type: 'tool/call', data: { id, name: tool, turn } });
+    agentCtx.emit(session, { type: 'tool/call', data: { callId: id, name: tool, turn } });
     agentCtx.emit(session, { type: 'tool/result', data: { turn, message: { toolCallId: id, role: 'tool',
       content: [{ type: 'text', text }] } } });
   };
@@ -84,7 +84,7 @@ test('an exit status without a diagnostic identifier requires a matching memory 
     content: 'When the worker check reports exit code 42, reconnect the queue before verifying again.' });
   const emitFailure = (turn, exitCode) => {
     const id = `tool-${turn}`;
-    agentCtx.emit('session-1', { type: 'tool/call', data: { id, turn, name: 'pwsh' } });
+    agentCtx.emit('session-1', { type: 'tool/call', data: { callId: id, turn, name: 'pwsh' } });
     agentCtx.emit('session-1', { type: 'tool/result', data: { turn, message: { toolCallId: id,
       content: [{ type: 'text', text: `[exit code: ${exitCode}]` }] } } });
   };
@@ -119,7 +119,7 @@ test('a tight failure reminder delivers the full matching procedure instead of s
   const note = await env.pctx.store.saveEntry({ name: 'Heron staging manifest cache recovery', type: 'project', content: procedure });
   await agentCtx.preStep([userMessage('Check the staging release.')], undefined, undefined, { turn: 1, step: 1 });
   env.host.services.llm.stream = () => reply(JSON.stringify({ selected_memories: [note.file] }));
-  agentCtx.emit('session-1', { type: 'tool/call', data: { id: 'heron-check', name: 'pwsh', turn: 1 } });
+  agentCtx.emit('session-1', { type: 'tool/call', data: { callId: 'heron-check', name: 'pwsh', turn: 1 } });
   agentCtx.emit('session-1', { type: 'tool/result', data: { turn: 1, message: {
     toolCallId: 'heron-check', content: [{ type: 'text', text: 'Error: HERON-503\n[exit code: 17]' }],
   } } });
@@ -193,7 +193,7 @@ test('an invalid selector reply with only a broad topic match attaches nothing',
 test('a timed-out recall attaches the unique current diagnostic match', async (t) => {
   const { env, agentCtx } = await modelRecallEnv(t, { recallTimeoutMs: 100 });
   await env.pctx.store.saveEntry({ name: 'old worker diagnosis', type: 'project',
-    content: 'STATUS: current\nSTATUS: historical — replaced\nDRAIN-417: close before drain.' });
+    content: 'DRAIN-417: close before drain.', lifecycle: { status: 'historical' } });
   await env.pctx.store.saveEntry({ name: 'worker diagnosis', type: 'project',
     content: 'DRAIN-417: wait for queue.drain() before closing the worker.' });
   env.host.services.llm.stream = async function* ({ signal }) {
@@ -392,7 +392,7 @@ test('recall reuses candidate status and notices a hand-edited retirement', asyn
   await turn('u1');
   assert.ok(calls[0].messages[0].content[0].text.includes(other.file));
 
-  await store.saveEntry({ name: 'Archived deployment', type: 'project', content: 'STATUS: retired\nOld approach.' });
+  await store.saveEntry({ name: 'Archived deployment', type: 'project', content: 'Old approach.', lifecycle: { status: 'retired' } });
   const priorContentReads = store.contentReads;
   reads.length = 0;
   await turn('u2');
@@ -400,7 +400,7 @@ test('recall reuses candidate status and notices a hand-edited retirement', asyn
   assert.equal(store.contentReads - priorContentReads, 1, 'only the newly added page needs classification');
   assert.equal(calls.length, 2);
 
-  await fs.appendFile(target, '\nSTATUS: retired\n');
+  await fs.writeFile(target, (await fs.readFile(target, 'utf8')).replace(/^---\n/u, '---\nstatus: retired\n'));
   await turn('u3');
   assert.equal(calls.length, 2, 'the only unseen page was retired by the edit');
   assert.ok(!reads.includes(file));
@@ -568,10 +568,10 @@ test('a small memory is attached whole without a selector call, except notes for
   const env = await runtimeEnv(t, { recallMode: 'model' });
   const store = env.pctx.store;
   await store.saveEntry({ name: 'Kestrel conventions', type: 'project', content: 'Nightly sync starts at 03:15 UTC; alerts go to #kestrel-alerts.' });
-  await store.saveEntry({ name: 'Kestrel staging lock', type: 'project', content: 'In staging, KST-1205 held by report-export: pause the job, sync, then resume it.' });
-  await store.saveEntry({ name: 'Kestrel production vacuum', type: 'project', content: 'In production, vacuum only with --online after dba-duty approval.' });
+  await store.saveEntry({ name: 'Kestrel staging lock', type: 'project', content: 'In staging, KST-1205 held by report-export: pause the job, sync, then resume it.', use: { env: ['staging'] } });
+  await store.saveEntry({ name: 'Kestrel production vacuum', type: 'project', content: 'In production, vacuum only with --online after dba-duty approval.', use: { env: ['production'] } });
   await fs.writeFile(path.join(env.pctx.paths.memoryDir, 'project_secret.md'),
-    '---\nname: Secret note\ndescription: API token note\ntype: project\n---\n\nSTATUS: current\nToken sk-1234567890abcdef1234567890abcdef for the staging sync.\n');
+    '---\nname: Secret note\ndescription: API token note\ntype: project\n---\n\nToken sk-1234567890abcdef1234567890abcdef for the staging sync.\n');
   const calls = [];
   env.host.services.llm = { stream(options) { calls.push(options); return reply('{"selected_memories":[]}'); } };
   const agentCtx = fakeAgentCtx();
@@ -600,8 +600,8 @@ test('small-store recall defers a scoped feedback note until the task matches', 
   const env = await runtimeEnv(t, { recallMode: 'model', recallWaitMs: 0 });
   await env.pctx.store.writeRawEntry('feedback_writing.md', { type: 'feedback', body: 'Keep explanations short.' });
   await env.pctx.store.writeRawEntry('feedback_release.md', { type: 'feedback', body: [
-    'Memory kind: procedure', 'Applies when: staging manifest failures', '', 'Use the stage rebuild command.',
-  ].join('\n') });
+    'Applies when: manifest failures', '', 'Use the stage rebuild command.',
+  ].join('\n'), use: { kind: 'procedure', env: ['staging'] } });
   const calls = [];
   env.host.services.llm = { stream(options) { calls.push(options); return reply('{"selected_memories":[]}'); } };
   const agentCtx = fakeAgentCtx();
@@ -666,4 +666,49 @@ test('recallMode off disables the selector', async (t) => {
   const decision = await agentCtx.preStep([userMessage('把服务部署到 cloud run')]);
   assert.equal(decision.messages.length, 1);
   assert.equal(calls.length, 0);
+});
+
+test('a failed command the note lists in run brings the note without a matching error text', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  const note = await env.pctx.store.saveEntry({ name: 'Schema migration', type: 'project',
+    content: 'Apply the migration from the schema folder, then recheck.', use: { run: ['npm run migrate'], verify: ['npm run check'] } });
+  const run = async (id, command, exitCode, turn, step) => {
+    agentCtx.emit('session-1', { type: 'tool/call', data: { callId: id, turn, name: 'pwsh', arguments: { command } } });
+    agentCtx.emit('session-1', { type: 'tool/result', data: { turn, message: { toolCallId: id,
+      content: [{ type: 'text', text: `[exit code: ${exitCode}]` }] } } });
+    return agentCtx.preStep([], undefined, undefined, { turn, step });
+  };
+  await agentCtx.preStep([userMessage('Ship the schema.')], undefined, undefined, { turn: 1, step: 1 });
+  env.host.services.llm.stream = () => reply(JSON.stringify({ selected_memories: [note.file] }));
+  assert.equal((await run('other', 'npm run lint', 8, 1, 2)).messages.length, 0);
+  const next = await run('fail', 'cd app && npm run migrate --verbose', 9, 1, 3);
+  assert.match(next.messages[0]?.content[0].text, /Apply the migration/u);
+  await env.runtime.drain();
+});
+
+test('each new, different failure of one turn brings its own note and its own feedback record, up to three recalls', async (t) => {
+  const { env, agentCtx } = await modelRecallEnv(t, { __reply: '{"selected_memories":[]}' });
+  for (const id of ['HERON-501', 'HERON-502', 'HERON-503', 'HERON-504']) {
+    await env.pctx.store.saveEntry({ name: `Fix ${id}`, type: 'project', content: `${id}: apply the ${id.toLowerCase()} patch.` });
+  }
+  let seq = 0;
+  const fail = (id) => {
+    agentCtx.emit('session-1', { type: 'tool/call', seq: ++seq, data: { callId: `c-${id}`, name: 'pwsh', turn: 3 } });
+    agentCtx.emit('session-1', { type: 'tool/result', seq: ++seq, data: { turn: 3, message: { toolCallId: `c-${id}`,
+      content: [{ type: 'text', text: `Error: ${id}\n[exit code: 9]` }] } } });
+  };
+  const step = (n, messages = []) => agentCtx.preStep(messages, undefined, undefined, { turn: 3, step: n });
+  await step(1, [userMessage('Run the release.')]);
+  const delivered = [];
+  for (const [index, id] of ['HERON-501', 'HERON-502', 'HERON-503', 'HERON-504'].entries()) {
+    fail(id);
+    delivered.push((await step(2 + index)).messages.map((m) => m.content[0].text).join('\n'));
+  }
+  assert.match(delivered[0], /heron-501 patch/u);
+  assert.match(delivered[1], /heron-502 patch/u);
+  assert.match(delivered[2], /heron-503 patch/u);
+  assert.equal(delivered[3], '', 'the fourth recall of a turn is not made');
+  const failures = env.runtime.recallFeedback('session-1', env.pctx).filter(({ failure }) => failure).map(({ failure }) => failure.seq);
+  assert.equal(new Set(failures).size, 3);
+  await env.runtime.drain();
 });

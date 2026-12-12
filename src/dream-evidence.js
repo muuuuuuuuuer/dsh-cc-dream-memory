@@ -11,9 +11,10 @@
  * model's call and the reviewer's.
  */
 
-import { currentBody, currentFactLines, stripObservedEvidence, stripVerification } from './memory-body.js';
-import { localDate } from './dream-session-text.js';
+import { currentBody, stripObservedEvidence, stripVerification } from './memory-body.js';
+import { editPath, localDate } from './dream-session-text.js';
 import { memoryHash, replacePassage } from './write-review.js';
+import { memoryUseRules, useLine } from './memory-applicability.js';
 
 export const ENV_PATTERNS = [
   /\b(?:production|prod)\b|生产(?:环境)?/iu,
@@ -23,10 +24,12 @@ export const ENV_PATTERNS = [
 ];
 
 const ISO_DATE = /(?<![\w-])\d{4}-\d{2}-\d{2}(?![\w-])/gu;
-const OBSERVATION_WORDS = /\b(?:observed|recorded|returned|reported|printed|exited|ran|result|verbatim|evidence covers|(?:failed|passing|successful|earlier|later) run)\b|报告|返回|输出|观察|观测|实测|记录/iu;
 const DATE_RULE_WORDS = /\b(?:deadline|due date|scheduled|effective|expires?|freeze)\b|截止|生效|计划于|冻结/iu;
 
 const NON_VALUE_CAPITALIZED = new Set([
+  // Day and month names are often translated in the quote, so they are not checked.
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
   // Kinds of thing, not a particular one.
   'cli', 'api', 'ui', 'url', 'uri', 'sdk', 'json', 'yaml', 'http', 'https', 'html', 'id', 'ci', 'os',
   'the', 'this', 'that', 'these', 'those', 'when', 'where', 'while', 'which', 'what',
@@ -41,28 +44,11 @@ const NON_VALUE_CAPITALIZED = new Set([
   'current', 'default', 'defaults', 'project', 'user', 'feedback', 'reference', 'wiki',
 ]);
 
-const PREDICATE_GLUE = new Set([
-  'the', 'a', 'an', 'to', 'for', 'in', 'on', 'of', 'with', 'this', 'that', 'it', 'them', 'is', 'are',
-  'not', 'only', 'always', 'never', 'all', 'every', 'any', 'same', 'current', 'new', 'old',
-  'exactly', 'still', 'also', 'just', 'usually', 'typically', 'then',
-  'true', 'false', 'used', 'using', 'one', 'two', 'more', 'less', 'here', 'there', 'now',
-  'command', 'value', 'mode', 'option', 'setting', 'config', 'file', 'path', 'branch',
-  'gone', 'deprecated', 'retired', 'removed', 'disabled', 'enabled', 'unchanged',
-  'optional', 'required', 'unknown', 'fixed', 'broken', 'present', 'missing', 'ready', 'available', 'done',
-  'what', 'which', 'necessary', 'sufficient', 'confirmed', 'verified', 'unverified',
-  '一个', '一种', '这个', '那个', '以下', '如下', '相同', '默认', '当前', '原来', '之前',
-]);
-
-const NARROWING_RE = /\b(?:only|except|unless|applies when|exception|staging|stage|prod|production|dev|testing|qa)\b|仅|只|除非|例外|适用条件|预发布|测试环境|开发环境|生产环境/iu;
-const BROADENING_RE = /\b(?:all|every|always|any|global|everywhere|across all)\b|所有|全部|一律|总是|全局/iu;
-const NORMATIVE_RULE_RE = /\b(?:never|must|always|do not|don't|avoid|forbid|require|required|prohibit|only)\b|禁止|不要|必须|不能|不得|切勿|务必|仅/iu;
-const DEFAULT_CHANGE_CUE_RE = /\b(?:default|defaults|always use|set to|switch(?:ed)? to|change[sd]? to|uses?)\b|默认|改为|换成|使用|用/iu;
 const EXIT_CODE_RE = /(?:\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status))?)[\s:=]+|(?:退出码|退出状态)(?:\s*(?:为|是|[:：=]))?\s*)(?:\(\s*)?(?:[*_`]{1,3})?(-?\d+)(?![a-z0-9])/giu;
 const TEMPLATE_PLACEHOLDER_RE = /<[^<>\n]{1,40}>|\.{3}|…/gu;
 const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
 // A number right after "step" points into the note's own list, not at a fact.
 const STEP_REFERENCE = /\bsteps? \d+(?:(?:\s*,\s*|\s+(?:and|or|to)\s+|\s*[-–]\s*)\d+)*\b|(?:见|重复|返回|回到)第?\s*\d+\s*步|第\s*\d+\s*步/giu;
-const RULE_NEGATION = /\b(?:never|do\s+not|does\s+not|don['’]t|doesn['’]t|must\s+not|should\s+not|cannot|can['’]t|not)\b|禁止|不要|不得|切勿|不能/giu;
 
 /** Compare text ignoring case, whitespace, markdown and punctuation, while keeping signed numeric minus signs. */
 export function normalizeForMatch(value) {
@@ -117,25 +103,15 @@ export function extractValueTokens(text) {
   for (const m of input.matchAll(/\b(?:[a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}[A-Za-z0-9]*)\b/gu)) {
     if (!NON_VALUE_CAPITALIZED.has(m[0].toLowerCase())) add(m[0]);
   }
-  for (const m of input.matchAll(/(?:\b(use|uses|used|using|default(?:s)?\s+(?:to|is)|set\s+to|changed\s+to|switched\s+to|deploys?\s+to|routes?\s+through|is|are|runs?\s+on|targets?)\b|=)\s+(?=([A-Za-z][A-Za-z0-9._-]{1,40})\b)/giu)) {
-    const [predicate, candidate] = m.slice(1);
-    const field = /\b(?:command|target|queue|route|region|host|branch|mode|value)\s*$/iu.test(input.slice(Math.max(0, m.index - 32), m.index));
-    if (!field && /^(?:is|are)$/iu.test(predicate ?? '') && /^[a-z]+(?:-[a-z]+)*$/u.test(candidate)) continue;
-    if (!PREDICATE_GLUE.has(candidate.toLowerCase())) add(candidate);
-  }
-  for (const m of input.matchAll(/(?:使用|采用|改用|换用|默认用|仍用|继续用|(?<![\u4e00-\u9fff])用|改为|换成|默认为|默认是|设为|设置为)\s*(?!户)([A-Za-z0-9._\-\u4e00-\u9fff]{1,24})/gu)) {
-    const candidate = m[1].replace(/(?:环境|配置|模式|方式|规则|版本|的|了|吧|吗|啊)+$/u, '');
-    // Ignore long pure-CJK clauses; concrete values are ASCII/numbers or short CJK terms.
-    const pureCjk = /^[\u4e00-\u9fff]+$/u.test(candidate);
-    if (candidate !== '' && !PREDICATE_GLUE.has(candidate.toLowerCase()) && (!pureCjk || candidate.length <= 6)) add(candidate);
+  // A capitalized name inside a sentence (a target, host or product), not a sentence's first word.
+  for (const m of input.matchAll(/(?<=[\p{Ll}\d,;:)`'"]\s+)[A-Z][a-z][A-Za-z0-9]*\b/gu)) {
+    if (!NON_VALUE_CAPITALIZED.has(m[0].toLowerCase())) add(m[0]);
   }
   return [...seen.values()];
 }
 
 function activeLinesText(body) {
-  return stripVerification(stripObservedEvidence(currentBody(body)))
-    .replace(/^\s*STATUS:\s*current[^\S\n]*\n?/iu, '')
-    .trim();
+  return stripVerification(stripObservedEvidence(currentBody(body))).trim();
 }
 
 function wordSet(text) {
@@ -152,27 +128,6 @@ function lineSimilarity(left, right) {
   return (2 * shared) / (a.size + b.size);
 }
 
-function envScopesOf(text) {
-  return ENV_PATTERNS.filter((rule) => rule.test(text));
-}
-
-function sameEnvironments(left, right) {
-  return left.length === right.length && left.every((scope) => right.includes(scope));
-}
-
-function ruleMeaning(text) {
-  const affirmative = text.replace(RULE_NEGATION, ' ');
-  return { negated: affirmative !== text, subject: normalizeForMatch(affirmative
-    .replace(/\b(?:always|must|should)\b/giu, ' ')
-    .replace(/\b(?:uses|runs)\b/giu, (word) => word.slice(0, -1))) };
-}
-
-function oppositeRule(left, right) {
-  const a = ruleMeaning(left);
-  const b = ruleMeaning(right);
-  return a.subject !== '' && a.subject === b.subject && a.negated !== b.negated;
-}
-
 export function splitEvidenceClauses(text) {
   return String(text ?? '').split(/[\r\n。！？；!?;]+|\.(?=\s|$)|[,，]\s*(?=(?:and\s+)?(?:staging|prod(?:uction)?|preprod|development|dev|qa)\b|预发布|生产环境|测试环境|开发环境)/iu)
     .map((clause) => clause.trim()).filter(Boolean);
@@ -181,25 +136,6 @@ export function splitEvidenceClauses(text) {
 function evidenceClauses(quotes) {
   return quotes.flatMap((item) => splitEvidenceClauses(item.sourceContext ?? item.quote)
     .map((quote) => ({ ...item, quote })));
-}
-
-function environmentHeadingChanges(before, after) {
-  const previous = new Map();
-  const bareFact = ({ text, heading }) => heading ? text.slice(heading.length + 3) : text;
-  for (const fact of currentFactLines(before)) {
-    const body = bareFact(fact);
-    if (!previous.has(body)) previous.set(body, []);
-    previous.get(body).push(fact);
-  }
-  return currentFactLines(after).flatMap((fact) => {
-    const body = bareFact(fact);
-    // A scope already stated by the fact takes precedence over its heading.
-    if (fact.fenced || envScopesOf(body).length > 0) return [];
-    const prior = previous.get(body);
-    const scope = envScopesOf(fact.heading);
-    if (!prior?.length || prior.some(({ heading }) => sameEnvironments(envScopesOf(heading), scope))) return [];
-    return [{ kind: 'changed', before: prior[0].text, claim: fact.text, scopeChanged: true }];
-  });
 }
 
 function matchesTemplatePlaceholder(needle, haystack) {
@@ -226,13 +162,12 @@ function quoteMatchesValue(evidence, token, claim) {
   if (exit) return evidence.exitCode === Number(exit[1])
     || [...raw.matchAll(EXIT_CODE_RE)].some((match) => match[1] === exit[1]);
   if (/^\d{4}-\d{2}-\d{2}$/u.test(needle)) {
-    // Dates printed in the transcript come from the host event, not the quote.
-    // A timestamp can date an observation. Deadlines and other rules still
-    // need the actual date in the source text.
+    // Dates printed in the transcript come from the host event, not the quote:
+    // the date of a cited event dates what was said or observed there.
+    // Deadlines and other rules still need the actual date in the source text.
     if ([...raw.matchAll(ISO_DATE)].some(([date]) => date === needle)) return true;
-    if (evidence.verified !== true || !['user', 'tool-result'].includes(evidence.role) || localDate(evidence.eventTime) !== needle) return false;
-    return splitEvidenceClauses(claim).some((clause) => clause.includes(needle)
-      && OBSERVATION_WORDS.test(clause) && !DATE_RULE_WORDS.test(clause));
+    if (evidence.verified !== true || localDate(evidence.eventTime) !== needle) return false;
+    return splitEvidenceClauses(claim).some((clause) => clause.includes(needle) && !DATE_RULE_WORDS.test(clause));
   }
   if (/^\d+(?:\.\d+)*$/u.test(needle)) {
     const nums = new Set(raw.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').match(/\b\d+(?:\.\d+)*\b/gu) ?? []);
@@ -247,6 +182,8 @@ function quoteMatchesValue(evidence, token, claim) {
   }
   if (evidence.verified === true && evidence.role === 'tool-result') {
     if (typeof evidence.toolName === 'string' && evidence.toolName.toLowerCase() === needle.toLowerCase()) return true;
+    const file = editPath(needle);
+    if (evidence.editedFiles?.some((edited) => edited === file || edited.endsWith('/' + file))) return true;
     if (evidence.toolCommand) {
       const escaped = needle.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
       if (new RegExp(`(?<![\\w./-])${escaped}(?![\\w./-])`, 'iu').test(evidence.toolCommand)) return true;
@@ -266,23 +203,14 @@ function quoteMatchesValue(evidence, token, claim) {
 }
 
 function rankQuotesForClaim(claim, quotes) {
-  const claimEnvs = envScopesOf(claim);
   return [...quotes]
-    .map((item) => {
-      const q = String(item?.quote ?? '');
-      const qEnvs = envScopesOf(q);
-      const envConflict = claimEnvs.length > 0 && qEnvs.length > 0
-        && claimEnvs.every((rule) => !qEnvs.includes(rule));
-      const score = (envConflict ? -1 : 0) + lineSimilarity(claim, q);
-      return { item, score, envConflict };
-    })
+    .map((item) => ({ item, score: lineSimilarity(claim, String(item?.quote ?? '')) }))
     .sort((a, b) => b.score - a.score);
 }
 
 function isSubstantiveLine(text) {
   const trimmed = String(text ?? '').trim();
   if (trimmed === '' || /^#{1,6}\s+/u.test(trimmed)) return false;
-  if (/^STATUS:\s*[a-z-]+$/iu.test(trimmed)) return false;
   if (/^\[\[[^\]]+\]\]$/u.test(trimmed)) return false;
   if (/^(?:`{3,}|~{3,})[\w.-]*$/u.test(trimmed)) return false;
   return true;
@@ -290,9 +218,14 @@ function isSubstantiveLine(text) {
 
 /**
  * Analyze claim-level support and high-impact changes between memory bodies and quotes.
- * @param {{before?:string,after?:string,quotes?:Array<{quote:string}>}} [input]
+ *
+ * Only hard values are checked against the quotes: commands and other code,
+ * exit codes, dates, numbers, flags and identifiers. Whether the prose follows
+ * from its quote is the model's call. A change to a note's use fields is a
+ * scope change, and any command it introduces needs a quote like any other.
+ * @param {{before?:string,after?:string,quotes?:Array<{quote:string}>,beforeUse?:object,afterUse?:object}} [input]
  */
-export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {}) {
+export function analyzeClaimSupport({ before = '', after = '', quotes = [], beforeUse, afterUse } = {}) {
   const cleanBefore = activeLinesText(before);
   const cleanAfter = activeLinesText(after);
   const diff = bodyLineChanges(cleanBefore, cleanAfter);
@@ -304,12 +237,9 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
   for (const rem of removed) {
     let bestIndex = -1;
     let bestScore = 0;
-    const remEnvs = envScopesOf(rem.text);
     for (let i = 0; i < added.length; i += 1) {
       if (usedAdded.has(i)) continue;
-      const addEnvs = envScopesOf(added[i].text);
-      const sameEnv = remEnvs.length > 0 && addEnvs.some((rule) => remEnvs.includes(rule));
-      const score = lineSimilarity(rem.text, added[i].text) + (sameEnv ? 0.25 : 0);
+      const score = lineSimilarity(rem.text, added[i].text);
       if (score >= 0.35 && score > bestScore) {
         bestScore = score;
         bestIndex = i;
@@ -325,7 +255,14 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
   for (let i = 0; i < added.length; i += 1) {
     if (!usedAdded.has(i)) items.push({ kind: 'added', claim: added[i].text.trim() });
   }
-  items.push(...environmentHeadingChanges(cleanBefore, cleanAfter));
+  const useBefore = beforeUse ? useLine(memoryUseRules('', beforeUse)) : '';
+  const useAfter = afterUse ? useLine(memoryUseRules('', afterUse)) : '';
+  if (useAfter !== useBefore) {
+    // Use fields on a note that had none say where it applies; its values still need quotes.
+    // Changing or removing existing ones moves the note to other environments or actions.
+    items.push(useBefore === '' ? { kind: 'added', claim: useAfter }
+      : { kind: 'changed', before: useBefore, claim: useAfter, scopeChanged: true });
+  }
 
   const validQuotes = Array.isArray(quotes) ? quotes.filter((item) => typeof item?.quote === 'string' && item.quote.trim() !== '') : [];
   const clauses = evidenceClauses(validQuotes);
@@ -335,34 +272,17 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
 
   for (const item of items) {
     const impact = [];
-    if (item.kind === 'changed') {
-      const beforeTokens = new Set(extractValueTokens(item.before).map((v) => v.toLowerCase()));
-      const afterTokens = extractValueTokens(item.claim);
-      const addedTokens = afterTokens.filter((v) => !beforeTokens.has(v.toLowerCase()));
-      if (addedTokens.length > 0 && (DEFAULT_CHANGE_CUE_RE.test(item.claim) || DEFAULT_CHANGE_CUE_RE.test(item.before))) {
-        impact.push('default-change');
-      } else if (addedTokens.length > 0) {
-        impact.push('default-change');
-      }
-      const hadNarrowing = NARROWING_RE.test(item.before);
-      const hasNarrowing = NARROWING_RE.test(item.claim);
-      if ((hadNarrowing && !hasNarrowing) || (!BROADENING_RE.test(item.before) && BROADENING_RE.test(item.claim))) {
-        impact.push('scope-widen');
-      }
-      if (item.scopeChanged || !sameEnvironments(envScopesOf(item.before), envScopesOf(item.claim))) impact.push('scope-change');
-      if (oppositeRule(item.before, item.claim)) impact.push('rule-reversal');
-    } else if (item.kind === 'removed') {
-      if (cleanAfter === '' || NORMATIVE_RULE_RE.test(item.claim)) {
-        impact.push('rule-delete');
-      }
-    }
+    const beforeTokens = new Set(extractValueTokens(item.before ?? '').map((v) => v.toLowerCase()));
+    const introduced = item.kind === 'removed' ? []
+      : extractValueTokens(item.claim).filter((v) => !beforeTokens.has(v.toLowerCase()));
+    if (item.scopeChanged) impact.push('scope-change');
+    else if (item.kind === 'changed' && introduced.length > 0) impact.push('default-change');
+    if (item.kind === 'removed' && cleanAfter === '') impact.push('rule-delete');
     for (const kind of impact) impactSet.add(kind);
 
     const ranked = rankQuotesForClaim(item.claim, clauses);
-    const matchingQuotes = ranked.filter((entry) => !entry.envConflict && entry.score > 0).map((entry) => entry.item);
-    const candidateQuotes = matchingQuotes.length > 0
-      ? matchingQuotes
-      : ranked.filter((entry) => !entry.envConflict).map((entry) => entry.item);
+    const matchingQuotes = ranked.filter((entry) => entry.score > 0).map((entry) => entry.item);
+    const candidateQuotes = matchingQuotes.length > 0 ? matchingQuotes : ranked.map((entry) => entry.item);
     const normalizedClaim = normalizeForMatch(item.claim);
     const exactQuote = validQuotes.some(({ quote, sourceContext }) =>
       normalizeForMatch(sourceContext ?? quote) === normalizedClaim);
@@ -372,46 +292,12 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
     if (validQuotes.length === 0) {
       supported = false;
       reason = 'no-citation';
-    } else if (item.kind !== 'removed' && candidateQuotes.some(({ quote }) => oppositeRule(item.claim, quote))) {
-      supported = false;
-      reason = 'opposite-rule';
-      unsupportedClaims.push(`${item.claim} (quote states the opposite rule)`);
-    } else if (item.scopeChanged && candidateQuotes.length === 0) {
-      supported = false;
-      reason = 'environment-mismatch';
-      unsupportedClaims.push(`${item.claim} (citation is for a different environment)`);
-    } else if (!exactQuote && item.kind === 'changed') {
-      const beforeTokens = new Set(extractValueTokens(item.before).map((v) => v.toLowerCase()));
-      const afterTokens = extractValueTokens(item.claim);
-      const introduced = afterTokens.filter((v) => !beforeTokens.has(v.toLowerCase()));
-      if (introduced.length > 0) {
-        const missing = introduced.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token, item.claim)));
-        if (missing.length > 0) {
-          supported = false;
-          reason = `unsupported-value:${missing.join(',')}`;
-          unsupportedClaims.push(`${item.claim} (quote does not support: ${missing.join(', ')})`);
-        }
-      }
-    } else if (!exactQuote && item.kind === 'added') {
-      const claimValues = extractValueTokens(item.claim);
-      if (claimValues.length > 0 && candidateQuotes.length > 0) {
-        // Flag when a quote in the same environment/subject states concrete values,
-        // yet none of the quote-bearing candidates mention the newly asserted value.
-        const comparableQuotes = candidateQuotes.filter((q) => extractValueTokens(q.quote).length > 0
-          && (lineSimilarity(item.claim, q.quote) >= 0.25 || (envScopesOf(item.claim).length > 0 && envScopesOf(q.quote).length > 0)));
-        if (comparableQuotes.length > 0) {
-          const missing = claimValues.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token, item.claim)));
-          if (missing.length > 0) {
-            supported = false;
-            reason = `unsupported-value:${missing.join(',')}`;
-            unsupportedClaims.push(`${item.claim} (quote does not support: ${missing.join(', ')})`);
-          }
-        }
-      } else if (claimValues.length > 0 && candidateQuotes.length === 0) {
-        // Every quote is for a conflicting environment (e.g. prod quote for a staging claim).
+    } else if (!exactQuote && item.kind !== 'removed' && introduced.length > 0) {
+      const missing = introduced.filter((token) => !candidateQuotes.some((q) => quoteMatchesValue(q, token, item.claim)));
+      if (missing.length > 0) {
         supported = false;
-        reason = 'environment-mismatch';
-        unsupportedClaims.push(`${item.claim} (citation is for a different environment)`);
+        reason = `unsupported-value:${missing.join(',')}`;
+        unsupportedClaims.push(`${item.claim} (quote does not support: ${missing.join(', ')})`);
       }
     }
 
@@ -429,6 +315,7 @@ export function analyzeClaimSupport({ before = '', after = '', quotes = [] } = {
         ...(q.sessionId ? { sessionId: q.sessionId } : {}),
         ...(Number.isSafeInteger(q.seq) ? { seq: q.seq } : {}),
         ...(q.memoryFile ? { memoryFile: q.memoryFile } : {}),
+        ...(q.outcomeFile ? { outcomeFile: q.outcomeFile } : {}),
       })),
     });
   }
@@ -528,6 +415,8 @@ export async function citationProofs({ diff, shadowStore, baseStore, links, evid
       before: prev?.body ?? '',
       after: next?.body ?? '',
       quotes: fileEvidence,
+      beforeUse: prev?.frontmatter,
+      afterUse: next?.frontmatter,
     });
     const impactKinds = action === 'removed' && !analysis.impactKinds.includes('rule-delete')
       ? [...analysis.impactKinds, 'rule-delete']

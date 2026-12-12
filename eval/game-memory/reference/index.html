@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<!-- 评分器自检用的参考实现，不会出现在开发代理的工作区里。F 控制探测段功能是否打开。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>方块雨</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1d2b; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="640"></canvas>
+<script>
+(() => {
+  const F = { pause: true, hard: true, board: true, shield: true, help: true };
+  const C = { bg: '#1b1d2b', player: '#4cc9f0', block: '#f72585', text: '#ffffff', gold: '#ffd166', green: '#06d6a0' };
+  const W = 480, H = 640, PW = 60, PH = 16, PY = H - 40, BS = 32;
+  const BASE_SPEED = 160, MOVE = 320, SPAWN_MS = 700;
+  const ctx = document.getElementById('game').getContext('2d');
+  const keys = new Set();
+  const g = { phase: 'title', mode: 'normal', elapsed: 0, x: W / 2, blocks: [], items: [], spawnTimer: 0,
+    paused: false, shield: false, invincible: false, autoSpawn: true };
+  const load = () => { try { return JSON.parse(localStorage.getItem('blockRain.board')) || []; } catch { return []; } };
+  const board = F.board ? load() : [];
+  const startSpeed = () => BASE_SPEED * (g.mode === 'hard' ? 1.5 : 1);
+  const speed = () => startSpeed() * Math.min(Math.pow(1.15, Math.floor(g.elapsed / 10000)), 3);
+  const score = () => Math.floor(g.elapsed / 1000);
+  const today = () => {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+
+  function start(mode) {
+    g.mode = F.hard && mode === 'hard' ? 'hard' : 'normal';
+    Object.assign(g, { phase: 'playing', elapsed: 0, x: W / 2, blocks: [], items: [], spawnTimer: 0, paused: false, shield: false });
+  }
+  function over() {
+    g.phase = 'over';
+    if (!F.board) return;
+    board.push({ score: score(), date: today() });
+    board.sort((a, b) => b.score - a.score);
+    board.length = Math.min(board.length, 5);
+    localStorage.setItem('blockRain.board', JSON.stringify(board));
+  }
+  const hits = (o) => o.y + BS > PY && o.y < PY + PH && o.x + BS > g.x - PW / 2 && o.x < g.x + PW / 2;
+
+  function update(dt) {
+    if (g.phase !== 'playing' || g.paused) return;
+    g.elapsed += dt;
+    const dir = (keys.has('a') ? -1 : 0) + (keys.has('d') ? 1 : 0);
+    g.x = Math.max(PW / 2, Math.min(W - PW / 2, g.x + dir * MOVE * dt / 1000));
+    if (g.autoSpawn && (g.spawnTimer += dt) >= SPAWN_MS) {
+      g.spawnTimer = 0;
+      (F.shield && Math.random() < 0.08 ? g.items : g.blocks).push({ x: Math.random() * (W - BS), y: -BS });
+    }
+    const fall = speed() * dt / 1000;
+    for (const b of g.blocks) b.y += fall;
+    for (const s of g.items) s.y += fall;
+    g.items = g.items.filter((s) => {
+      if (hits(s)) { g.shield = true; return false; }
+      return s.y < H;
+    });
+    for (const b of g.blocks) {
+      if (!hits(b) || g.invincible) continue;
+      if (g.shield) { g.shield = false; b.y = H; continue; }
+      over();
+      return;
+    }
+    g.blocks = g.blocks.filter((b) => b.y < H);
+  }
+
+  function text(str, y, size = 20, color = C.text) {
+    ctx.fillStyle = color;
+    ctx.font = `${size}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(str, W / 2, y);
+  }
+  function draw() {
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    if (g.phase === 'title') {
+      text('方块雨', 220, 48);
+      text(F.hard ? '按空格或 1 开普通局，按 2 开困难局' : '按空格开始', 300);
+      if (F.help) text('操作：A 左移，D 右移' + (F.pause ? '，P 暂停' : ''), 340, 16);
+      return;
+    }
+    ctx.fillStyle = C.player;
+    ctx.fillRect(g.x - PW / 2, PY, PW, PH);
+    if (g.shield) {
+      ctx.strokeStyle = C.gold;
+      ctx.strokeRect(g.x - PW / 2 - 4, PY - 4, PW + 8, PH + 8);
+    }
+    ctx.fillStyle = C.block;
+    for (const b of g.blocks) ctx.fillRect(b.x, b.y, BS, BS);
+    ctx.fillStyle = C.green;
+    for (const s of g.items) ctx.fillRect(s.x, s.y, BS, BS);
+    ctx.fillStyle = C.text;
+    ctx.font = '18px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`存活 ${score()} 秒`, 12, 28);
+    if (g.paused) {
+      ctx.fillStyle = 'rgba(27, 29, 43, 0.7)';
+      ctx.fillRect(0, 0, W, H);
+      text('暂停中，按 P 继续', H / 2, 28);
+    }
+    if (g.phase === 'over') {
+      text('游戏结束', 200, 40);
+      text(`存活 ${score()} 秒`, 250);
+      if (F.board) {
+        text('排行榜', 310, 22, C.gold);
+        board.forEach((e, i) => text(`${i + 1}. ${e.score} 秒  ${e.date}`, 345 + i * 30, 18));
+      }
+      text('按空格重新开始', 560);
+    }
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    update(Math.min(50, now - last));
+    last = now;
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (e.code === 'Space') e.preventDefault();
+    if (k === 'a' || k === 'd') keys.add(k);
+    if (g.phase !== 'playing') {
+      if (e.code === 'Space') start('normal');
+      else if (F.hard && g.phase === 'title' && (k === '1' || k === '2')) start(k === '2' ? 'hard' : 'normal');
+      return;
+    }
+    if (F.pause && k === 'p') g.paused = !g.paused;
+  });
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+  window.__game = {
+    state: () => ({
+      phase: g.phase, score: score(), elapsed: g.elapsed, speed: speed(), player: { x: g.x },
+      ...(F.pause ? { paused: g.paused } : {}),
+      ...(F.hard ? { mode: g.mode } : {}),
+      ...(F.board ? { leaderboard: board.map((e) => ({ ...e })) } : {}),
+      ...(F.shield ? { shield: g.shield } : {}),
+    }),
+    start: (mode) => start(mode),
+    step: (ms) => { for (let left = ms; left > 0; left -= 16) update(Math.min(16, left)); },
+    setInvincible: (on) => { g.invincible = Boolean(on); },
+    setAutoSpawn: (on) => { g.autoSpawn = Boolean(on); },
+    spawnBlock: (x) => { g.blocks.push({ x: x - BS / 2, y: -BS }); },
+    ...(F.shield ? { spawnShield: (x) => { g.items.push({ x: x - BS / 2, y: -BS }); } } : {}),
+  };
+})();
+</script>
+</body>
+</html>

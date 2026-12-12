@@ -3,7 +3,7 @@
  *
  * DSH appends injected context as `user/message` events whose `source.kind` is
  * not "user" (agent instructions, runtime context, skill catalog, other
- * plugins). Only `source.kind === "user"` (or a legacy event without a source)
+ * plugins). Only `source.kind === "user"`
  * is user speech, and of those a long structured message is labelled
  * `[user-pasted]`: it is material the user forwarded, not something they said.
  *
@@ -91,9 +91,24 @@ export function escapeToolText(text) {
 /** This plugin's own tools: their arguments and output are memory text, not evidence. */
 export const isMemoryToolName = (name) => typeof name === 'string' && /^memory_/u.test(name);
 
-const READ_ONLY_TOOL_RE = /^(?:read|read_file|view_file|cat|list_dir|list_files|list_directory|get_file_info|ls|glob|find|find_by_name|find_files|grep|grep_search|ripgrep|search_files|search_text|search|stat|tree|outline|view_file_outline|view_code_item|fs_read|fs_list|fs_search|fs_grep|fs_glob|fs_stat|fs_tree)$/iu;
+const READ_ONLY_TOOL_RE = /^(?:read|glob|grep)$/u;
 
 /** Common read-only inspection tools whose large successful output can be folded in Dream's work view. */
+/** Tools that change files; a note's `edit` field names the files its remedy changes. */
+export const EDIT_TOOL_RE = /^(?:edit|write|apply_patch)$/u;
+const PATCH_FILE = /^\*\*\* (?:Update|Add) File:\s*(.+?)\s*$/gmu;
+
+/** A repo path as the `edit` field and the ledger compare it: forward slashes, no leading `./`. */
+export const editPath = (file) => String(file ?? '').trim().replace(/\\/gu, '/').replace(/^(?:\.\/)+/u, '');
+
+/** The files one edit tool call changes. */
+export function editedPaths(name, args) {
+  if (!EDIT_TOOL_RE.test(name ?? '') || !args || typeof args !== 'object') return [];
+  const direct = typeof args.file_path === 'string' && args.file_path.trim() ? [args.file_path] : [];
+  const patched = typeof args.input === 'string' ? [...args.input.matchAll(PATCH_FILE)].map((match) => match[1]) : [];
+  return [...new Set([...direct, ...patched].map(editPath).filter(Boolean))];
+}
+
 export function isReadOnlyExplorationTool(name) {
   return typeof name === 'string' && READ_ONLY_TOOL_RE.test(name.trim());
 }
@@ -101,34 +116,60 @@ export function isReadOnlyExplorationTool(name) {
 const MEMORY_OP = ' (memory operation, not citable)';
 const workName = (name) => (isMemoryToolName(name) ? name + MEMORY_OP : name);
 
+/** The arguments of a stored `tool/call`: the host stores them as a JSON string; null when they are not JSON. */
+export function parseToolArguments(call) {
+  const raw = call?.data?.arguments;
+  if (typeof raw !== 'string') return raw ?? null;
+  const text = raw.trimStart();
+  if (!text.startsWith('{')) return raw;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** The shell command of a stored call's parsed arguments (`command` of bash and pwsh), or ''. */
+export function toolCommandOf(args) {
+  const command = typeof args === 'string' ? args : args?.command;
+  return typeof command === 'string' ? command : '';
+}
+
+/** The stored message of an event: a `user/message` carries it as `data` itself, the others as `data.message`. */
+export function messageOf(event) {
+  return (event?.type === 'user/message' ? event.data : event?.data?.message) ?? {};
+}
+
+/** The call id of a stored `tool/call` (`data.callId`) or `tool/result` (`data.message.toolCallId`) event. */
 export function toolCallIdOf(event) {
   const data = event?.data ?? {};
-  return (
-    (typeof data.message?.toolCallId === 'string' && data.message.toolCallId)
-    || (typeof data.message?.callId === 'string' && data.message.callId)
-    || (typeof data.toolCallId === 'string' && data.toolCallId)
-    || (typeof data.message?.source?.callId === 'string' && data.message.source.callId)
-    || (typeof data.callId === 'string' && data.callId)
-    || ''
-  );
+  const id = event?.type === 'tool/result' ? data.message?.toolCallId : data.callId;
+  return typeof id === 'string' ? id : '';
 }
 
+/** A stored tool result failed in the tool itself: the host's `isError`, or an `error` beside the message. */
 export function isErrorResult(event) {
   const data = event?.data ?? {};
-  return data.message?.isError === true || data.isError === true || data.message?.error != null || data.error != null;
+  return data.message?.isError === true || data.error != null;
 }
 
-const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]/gu;
-const SCRIPT_EXIT_MARKER = /^[ \t]*EXIT(?:_?CODE)?=(-?\d+)[ \t\r]*$/gmu;
+const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]\s*$/u;
 
-/** Prefer the host marker over a standalone exit status printed by a script. */
-export function toolResultExitCode(event) {
-  const text = contentToText(event?.data?.message?.content ?? event?.data?.content);
-  const data = event?.data ?? {};
-  const structured = data.exitCode ?? data.message?.exitCode;
-  const marker = [...text.matchAll(HOST_EXIT_MARKER)].at(-1) ?? [...text.matchAll(SCRIPT_EXIT_MARKER)].at(-1);
-  const code = Number.isSafeInteger(structured) ? structured : marker ? Number(marker[1]) : undefined;
-  return code === 0 && isErrorResult(event) ? undefined : code;
+/**
+ * The one exit-status reader. A live foreground run reports `value.exitCode`; the stored result message
+ * carries only the trailing `[exit code: N]` the host appends, and none for 0. A status a script prints
+ * itself (`EXIT=0`) is not read. Returns undefined when nothing is reported.
+ */
+export function exitCodeOf(result) {
+  const value = result?.value;
+  if (value?.kind === 'foreground') return Number.isSafeInteger(value.exitCode) ? value.exitCode : undefined;
+  const marker = contentToText(result?.content).match(HOST_EXIT_MARKER);
+  return marker ? Number(marker[1]) : undefined;
+}
+
+/**
+ * The exit status of a stored tool result. `ran` says the call was a command run: the host writes no
+ * marker for exit 0, so a command that ended with no marker and no error passed. An error is never a status.
+ */
+export function toolResultExitCode(event, { ran = false } = {}) {
+  if (isErrorResult(event)) return undefined;
+  return exitCodeOf(event?.data?.message) ?? (ran ? 0 : undefined);
 }
 
 /** Whether a tool result reports an error or a non-zero exit status. */
@@ -253,9 +294,9 @@ export function buildSessionTranscript(events, { work = false, digest = false, f
     if (Number.isFinite(seq)) maxSeq = Math.max(maxSeq, seq);
     const full = fullSeq !== null && seq === fullSeq;
     if (event.type === 'user/message') {
-      const kind = event.data?.message?.source?.kind ?? event.data?.source?.kind;
-      if (kind !== undefined && kind !== 'user') continue;
-      const value = contentToText(event.data?.message?.content ?? event.data?.content).trim();
+      const message = messageOf(event);
+      if (message.source?.kind !== 'user') continue;
+      const value = contentToText(message.content).trim();
       if (value === '') continue;
       userChars += value.length;
       userMessages.push(value);
@@ -264,7 +305,7 @@ export function buildSessionTranscript(events, { work = false, digest = false, f
       text(event, looksPasted(value) ? 'user-pasted' : 'user', value);
       lastAt = Math.max(lastAt, Number(event.time) || 0);
     } else if (event.type === 'assistant/message') {
-      const content = event.data?.message?.content ?? event.data?.content;
+      const content = event.data?.message?.content;
       const value = contentToText(content).trim();
       if (value === '') continue;
       if (work && !digest) {
@@ -308,15 +349,12 @@ export function buildSessionTranscript(events, { work = false, digest = false, f
       }
     } else if (event.type === 'tool/result' && event.data && typeof event.data === 'object') {
       if (showWork) {
-        const error = event.data.error ?? event.data.message?.error;
-        const value = contentToText(event.data.message?.content ?? event.data.content).trim()
+        const error = event.data.error;
+        const value = contentToText(event.data.message?.content).trim()
           || [error?.name, error?.code].filter((part) => typeof part === 'string' && part !== '').join(' ');
         if (value === '') continue;
         const id = toolCallIdOf(event);
-        const toolName = (id !== '' && (calls.get(id)?.name ?? callNamesById.get(id)))
-          || (typeof event.data.name === 'string' && event.data.name)
-          || (typeof event.data.message?.toolName === 'string' && event.data.message.toolName)
-          || 'tool';
+        const toolName = (id !== '' && (calls.get(id)?.name ?? callNamesById.get(id))) || 'tool';
         const failed = isFailedResult(event);
         if (!failed && isCollapsibleCall(toolName, id, full)) {
           recordCollapsed(Number(event.seq) || 0, event.time, toolName, !collapsed);
@@ -334,7 +372,7 @@ export function buildSessionTranscript(events, { work = false, digest = false, f
         continue;
       }
       if (!(includeFailedExitCodes ? isFailedResult(event) : isErrorResult(event))) continue;
-      const value = contentToText(event.data.message?.content ?? event.data.content).trim();
+      const value = contentToText(event.data.message?.content).trim();
       if (value === '') continue;
       const id = toolCallIdOf(event);
       const owner = id !== '' ? calls.get(id) : undefined;
@@ -556,33 +594,4 @@ export function renderTranscriptPage(transcript, { fromSeq = 0, limit = PAGE_BLO
     lastSeq = block.seq;
   }
   return { text: lines.join('\n'), count, lastSeq, nextFromSeq: null, clipped };
-}
-
-/**
- * One bounded view of a whole session (used where a single text is enough).
- * @param {Array<object>} events session event log.
- * @param {{maxToolChars?:number}} [options]
- * @returns {{text:string, userChars:number, userMessages:string[], maxSeq:number}}
- */
-export function extractSessionText(events, options = {}) {
-  const transcript = buildSessionTranscript(events);
-  const maxToolChars = Number.isFinite(options.maxToolChars) && options.maxToolChars >= 0 ? options.maxToolChars : 4000;
-  const [chunk] = chunkTranscript(transcript, { chunkChars: Infinity, toolCharsPerChunk: maxToolChars });
-  return {
-    text: chunk?.text ?? '',
-    userChars: transcript.userChars,
-    userMessages: transcript.userMessages,
-    maxSeq: transcript.maxSeq,
-  };
-}
-
-const PROBE_LINE = /^(reply|respond) with exactly|^reply with (just|only)|^say ok$|^reply ok$/i;
-
-/** Sessions that are just API/probe checks; a single probe line in a long real session is not enough. */
-export function isProbeSession(userMessages) {
-  if (!Array.isArray(userMessages) || userMessages.length === 0) return true;
-  const messages = userMessages.map((item) => String(item).trim()).filter(Boolean);
-  if (messages.length === 0) return true;
-  if (messages.every((message) => PROBE_LINE.test(message))) return true;
-  return messages.length === 1 && messages[0].length < 12 && /^(ok|okay|ping|test|hello|hi)$/i.test(messages[0]);
 }

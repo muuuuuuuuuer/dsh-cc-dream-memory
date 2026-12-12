@@ -1,7 +1,7 @@
 /**
  * The one place that decides a note's trust state. The Memory panel only
  * displays `effectiveTrust`; it never recomputes it. Signals:
- *   1. Page currentness (`current === false`: historical/retired/stale/superseded)
+ *   1. Page currentness (`current === false`: historical/retired/superseded)
  *   2. Execution outcome feedback (`contradicted` / `failed` / `pendingReview` / `verified`)
  *   3. Workspace source drift (`sourcesStatus === 'changed' | 'broken'`)
  *   4. Citation ledger (`verified` record, `verifiedOutdated`)

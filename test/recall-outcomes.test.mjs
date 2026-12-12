@@ -1,20 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { correctionFeedback, executionFeedback, recalledEvidence, recallOutcomeWeight } from '../src/recall-outcomes.js';
+import { correctionFeedback, executionFeedback, followedFeedback, recalledEvidence, recallOutcomeWeight, verifyFailedBefore } from '../src/recall-outcomes.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { attachRecall, rankForQuery } from '../src/recall.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { toolsEnv } from './v10-helpers.mjs';
 
 const ev = (seq, type, data) => ({ seq, type, data, time: 1796240000000 + seq });
-const user = (seq, id, text) => ev(seq, 'user/message', { message: { id, role: 'user', content: [{ type: 'text', text }] } });
-const call = (seq, id, command) => ev(seq, 'tool/call', { id, name: 'shell', arguments: { command } });
+const user = (seq, id, text) => ev(seq, 'user/message', { source: { kind: 'user' }, id, role: 'user', content: [{ type: 'text', text }] });
+const call = (seq, id, command) => ev(seq, 'tool/call', { callId: id, name: 'shell', arguments: { command } });
 const result = (seq, id, code) => ev(seq, 'tool/result', { message: { toolCallId: id, content: [{ type: 'text', text: '[exit code: ' + code + ']' }] } });
 const original = 'heron check --env staging';
 const repair = 'heron rebuild --env staging';
 const attempted = [user(0, 'first', 'Check the staging release.'), call(1, 'initial', original), result(2, 'initial', 17)];
-const note = (file, revision = 'v1', text = 'HERON-503: Run `' + repair + '`.\nVerify with: `' + original + '`') =>
-  recalledEvidence({ item: { file, scope: 'project', revision }, text, mode: 'passages' });
+const note = (file, revision = 'v1', text = 'HERON-503: Run `' + repair + '`.\nVerify with: `' + original + '`', run = [repair]) =>
+  recalledEvidence({ item: { file, scope: 'project', revision, frontmatter: { run, verify: [original] } }, text, mode: 'passages' });
 const exposure = (selected) => ({ key: 'id:first', opening: [],
   execution: [selected], failure: { seq: 2, afterSeq: 2, callId: 'initial', scope: 1 } });
 const file = 'project_heron_release.md';
@@ -33,15 +33,42 @@ test('attributes the exact recalled action and verifies recovery with the origin
     call(7, 'report', 'heron export-report'), result(8, 'report', 0)], observed)?.kind, 'failed');
   assert.equal(executionFeedback([...attempted, call(3, 'fix', repair), result(4, 'fix', 9)], observed)?.kind, 'failed');
   assert.equal(executionFeedback([...attempted, call(3, 'fix', repair),
-    ev(4, 'tool/result', { toolCallId: 'fix', success: true })], observed)?.kind, 'executed');
+    ev(4, 'tool/result', { message: { toolCallId: 'fix', content: [] } })], observed)?.kind, 'executed');
   assert.equal(executionFeedback([...attempted, call(3, 'fix', repair),
     ev(4, 'tool/result', { toolCallId: 'fix', content: 'Looks good.' })], observed), null);
   assert.equal(executionFeedback([...performed, user(5, 'next', 'New request.')], observed), null);
   assert.equal(executionFeedback(performed, { ...observed, failure: { ...observed.failure, afterSeq: 3 } }), null);
-  assert.equal(executionFeedback(performed, exposure(note(file, 'v1', 'Do not run `' + repair + '`.'))), null);
+  assert.equal(executionFeedback(performed, exposure(note(file, 'v1', 'Do not run `' + repair + '`.', []))), null);
   const wrongScope = 'heron rebuild --env production';
   assert.equal(executionFeedback([...attempted, call(3, 'other', wrongScope), result(4, 'other', 0)],
-    exposure(note(file, 'v1', 'Run `' + wrongScope + '`.'))), null);
+    exposure(note(file, 'v1', 'Run `' + wrongScope + '`.', [wrongScope]))), null);
+});
+
+test('a remedy of several named edits and commands is one action, checked by the original or the note verify command', () => {
+  const editCall = (seq, id, file, name = 'edit') => ev(seq, 'tool/call', { callId: id, name, arguments: { file_path: file, old_string: 'a', new_string: 'b' } });
+  const edited = (seq, id, success = true) => ev(seq, 'tool/result', { message: { toolCallId: id, content: [], ...(success ? {} : { isError: true }) } });
+  const fix = (frontmatter) => exposure(recalledEvidence({ item: { file, scope: 'project', revision: 'v1', frontmatter },
+    text: 'HERON-503: fix the manifest.', mode: 'passages' }));
+  const files = fix({ edit: ['src/a.js', './src/b.js'] });
+  const check = (seq, code) => [call(seq, 'check', original), result(seq + 1, 'check', code)];
+  // Two files edited one after the other, then the original check passes.
+  assert.equal(executionFeedback([...attempted, editCall(3, 'e1', 'src/a.js'), edited(4, 'e1'),
+    editCall(5, 'e2', 'src\\b.js'), edited(6, 'e2'), ...check(7, 0)], files)?.kind, 'helped');
+  // Two edits in parallel: the second one failing is recorded.
+  assert.equal(executionFeedback([...attempted, editCall(3, 'e1', 'src/a.js'), editCall(4, 'e2', 'src/b.js'),
+    edited(5, 'e1'), edited(6, 'e2', false)], files)?.kind, 'failed');
+  // An edit, then the note's command, then its verify check: one remedy.
+  const both = fix({ edit: ['src/a.js'], run: [repair], verify: ['heron health --env staging'] });
+  assert.equal(executionFeedback([...attempted, editCall(3, 'e1', 'src/a.js'), edited(4, 'e1'),
+    call(5, 'fix', repair), result(6, 'fix', 0), call(7, 'health', 'heron health --env staging'), result(8, 'health', 0)], both)?.kind, 'helped');
+  assert.equal(executionFeedback([...attempted, editCall(3, 'e1', 'src/a.js'), edited(4, 'e1'),
+    call(5, 'health', 'heron health --env staging'), result(6, 'health', 4)], both)?.kind, 'failed');
+  // A file the note does not name is other work: no outcome for the note.
+  assert.equal(executionFeedback([...attempted, editCall(3, 'e1', 'src/a.js'), edited(4, 'e1'),
+    editCall(5, 'e2', 'src/other.js'), edited(6, 'e2'), ...check(7, 0)], files)?.kind, 'executed');
+  // A note that writes its command after the tool's name still matches the call.
+  assert.equal(executionFeedback([...attempted, call(3, 'fix', repair), result(4, 'fix', 0), ...check(5, 0)],
+    fix({ run: ['shell ' + repair] }))?.kind, 'helped');
 });
 
 test('attributes a next-turn explicit correction to one note only', () => {
@@ -93,12 +120,62 @@ test('scheduler persists one receipt and targets only the failed revision for re
   assert.deepEqual((await buildFocus(env.pctx, { onUse: true })).files, []);
 });
 
+test('one unreviewed failure in an environment turns the note to verify-first there', async (t) => {
+  const { runtime, pctx, workspaceDir } = await toolsEnv(t, {
+    autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
+  });
+  await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: rebuild the manifest with the repair action.',
+    use: { kind: 'procedure', run: [repair], verify: [original] } });
+  const recall = async (id, text) => {
+    const session = { id, header: { cwd: workspaceDir } };
+    let preStep;
+    const agentCtx = { on(event, listener) { if (event === 'agent/pre-step') preStep = listener; return () => {}; } };
+    t.after(attachRecall({ agent: { id, session }, agentCtx, runtime, config: () => runtime.config }));
+    const messages = [{ id: 'u-' + id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }];
+    const decision = await preStep({ turn: 1, step: 0, messages }, () => ({ kind: 'enter', messages }));
+    return decision.messages[1]?.content[0].text ?? '';
+  };
+  assert.match(await recall('before', 'Check the staging release.'), /rebuild the manifest/u);
+  const { revision } = await pctx.store.readEntry(file);
+  await pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, { revision, receipt: 'r1', environment: 'staging',
+    evidence: { sessionId: 's0', seq: 4 }, record: { action: { command: repair, exitCode: 19 } } });
+  const staging = await recall('staging', 'Check the staging release.');
+  assert.match(staging, /failed in staging: "heron rebuild --env staging" exited 19\. Check that it applies/u);
+  assert.doesNotMatch(staging, /rebuild the manifest with/u);
+  assert.match(await recall('production', 'Check the production release.'), /rebuild the manifest/u);
+});
+
+test('a recalled Wiki page passes on the steps of the notes it cites; the outcome goes to the note whose step ran', async (t) => {
+  const { runtime, pctx, workspaceDir } = await toolsEnv(t, {
+    autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
+  });
+  await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: rebuild the manifest.', use: { kind: 'procedure', run: [repair] } });
+  await pctx.store.writeRawEntry('wiki_heron.md', { type: 'wiki', name: 'Heron', description: 'Recovering Heron staging releases',
+    body: 'For HERON-503 rebuild the manifest; see [[project_heron_release]].', wiki: { category: 'ops', cited: [file] } });
+  const session = { id: 'wiki-session', header: { cwd: workspaceDir } };
+  let preStep;
+  const agentCtx = { on(event, listener) { if (event === 'agent/pre-step') preStep = listener; return () => {}; } };
+  t.after(attachRecall({ agent: { id: session.id, session }, agentCtx, runtime, config: () => runtime.config }));
+  const messages = [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Check the staging release.' }] }];
+  await preStep({ turn: 1, step: 0, messages }, () => ({ kind: 'enter', messages }));
+  // The page is delivered in place of the note it cites, and the note's step is still watched.
+  assert.deepEqual(runtime.getLastRecall(session.id).attached, ['wiki_heron.md']);
+  const [exposed] = runtime.recallFeedback(session.id, pctx);
+  assert.deepEqual(exposed.opening.find((item) => item.file === file)?.commands, [repair]);
+
+  const wiki = recalledEvidence({ item: { file: 'wiki_heron.md', scope: 'project', revision: 'w1' }, text: 'See the note.', mode: 'passages' });
+  const fixed = [...attempted, call(3, 'fix', repair), result(4, 'fix', 0), call(5, 'check', original), result(6, 'check', 0)];
+  const twoNotes = (...notes) => ({ ...exposure(notes[0]), execution: notes });
+  assert.equal(executionFeedback(fixed, twoNotes(wiki, note(file)))?.file, file);
+  assert.equal(executionFeedback(fixed, twoNotes(note(file), note('project_other.md'))), null);
+});
+
 test('a unique remedy in opening recall still earns a receipt after the observed failure and recheck', async (t) => {
   const { runtime, host, pctx, workspaceDir } = await toolsEnv(t, {
     autoRecallWholeStore: true, autoExtract: false, autoDreamEnabled: false, userMemory: 'project',
   });
-  await pctx.store.writeRawEntry(file, { type: 'project', body:
-    'Memory kind: procedure\nApplies when: staging\n\nHERON-503: Run ' + '`' + repair + '`' + '.',
+  await pctx.store.writeRawEntry(file, { type: 'project', body: 'HERON-503: Run ' + '`' + repair + '`' + '.',
+    use: { kind: 'procedure', env: ['staging'], run: [repair], verify: [original] },
   });
   const session = { id: 'whole-store-session', header: { cwd: workspaceDir } };
   const agent = { id: session.id, session };
@@ -107,7 +184,7 @@ test('a unique remedy in opening recall still earns a receipt after the observed
   t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
   t.after(registerScheduler(host, runtime));
 
-  const payload = { turn: 1, step: 0, messages: [attempted[0].data.message] };
+  const payload = { turn: 1, step: 0, messages: [attempted[0].data] };
   const preStep = (step) => listeners.get('agent/pre-step')({ ...payload, step }, () => ({ kind: 'enter', messages: payload.messages }));
   assert.equal((await preStep(0)).messages.length, 2);
   assert.equal(runtime.recallFeedback(session.id, pctx)[0].opening[0].step, 0);
@@ -197,4 +274,45 @@ test('five equal review slots target the five replayed failures without revisiti
   assert.deepEqual(await review(plain), { examined: files.slice(0, 5), repaired: 0 });
   assert.deepEqual(await review(ledger), { examined: [...affected], repaired: 5 });
   assert.deepEqual((await buildFocus(ledger.pctx, { onUse: true })).files, []);
+});
+
+test('green after an unlisted test or fixture edit is not a verified recovery; the original check going green is "recovered"', () => {
+  const editCall = (seq, id, file) => ev(seq, 'tool/call', { callId: id, name: 'edit', arguments: { file_path: file, old_string: 'a', new_string: 'b' } });
+  const edited = (seq, id) => ev(seq, 'tool/result', { message: { toolCallId: id, content: [] } });
+  const observed = exposure(note(file));
+  const fixed = [...attempted, call(3, 'fix', repair), result(4, 'fix', 0)];
+  const green = executionFeedback([...fixed, call(5, 'check', original), result(6, 'check', 0)], observed);
+  assert.deepEqual([green.kind, green.recovered], ['helped', true]);
+  const viaVerify = note(file, 'v1', 'Run `' + repair + '`.', [repair]);
+  viaVerify.verify = ['heron health --env staging'];
+  const health = executionFeedback([...fixed, call(5, 'h', 'heron health --env staging'), result(6, 'h', 0)], exposure(viaVerify));
+  assert.deepEqual([health.kind, health.recovered], ['helped', false]);
+  for (const edit of ['test/heron.test.js', 'src/__snapshots__/a.snap', 'fixtures/staging.json']) {
+    const touched = [...attempted, editCall(3, 't', edit), edited(4, 't'), call(5, 'fix', repair), result(6, 'fix', 0),
+      call(7, 'check', original), result(8, 'check', 0)];
+    assert.equal(executionFeedback(touched, observed)?.kind, 'executed', edit);
+  }
+  // The note named that file in `edit` before the session: the edit is the remedy itself.
+  const named = exposure(recalledEvidence({ item: { file, scope: 'project', revision: 'v1', frontmatter: { edit: ['test/heron.test.js'] } },
+    text: 'HERON-503: fix the test.', mode: 'passages' }));
+  assert.equal(executionFeedback([...attempted, editCall(3, 't', 'test/heron.test.js'), edited(4, 't'), call(5, 'check', original), result(6, 'check', 0)], named)?.kind, 'helped');
+});
+
+test('followed and passed: a run command, then the verify command as written with exit 0, needs no earlier failure', () => {
+  const verify = 'heron health --env staging';
+  const opening = { key: 'id:first', opening: [{ ...recalledEvidence({ item: { file, scope: 'project', revision: 'v1', frontmatter: { run: [repair], verify: [verify] } },
+    text: 'HERON-503: rebuild.', mode: 'passages' }), step: 1 }] };
+  const first = user(0, 'first', 'Rebuild staging.');
+  const ran = [first, call(1, 'fix', repair), result(2, 'fix', 0)];
+  const signal = followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 0)], opening);
+  assert.deepEqual([signal.kind, signal.file, signal.afterFailure, signal.verifyCommand], ['followed', file, false, verify]);
+  assert.equal(followedFeedback([...ran, call(3, 'h', verify + ' --quick'), result(4, 'h', 0)], opening), null, 'verify runs exactly as written');
+  assert.equal(followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 2)], opening), null);
+  assert.equal(followedFeedback([first, call(1, 'h', verify), result(2, 'h', 0)], opening), null, 'the note was not followed first');
+  assert.equal(followedFeedback([first, call(1, 'fix', repair), result(2, 'fix', 3), call(3, 'h', verify), result(4, 'h', 0)], opening), null);
+  const failedFirst = followedFeedback([...ran, call(3, 'h', verify), result(4, 'h', 2), call(5, 'h2', verify), result(6, 'h2', 0)], opening);
+  assert.equal(failedFirst.afterFailure, true);
+  const row = { observations: [{ kind: 'failed', verification: { command: verify, exitCode: 2 } }] };
+  assert.equal(verifyFailedBefore(row, 'cd app && ' + verify), true);
+  assert.equal(verifyFailedBefore({ observations: [] }, verify), false);
 });

@@ -2,28 +2,28 @@
   "schemaVersion": 2,
   "scoringVersion": 2,
   "nodeVersion": "v24.14.1",
-  "guardHash": "310f81f722ff3fa3c9ffb77a54f3e86e0dffdd5dea6448b6c13144414591ecb3",
+  "guardHash": "ec931b19c8f2b629d7bb2153490b2d6ed2534513e3b03765233f5bdc5ae1a4f5",
   "scoreHash": "42c69a89071a441f6b0c783a6e89182c36dea004f81f98dbd5bce628f98ecadb",
-  "runnerHash": "1c5cc2325310994b34e7b96a074f09feea4809cc48fabce749502749709e0b53",
-  "capturedAt": "2026-12-04T02:11:47.388Z",
-  "version": "0.32.0",
+  "runnerHash": "f7341cf1ba8423e5a440e3a6d26585680c6954bda53afd7bcfdc735f705cb21d",
+  "capturedAt": "2026-12-10T15:01:12.262Z",
+  "version": "0.34.0",
   "git": {
-    "commit": "fc72825",
-    "branch": "feat/wiki-0.28",
+    "commit": "988a36d",
+    "branch": "main",
     "dirty": true
   },
-  "casesHash": "debfd39ed387f1e7",
+  "casesHash": "e680c831486eb219",
   "fileHashes": {
-    "src/recall.js": "9d759822ec9b1cd0",
-    "src/recall-aliases.js": "e82319c965b10a41",
-    "src/auto-extract.js": "a6bef2363d695c56",
-    "src/dream-agent.js": "2b968c52c1c81e7a",
-    "src/config.js": "bccc55a1ff5913d2",
-    "src/store.js": "c3dbac9d59683611",
-    "src/memory-body.js": "ea0b6eb9afc3870f",
-    "src/policy.js": "cfde3b6ead8b1722",
-    "src/llm-call.js": "f787437c6e1c78d2",
-    "src/sources.js": "ec67b35e6a84e822",
+    "src/recall.js": "96deb3377036fac6",
+    "src/recall-aliases.js": "25370b146b418272",
+    "src/auto-extract.js": "402ba30e29721bee",
+    "src/dream-agent.js": "b5474d3bb0a83f7b",
+    "src/config.js": "311dafc4645daf95",
+    "src/store.js": "db599a2af776b712",
+    "src/memory-body.js": "1536c0a6de31cd94",
+    "src/policy.js": "ebe0a3ea408ca713",
+    "src/llm-call.js": "6c99033c86a373a9",
+    "src/sources.js": "f15d453259177210",
     "src/wiki-citations.js": "44cb3b702e5de915",
     "eval/longmemeval/lme-lib.mjs": "e755010eb21e5ee4"
   },
@@ -86,8 +86,10 @@
             "ship",
             "publish",
             "发布",
+            "发版",
             "上线",
             "rollback",
+            "roll back",
             "revert",
             "undo",
             "downgrade",
@@ -114,16 +116,10 @@
             "stage",
             "pre-release",
             "preprod",
+            "预生产",
+            "預發佈",
+            "預生產",
             "灰度",
-            "构建产物",
-            "deploy",
-            "deployment",
-            "release",
-            "rollout",
-            "ship",
-            "publish",
-            "部署",
-            "上线",
             "digest",
             "fingerprint",
             "checksum",
@@ -131,7 +127,8 @@
             "sha256",
             "摘要",
             "指纹",
-            "校验和"
+            "校验和",
+            "哈希"
           ],
           "hit": true,
           "aliasExactPassed": true,
@@ -157,6 +154,9 @@
             "延迟",
             "卡住",
             "超时",
+            "stuck",
+            "hung",
+            "卡死",
             "数据库",
             "production",
             "prod",
@@ -177,6 +177,7 @@
             "rollout",
             "ship",
             "publish",
+            "发版",
             "部署",
             "上线",
             "polish",
@@ -217,10 +218,10 @@
           "offeredUnder12": true,
           "top5": [
             "project_deploy_error_playbook.md",
-            "project_juniper_release_handbook.md",
             "project_noise_29.md",
             "project_noise_09.md",
-            "project_noise_44.md"
+            "project_noise_44.md",
+            "project_noise_24.md"
           ]
         },
         {
@@ -232,8 +233,8 @@
             "project_db_migration_timeout.md",
             "project_juniper_release_handbook.md",
             "project_deploy_error_playbook.md",
-            "project_heron_503.md",
-            "project_noise_29.md"
+            "project_noise_08.md",
+            "project_noise_43.md"
           ]
         },
         {
@@ -244,9 +245,9 @@
           "top5": [
             "project_pollen_gate_check.md",
             "project_heron_503.md",
-            "project_cedar_ci_fix.md",
             "project_noise_17.md",
-            "project_noise_01.md"
+            "project_cedar_ci_fix.md",
+            "project_juniper_release_handbook.md"
           ]
         },
         {
@@ -271,8 +272,8 @@
             "project_juniper_release_handbook.md",
             "project_pollen_gate_check.md",
             "project_deploy_error_playbook.md",
-            "project_cedar_ci_fix.md",
-            "project_noise_17.md"
+            "project_noise_17.md",
+            "project_heron_503.md"
           ]
         },
         {
@@ -282,10 +283,10 @@
           "offeredUnder12": true,
           "top5": [
             "project_juniper_release_handbook.md",
-            "project_deploy_error_playbook.md",
             "project_noise_22.md",
-            "project_db_migration_timeout.md",
-            "project_noise_02.md"
+            "project_noise_02.md",
+            "project_noise_37.md",
+            "project_noise_17.md"
           ]
         },
         {
@@ -296,9 +297,9 @@
           "top5": [
             "project_heron_503.md",
             "wiki_heron_deploy_runbook.md",
-            "project_noise_22.md",
-            "project_cedar_ci_fix.md",
-            "project_noise_02.md"
+            "project_heron_409_lock.md",
+            "project_deploy_error_playbook.md",
+            "project_noise_22.md"
           ]
         },
         {
@@ -309,9 +310,9 @@
           "top5": [
             "project_heron_409_lock.md",
             "wiki_heron_deploy_runbook.md",
+            "project_heron_503.md",
             "project_pollen_gate_check.md",
-            "project_cedar_ci_fix.md",
-            "project_heron_503.md"
+            "project_cedar_ci_fix.md"
           ]
         },
         {
@@ -322,8 +323,8 @@
           "top5": [
             "project_heron_409_lock.md",
             "wiki_heron_deploy_runbook.md",
-            "project_juniper_release_handbook.md",
             "project_heron_503.md",
+            "project_juniper_release_handbook.md",
             "project_db_migration_timeout.md"
           ]
         },
@@ -347,10 +348,10 @@
           "offeredUnder12": true,
           "top5": [
             "project_juniper_release_handbook.md",
-            "project_deploy_error_playbook.md",
             "project_noise_15.md",
             "project_noise_30.md",
-            "project_noise_10.md"
+            "project_noise_10.md",
+            "project_noise_45.md"
           ]
         },
         {
@@ -361,9 +362,9 @@
           "top5": [
             "project_juniper_release_handbook.md",
             "project_noise_15.md",
-            "project_deploy_error_playbook.md",
             "project_noise_30.md",
-            "project_pollen_gate_check.md"
+            "project_noise_10.md",
+            "project_noise_45.md"
           ]
         },
         {
@@ -373,10 +374,10 @@
           "offeredUnder12": true,
           "top5": [
             "feedback_quill_zh_style.md",
-            "project_deploy_error_playbook.md",
             "project_noise_29.md",
             "project_noise_09.md",
-            "project_noise_44.md"
+            "project_noise_44.md",
+            "project_noise_24.md"
           ]
         },
         {
@@ -387,9 +388,9 @@
           "top5": [
             "project_heron_503.md",
             "wiki_heron_deploy_runbook.md",
-            "project_deploy_error_playbook.md",
-            "project_cedar_ci_fix.md",
-            "project_juniper_release_handbook.md"
+            "project_heron_409_lock.md",
+            "project_pollen_gate_check.md",
+            "project_noise_01.md"
           ]
         }
       ],

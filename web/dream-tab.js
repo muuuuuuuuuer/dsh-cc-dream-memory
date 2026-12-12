@@ -18,9 +18,9 @@ function DreamTasksCard({ tasks, error, t, settled, open }) {
   const counts = Object.fromEntries(TASK_ORDER.map((key) => [key, 0]));
   for (const item of sessions) counts[item.status in counts ? item.status : 'todo'] += 1;
   const total = sessions.length;
-  const scannedCount = tasks?.counts?.scanned ?? sessions.filter((item) => item.scanned).length;
-  const writtenCount = tasks?.counts?.written ?? sessions.filter((item) => item.written).length;
-  const reviewedCount = tasks?.counts?.reviewed ?? sessions.filter((item) => item.reviewed).length;
+  const scannedCount = tasks?.counts?.scanned ?? 0;
+  const writtenCount = tasks?.counts?.written ?? 0;
+  const reviewedCount = tasks?.counts?.reviewed ?? 0;
   const left = sessions.filter((item) => TASK_LEFT.has(item.status)).length;
   const shown = sessions.filter((item) => filter === 'all'
     || (filter === 'left' ? TASK_LEFT.has(item.status) : item.status === 'done'));
@@ -88,7 +88,7 @@ export function DreamTab(props) {
   const state = status.state;
   const config = status.config;
   const proposals = state.dreamProposals ?? [];
-  const pending = proposals.find(({ runId }) => runId === proposalId) ?? proposals[0] ?? state.pendingSwitch;
+  const pending = proposals.find(({ runId }) => runId === proposalId) ?? proposals[0] ?? null;
   const idle = busy === '';
   const canRun = !readOnly && config.enabled && config.autoMemoryEnabled;
   // A background run reports its own progress; /status only carries a log.

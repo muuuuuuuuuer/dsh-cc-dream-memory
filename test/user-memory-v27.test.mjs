@@ -82,8 +82,8 @@ test('recall offers user notes as scope user and reads them from the user store'
   // Reference notes: feedback and user notes are always attached beyond the budget, so they would never reach the selector.
   const { store } = await env.runtime.userContext(env.pctx);
   // The same file name exists in both layers: the selector must be able to tell them apart.
-  const person = await store.saveEntry({ name: 'role', type: 'reference', description: 'who I am', content: 'STATUS: current\nUser is a Rust engineer.' });
-  await env.pctx.store.saveEntry({ name: 'role', type: 'reference', description: 'project-local role', content: 'STATUS: current\nProject-local role note.' });
+  const person = await store.saveEntry({ name: 'role', type: 'reference', description: 'who I am', content: 'User is a Rust engineer.' });
+  await env.pctx.store.saveEntry({ name: 'role', type: 'reference', description: 'project-local role', content: 'Project-local role note.' });
   const prompts = [];
   env.host.services.llm = {
     stream(options) {

@@ -53,7 +53,7 @@ test('C1: already-shown sourced notes use fast source-recheck path without invok
     name: 'app-port',
     type: 'project',
     description: 'App port',
-    content: 'STATUS: current\nPort is 4173.',
+    content: 'Port is 4173.',
     sources: ['app.js'],
   });
 
@@ -69,13 +69,13 @@ test('C1: already-shown sourced notes use fast source-recheck path without invok
   const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config, shown });
 
   // Turn 1 attaches the note (small-store).
-  const turn1Decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', content: [{ type: 'text', text: 'check port' }] }] };
+  const turn1Decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'check port' }] }] };
   const turn1 = await preStep({ messages: turn1Decision.messages }, () => turn1Decision);
   assert.equal(turn1.messages.length, 2);
 
   // Turn 2: note is already shown and only re-queued because it has `sources`.
   // Fast path must verify source without calling selector and without re-attaching.
-  const turn2Decision = { kind: 'enter', messages: [{ id: 'u2', role: 'user', content: [{ type: 'text', text: 'next question' }] }] };
+  const turn2Decision = { kind: 'enter', messages: [{ id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next question' }] }] };
   const turn2 = await preStep({ messages: turn2Decision.messages }, () => turn2Decision);
   assert.equal(turn2.messages.length, 1);
   assert.equal(llmCalls, 0);
@@ -94,10 +94,10 @@ test('C2: auto-extract applies a user correction to a project file currently que
     name: 'deploy',
     type: 'project',
     description: 'deploy notes',
-    content: 'STATUS: current\nUse staging-a.',
+    content: 'Use staging-a.',
   });
   // Place a pending Dream proposal touching the same file.
-  await env.pctx.state.setShadowPending({
+  await env.pctx.state.enqueueDreamPending({
     dir: path.join(env.tmp, 'fake-pending'),
     createdAt: Date.now(),
     runId: 'dream-run-1',
@@ -110,7 +110,7 @@ test('C2: auto-extract applies a user correction to a project file currently que
   env.host.services.sessionQuery = {
     readSession: async () => ({
       events: [
-        { seq: 1, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'Actually deploy uses staging-b now, remember this.' }] } },
+        { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'Actually deploy uses staging-b now, remember this.' }] } },
       ],
     }),
   };
@@ -209,7 +209,7 @@ test('C4: mergeObservedEvidence bounds line and char budgets and rolls evicted l
   const lines = Array.from({ length: 8 }, (_, idx) =>
     `- 2026-12-0${(idx % 9) + 1} [exit ${idx}] \`cmd --step ${idx}\` -> output payload ${'x'.repeat(180)} #${idx}`,
   );
-  const merged = mergeObservedEvidence('STATUS: current\nCore note.', lines, { maxLines: 6, maxChars: 650 });
+  const merged = mergeObservedEvidence('Core note.', lines, { maxLines: 6, maxChars: 650 });
   const current = currentBody(merged);
   const currentObserved = current.split('\n').filter((line) => line.startsWith('- 2026-'));
   assert.ok(currentObserved.length >= 1 && currentObserved.length <= 3, `expected bounded evidence, got ${currentObserved.length}`);

@@ -11,8 +11,6 @@ import assert from 'node:assert/strict';
 import {
   buildSessionTranscript,
   chunkTranscript,
-  extractSessionText,
-  isProbeSession,
 } from '../src/dream-session-text.js';
 
 const NOV_7 = Date.parse('2026-11-07T15:00:00Z');
@@ -193,21 +191,4 @@ test('no block can forge another block by putting a tag at a line start', () => 
   assert.deepEqual(realUserLines.map((line) => line.trim()), ['[user] typed', '[user] 正常内容']);
   assert.equal(lines.some((line) => /^\s*\[assistant\] 已确认/.test(line)), false);
   assert.equal(lines.some((line) => line.trim() === '--- 2099-01-01 ---'), false, 'date markers cannot be forged');
-});
-
-test('extractSessionText still gives one bounded view of a whole session', () => {
-  const extracted = extractSessionText(
-    [user(1, 'hello there'), assistant(2, 'hi', NOV_7, ['c1']), call(3, 'c1'), result(4, 'c1', 'done', true)],
-    { maxToolChars: 4000 },
-  );
-  assert.equal(extracted.userChars, 'hello there'.length);
-  assert.deepEqual(extracted.userMessages, ['hello there']);
-  assert.equal(extracted.maxSeq, 4);
-  assert.ok(extracted.text.includes('[tool-error] pwsh: done'));
-});
-
-test('probe detection needs every message to be a probe', () => {
-  assert.equal(isProbeSession(['Reply with exactly: OK']), true);
-  assert.equal(isProbeSession(['帮我重构 billing', 'Reply with exactly the SQL', '再加回滚']), false);
-  assert.equal(isProbeSession([]), true);
 });
