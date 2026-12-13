@@ -959,7 +959,7 @@ test('client: normalizeStatus carries the pending writes block and drops what th
     state: {},
     pendingWrites: {
       count: 1,
-      items: [{ id: 'p1', createdAt: 1, candidate: { name: 'queued note', type: 'user', description: 'd' }, reasons: ['write-mode-confirm'], source: 'tool:memory_save' }],
+      items: [{ id: 'p1', createdAt: 1, candidate: { body: 'unreviewed', name: 'queued note', type: 'user', description: 'd' }, reasons: ['write-mode-confirm'], source: 'tool:memory_save' }],
     },
     readiness: { eligible: false, nextEligibleAt: 123, reasons: [], gates: {} },
     session: { live: true },
@@ -967,12 +967,11 @@ test('client: normalizeStatus carries the pending writes block and drops what th
     dreamHistory: { items: [{ ts: '2026-11-07T00-00-00' }] },
   };
   const normalized = internals.normalizeStatus(raw);
-  if (!('pendingWrites' in normalized)) {
-    t.skip('[waiting] normalizeStatus does not carry pendingWrites yet (v9 ui-commands)');
-    return;
-  }
+  assert.ok('pendingWrites' in normalized);
   assert.equal(normalized.pendingWrites.count, 1);
   assert.equal(normalized.pendingWrites.items[0].candidate.name, 'queued note');
+  assert.equal('body' in normalized.pendingWrites.items[0].candidate, false);
+  assert.equal(internals.normalizeStatus({ session: { id: 'active' } }).session.id, 'active');
   for (const unrendered of ['readiness', 'health', 'session', 'dreamHistory']) {
     assert.equal(unrendered in normalized, false, `${unrendered} is not part of the normalized status`);
   }

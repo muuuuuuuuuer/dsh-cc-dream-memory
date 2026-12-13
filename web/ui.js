@@ -148,3 +148,13 @@ export function EmptyState(props) {
     props.action || null,
   );
 }
+
+/** Arrow keys move between list rows (the list is a column of buttons). */
+export function rowKeyDown(event) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const next = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
+  if (next && typeof next.focus === 'function' && next.tagName === 'BUTTON') {
+    event.preventDefault();
+    next.focus();
+  }
+}

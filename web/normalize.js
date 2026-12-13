@@ -328,16 +328,24 @@ export function normalizeStatus(raw) {
           entries: Array.isArray(record.userMemory.entries) ? record.userMemory.entries.filter(isEntryLike).map(normalizeEntry) : [],
         }
       : { mode: config.userMemory === 'project' ? 'project' : 'global', memoryDir: '', entries: [] },
-    session: record.session && typeof record.session === 'object' && typeof record.session.id === 'string'
-      ? {
-          id: record.session.id,
-          learn: record.session.learn !== false,
-          isolate: record.session.isolate === true,
-          lastRecall: record.session.lastRecall && typeof record.session.lastRecall === 'object'
-            ? record.session.lastRecall
-            : null,
-        }
-      : null,
+    // Older hosts can send a pending write queue. Keep summaries only, never draft bodies.
+    ...(Array.isArray(record.pendingWrites?.items) ? {
+      pendingWrites: {
+        count: asNumber(record.pendingWrites.count, record.pendingWrites.items.length),
+        items: record.pendingWrites.items.filter(item => typeof item?.id === 'string' && typeof item.candidate?.name === 'string')
+          .map(({ id, candidate }) => ({ id, candidate: { name: candidate.name } })),
+      },
+    } : {}),
+    ...(typeof record.session?.id === 'string' ? {
+      session: {
+        id: record.session.id,
+        learn: record.session.learn !== false,
+        isolate: record.session.isolate === true,
+        lastRecall: record.session.lastRecall && typeof record.session.lastRecall === 'object'
+          ? record.session.lastRecall
+          : null,
+      },
+    } : {}),
     wiki: normalizeWiki(record.wiki, entries),
     state: {
       lastDreamAt: asNumber(stateRecord.lastDreamAt, 0),

@@ -1,9 +1,8 @@
-import { ConfirmButton, EmptyState, icon } from './ui.js';
+import { ConfirmButton, EmptyState, icon, rowKeyDown } from './ui.js';
 import { React, h } from './react.js';
 import { WIKI_HEALTH_KINDS, WIKI_INDEX_FILE, filterWikiPages, groupWikiPages, healthByFile, isListedInIndex, isWikiPage, isWikiStale, parseCited, resolveWikiLink, wikiHealthCounts, wikiLinksOf } from './wiki-model.js';
 import { errorText, formatNumber, typeStyle } from './model.js';
 import { renderMarkdown } from './markdown.js';
-import { rowKeyDown } from './memories-tab.js';
 
 const HEALTH_TONES = { 'needs-review': 'warn', 'broken-link': 'warn', orphan: 'warn', stale: 'warn', unverified: '', unused: '' };
 

@@ -1,20 +1,10 @@
-import { ConfirmButton, EmptyState, Field, TRUST_ICONS, TrustBadge, TypeTag, icon } from './ui.js';
+import { ConfirmButton, EmptyState, Field, TRUST_ICONS, TrustBadge, TypeTag, icon, rowKeyDown } from './ui.js';
 import { MEMORY_TYPES, NOTE_TYPES, STATUS_NAMES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, typeStyle, viaLabel } from './model.js';
 import { React, h } from './react.js';
 import { asNumber, dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
 import { renderInline, renderMarkdown } from './markdown.js';
 import { isWikiPage, resolveWikiLink } from './wiki-model.js';
-
-/** Arrow keys move between list rows (the list is a column of buttons). */
-export function rowKeyDown(event) {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-  const next = event.key === 'ArrowDown' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-  if (next && typeof next.focus === 'function' && next.tagName === 'BUTTON') {
-    event.preventDefault();
-    next.focus();
-  }
-}
 
 /** The trust sentence under a note's title. */
 export function TrustLine(props) {
