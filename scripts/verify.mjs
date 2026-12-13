@@ -4,7 +4,7 @@
  *
  * Runs three serial stages and prints a PASS/FAIL summary; exits 1 on any
  * failure:
- *   1. structure  — required plugin files exist and locale JSON parses;
+ *   1. structure  — distribution files, reachable modules, documentation and locales;
  *   2. syntax     — `node --check` every .js/.mjs source file (client bundle
  *                   included; it is never executed);
  *   3. tests      — every `test/*.test.mjs` file through `node --test`, one
@@ -17,13 +17,14 @@ import { spawnSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { moduleFiles, moduleGraphs } from './module-graph.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(SCRIPT_DIR, '..');
 const TEST_DIR = path.join(PLUGIN_ROOT, 'test');
 const VERBOSE = process.argv.includes('--verbose');
 
-const REQUIRED_FILES = [
+const DISTRIBUTION_FILES = [
   'package.json',
   'index.js',
   'client.js',
@@ -39,34 +40,7 @@ const REQUIRED_FILES = [
   'CHANGELOG.md',
   'LICENSE',
   '.github/workflows/ci.yml',
-  'src/config.js',
-  'src/paths.js',
-  'src/meta.js',
-  'src/metrics.js',
-  'src/state.js',
-  'src/runtime.js',
-  'src/scheduler.js',
-  'src/frontmatter.js',
-  'src/store.js',
-  'src/inject.js',
-  'src/tools.js',
-  'src/dream.js',
-  'src/dream-agent.js',
-  'src/dream-shadow.js',
-  'src/dream-run.js',
-  'src/tool-loop.js',
-  'src/dream-session-text.js',
-  'src/dream-evidence.js',
-  'src/write-review.js',
-  'src/recall.js',
-  'src/commands.js',
-  'src/status.js',
-  'src/secrets.js',
-  'src/policy.js',
-  'src/identity.js',
-  'src/readiness.js',
-  'src/lock.js',
-  'src/import-export.js',
+  'test/module-boundaries.test.mjs',
 ];
 
 const results = [];
@@ -91,6 +65,7 @@ async function walkJsFiles(dir, out = []) {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+    if (dir === PLUGIN_ROOT && ['promo', 'sync-test'].includes(entry.name)) continue;
     const abs = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       await walkJsFiles(abs, out);
@@ -113,7 +88,7 @@ function runNode(args, options = {}) {
 
 async function stageStructure() {
   console.log('[1/3] structure');
-  for (const rel of REQUIRED_FILES) {
+  for (const rel of DISTRIBUTION_FILES) {
     try {
       await readFile(path.join(PLUGIN_ROOT, rel));
       // File exists and is readable; individual stage 3 tests cover behavior.
@@ -121,6 +96,23 @@ async function stageStructure() {
     } catch (error) {
       record('structure', `file ${rel}`, false, `missing or unreadable (${error.code ?? error.message})`);
     }
+  }
+  try {
+    const [{ host, web }, sources, panels, guide] = await Promise.all([
+      moduleGraphs(), moduleFiles('src'), moduleFiles('web'),
+      readFile(path.join(PLUGIN_ROOT, 'docs/ARCHITECTURE.md'), 'utf8'),
+    ]);
+    const unreachable = [...sources.filter(file => !host.has(file) && !web.has(file)),
+      ...panels.filter(file => !web.has(file))];
+    const documented = new Set([...guide.matchAll(/\bsrc\/[\w/-]+\.js\b/g)].map(match => match[0]));
+    const missing = sources.filter(file => !documented.has(file));
+    const stale = [...documented].filter(file => !sources.includes(file));
+    record('structure', 'entry graphs cover ' + sources.length + ' host/shared and ' + panels.length + ' client modules',
+      !unreachable.length, unreachable.join(', '));
+    record('structure', 'architecture inventory matches src/', !missing.length && !stale.length,
+      [...missing.map(file => 'missing ' + file), ...stale.map(file => 'stale ' + file)].join(', '));
+  } catch (error) {
+    record('structure', 'entry graphs and architecture inventory', false, error.message);
   }
   for (const locale of ['locale/en.json', 'locale/zh.json']) {
     try {
@@ -168,7 +160,7 @@ async function discoverTestFiles() {
 }
 
 function parseTapSummary(output) {
-  const summary = { pass: 0, fail: 0 };
+  const summary = { pass: 0, fail: 0, skipped: Number(output.match(/^(?:\s*ℹ|#) skipped (\d+)\s*$/m)?.[1] ?? 0) };
   // Node 24 prints the `spec` reporter when stdout is piped; older versions /
   // TAP mode use `# pass N`. Support both.
   const specPass = output.match(/^\s*ℹ pass (\d+)\s*$/m);
@@ -191,6 +183,7 @@ async function stageTests() {
   }
   let totalPass = 0;
   let totalFail = 0;
+  let skipped = 0;
   for (const file of testFiles) {
     const rel = path.relative(PLUGIN_ROOT, file).split(path.sep).join('/');
     const run = runNode(['--test', file]);
@@ -198,13 +191,14 @@ async function stageTests() {
     const summary = parseTapSummary(output);
     const ok = run.status === 0 && summary.fail === 0;
     totalPass += summary.pass;
+    skipped += summary.skipped;
     totalFail += summary.fail + (summary.pass === 0 && summary.fail === 0 && !ok ? 1 : 0);
     record(
       'tests',
       rel,
       ok,
       ok
-        ? `${summary.pass} passed`
+        ? `${summary.pass} passed` + (summary.skipped ? ', ' + summary.skipped + ' skipped' : '')
         : `${summary.pass} passed, ${summary.fail} failed${run.signal ? ` (${run.signal})` : ''}`,
     );
     if (!ok) {
@@ -216,7 +210,7 @@ async function stageTests() {
       console.log(indent(failureLines.length > 0 ? failureLines.join('\n') : output.slice(-4000)));
     }
   }
-  record('tests', `${testFiles.length} test files / ${totalPass + totalFail} assertions`, totalFail === 0);
+  record('tests', `${testFiles.length} test files / ${totalPass} passed / ${totalFail} failed / ${skipped} skipped`, totalFail === 0);
 }
 
 function stageSummary() {

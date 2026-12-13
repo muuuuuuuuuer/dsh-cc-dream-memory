@@ -1,23 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { readdir, readFile } from 'node:fs/promises';
-import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
+import { moduleGraphs, moduleFiles } from '../scripts/module-graph.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-
-async function graphFrom(entry, platform) {
-  const { metafile } = await build({
-    absWorkingDir: root, entryPoints: [entry], platform, bundle: true,
-    packages: 'external', format: 'esm', write: false, metafile: true,
-  });
-  return new Map(Object.entries(metafile.inputs).map(([file, input]) => [
-    file, input.imports.filter(dep => !dep.external).map(dep => dep.path),
-  ]));
-}
-
-const host = await graphFrom('index.js', 'node');
-const web = await graphFrom('web/entry.js', 'browser');
+const { host, web } = await moduleGraphs();
 
 function checkEdges(graph, forbidden) {
   const errors = [];
@@ -105,10 +91,9 @@ test('panel tabs are siblings and only pure Wiki reference parsing crosses the b
 
 test('all source modules are reachable and no module calls another object’s private methods', async () => {
   const leaks = [];
-  for (const file of await readdir(new URL('../src/', import.meta.url))) {
-    if (!file.endsWith('.js')) continue;
-    assert.ok(host.has('src/' + file) || web.has('src/' + file), 'Unreachable source module: ' + file);
-    const source = await readFile(new URL('../src/' + file, import.meta.url), 'utf8');
+  for (const file of await moduleFiles('src')) {
+    assert.ok(host.has(file) || web.has(file), 'Unreachable source module: ' + file);
+    const source = await readFile(new URL('../' + file, import.meta.url), 'utf8');
     for (const hit of source.matchAll(/\b(?!this\b)\w+\??\.(_\w+)(?:\?\.)?\s*\(/g)) {
       leaks.push(file + ' → ' + hit[1]);
     }

@@ -4,11 +4,12 @@ Bug reports, real-world Dream results and small fixes are the most useful contri
 
 ## Set up
 
-You need Node 22 or newer. The plugin has no runtime dependencies, so there is nothing to install.
+Use Node 22 or newer. Install the locked dependencies, including esbuild for the panel and module boundary checks.
 
 ```bash
-node --test "test/*.test.mjs"
-node scripts/verify.mjs
+npm ci
+npm test
+npm run verify
 ```
 
 To try your copy in DeepSeek Harness, pack it and add the tarball to a test profile:
@@ -37,6 +38,7 @@ After changing the package version, run `node eval/freeze.mjs` and commit the re
 ## Rules for changes
 
 - **Test first.** Write a test that fails, watch it fail, then fix the code.
+- **Keep feature branches independent.** Register a feature at its parent entry point. Share lower-level functions directly. Check both import paths and user-visible effects with `node --test test/module-boundaries.test.mjs test/project-invalidation.test.mjs`. See the [module map](docs/ARCHITECTURE.md).
 - **Keep the data format readable.** Memories are plain Markdown, and users edit them by hand.
 - **Say what you can prove.** Do not claim that a change makes answers better unless you have the evaluation to show it. See [eval/README.md](eval/README.md).
 - **Do not paste private data.** Remove memories, session text, paths and keys from issues, tests and logs.
@@ -46,7 +48,7 @@ After changing the package version, run `node eval/freeze.mjs` and commit the re
 | Path | What is there |
 |---|---|
 | `index.js`, `src/` | The plugin host side |
-| `client.js`, `locale/` | The Web view (frozen) |
+| `web/`, `locale/` | Panel sources and translations. Run `npm run build` to regenerate `client.js` |
 | `test/` | Tests that run with `node --test` |
 | `eval/` | Paired evaluation scenarios, runner and reports |
 | `docs/` | Manual, architecture and internal interfaces (mostly in Chinese) |
