@@ -11,3 +11,6 @@ eval/runs/
 .baseline/
 
 eval/rescores/
+
+/promo/
+/sync-test/

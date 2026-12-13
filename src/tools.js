@@ -3,7 +3,7 @@
  *
  * The memory directory lives outside the workspace, so these tools are the
  * reliable cross-sandbox read/write path. The model gets exactly four tools:
- * `memory_save`, `memory_update`, `memory_read`, `memory_search` 鈥?their
+ * `memory_save`, `memory_update`, `memory_read`, `memory_search` — their
  * descriptions + parameter schemas stay inside the 4200-character budget so
  * they never crowd the context.
  *
@@ -14,7 +14,7 @@
  *
  * Every tool validates its arguments, resolves the calling agent's project
  * through `MemoryRuntime`, returns a plain JSON value (never throws to the
- * host) and 鈥?after a write 鈥?invalidates the prompt cache so the next request
+ * host) and — after a write — invalidates the prompt cache so the next request
  * sees the new index.
  *
  * Tool definitions follow the Host `ToolDefinition` contract:
