@@ -105,5 +105,6 @@ test('opening clarifies direct use and action notation within the tool budget', 
   const text = buildInjectionText({ recallMode: 'agent', pins: [{ file: 'a.md', fact: 'Use green.' }] });
   assert.match(text, /use pinned facts directly/i);
   assert.match(text, /skip external lookup/i);
+  assert.match(text, /skip external lookup[^.]*usable (?:notes|memory)/i);
   assert.match(definitions.get('memory_save').parameters.properties.use.description, /<tool> <action>/);
 });

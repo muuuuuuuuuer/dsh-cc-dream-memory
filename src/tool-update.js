@@ -1,5 +1,6 @@
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, withProcedureObservations, stripObservedEvidence } from './memory-body.js';
+import { retrievalTokens } from './retrieval-terms.js';
 import { policyCandidate } from './write-policy.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName } from './store-format.js';
 import { assertWikiDeletes } from './wiki.js';
@@ -51,6 +52,25 @@ function isInsertion(before, after) {
   let i = 0;
   while (i < before.length && before[i] === after[i]) i++;
   return after.endsWith(before.slice(i));
+}
+
+// Without an explicit, fully applied summary, refresh only the index terms
+// actually displaced by a committed edit. Never promote an unrelated excerpt.
+function batchDescription(existing, body, applied) {
+  const previous = existing.frontmatter.description;
+  const indexed = retrievalTokens(previous);
+  const active = stripObservedEvidence(currentBody(body));
+  const replacements = [];
+  let stale = false;
+  for (const { old_text: old, content } of applied) {
+    const text = stripObservedEvidence(currentBody(content)).trim();
+    const next = retrievalTokens(text);
+    if (![...retrievalTokens(old)].some(term => indexed.has(term) && !next.has(term))) continue;
+    stale = true;
+    if (text && active.includes(text)) replacements.push(text);
+  }
+  if (!stale || active.trim() === stripObservedEvidence(currentBody(existing.body)).trim()) return undefined;
+  return replacements.join(' ').replace(/\s+/gu, ' ').trim().slice(0, 240) || existing.frontmatter.name;
 }
 
 export function createUpdateTool(runtime, config, { readsFor, readHashKey, rememberVersion }) {
@@ -227,18 +247,8 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
               message: 'Leave routine runs in session history. Only retry for a lasting change or requested record. Explain the change in "why" or cite the user instruction.' };
           }
         }
-        // A partially applied proposal must not leave superseded values in the index summary.
-        // Edits that only add text (the replacement keeps old_text) leave the summary as it was.
-        const onlyAdds = appliedEdits.every(({ old_text: old, content }) => content.includes(old.trim()));
-        let description = input.description;
-        if (batch && (heldEdits.length > 0 || (!description && !onlyAdds))) {
-          // Never turn archived evidence into a current index cue.
-          const active = stripObservedEvidence(currentBody(newBody));
-          const changes = appliedEdits.map(({ content }) => stripObservedEvidence(currentBody(content)).trim())
-            .filter(text => text && active.includes(text));
-          description = changes.join(' ').replace(/\s+/gu, ' ').trim().slice(0, 240)
-            || (active.trim() === stripObservedEvidence(currentBody(existing.body)).trim() ? undefined : existing.frontmatter.name);
-        }
+        const description = batch && (heldEdits.length || !input.description)
+          ? batchDescription(existing, newBody, appliedEdits) : input.description;
         const candidate = policyCandidate({
           name: typeof input.name === 'string' && input.name.trim() !== '' ? input.name : existing?.frontmatter?.name,
           type: existing?.frontmatter?.type,

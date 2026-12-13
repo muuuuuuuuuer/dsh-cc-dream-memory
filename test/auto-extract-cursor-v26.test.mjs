@@ -563,3 +563,52 @@ test('individual words spread across quotes do not authorize a composed step', a
   assert.equal((await run(env)).written, 0);
   assert.equal((await env.pctx.store.listEntries()).length, 0);
 });
+
+test('annotating an old example cannot promote it to the current index summary', async t => {
+  const text = 'The release target is now pool-5. Retire pool-4.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const summary = 'Release targets and checks';
+  const example = 'The previous release used `pool-4`.';
+  const { file } = await env.pctx.store.saveEntry({ name: 'Release targets', type: 'project',
+    description: summary, content: 'Current target: pool-5.\n\n' + example });
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_read', arguments: { file } }] : n === 2 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: example, content: 'The previous release used the retired `pool-4`.' }] },
+  }] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  const saved = await env.pctx.store.readEntry(file);
+  assert.equal(saved.frontmatter.description, summary);
+  assert.match(saved.body, /used the retired/);
+  assert.doesNotMatch((await env.pctx.store.injectedIndex()).text, /pool-4/);
+});
+
+test('an automatic summary refresh uses the changed index fact and omits unrelated examples', async t => {
+  const text = 'Change the build target from rack-2 to rack-5. The former test ran on rack-2.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'Build target', type: 'project',
+    description: 'Build on rack-2', content: 'Target is rack-2.\n\nTest ran on rack-2.' });
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_read', arguments: { file } }] : n === 2 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }], edits: [
+      { old_text: 'Target is rack-2.', content: 'Target is rack-5.' },
+      { old_text: 'Test ran on rack-2.', content: 'Test formerly ran on rack-2.' },
+    ] },
+  }] : []);
+  assert.equal((await run(env)).written, 1);
+  const summary = (await env.pctx.store.readEntry(file)).frontmatter.description;
+  assert.match(summary, /rack-5/);
+  assert.doesNotMatch(summary, /rack-2/);
+});
+
+test('a longer replacement sharing the old prefix still refreshes its index value', async t => {
+  const text = 'Move the build target from rack-2 to rack-20.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'Rack', type: 'project',
+    description: 'Build on rack-2', content: 'Target is rack-2.' });
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_read', arguments: { file } }] : n === 2 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'rack-2', content: 'rack-20' }] },
+  }] : []);
+  assert.equal((await run(env)).written, 1);
+  assert.match((await env.pctx.store.readEntry(file)).frontmatter.description, /rack-20/);
+});
