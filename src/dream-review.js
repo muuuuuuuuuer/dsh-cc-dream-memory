@@ -1,4 +1,5 @@
-import { analyzeClaimSupport, bodyLineChanges, citationProofs, supportedParagraphEdits } from './dream-evidence.js';
+import { analyzeClaimSupport, bodyLineChanges, supportedParagraphEdits } from './claim-support.js';
+import { citationProofs } from './dream-evidence.js';
 import { memoryHash } from './memory-version.js';
 import { currentBody, currentFactLines, memoryStatusOf, statusHidingPage, stripObservedEvidence } from './memory-body.js';
 import { isWikiFile } from './store-format.js';

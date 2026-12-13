@@ -1,88 +1,31 @@
 /** Owns directory and Wiki indexes, read paths, search and consistency checks. */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { normalizeNewlines, parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
-import { currentBody, currentFactLines, isCurrentPage, lifecycleOf, memoryStatusOf, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
-import { isMemorySnapshot, memoryUseRules, useOf } from './memory-applicability.js';
-import { retrievalTokens } from './retrieval-terms.js';
-import { buildSearchIdf, buildSearchSnippets, prepareSearchQuery, scoreSearchEntry, searchSnippets, searchTokens } from './store-search.js';
-import { readMetrics } from './metrics.js';
-import { linkedNotes, wikiLinks, sameWikiConditions, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
-import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
-import { scanSecrets } from './secrets.js';
+import { currentBody, isCurrentPage, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
+import { useOf } from './memory-applicability.js';
 import {
-  CASE_INSENSITIVE_FS, MEMORY_FILE_RE, WIKI_TYPE, MEMORY_TYPES, WIKI_INDEX_FILE, isWikiFile,
-  isMemoryNoteFile, isWikiName, MAX_DESCRIPTION, memoryError, isMissing, byteLength, splitLines,
-  countLines, cleanInline, normalizeDescription, normalizeName, noteTypeOf, provenanceOf,
-  sourcesOf, sourceFieldsOf, sourceVersionsOf, wikiFieldsOf, stripExtension, normalizeScope,
+  buildSearchIdf, prepareSearchQuery, scoreSearchEntry, searchSnippets,
+} from './store-search.js';
+import { readMetrics } from './metrics.js';
+import { linkedNotes, sameWikiConditions, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
+import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
+import {
+  MEMORY_FILE_RE, WIKI_TYPE, MEMORY_TYPES, WIKI_INDEX_FILE, isWikiFile, isMemoryNoteFile,
+  isWikiName, MAX_DESCRIPTION, isMissing, byteLength, splitLines, countLines, cleanInline,
+  sourceFieldsOf, normalizeScope,
 } from './store-format.js';
 import {
   INDEX_LINE_MAX_CHARS, indexTags, indexLine, MOVED_TO_RE, referencedFile, INDEX_MARKERS,
   wikiIndexBody, wikiListedPages, isIndexEntryReference, orderByUsage, buildIndexHead,
 } from './store-index.js';
-import { retryFile } from './atomic-file.js';
-import { fileRevision, StoreFiles } from './store-files.js';
 import { mapNoteFiles } from './async-io.js';
 
-export class StoreCatalog extends StoreFiles {
-  /**
-   * Metadata for one topic file, validated by stat. Applicability may occur anywhere in the body. Recall listings cache searchable facts for that revision.
-   * @param {string} name topic file name.
-   * @param {string} target absolute path.
-   * @param {boolean} currentOnly exclude empty or inactive pages.
-   * @returns {Promise<ReturnType<MemoryStore['_entryMeta']>|undefined>}
-   */
-  async _loadMeta(name, target, currentOnly) {
-    let info;
-    try {
-      info = await retryFile(() => fs.lstat(target));
-    } catch (error) {
-      if (isMissing(error)) {
-        this._metaCache.delete(name);
-        return undefined;
-      }
-      throw error;
-    }
-    if (!info.isFile()) return undefined;
-    const revision = fileRevision(info);
-    const cached = this._metaCache.get(name);
-    if (cached?.revision === revision && (!currentOnly || cached.recall !== undefined)) {
-      return currentOnly ? cached.recall : cached.meta;
-    }
-    const raw = await this._readContent(target);
-    if (raw === undefined) {
-      this._metaCache.delete(name);
-      return undefined;
-    }
-    const parsed = parseFrontmatter(raw);
-    const meta = this._entryMeta(name, parsed, raw);
-    meta.bytes = info.size;
-    meta.revision = revision;
-    if (memoryStatusOf(parsed.data) === 'historical') meta.historical = true;
-    const rules = memoryUseRules(parsed.body, parsed.data);
-    const useRules = Object.keys(rules).length > 0 ? rules : undefined;
-    if (rules.appliesWhen) meta.appliesWhen = rules.appliesWhen;
-    if (isMemorySnapshot(useRules)) meta.snapshot = true;
-    let recall;
-    if (currentOnly) {
-      recall = null;
-      const secretCheck = scanSecrets(`${meta.description ?? ''}\n${currentBody(parsed.body)}`);
-      if (parsed.body.trim() !== '' && isCurrentPage(parsed.data)
-        && secretCheck.matches.length === 0) {
-        const facts = currentFactLines(parsed.body);
-        const wikiLinkTargets = meta.type === WIKI_TYPE ? wikiLinks(parsed.body) : [];
-        recall = {
-          ...meta,
-          facts,
-          useRules,
-          ...(wikiLinkTargets.length > 0 ? { wikiLinks: wikiLinkTargets } : {}),
-          bodyTerms: retrievalTokens(facts.map(({ text }) => text).join('\n')),
-        };
-      }
-    }
-    this._metaCache.set(name, { revision, meta, recall });
-    return currentOnly ? recall : meta;
+export class IndexCatalog {
+  constructor(backend, notes) {
+    this.backend = backend;
+    this.notes = notes;
+    this._ensured = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -95,8 +38,8 @@ export class StoreCatalog extends StoreFiles {
   _budget(text) {
     const lines = countLines(text);
     const bytes = byteLength(text);
-    const maxLines = this.indexMaxLines;
-    const maxBytes = this.indexMaxBytes;
+    const maxLines = this.backend.indexMaxLines;
+    const maxBytes = this.backend.indexMaxBytes;
     const overflow = lines > maxLines || bytes > maxBytes;
     const budget = { lines, bytes, maxLines, maxBytes, overflow };
     const nearLimit = !overflow && maxLines > 0 && maxBytes > 0
@@ -120,15 +63,15 @@ export class StoreCatalog extends StoreFiles {
 
   /** Write one index file (caller already holds the write lock). */
   async _writeIndexLocked(scope, text) {
-    const indexFile = this._indexFile(scope);
-    await this._atomicWrite(indexFile, text);
+    const indexFile = this.backend.indexFile(scope);
+    await this.backend.atomicWrite(indexFile, text);
     return this._budget(text, scope);
   }
 
   /** Reads + recalls per file: the use that ranks wiki pages in MEMORY.md. Best effort. */
   async _usageByFile() {
     try {
-      const { entries } = await readMetrics(this._paths);
+      const { entries } = await readMetrics(this.backend.paths);
       return Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, (row.reads ?? 0) + (row.recalls ?? 0)]));
     } catch {
       return {};
@@ -143,21 +86,21 @@ export class StoreCatalog extends StoreFiles {
    */
   async _syncWikiIndexFile() {
     const pages = [];
-    for (const meta of (await this.listEntries('project')).filter(({ file }) => isWikiFile(file))) {
+    for (const meta of (await this.notes.listEntries('project')).filter(({ file }) => isWikiFile(file))) {
       // A retired page is neither indexed nor advertised, like a retired note.
-      const entry = await this.readEntry(meta.file, 'project').catch(() => null);
+      const entry = await this.notes.readEntry(meta.file, 'project').catch(() => null);
       if (entry !== null && isCurrentPage(entry)) pages.push(meta);
     }
-    const target = path.join(this._paths.memoryDir, WIKI_INDEX_FILE);
+    const target = path.join(this.backend.paths.memoryDir, WIKI_INDEX_FILE);
     if (pages.length === 0) {
-      await fs.rm(target, { force: true });
+      await this.backend.rm(target, { force: true });
       return [];
     }
     const body = wikiIndexBody(pages);
-    const existing = await this._readText(target);
+    const existing = await this.backend.readText(target);
     // Same text keeps the file, and its `modified`, as it is.
     if (existing === undefined || parseFrontmatter(existing).body !== body) {
-      await this._atomicWrite(target, stringifyFrontmatter({
+      await this.backend.atomicWrite(target, stringifyFrontmatter({
         name: 'Wiki index',
         description: 'Wiki pages by category. Generated by the host; read it, then open the page.',
         type: WIKI_TYPE,
@@ -171,7 +114,7 @@ export class StoreCatalog extends StoreFiles {
   /** Rewrite `wiki_index.md` and the wiki lines of MEMORY.md; every other line stays where it is. */
   async _syncWiki(scope) {
     const wikiLines = await this._syncWikiIndexFile();
-    const rest = splitLines((await this._readText(this._indexFile(scope))) ?? '')
+    const rest = splitLines((await this.backend.readText(this.backend.indexFile(scope))) ?? '')
       .filter((line) => MOVED_TO_RE.test(line) || !isWikiName(referencedFile(line)));
     const lines = [...wikiLines, ...rest];
     return this._writeIndexLocked(scope, lines.length > 0 ? `${lines.join('\n')}\n` : '');
@@ -182,18 +125,18 @@ export class StoreCatalog extends StoreFiles {
    * (a switch that rolled back restores MEMORY.md byte for byte).
    */
   syncWikiIndexFile() {
-    return this._run(async () => { await this._syncWikiIndexFile(); });
+    return this.backend.run(async () => { await this._syncWikiIndexFile(); });
   }
 
   /** Insert or replace the index line of one entry (caller holds the lock). */
-  async _upsertIndexLine(scope, meta) {
+  async upsertIndexLine(scope, meta) {
     // Wiki lines are host-managed: MEMORY.md lists a few pages, not every one.
     if (isWikiFile(meta.file)) return this._syncWiki(scope);
-    const indexFile = this._indexFile(scope);
-    const existing = (await this._readText(indexFile)) ?? '';
+    const indexFile = this.backend.indexFile(scope);
+    const existing = (await this.backend.readText(indexFile)) ?? '';
     const lines = splitLines(existing);
     // The tags come from the frontmatter the write just saved.
-    const saved = parseFrontmatter((await this._readText(path.join(this._scopeDir(scope), meta.file))) ?? '').data;
+    const saved = parseFrontmatter((await this.backend.readText(path.join(this.backend.scopeDir(scope), meta.file))) ?? '').data;
     const line = indexLine({ ...meta, ...useOf(saved) });
     const next = [];
     let replaced = false;
@@ -215,10 +158,10 @@ export class StoreCatalog extends StoreFiles {
   }
 
   /** Remove the index line of one entry (caller holds the lock). */
-  async _removeIndexLine(scope, file) {
+  async removeIndexLine(scope, file) {
     if (isWikiFile(file)) return this._syncWiki(scope);
-    const indexFile = this._indexFile(scope);
-    const existing = (await this._readText(indexFile)) ?? '';
+    const indexFile = this.backend.indexFile(scope);
+    const existing = (await this.backend.readText(indexFile)) ?? '';
     const lines = splitLines(existing).filter((line) => referencedFile(line) !== file);
     const text = lines.length > 0 ? `${lines.join('\n')}\n` : '';
     return this._writeIndexLocked(scope, text);
@@ -235,10 +178,10 @@ export class StoreCatalog extends StoreFiles {
    */
   ensure() {
     if (this._ensured === null) {
-      this._ensured = this._run(async () => {
-        await fs.mkdir(this._paths.memoryDir, { recursive: true });
-        if (!(await this._exists(this._paths.indexFile))) {
-          await this._atomicWrite(this._paths.indexFile, '');
+      this._ensured = this.backend.run(async () => {
+        await this.backend.mkdir(this.backend.paths.memoryDir, { recursive: true });
+        if (!(await this.backend.exists(this.backend.paths.indexFile))) {
+          await this.backend.atomicWrite(this.backend.paths.indexFile, '');
         }
       }).catch((error) => {
         this._ensured = null;
@@ -258,9 +201,9 @@ export class StoreCatalog extends StoreFiles {
    * @returns {Promise<string>}
    */
   async indexText(scope = 'project') {
-    await this._recoverBeforeRead();
+    await this.backend.recoverBeforeRead();
     normalizeScope(scope);
-    return (await this._readText(this._indexFile())) ?? '';
+    return (await this.backend.readText(this.backend.indexFile())) ?? '';
   }
 
   /**
@@ -279,8 +222,8 @@ export class StoreCatalog extends StoreFiles {
     const limits = budget && typeof budget === 'object' && !Array.isArray(budget) ? budget : {};
     const maxLinesValue = Number(limits.maxLines);
     const maxBytesValue = Number(limits.maxBytes);
-    const fallbackLines = this.indexMaxLines;
-    const fallbackBytes = this.indexMaxBytes;
+    const fallbackLines = this.backend.indexMaxLines;
+    const fallbackBytes = this.backend.indexMaxBytes;
     const maxLines =
       Number.isFinite(maxLinesValue) && maxLinesValue > 0 ? Math.trunc(maxLinesValue) : fallbackLines;
     const maxBytes =
@@ -292,7 +235,7 @@ export class StoreCatalog extends StoreFiles {
     const preferences = new Set();
     const replacements = new Map(await mapNoteFiles(files, async (file) => {
       if (limits.compact && limits.pinned?.has(file)) return [file, ''];
-      const entry = await this._loadMeta(file, this._entryTarget(file, normalized).target, false).catch(() => null);
+      const entry = await this.notes.loadMeta(file, this.backend.entryTarget(file, normalized).target, false).catch(() => null);
       if (!entry) return undefined;
       modified.set(file, entry.modified);
       if (!isCurrentPage(entry) || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
@@ -337,15 +280,6 @@ export class StoreCatalog extends StoreFiles {
     return buildIndexHead(text, maxLines, maxBytes, limits.usage, modified);
   }
 
-  async entryBodyHash(file, scope = 'project') {
-    const normalized = normalizeScope(scope);
-    const { target } = await this._canonicalTarget(file, normalized);
-    const raw = await this._readContent(target);
-    if (raw === undefined) return '';
-    const { body, data } = parseFrontmatter(raw);
-    return wikiSourceVersion(body, data);
-  }
-
   /**
    * A changed source needs review unless the conditions still match and every
    * quoted sentence remains in the current text. History does not count.
@@ -358,11 +292,11 @@ export class StoreCatalog extends StoreFiles {
     // Legacy Dream pages lack version baselines. Compare explicit targets
     // against the last file write, including notes that no longer share any text.
     if (isWikiFile(page?.file) && (page.frontmatter ?? page).via === 'dream-agent') {
-      const guide = page.frontmatter ? page : await this.readEntry(page.file);
+      const guide = page.frontmatter ? page : await this.notes.readEntry(page.file);
       const links = new Set([...linkedNotes(guide), ...wanted]);
       for (const name of links) {
         if (expected[name]) continue;
-        const target = await this.readEntry(name).catch(error => {
+        const target = await this.notes.readEntry(name).catch(error => {
           if (error.code !== 'NOT_FOUND') throw error;
         });
         if (target && expected[target.file]) continue;
@@ -375,7 +309,7 @@ export class StoreCatalog extends StoreFiles {
       if (!wanted.has(file) || !version) continue;
       const currentHash = knownHashes?.has(file)
         ? knownHashes.get(file)
-        : await this.entryBodyHash(file, 'project').catch(() => '');
+        : await this.notes.entryBodyHash(file, 'project').catch(() => '');
       if (!currentHash) {
         modified.push(file);
         continue;
@@ -394,7 +328,7 @@ export class StoreCatalog extends StoreFiles {
       return eq > 0 && item.slice(0, eq).trim() === file ? [item.slice(eq + 1)] : [];
     });
     if (quotes.length === 0) return -1;
-    const entry = await this.readEntry(file, 'project').catch(() => null);
+    const entry = await this.notes.readEntry(file, 'project').catch(() => null);
     if (!entry) return -1;
     const text = normalizeForMatch(stripObservedEvidence(currentBody(entry.body)));
     return quotes.filter((quote) => !text.includes(normalizeForMatch(quote))).length;
@@ -411,8 +345,8 @@ export class StoreCatalog extends StoreFiles {
     return mapNoteFiles(wikiNoteSources(cited), async (file) => {
       if (knownSources && !knownSources.has(file)) return file;
       try {
-        const { name, target } = await this._canonicalTarget(file, 'project');
-        const note = await this._loadMeta(name, target, false);
+        const { name, target } = await this.backend.canonicalTarget(file, 'project');
+        const note = await this.notes.loadMeta(name, target, false);
         if (!note || !isCurrentPage(note)) return file;
         return (await this.checkEntrySources(sourceFieldsOf(note), { sourceRoot })).needsReview ? file : undefined;
       } catch {
@@ -422,7 +356,7 @@ export class StoreCatalog extends StoreFiles {
   }
 
   /** `frontmatter` is a note's parsed frontmatter; use `sourceFieldsOf` for a list item. */
-  async checkEntrySources(frontmatter, { sourceRoot = this.paths.workspaceRoot || this.paths.projectRoot, wikiCorrections, page } = {}) {
+  async checkEntrySources(frontmatter, { sourceRoot = this.backend.paths.workspaceRoot || this.backend.paths.projectRoot, wikiCorrections, page } = {}) {
     const data = frontmatter;
     const files = await checkSources(sourceRoot, data.sources, { expectedVersions: data.source_versions });
     // A guide can cite ordinary notes. Those notes in turn depend on repository files.
@@ -432,128 +366,6 @@ export class StoreCatalog extends StoreFiles {
       && await this.wikiNeedsReview(data.cited, wikiCorrections, undefined, undefined, { sourceRoot }));
     return { files, wiki, modifiedCited, needsReview: wiki || sourcesNeedingReview(files).length > 0 };
   }
-
-  /**
-   * Every topic file in one scope, sorted by file name.
-   * @param {'project'} [scope]
-   * @param {{currentOnly?:boolean}} [options] list active pages with recall facts and terms.
-   * @returns {Promise<Array<{file:string,name:string,description:string,type:string,
-   *   modified:string,bytes:number,lines:number}>>}
-   */
-  async listEntries(scope = 'project', { currentOnly = false } = {}) {
-    await this._recoverBeforeRead();
-    normalizeScope(scope);
-    const dir = this._scopeDir();
-    let names;
-    try {
-      names = await retryFile(() => fs.readdir(dir));
-    } catch (error) {
-      if (isMissing(error)) {
-        this._metaCache.clear();
-        return [];
-      }
-      throw error;
-    }
-    const indexName = this._indexName();
-    const noteNames = names.filter((name) => isMemoryNoteFile(name) && (CASE_INSENSITIVE_FS ? name.toLowerCase() !== indexName.toLowerCase() : name !== indexName)).sort();
-    const present = new Set(noteNames);
-    // Each remaining entry is checked against its own file revision below.
-    for (const name of this._metaCache.keys()) {
-      if (!present.has(name)) this._metaCache.delete(name);
-    }
-    return mapNoteFiles(noteNames, name => this._loadMeta(name, path.join(dir, name), currentOnly));
-  }
-
-  /** Build one `EntryMeta` from a parsed file. */
-  _entryMeta(file, parsed, raw) {
-    const data = parsed.data;
-    const type = noteTypeOf(data.type, file);
-    // `wikiVerified`, not `verified`: the status payload already uses that name for the user-confirmed ledger.
-    const wiki = type === WIKI_TYPE ? wikiFieldsOf(data) : undefined;
-    const sourceVersions = sourceVersionsOf(data);
-    return {
-      file,
-      name: normalizeName(data.name) || stripExtension(file),
-      description: normalizeDescription(data.description),
-      type,
-      modified: cleanInline(data.modified),
-      created: cleanInline(data.created),
-      sourceSession: cleanInline(data.source_session),
-      evidenceSessions: provenanceOf(data).evidenceSessions,
-      via: cleanInline(data.via),
-      ...(cleanInline(data.origin_project) !== '' ? { originProject: cleanInline(data.origin_project) } : {}),
-      ...(wiki ? {
-        category: wiki.category,
-        hub: wiki.hub,
-        wikiVerified: wiki.verified,
-        cited: wiki.cited,
-        ...(wiki.citedVersions ? { citedVersions: parseSourceVersions(wiki.citedVersions) } : {}),
-        ...(wiki.citedQuotes ? { citedQuotes: wiki.citedQuotes } : {}),
-      } : {}),
-      ...(sourcesOf(data).length > 0 ? { sources: sourcesOf(data) } : {}),
-      ...(sourceVersions.length > 0 ? { sourceVersions: parseSourceVersions(sourceVersions) } : {}),
-      ...lifecycleOf(data),
-      ...(type !== WIKI_TYPE ? useOf(data) : {}),
-      bytes: byteLength(raw),
-      lines: countLines(raw),
-    };
-  }
-
-  /**
-   * Read one memory file in full.
-   * @param {string} file topic file name.
-   * @param {'project'} [scope]
-   * @returns {Promise<{file:string,scope:string,frontmatter:{name:string,
-   *   description:string,type:string,modified:string},body:string,raw:string,bytes:number}>}
-   */
-  async readEntry(file, scope = 'project') {
-    await this._recoverBeforeRead();
-    const normalized = normalizeScope(scope);
-    const { name, target } = await this._canonicalTarget(file, normalized);
-    await this._assertReadableFile(target, name);
-    const raw = await this._readContent(target);
-    if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
-    const parsed = parseFrontmatter(raw);
-    const meta = this._entryMeta(name, parsed, raw);
-    return {
-      file: name,
-      scope: normalized,
-      sourceSession: meta.sourceSession,
-      evidenceSessions: meta.evidenceSessions,
-      frontmatter: {
-        name: meta.name,
-        description: meta.description,
-        type: meta.type,
-        modified: meta.modified,
-        created: meta.created,
-        source_session: meta.sourceSession,
-        ...(meta.evidenceSessions?.length ? { evidence_sessions: meta.evidenceSessions } : {}),
-        via: meta.via,
-        ...(meta.originProject ? { origin_project: meta.originProject } : {}),
-        ...(meta.sources ? { sources: meta.sources } : {}),
-        ...(sourceVersionsOf(parsed.data).length > 0 ? { source_versions: sourceVersionsOf(parsed.data) } : {}),
-        ...lifecycleOf(parsed.data),
-        ...(meta.type !== WIKI_TYPE ? useOf(parsed.data) : {}),
-        ...(meta.type === WIKI_TYPE ? (() => {
-          const wiki = wikiFieldsOf(parsed.data);
-          return {
-            category: wiki.category,
-            hub: wiki.hub,
-            verified: wiki.verified,
-            cited: wiki.cited,
-            ...(wiki.citedVersions ? { cited_versions: wiki.citedVersions } : {}),
-            ...(wiki.citedQuotes ? { cited_quotes: wiki.citedQuotes } : {}),
-          };
-        })() : {}),
-      },
-      body: parsed.body,
-      raw,
-      modifiedMs: this._contentCache.get(target)?.modifiedMs,
-      revision: this._contentCache.get(target)?.revision,
-      bytes: byteLength(raw),
-    };
-  }
-
   /**
    * Replace one scope's index file with the supplied text.
    * Over-budget text is still written; the returned budget carries the warning.
@@ -562,7 +374,7 @@ export class StoreCatalog extends StoreFiles {
    * @returns {Promise<object>} IndexBudget
    */
   writeIndex(text, scope = 'project') {
-    return this._run(async () => {
+    return this.backend.run(async () => {
       const normalized = normalizeScope(scope);
       const content = normalizeNewlines(text === undefined || text === null ? '' : String(text));
       const payload = content === '' || content.endsWith('\n') ? content : `${content}\n`;
@@ -590,7 +402,7 @@ export class StoreCatalog extends StoreFiles {
    */
   async auditIndex(scope = 'project', { entries } = {}) {
     const normalized = normalizeScope(scope);
-    const listed = entries ?? await this.listEntries(normalized);
+    const listed = entries ?? await this.notes.listEntries(normalized);
     const files = listed.map((entry) => entry.file);
     const disk = new Set(files);
     const lines = splitLines(await this.indexText(normalized));
@@ -631,14 +443,14 @@ export class StoreCatalog extends StoreFiles {
    * @returns {Promise<{appended:string[],removed:string[]}>}
    */
   reconcileIndex(scope = 'project') {
-    return this._run(async () => {
+    return this.backend.run(async () => {
       const normalized = normalizeScope(scope);
       const audit = await this.auditIndex(normalized);
       const disk = new Set(audit.files);
-      const entries = await this.listEntries(normalized);
+      const entries = await this.notes.listEntries(normalized);
       const byFile = new Map(entries.map((entry) => [entry.file, entry]));
-      const maxLines = Number(this.indexMaxLines) > 0
-        ? Number(this.indexMaxLines)
+      const maxLines = Number(this.backend.indexMaxLines) > 0
+        ? Number(this.backend.indexMaxLines)
         : Number.POSITIVE_INFINITY;
       const lines = splitLines(await this.indexText(normalized));
       const kept = [];
@@ -672,7 +484,7 @@ export class StoreCatalog extends StoreFiles {
         // stays readable and searchable, it is just no longer advertised.
         let page;
         try {
-          page = await this.readEntry(reference, normalized);
+          page = await this.notes.readEntry(reference, normalized);
         } catch {
           kept.push(line);
           continue;
@@ -729,7 +541,7 @@ export class StoreCatalog extends StoreFiles {
         // flipping MEMORY.md every time. Ask the page, not the audit.
         let current = true;
         try {
-          current = isCurrentPage(await this.readEntry(meta.file, normalized));
+          current = isCurrentPage(await this.notes.readEntry(meta.file, normalized));
         } catch {
           current = false;
         }
@@ -743,7 +555,7 @@ export class StoreCatalog extends StoreFiles {
       // so prune over-budget entry lines here rather than only warning later.
       const render = () => (kept.length > 0 ? `${kept.join('\n')}\n` : '');
       let text = render();
-      while (kept.length > 0 && Buffer.byteLength(text, 'utf8') > this.indexMaxBytes) {
+      while (kept.length > 0 && Buffer.byteLength(text, 'utf8') > this.backend.indexMaxBytes) {
         if (!dropEntryLine()) {
           kept.pop();
           pruned += 1;
@@ -790,11 +602,11 @@ export class StoreCatalog extends StoreFiles {
     const currentOnly = options.currentOnly === true;
     const searchQuery = prepareSearchQuery(text, { aliases: options.aliases });
     const now = Date.now();
-    const dir = this._scopeDir(scope);
-    const entries = await this.listEntries(scope);
+    const dir = this.backend.scopeDir(scope);
+    const entries = await this.notes.listEntries(scope);
     // The wiki index is not a page, but a search may find it (automatic recall never does).
     const catalog = currentOnly || (typeFilter !== '' && typeFilter !== WIKI_TYPE)
-      ? undefined : await this._loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
+      ? undefined : await this.notes.loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
     const all = catalog ? [...entries, catalog] : entries;
     const knownSources = new Set(entries.map(({ file }) => file));
     const candidates = all.filter(({ type }) => typeFilter === '' || type === typeFilter);
@@ -802,7 +614,7 @@ export class StoreCatalog extends StoreFiles {
       if (isWikiFile(meta.file) && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions, { sourceRoot: options.sourceRoot, citedQuotes: meta.citedQuotes, page: meta })) return undefined;
       let raw;
       try {
-        raw = await this._readContent(path.join(dir, meta.file));
+        raw = await this.backend.readContent(path.join(dir, meta.file));
       } catch {
         return undefined;
       }
@@ -838,37 +650,22 @@ export class StoreCatalog extends StoreFiles {
   }
 
   /**
-   * Terms of a search query, from the same tokenizer recall uses: latin words
-   * and CJK bigrams (a lone CJK character only when no bigram exists).
-   */
-  _searchTokens(text) {
-    return searchTokens(text);
-  }
-
-  /**
-   * Up to two body lines that match the query phrase or one of its tokens.
-   */
-  _snippets(body, tokens, phrase) {
-    return buildSearchSnippets(body, tokens, phrase, MAX_DESCRIPTION);
-  }
-
-  /**
    * Full status of one scope, for the `memory_status` tool and `/memory json`.
    * @param {'project'} [scope]
    * @returns {Promise<{dir:string,indexFile:string,index:object,entries:object[]}>}
    */
   async status(scope = 'project') {
     const normalized = normalizeScope(scope);
-    const dir = this._scopeDir(normalized);
-    const indexFile = this._indexFile(normalized);
+    const dir = this.backend.scopeDir(normalized);
+    const indexFile = this.backend.indexFile(normalized);
     const index = this._budget(await this.indexText(normalized));
-    const entries = await this.listEntries(normalized);
+    const entries = await this.notes.listEntries(normalized);
     return {
       dir,
       indexFile,
       index,
       entries,
-      trashRoot: this.trashRoot,
+      trashRoot: this.backend.trashRoot,
       trashCount: await this.countTrash(),
     };
   }
@@ -878,10 +675,10 @@ export class StoreCatalog extends StoreFiles {
    * @returns {Promise<number>}
    */
   async countTrash() {
-    const root = this.trashRoot;
+    const root = this.backend.trashRoot;
     let names;
     try {
-      names = await retryFile(() => fs.readdir(root));
+      names = await this.backend.readdir(root);
     } catch (error) {
       if (isMissing(error)) return 0;
       throw error;
@@ -891,14 +688,14 @@ export class StoreCatalog extends StoreFiles {
       const batch = path.join(root, name);
       let info;
       try {
-        info = await retryFile(() => fs.stat(batch));
+        info = await this.backend.stat(batch);
       } catch {
         continue;
       }
       if (!info.isDirectory()) continue;
       let files;
       try {
-        files = await retryFile(() => fs.readdir(batch));
+        files = await this.backend.readdir(batch);
       } catch {
         continue;
       }

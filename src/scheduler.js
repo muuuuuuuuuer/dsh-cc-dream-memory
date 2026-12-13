@@ -2,8 +2,8 @@
  * Turns durable session events into automatic extraction and Dream work.
  * The Dream launcher owns readiness and execution.
  */
-import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
-import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
+import { runAutoExtract } from './auto-extract.js';
+import { isDirectMemoryEvent, dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
 import { projectSessions } from './project-sessions.js';
 import { isInjectedEvent } from './citation.js';
 import { indexToolEvidence } from './tool-evidence.js';

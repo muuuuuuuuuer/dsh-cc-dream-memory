@@ -8,23 +8,19 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
 import { resolveIdentity } from './identity.js';
-import { renameWithRetry } from './atomic-file.js';
 import { MemoryStore } from './store.js';
-import { DreamEngine } from './dream.js';
 import { dreamSwitchJournalPath, recoverDreamSwitch } from './store-publication.js';
-import { DreamAgent } from './dream-agent.js';
 import { SubagentTracker } from './dream-subagent.js';
 import { isDelegated } from './session-kind.js';
 import { mergeRecallExposures } from './recall-ledger.js';
 import { ProjectState } from './state.js';
-import { withFileLock } from './lock.js';
 import { loadRules, saveRulesFile } from './rules.js';
-import { isAutoMemoryDisabledByEnv, RECALL_MODES, resolveConfig } from './config.js';
 import { warn } from './log.js';
+import { RuntimeConfig } from './runtime-config.js';
+import { BackgroundTasks } from './runtime-background.js';
 
 /** Case-folded canonical path key on Windows/macOS so differing path casing shares one cache entry. */
 function canonicalMapKey(dir) {
@@ -39,45 +35,7 @@ function sameWorkspacePath(a, b) {
   return canonicalMapKey(a) === canonicalMapKey(b);
 }
 
-/** Boolean runtime overrides users may toggle without editing the profile. */
-const OVERRIDE_KEYS = [
-  'enabled',
-  'autoMemoryEnabled',
-  'autoDreamEnabled',
-  'autoExtract',
-];
-
-function runtimeOverrides(data) {
-  const clean = {};
-  if (RECALL_MODES.includes(data?.recallMode)) clean.recallMode = data.recallMode;
-  for (const key of OVERRIDE_KEYS) {
-    if (typeof data?.[key] === 'boolean') clean[key] = data[key];
-  }
-  if (typeof data?.dreamAnalyzerProvider === 'string' && typeof data?.dreamAnalyzerModel === 'string') {
-    const provider = data.dreamAnalyzerProvider.trim();
-    const model = data.dreamAnalyzerModel.trim();
-    if (Boolean(provider) === Boolean(model)) {
-      clean.dreamAnalyzerProvider = provider;
-      clean.dreamAnalyzerModel = model;
-    }
-  }
-  return clean;
-}
-
-function readOverrides(file) {
-  let data;
-  try {
-    data = JSON.parse(fsSync.readFileSync(file, 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return {};
-    throw error;
-  }
-  return runtimeOverrides(data);
-}
-
 export class MemoryRuntime {
-  #dreamEngine;
-  #dreamAgent;
 
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx
@@ -86,38 +44,9 @@ export class MemoryRuntime {
    */
   constructor(ctx, config, options = {}) {
     this.ctx = ctx;
-    this.baseConfig = config;
-    this._rawConfig = options?.rawConfig && typeof options.rawConfig === 'object' && !Array.isArray(options.rawConfig)
-      ? options.rawConfig
-      : null;
-    this._configEnv = options?.env && typeof options.env === 'object' ? options.env : {};
-    this._tuning = options?.tuning;
-    this._volatileKeys = this._rawConfig
-      ? Object.entries(this._rawConfig)
-        .filter(([, value]) => value && typeof value === 'object' && typeof value.get === 'function')
-        .map(([key]) => key)
-      : [];
-    this._volatileRawValues = new Map();
-    for (const key of this._volatileKeys) {
-      try {
-        this._volatileRawValues.set(key, this._rawConfig[key].get());
-      } catch {
-        this._volatileRawValues.set(key, undefined);
-      }
-    }
-    // A native, editable volatile value owns its key even across restarts.
-    this._nativeConfigKeys = new Set(
-      typeof ctx?.get?.('configEditor')?.edit === 'function' && ctx?.fiber?.entry !== undefined
-        ? this._volatileKeys : [],
-    );
-    this._volatileSupersedes = new Set();
     /** Host subagent runs; Dream's own children are kept apart. */
     this.subagents = new SubagentTracker();
-    this._disposeController = new AbortController();
     this.homeDir = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
-    /** Global runtime override file; toggles apply immediately, no reload. */
-    this.overrideFile = path.join(resolveMemoryRoot(config.memoryRoot, this.homeDir), '.plugin-state.json');
-    this._overrideCache = { at: 0, data: {} };
     /** @type {Map<string, {workspaceDir:string, paths:ReturnType<typeof buildPaths>, store:MemoryStore, state:ProjectState}>} */
     this.byWorkspace = new Map();
     /** @type {Map<string, object>} */
@@ -144,142 +73,20 @@ export class MemoryRuntime {
     this._userContext = null;
     /** @type {Set<(info:{sessionId:string, agent?:object}) => void>} */
     this.listeners = new Set();
-    this.#dreamEngine = new DreamEngine({ runtime: this });
-    this.#dreamAgent = new DreamAgent({ ctx, runtime: this });
-    /** Background promises tracked so dispose() can drain them. */
-    this.pending = new Set();
-  }
-
-  /**
-   * Poll any Schemastery `.volatile()` getters attached to `rawConfig` so live
-   * host config edits take effect immediately without requiring a plugin reload
-   * and are not silently shadowed by older `.plugin-state.json` entries.
-   */
-  _syncVolatileConfig() {
-    if (this._volatileKeys.length === 0 || !this._rawConfig) return;
-    const changedKeys = [];
-    for (const key of this._volatileKeys) {
-      let current;
-      try {
-        current = this._rawConfig[key]?.get?.();
-      } catch {
-        continue;
-      }
-      if (!Object.is(current, this._volatileRawValues.get(key))) {
-        this._volatileRawValues.set(key, current);
-        changedKeys.push(key);
-      }
-    }
-    if (changedKeys.length === 0) return;
-    this.baseConfig = resolveConfig(this._rawConfig, { env: this._configEnv, tuning: this._tuning });
-    const localKeys = changedKeys.filter((key) => !this._nativeConfigKeys.has(key));
-    for (const key of localKeys) this._volatileSupersedes.add(key);
-    if (localKeys.length > 0) {
-      this.track(this._editOverrides((current) => {
-        for (const key of localKeys) {
-          if (this._volatileSupersedes.has(key)) delete current[key];
-        }
-      }).catch((error) => warn('persist volatile update', error)));
-    }
-    this.invalidateAllInjections('config');
-  }
-
-  /**
-   * Effective configuration: the resolved row config (including live Schemastery
-   * `.volatile()` updates) merged with runtime overrides written by `/memory`
-   * and the Web UI. Read `runtime.config` everywhere so toggles apply without reload.
-   */
-  get config() {
-    this._syncVolatileConfig();
-    const local = Object.entries(this.overrides()).filter(([key]) =>
-      !this._nativeConfigKeys.has(key) && !this._volatileSupersedes.has(key));
-    const merged = local.length === 0
-      ? this.baseConfig
-      : { ...this.baseConfig, ...Object.fromEntries(local) };
-    if (isAutoMemoryDisabledByEnv(this._configEnv) && (merged.autoMemoryEnabled !== false || merged.recallMode !== 'off')) {
-      return Object.freeze({ ...merged, autoMemoryEnabled: false, recallMode: 'off' });
-    }
-    return local.length === 0 ? this.baseConfig : Object.freeze(merged);
-  }
-
-  /** Track one background promise so `drain()` can wait for it. */
-  track(promise) {
-    const pending = Promise.resolve(promise).catch(() => {}).finally(() => this.pending.delete(pending));
-    this.pending.add(pending);
-    return pending;
-  }
-
-  /** Wait until every tracked background promise settled. */
-  async drain() {
-    while (this.pending.size > 0) {
-      await Promise.allSettled([...this.pending]);
-    }
-  }
-
-  /** Snapshot of the persistent runtime overrides (1s cache, external edits visible). */
-  overrides() {
-    const now = Date.now();
-    if (this._overrideCache && now - this._overrideCache.at < 1000) return this._overrideCache.data;
-    let clean;
-    try {
-      clean = readOverrides(this.overrideFile);
-    } catch {
-      clean = {};
-    }
-    this._overrideCache = { at: now, data: clean };
-    return clean;
-  }
-
-  async _editOverrides(edit) {
-    return withFileLock(`${this.overrideFile}.lock`, async () => {
-      let current;
-      try {
-        current = readOverrides(this.overrideFile);
-      } catch (error) {
-        if (error instanceof SyntaxError) {
-          warn('read overrides', new Error(`corrupt ${path.basename(this.overrideFile)}; resetting overrides`));
-          current = {};
-        } else {
-          throw error;
-        }
-      }
-      const updated = { ...current };
-      edit(updated);
-      if (JSON.stringify(updated) !== JSON.stringify(current) || !fsSync.existsSync(this.overrideFile)) {
-        const temporary = `${this.overrideFile}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-        try {
-          await fs.writeFile(temporary, `${JSON.stringify(updated, null, 2)}\n`, 'utf8');
-          await renameWithRetry(temporary, this.overrideFile);
-        } catch (error) {
-          await fs.rm(temporary, { force: true }).catch(() => {});
-          throw error;
-        }
-      }
-      this._overrideCache = { at: Date.now(), data: updated };
-      return updated;
-    }, { strict: true, reclaimDeadOwner: true });
-  }
-
-  /** Persist profile keys in the profile; keys outside the profile schema go to the local overrides file. */
-  async setOverrides(patch) {
-    const cleanPatch = runtimeOverrides(patch);
-    const native = Object.keys(cleanPatch).filter((key) => this._nativeConfigKeys.has(key));
-    const local = Object.keys(cleanPatch).filter((key) => !this._nativeConfigKeys.has(key));
-    const editor = this.ctx?.get?.('configEditor');
-    const entry = this.ctx?.fiber?.entry;
-    if (native.length > 0) {
-      const nativePatch = Object.fromEntries(native.map((key) => [key, cleanPatch[key]]));
-      await editor.edit(entry, (current) => ({ ...current, ...nativePatch }));
-    }
-    this._syncVolatileConfig();
-    for (const key of local) this._volatileSupersedes.delete(key);
-    const next = await this._editOverrides((current) => {
-      for (const key of native) delete current[key];
-      for (const key of local) current[key] = cleanPatch[key];
+    this.settings = new RuntimeConfig(ctx, config, options, {
+      homeDir: this.homeDir,
+      track: promise => this.track(promise),
+      invalidate: () => this.invalidateAllInjections("config"),
     });
-    this.invalidateAllInjections('config');
-    return next;
+    this.background = new BackgroundTasks(ctx, this);
   }
+
+  get overrideFile() { return this.settings.overrideFile; }
+  get baseConfig() { return this.settings.baseConfig; }
+  set baseConfig(value) { this.settings.baseConfig = value; }
+  get config() { return this.settings.config; }
+  overrides(...args) { return this.settings.overrides(...args); }
+  setOverrides(...args) { return this.settings.setOverrides(...args); }
 
   /** True unless the master switch is off. */
   effectiveEnabled() {
@@ -771,125 +578,19 @@ export class MemoryRuntime {
     return () => this.listeners.delete(listener);
   }
 
-  get disposeSignal() {
-    return this._disposeController.signal;
-  }
-
-  /** Abort in-flight Dream runs and auto-extract loops before unloading. */
-  async abortBackground(reason = new Error('plugin disposed')) {
-    if (!this._disposeController.signal.aborted) {
-      this._disposeController.abort(reason);
-    }
-    await this.#dreamAgent.abortAll(reason);
-  }
-
-  /** Start a fresh Dream or continue an identified checkpoint in the background. */
-  async startDream(pctx, options = {}) {
-    const signal = options.signal
-      ? AbortSignal.any([options.signal, this._disposeController.signal])
-      : this._disposeController.signal;
-    return this.#dreamAgent.start({ pctx, ...options, signal });
-  }
-
-  /** Run ids a Dream worker in this process is executing. */
-  liveDreamRunIds() {
-    return this.#dreamAgent.liveRunIds();
-  }
-
-  /** Read one Dream run (or the newest) from disk. */
-  async dreamRun(pctx, runId = '') {
-    return this.#dreamAgent.status(pctx, runId);
-  }
-
-  /** Ask a running Dream run to stop; its copy is thrown away. */
-  async cancelDreamRun(pctx, runId = '') {
-    return this.#dreamAgent.cancel(pctx, runId);
-  }
-
-  /** Each conversation of this project and whether Dream has reviewed it. */
-  async dreamCoverage(pctx) {
-    return this.#dreamAgent.coverage(pctx);
-  }
-
-  async estimateDream(pctx, options = {}) {
-    return this.#dreamAgent.estimate({ pctx, ...options });
-  }
-
-  /**
-   * Start a dream and wait for its result. Same launcher as {@link startDream};
-   * the run never touches the live notes: it ends with a pending copy the human
-   * switches to or discards.
-   * @param {object} options
-   * @returns {Promise<object>}
-   */
-  async dream({ agent, pctx, sessionId, ...options } = {}) {
-    const projectContext = pctx ?? (agent ? await this.forAgent(agent) : await this.forSessionId(sessionId));
-    if (!projectContext) {
-      return { ran: false, ready: false, skipped: true, skipReason: 'no-project' };
-    }
-    const started = await this.startDream(projectContext, { agent: agent ?? projectContext.agent, sessionId, ...options });
-    return started.done ? started.done : started;
-  }
-
-  /**
-   * Apply the pending copy, except the files named in `reject`. The live
-   * memory is backed up first, so {@link undoLastDream} can put it back.
-   * @param {{agent?:object, pctx?:object, reject?:string[]}} [options]
-   */
-  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
-    const projectContext = pctx ?? (agent ? await this.forAgent(agent) : undefined);
-    if (!projectContext) return { ok: false, error: 'no-project' };
-    try {
-      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, reject, defer, confirm, runId });
-      if ((result.ok && result.counts) || result.partial) await this.invalidateMemory(projectContext, 'dream-switch');
-      return result;
-    } catch (error) {
-      warn('switchDream', error);
-      return { ok: false, error: 'switch-failed', message: String(error?.message ?? error) };
-    }
-  }
-
-  /**
-   * Discard the pending copy. Live memory is untouched.
-   * @param {{agent?:object, pctx?:object}} [options]
-   */
-  async discardDream({ agent, pctx, runId = '' } = {}) {
-    const projectContext = pctx ?? (agent ? await this.forAgent(agent) : undefined);
-    if (!projectContext) return { discarded: false, error: 'no-project' };
-    try {
-      return await this.#dreamEngine.discardShadow({ pctx: projectContext, runId });
-    } catch (error) {
-      warn('discardDream', error);
-      return { discarded: false, error: 'discard-failed', message: String(error?.message ?? error) };
-    }
-  }
-
-  /**
-   * Undo the most recent applied dream batch (v10): restores the pre-apply
-   * backup, trashes files created after it, restores the index and reconciles.
-   * @param {object|string} projectContextOrAgent project context, or an agent.
-   * @param {{agent?:object}} [options]
-   */
-  async undoLastDream(projectContextOrAgent, options = {}) {
-    let projectContext = projectContextOrAgent;
-    const agent = options.agent;
-    const looksLikeContext =
-      projectContext
-      && typeof projectContext === 'object'
-      && projectContext.paths
-      && projectContext.store;
-    if (!looksLikeContext) {
-      const targetAgent = agent ?? projectContextOrAgent;
-      projectContext = targetAgent ? await this.forAgent(targetAgent) : undefined;
-    }
-    if (!projectContext) return { ok: false, error: 'no-project' };
-    try {
-      const result = await this.#dreamEngine.undoLastDream({ pctx: projectContext });
-      if (result.ok || result.partial) await this.invalidateMemory(projectContext, 'dream-undo');
-      return result;
-    } catch (error) {
-      warn('undoLastDream', error);
-      return { ok: false, error: 'undo-failed', message: String(error?.message ?? error) };
-    }
-  }
+  get pending() { return this.background.pending; }
+  track(...args) { return this.background.track(...args); }
+  drain(...args) { return this.background.drain(...args); }
+  get disposeSignal() { return this.background.disposeSignal; }
+  abortBackground(...args) { return this.background.abortBackground(...args); }
+  startDream(...args) { return this.background.startDream(...args); }
+  liveDreamRunIds(...args) { return this.background.liveDreamRunIds(...args); }
+  dreamRun(...args) { return this.background.dreamRun(...args); }
+  cancelDreamRun(...args) { return this.background.cancelDreamRun(...args); }
+  dreamCoverage(...args) { return this.background.dreamCoverage(...args); }
+  estimateDream(...args) { return this.background.estimateDream(...args); }
+  dream(...args) { return this.background.dream(...args); }
+  switchDream(...args) { return this.background.switchDream(...args); }
+  discardDream(...args) { return this.background.discardDream(...args); }
+  undoLastDream(...args) { return this.background.undoLastDream(...args); }
 }

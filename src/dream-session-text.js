@@ -37,12 +37,7 @@ import {
   isErrorResult, looksPasted, localDate, isFailedResult,
 } from './session-events.js';
 
-export {
-  contentToText, isMemoryToolName, EDIT_TOOL_RE, editPath, editedPaths,
-  isReadOnlyExplorationTool, parseToolArguments, toolCommandOf, messageOf, toolCallIdOf,
-  isErrorResult, exitCodeOf, isShellTool, toolResultExitCode, countFailedToolResults,
-  looksPasted, localDate,
-} from './session-events.js';
+export { isReadOnlyExplorationTool, messageOf, toolResultExitCode, countFailedToolResults } from './session-events.js';
 
 const TOOL_ARGS_CLIP = 300;
 const TOOL_RESULT_CLIP = 600;

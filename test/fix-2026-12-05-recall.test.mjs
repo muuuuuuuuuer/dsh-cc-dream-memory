@@ -4,7 +4,8 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attachRecall, recallWaitOf, RECALL_SOURCE_KIND } from '../src/recall.js';
+import { recallWaitOf } from '../src/recall-selector.js';
+import { attachRecall, RECALL_SOURCE_KIND } from '../src/recall.js';
 import { runtimeEnv, streamOf } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
 

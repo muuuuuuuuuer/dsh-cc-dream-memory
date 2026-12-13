@@ -1,5 +1,6 @@
 import { checkCitations as checkCitationList, observedEvidenceLine, singleUseOnly } from './citation.js';
-import { memoryHash, replacePassage } from './write-review.js';
+import { memoryHash } from './memory-version.js';
+import { replacePassage } from './write-review.js';
 import {
   currentBody, currentFactLines, lifecycleOf, memoryStatusOf, mergeObservedEvidence,
   normalizeLifecycle, statusHidingMessage, statusHidingPage, stripObservedEvidence,
@@ -9,7 +10,8 @@ import { wikiSizeProblem, wikiUsage } from './wiki.js';
 import { scanSecrets } from './secrets.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
-import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion, wikiCitations } from './wiki-citations.js';
+import { parseWikiCitation } from './wiki-reference.js';
+import { wikiCorrectionSources, wikiNoteSources, wikiSourceVersion, wikiCitations } from './wiki-citations.js';
 import { useOf } from './memory-applicability.js';
 
 const PAGE_CHARS = 8_000;

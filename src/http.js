@@ -15,10 +15,12 @@
  * All project-facing reads and mutations go through `src/status.js` so the HTTP
  * and slash commands share the same project operations.
  */
+import { warn } from './log.js';
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { BAD_REQUEST_CODES, DEFAULT_LOG_LINES, createStatusService, lossless, readTail } from './status.js';
+import { BAD_REQUEST_CODES, DEFAULT_LOG_LINES, createStatusService, readTail } from './status.js';
+import { lossless } from './status-common.js';
 
 /** URL prefix served to the browser. */
 export const API_PREFIX = '/api/cc-memory';
@@ -631,8 +633,7 @@ function mountHttpApi(server, runtime) {
       path: API_PREFIX,
       handler: (req, res) => {
         Promise.resolve(handler(req, res)).catch((error) => {
-          // eslint-disable-next-line no-console
-          console.warn('[cc-memory] http handler failed:', error?.message ?? error);
+          warn('http handler failed', error);
           try {
             sendJson(res, 500, { ok: false, error: 'internal' });
           } catch {

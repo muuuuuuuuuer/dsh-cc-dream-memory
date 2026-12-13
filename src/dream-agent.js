@@ -35,7 +35,6 @@ import { openDreamDraft } from './dream-draft.js';
 import { executeDreamWorker } from './dream-worker.js';
 import { previousRejections, reviewDreamDraft } from './dream-review.js';
 
-export { projectSessions } from './project-sessions.js';
 export { collectToolObservations, toolCoverageGaps } from './dream-coverage.js';
 export { isLowSignalAutoExtracted } from './dream-sessions.js';
 

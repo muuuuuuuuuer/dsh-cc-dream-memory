@@ -237,10 +237,7 @@ export async function readTail(file, count) {
   }
 }
 
-export { lossless } from './status-common.js';
 export { recordUserConfirmedSave } from './verification-ledger.js';
-export { listBatches } from './status-backups.js';
-export { TOGGLE_FIELDS } from './status-settings.js';
 
 /** The same interface serves the command line and HTTP. */
 export function createStatusService(rt) {

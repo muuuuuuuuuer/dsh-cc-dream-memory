@@ -93,7 +93,7 @@ test('auto-extract refuses over-long content instead of saving a cut copy', asyn
   assert.deepEqual(await env.pctx.store.listEntries('project'), []);
   const feedback = JSON.stringify(requests[1]?.messages ?? []);
   assert.match(feedback, /TOO_LONG/);
-  const dir = env.pctx.store._scopeDir('project');
+  const dir = env.pctx.store.backend.scopeDir('project');
   const names = await fs.readdir(dir).catch(() => []);
   assert.ok(!names.some((name) => name.endsWith('.md') && name !== 'MEMORY.md'), names.join(','));
   assert.equal(path.basename(dir), 'memory');

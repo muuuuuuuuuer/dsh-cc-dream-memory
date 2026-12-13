@@ -1,17 +1,14 @@
 /** On-disk verification ledger and project pin records. */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { serialized, withFileLock } from './lock.js';
-
-import { retryFile } from './atomic-file.js';
 
 // A dot file, so the memory folder a user opens or copies holds only notes.
 export const LEDGER_FILE = '.verification.json';
 export const LEDGER_VERSION = 2;
 
 function ledgerPath(store, scope) {
-  return path.join(store._scopeDir(scope), LEDGER_FILE);
+  return path.join(store.backend.scopeDir(scope), LEDGER_FILE);
 }
 
 /** True when a record carries the per-field fingerprints. */
@@ -24,7 +21,7 @@ export function isFieldRecord(record) {
 async function parseLedgerFile(store, scope, { strict = false } = {}) {
   let parsed;
   try {
-    parsed = JSON.parse(await retryFile(() => fs.readFile(ledgerPath(store, scope), 'utf8')));
+    parsed = JSON.parse(await store.backend.readFile(ledgerPath(store, scope), 'utf8'));
   } catch (error) {
     if (strict && error?.code !== 'ENOENT') throw error;
     return { version: LEDGER_VERSION, entries: {} };
@@ -44,9 +41,8 @@ export async function readLedger(store, scope = 'project') {
 }
 
 async function writeLedger(store, scope, ledger) {
-  await store._atomicWrite(ledgerPath(store, scope), `${JSON.stringify(ledger, null, 2)}\n`);
+  await store.backend.atomicWrite(ledgerPath(store, scope), `${JSON.stringify(ledger, null, 2)}\n`);
 }
-
 
 /** Mutate under both locks. Returning false means that nothing changed. */
 export function editLedger(store, scope, change) {

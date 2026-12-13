@@ -1,6 +1,6 @@
 /** Match requested facts against committed, cited memory content. */
-import { ENV_PATTERNS, extractValueTokens, normalizeForMatch, splitEvidenceClauses } from './claim-support.js';
-import { currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
+import { ENV_PATTERNS, extractValueTokens, splitEvidenceClauses } from './claim-support.js';
+import { normalizeForMatch, currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
 
 const TURN_CONTROL = /^(?:只(?:需|要)?(?:回复|回答|输出)|(?:请)?(?:本|这)(?:轮|次)(?:只|先)(?:回复|回答|输出|别|不要)|(?:please\s+)?(?:just|only)\s+(?:reply|respond|say)\b|(?:please\s+)?reply\s+only\b)|^(?:(?:请)?(?:不要|别|无需)(?:再)?(?:调用|使用)工具|(?:please\s+)?(?:do not|don't) (?:call|use)(?: any)? tools?)$/iu;
 const RECAP = /^(?:以上(?:[一二三四五六七八九十两\d]+)?项(?:完全)?(?:替代|取代)旧(?:值|规则|约定)|(?:其[他余]|剩余)(?:项目)?(?:约定|规则|值|配置)(?:保持)?不变|(?:all\s+)?other (?:rules|settings|values|conventions) (?:stay|remain) unchanged)$/iu;

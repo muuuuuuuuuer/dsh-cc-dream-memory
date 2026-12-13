@@ -47,15 +47,17 @@ test('host registration and runtime composition belong to index.js', () => {
 
 test('each workflow branch is assembled by its owner, never by a sibling', () => {
   const owners = {
-    runtime: ['dream-agent', 'dream'],
+    runtime: ['runtime-background', 'runtime-config'],
+    'runtime-background': ['dream-agent', 'dream'],
+    state: ['state-dream', 'state-extract', 'state-recall'],
     'dream-agent': ['dream-worker', 'dream-review', 'dream-draft'],
     'dream-worker': ['dream-submit', 'dream-prompt'],
     inject: ['recall'],
-    recall: ['recall-selector', 'recall-pool', 'recall-delivery'],
+    recall: ['recall-model'],
+    'recall-model': ['recall-selector', 'recall-pool', 'recall-delivery'],
     tools: ['tool-save', 'tool-update', 'tool-read'],
     status: ['status-notes', 'status-settings', 'status-backups', 'status-dream'],
-    store: ['store-catalog'],
-    'store-catalog': ['store-files'],
+    store: ['store-catalog', 'store-files', 'store-notes'],
     'verification-ledger': ['store-ledger'],
   };
   const parent = new Map();
@@ -86,9 +88,9 @@ function checkDescendants(graph, start, forbidden) {
 
 test('persistence and shared utilities cannot depend on workflows through an intermediate helper', () => {
   for (const file of host.keys()) {
-    if (!/^src\/(?:store(?:-.*)?|rules|metrics|state(?:-format)?|memory-.*|async-io|atomic-file|session-events|project-sessions|claim-support|citation|tool-results)\.js$/.test(file)) continue;
+    if (!/^src\/(?:store(?:-.*)?|rules|metrics|state(?:-.*)?|memory-.*|async-io|atomic-file|session-events|project-sessions|claim-support|citation|tool-results)\.js$/.test(file)) continue;
     checkDescendants(host, file, dep =>
-      /^src\/(?:dream(?:-.*)?|auto-extract|scheduler|commands|http|verification-ledger|recall(?:-pool|-delivery|-selector)?|status(?:-.*)?|tools|tool-(?:save|update|read|write)|inject|runtime)\.js$/.test(dep)
+      /^src\/(?:dream(?:-.*)?|auto-extract|scheduler|commands|http|verification-ledger|recall(?:-model|-pool|-delivery|-selector)?|status(?:-.*)?|tools|tool-(?:save|update|read|write)|inject|runtime(?:-.*)?)\.js$/.test(dep)
       || (dep === 'src/store.js' && !file.startsWith('src/store')));
   }
 });
@@ -101,12 +103,11 @@ test('panel tabs are siblings and only pure Wiki reference parsing crosses the b
   checkEdges(host, (_, dep) => dep.startsWith('web/'));
 });
 
-test('store internals are confined to the persistence modules', async () => {
+test('all source modules are reachable and no module calls another object’s private methods', async () => {
   const leaks = [];
   for (const file of await readdir(new URL('../src/', import.meta.url))) {
     if (!file.endsWith('.js')) continue;
     assert.ok(host.has('src/' + file) || web.has('src/' + file), 'Unreachable source module: ' + file);
-    if (file.startsWith('store-') || file === 'store.js') continue;
     const source = await readFile(new URL('../src/' + file, import.meta.url), 'utf8');
     for (const hit of source.matchAll(/\b(?!this\b)\w+\??\.(_\w+)(?:\?\.)?\s*\(/g)) {
       leaks.push(file + ' → ' + hit[1]);

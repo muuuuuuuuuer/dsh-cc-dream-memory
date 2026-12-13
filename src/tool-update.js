@@ -10,7 +10,8 @@ import {
 import { isDelegated } from './session-kind.js';
 import { analyzeClaimSupport } from './claim-support.js';
 import { removeVerification } from './verification-ledger.js';
-import { composeCorrection, memoryHash, replacePassage, splitMemoryBody } from './write-review.js';
+import { composeCorrection, replacePassage, splitMemoryBody } from './write-review.js';
+import { memoryHash } from './memory-version.js';
 import { warn } from './log.js';
 import {
   OUTPUT_SCHEMA, autoMemoryOn, autoMemoryDisabled, argsOf, toolError, sessionIdOf, renderValue,
@@ -18,7 +19,7 @@ import {
 } from './tool-common.js';
 import {
   durationError, DURATION, recordExplicitVerification, wasVerified, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory,
-  citedBy, quoteMismatch, extractionCorrectionProblem, learningOff, scopeNoticeFields,
+  citedBy, quoteMismatch, extractionCorrectionProblem, extractionUseProblem, learningOff, scopeNoticeFields,
   withSourceWarnings, sourcesSchema, subagentReadonly,
 } from './tool-write.js';
 
@@ -176,6 +177,8 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         const appliedEdits = [];
         const heldEdits = [];
         if (batch) {
+          const problem = extractionUseProblem(input, cited);
+          if (problem) return { ok: false, error: 'CORRECTION_EVIDENCE', message: problem, existingFile: existing.file };
           let body = existing.body;
           for (const [index, edit] of input.edits.entries()) {
             const old = edit?.old_text;

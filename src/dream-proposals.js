@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isWikiFile } from './store-format.js';
-import { resolveWikiLink, wikiLinks } from './wiki.js';
+import { resolveWikiLink } from './wiki.js';
+import { wikiLinks } from './wiki-citations.js';
 import { wikiNoteSources } from './wiki-citations.js';
 
 export function pendingDreams(snapshot) {

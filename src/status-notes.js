@@ -1,5 +1,6 @@
 /** Read, edit, merge and delete notes from the panel. */
 
+import { warn } from './log.js';
 import fs from 'node:fs/promises';
 import { listSwitches } from './dream-run.js';
 import { checkSources, encodeSourceVersions, normalizeSources, parseSourceVersions } from './sources.js';
@@ -198,7 +199,7 @@ export function createNoteService(rt) {
       try {
         await target.state?.noteCorrected?.(result.file, { confirmed: true });
       } catch (error) {
-        console.warn(`[cc-memory] noteCorrected after save: ${error?.message ?? error}`);
+        warn('noteCorrected after save', error);
       }
     }
     const verification = await recordUserConfirmedSave({

@@ -30,8 +30,6 @@ import { createSaveTool } from './tool-save.js';
 import { createUpdateTool } from './tool-update.js';
 import { createReadTool, createSearchTool } from './tool-read.js';
 
-export { loadPolicyEntries, policyCandidate } from './write-policy.js';
-
 /**
  * Register the four model-facing `memory_*` tools on the plugin context.
  * @param {import('@deepseek-ai/cordis').Context} ctx plugin context.

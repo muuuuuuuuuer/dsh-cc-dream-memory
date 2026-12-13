@@ -116,8 +116,8 @@ test('failed settlement also restores removed pages and removes newly created pa
 test('undo can retry index restoration after its first index write fails', async (t) => {
   const { pctx, runtime, runId } = await pendingDream(t, 'run-retry-index');
   assert.equal((await runtime.switchDream({ pctx, runId })).ok, true);
-  const atomicWrite = pctx.store._atomicWrite;
-  pctx.store._atomicWrite = async function (target, content) {
+  const atomicWrite = pctx.store.backend.atomicWrite;
+  pctx.store.backend.atomicWrite = async function (target, content) {
     if (target === pctx.paths.indexFile) throw new Error('index write failed');
     return atomicWrite.call(this, target, content);
   };
@@ -125,7 +125,7 @@ test('undo can retry index restoration after its first index write fails', async
   try {
     result = await runtime.undoLastDream(pctx);
   } finally {
-    pctx.store._atomicWrite = atomicWrite;
+    pctx.store.backend.atomicWrite = atomicWrite;
   }
   assert.equal(result.ok, false);
   assert.equal((await runtime.undoLastDream(pctx)).ok, true);

@@ -4,7 +4,7 @@ import { currentBody, isCurrentPage, stripVerification } from './memory-body.js'
 import { similarEntries } from './policy.js';
 import { WIKI_TYPE } from './store-format.js';
 import { checkSources } from './sources.js';
-import { USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
+import { USE_ENVIRONMENTS, USE_KINDS, useOf } from './memory-applicability.js';
 import { checkSessionCitations } from './citation.js';
 import { analyzeClaimSupport, ENV_PATTERNS, extractValueTokens } from './claim-support.js';
 import { recordVerifiedEntry, verifiedPage } from './verification-ledger.js';
@@ -180,8 +180,18 @@ export function recordedBody(body) {
 }
 
 /** Extraction records what the user said: every command, file and value in its use fields needs their words. */
-function extractionUseProblem(input, cited) {
+export function extractionUseProblem(input, cited) {
   if (!input.use || typeof input.use !== 'object') return '';
+  const use = useOf(input.use);
+  const compact = text => text.trim().replace(/\s+/gu, ' ');
+  const evidence = (cited?.userQuotes ?? []).map(({ quote }) => compact(quote));
+  // Commands and steps must occur intact within one user quote. Environment
+  // names are normalized enums and continue through the scope check below.
+  for (const key of ['run', 'lookup', 'verify', 'edit', 'avoid']) {
+    for (const step of use[key] ?? []) {
+      if (!evidence.some(text => text.includes(compact(step)))) return 'Quote the complete user instruction for use.' + key;
+    }
+  }
   const analysis = analyzeClaimSupport({ afterUse: input.use, quotes: cited?.userQuotes ?? [] });
   return analysis.unsupportedClaims.length ? `Cite the user's words for each use value: ${analysis.unsupportedClaims.join('; ')}` : '';
 }

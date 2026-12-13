@@ -18,9 +18,9 @@
 import { fieldHash, fieldHashes } from './memory-version.js';
 import { readLedger, isFieldRecord, editLedger } from './store-ledger.js';
 
-export { bodyHashOf, ruleHashOf, fieldHashes } from './memory-version.js';
+export { ruleHashOf } from './memory-version.js';
 
-export { LEDGER_FILE, LEDGER_VERSION, readLedger } from './store-ledger.js';
+export { readLedger } from './store-ledger.js';
 
 /** True when one ledger record covers exactly this name, summary and body. */
 export function matchesRecord(record, { name = '', description = '', body = '' } = {}) {

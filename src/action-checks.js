@@ -18,7 +18,8 @@ import { isCurrentPage } from './memory-body.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { commandKey } from './recall-events.js';
 import { unresolvedOutcome, visibleFeedback } from './recall-outcomes.js';
-import { matchesRecord, readLedger, ruleHashOf } from './verification-ledger.js';
+import { matchesRecord, readLedger } from './verification-ledger.js';
+import { ruleHashOf } from './memory-version.js';
 import { warn } from './log.js';
 
 export const ACTION_SOURCE_KIND = 'plugin:cc-memory-action';

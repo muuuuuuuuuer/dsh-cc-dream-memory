@@ -14,7 +14,7 @@
  *
  * The context registration lives on `agent.ctx` so it disappears with the agent;
  * its disposer is also kept here so plugin unload removes it too. Every failure
- * degrades to an empty injected string plus a `console.warn` — never a throw
+ * degrades to an empty injected string plus a warning — never a throw
  * into the host.
  *
  * @module dsh-cc-dream-memory/inject

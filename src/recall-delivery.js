@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { currentFactLines, isCurrentPage } from './memory-body.js';
 import { recordRecall } from './metrics.js';
-import { recalledEvidence } from './recall-events.js';
+import { RECALL_SOURCE_KIND, recalledEvidence } from './recall-events.js';
 import { refOf, clippedRecallKey, recallKey } from './recall-candidates.js';
 import { WRAPPER_OPEN, WRAPPER_CLOSE, renderRecallItems } from './recall-text.js';
-
-/** `source.kind` of attached memories; Dream ignores it like any injected context. */
-export const RECALL_SOURCE_KIND = 'plugin:cc-memory-recall';
 
 const SOURCE_CHECK_LINE = 'Check memory sources: ';
 

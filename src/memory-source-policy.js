@@ -1,5 +1,6 @@
 import { untilAborted } from './async-io.js';
-import { parseWikiCitation, wikiNoteSources } from './wiki-citations.js';
+import { parseWikiCitation } from './wiki-reference.js';
+import { wikiNoteSources } from './wiki-citations.js';
 
 export async function memorySourceStatus(runtime, project, signal) {
   const flags = await runtime.readEvidenceFlags?.(project) ?? await project.state?.readSessionFlags?.() ?? {};

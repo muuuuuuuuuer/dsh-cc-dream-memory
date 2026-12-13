@@ -14,10 +14,8 @@
 import { memoryHash } from './memory-version.js';
 import { analyzeClaimSupport } from './claim-support.js';
 
-export {
-  ENV_PATTERNS, normalizeForMatch, extractValueTokens, splitEvidenceClauses,
-  analyzeClaimSupport, supportedParagraphEdits, bodyLineChanges,
-} from './claim-support.js';
+export { normalizeForMatch } from './memory-body.js';
+export { extractValueTokens, analyzeClaimSupport } from './claim-support.js';
 
 /**
  * What the reviewer applies is the exact shadow bytes of each changed page. A

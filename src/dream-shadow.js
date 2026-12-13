@@ -20,7 +20,7 @@ import { validRunId } from './dream-run.js';
 import { USER_LAYER_PREFIX } from './user-layer.js';
 import { hashText, mergeIndexText, publishStagedPages } from './store-publication.js';
 
-export { hashText, mergeIndexText, dreamSwitchJournalPath, recoverDreamSwitch, startRestoreJournal } from './store-publication.js';
+export { dreamSwitchJournalPath, startRestoreJournal } from './store-publication.js';
 
 /** Directory holding the pending copy, beside the run artifacts. */
 export function shadowDirOf(paths, runId) {

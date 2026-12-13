@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { MemoryStore } from '../src/store.js';
 import { isCurrentPage } from '../src/memory-body.js';
 import { recordVerification, verifiedPage } from '../src/verification-ledger.js';
 import { buildRecallText } from '../src/recall.js';
@@ -27,7 +27,7 @@ test('the host ledger vouches only for the exact content it recorded', async (t)
   const root = await makeTempDir(t);
   const entry = { file: 'a.md', name: 'A', description: 'first' };
   const body = 'fact';
-  const store = { _scopeDir: () => root, _atomicWrite: (file, data) => writeFile(file, data, 'utf8') };
+  const store = new MemoryStore({ paths: { memoryDir: root }, getConfig: () => ({}) });
   await recordVerification({ store, scope: 'project', file: entry.file, name: entry.name, description: entry.description, body });
   assert.equal(await verifiedPage({ store, scope: 'project', entry, body }), true);
   // A hand-written stamp proves nothing; any edit voids the record until the host verifies it again.

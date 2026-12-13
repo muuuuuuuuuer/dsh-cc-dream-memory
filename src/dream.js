@@ -14,7 +14,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
-import { matchesRecord, readLedger, recordVerification, ruleHashOf, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
+import { matchesRecord, readLedger, recordVerification, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
+import { ruleHashOf } from './memory-version.js';
 import { RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
 import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream-proposals.js';
 import { checkCitations } from './citation.js';
@@ -33,8 +34,6 @@ function timestampName(ms) {
 
 /** Switch batches and run folders kept under `.dreams/`; older ones are deleted after a switch. */
 const DREAM_KEEP = 30;
-
-export { totalTokensOf } from './dream-run.js';
 
 /** Proposal keys the pending copy recorded for these files. */
 function proposalsOf(pending, files) {

@@ -1,7 +1,7 @@
 /** Journal, publication and recovery of an approved set of note revisions. */
 
+import { warn } from './log.js';
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isMemoryNoteFile } from './store-format.js';
 
@@ -49,7 +49,7 @@ export function dreamSwitchJournalPath(paths) {
 export async function recoverDreamSwitch(store) {
   const { paths } = store;
   const journalPath = dreamSwitchJournalPath(paths);
-  const raw = await store._readText(journalPath);
+  const raw = await store.backend.readText(journalPath);
   if (raw === undefined) return;
   const journal = JSON.parse(raw);
   const { stamp, files, mode, committed } = journal;
@@ -61,7 +61,7 @@ export async function recoverDreamSwitch(store) {
   let state = {};
   if (!restoreMode) {
     try {
-      const stateRaw = await store._readText(paths.stateFile);
+      const stateRaw = await store.backend.readText(paths.stateFile);
       state = stateRaw ? JSON.parse(stateRaw) : {};
     } catch {
       state = {};
@@ -75,28 +75,28 @@ export async function recoverDreamSwitch(store) {
     const restore = [];
     for (const { file, before, after } of files) {
       const target = path.join(paths.memoryDir, file);
-      const current = restoreMode ? await fs.readFile(target).catch((error) => {
+      const current = restoreMode ? await store.backend.readFile(target).catch((error) => {
         if (error.code !== 'ENOENT') throw error;
         return undefined;
-      }) : await store._readText(target);
+      }) : await store.backend.readText(target);
       const currentHash = current === undefined ? null : hashText(current);
       if (currentHash === before) continue;
       if (currentHash !== after) throw new Error('Dream recovery conflicts with an external edit of ' + file);
-      const original = before === null ? null : await fs.readFile(path.join(backup, file), restoreMode ? undefined : 'utf8');
+      const original = before === null ? null : await store.backend.readFile(path.join(backup, file), restoreMode ? undefined : 'utf8');
       if (original !== null && hashText(original) !== before) throw new Error('Dream recovery backup changed for ' + file);
       restore.push({ target, original });
     }
-    const index = await fs.readFile(path.join(backup, 'MEMORY.md'), 'utf8');
+    const index = await store.backend.readFile(path.join(backup, 'MEMORY.md'), 'utf8');
     for (const { target, original } of restore) {
-      if (original === null) await fs.rm(target, { force: true });
-      else await store._atomicWrite(target, original);
+      if (original === null) await store.backend.rm(target, { force: true });
+      else await store.backend.atomicWrite(target, original);
     }
-    await store._atomicWrite(paths.indexFile, index);
+    await store.backend.atomicWrite(paths.indexFile, index);
     await store.syncWikiIndexFile();
-    await fs.rm(path.join(backupBatch, 'meta.json'), { force: true });
+    await store.backend.rm(path.join(backupBatch, 'meta.json'), { force: true });
   }
-  await fs.rm(journalPath, { force: true });
-  if (restoreMode) await fs.rm(backupBatch, { recursive: true, force: true }).catch(() => {});
+  await store.backend.rm(journalPath, { force: true });
+  if (restoreMode) await store.backend.rm(backupBatch, { recursive: true, force: true }).catch(() => {});
 }
 
 /** Use the same durable publication journal for an ordinary backup or trash restore. */
@@ -104,20 +104,20 @@ export async function startRestoreJournal(store, plan) {
   const { paths } = store;
   const stamp = String(Date.now()) + '-' + String(crypto.randomInt(100_000_000));
   const backup = path.join(paths.dreamsDir, 'restore-' + stamp, 'memory');
-  await fs.mkdir(backup, { recursive: true });
-  await fs.copyFile(paths.indexFile, path.join(backup, 'MEMORY.md'));
+  await store.backend.mkdir(backup, { recursive: true });
+  await store.backend.copyFile(paths.indexFile, path.join(backup, 'MEMORY.md'));
   for (const { name, previous } of plan) {
-    if (previous !== undefined) await store._atomicWrite(path.join(backup, name), previous);
+    if (previous !== undefined) await store.backend.atomicWrite(path.join(backup, name), previous);
   }
   const files = plan.map(({ name, previous, next }) => ({
     file: name, before: previous === undefined ? null : hashText(previous), after: hashText(next),
   }));
   const journal = { stamp, files, mode: 'restore' };
   const file = dreamSwitchJournalPath(paths);
-  await store._atomicWrite(file, JSON.stringify(journal));
+  await store.backend.atomicWrite(file, JSON.stringify(journal));
   return async () => {
-    await store._atomicWrite(file, JSON.stringify({ ...journal, committed: true }));
-    await recoverDreamSwitch(store).catch((error) => console.warn('[cc-memory] clear restore journal:', error?.message ?? error));
+    await store.backend.atomicWrite(file, JSON.stringify({ ...journal, committed: true }));
+    await recoverDreamSwitch(store).catch((error) => warn('clear restore journal', error));
   };
 }
 
@@ -134,9 +134,9 @@ export async function writeSwitchMeta(store, paths, payload) {
   const removed = diff.filter((item) => item.action === 'removed').map((item) => item.file);
   const hashes = {};
   for (const file of [...created, ...rewritten]) {
-    hashes[file] = `sha256:${hashText(await fs.readFile(path.join(paths.memoryDir, file), 'utf8'))}`;
+    hashes[file] = `sha256:${hashText(await store.backend.readFile(path.join(paths.memoryDir, file), 'utf8'))}`;
   }
-  await store._atomicWrite(path.join(dir, 'meta.json'), `${JSON.stringify({
+  await store.backend.atomicWrite(path.join(dir, 'meta.json'), `${JSON.stringify({
     kind: 'dream-switch',
     stamp: payload.stamp,
     appliedAt: Date.now(),
@@ -162,8 +162,8 @@ export async function writeSwitchMeta(store, paths, payload) {
 export async function publishStagedPages({ store, shadowStore, paths, stamp, staged, live, passed, base, recordSwitch }) {
   const backupStamp = stamp || Date.now().toString();
   const backupDir = path.join(paths.dreamsDir, backupStamp, 'memory');
-  await fs.mkdir(backupDir, { recursive: true });
-  await fs.cp(paths.memoryDir, backupDir, { recursive: true });
+  await store.backend.mkdir(backupDir, { recursive: true });
+  await store.backend.cp(paths.memoryDir, backupDir, { recursive: true });
   const journalPath = dreamSwitchJournalPath(paths);
   const journal = {
     stamp: backupStamp,
@@ -173,12 +173,12 @@ export async function publishStagedPages({ store, shadowStore, paths, stamp, sta
       after: page ? hashText(page.raw) : null,
     })),
   };
-  await store._atomicWrite(journalPath, JSON.stringify(journal));
+  await store.backend.atomicWrite(journalPath, JSON.stringify(journal));
   const counts = { added: 0, changed: 0, removed: 0 };
   try {
     for (const [file, page] of staged) {
       if (page) {
-        await store._atomicWrite(path.join(paths.memoryDir, file), page.raw);
+        await store.backend.atomicWrite(path.join(paths.memoryDir, file), page.raw);
         counts[live.has(file) ? 'changed' : 'added'] += 1;
       } else if (live.has(file)) {
         await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
@@ -200,8 +200,8 @@ export async function publishStagedPages({ store, shadowStore, paths, stamp, sta
   }
   // If cleanup is interrupted, the state receipt tells the next opener that
   // publication committed and the live pages must be kept.
-  await fs.rm(journalPath, { force: true }).catch((error) => {
-    console.warn('[cc-memory] clear committed Dream journal:', error?.message ?? error);
+  await store.backend.rm(journalPath, { force: true }).catch((error) => {
+    warn('clear committed Dream journal', error);
   });
   return { ok: true, backupDir, counts };
 }

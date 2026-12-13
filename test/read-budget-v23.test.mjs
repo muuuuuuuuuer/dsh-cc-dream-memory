@@ -35,11 +35,11 @@ test('note scans bound concurrent I/O and preserve result order', async (t) => {
   const env = await runtimeEnv(t, {});
   await seed(env);
   const { store } = env.pctx;
-  const observeConcurrency = (method) => {
-    const original = store[method].bind(store);
+  const observeConcurrency = (owner, method) => {
+    const original = owner[method].bind(owner);
     let active = 0;
     let peak = 0;
-    store[method] = async (...args) => {
+    owner[method] = async (...args) => {
       active += 1;
       peak = Math.max(peak, active);
       try {
@@ -51,14 +51,14 @@ test('note scans bound concurrent I/O and preserve result order', async (t) => {
     return () => peak;
   };
 
-  const metadataPeak = observeConcurrency('_loadMeta');
+  const metadataPeak = observeConcurrency(store.notes, 'loadMeta');
   const entries = await store.listEntries('project', { currentOnly: true });
   const files = entries.map(({ file }) => file);
   assert.equal(files.length, NOTES);
   assert.deepEqual(files, [...files].sort());
   assert.ok(metadataPeak() > 1 && metadataPeak() <= 4, `metadata peak: ${metadataPeak()}`);
 
-  const contentPeak = observeConcurrency('_readContent');
+  const contentPeak = observeConcurrency(store.backend, 'readContent');
   const hits = await store.search('deploy step', { limit: 2, offset: 1, currentOnly: true });
   assert.deepEqual(hits.map(({ file }) => file), files.slice(1, 3));
   assert.ok(hits.every(({ snippets }) => snippets.some((line) => line.includes('Deploy step'))));

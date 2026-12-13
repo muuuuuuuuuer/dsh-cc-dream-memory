@@ -537,3 +537,29 @@ test('a pending review wakes one deferred extraction after settlement and makes 
   assert.equal(calls(), 1);
   assert.equal(cursor(env), 1);
 });
+
+test('batch extraction cannot attach an unquoted step to a supported correction', async t => {
+  const text = 'Remember the release port is now 4211.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'Release port', type: 'project',
+    description: 'Release port', content: 'Release port 4210.' });
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_read', arguments: { file } }] : n === 2 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'Release port 4210.', content: 'Release port 4211.' }],
+      use: { kind: 'procedure', run: ['make publish'] } },
+  }] : []);
+  assert.equal((await run(env)).written, 0);
+  const note = await env.pctx.store.readEntry(file);
+  assert.equal(note.frontmatter.run, undefined);
+  assert.equal(note.body.trim(), 'Release port 4210.');
+});
+
+test('individual words spread across quotes do not authorize a composed step', async t => {
+  const text = 'Remember to run make check. Please publish the report.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_save', arguments: { name: 'Checks', type: 'project',
+    description: 'Checks', content: 'Run make check.', use: { kind: 'procedure', run: ['make check', 'make publish'] },
+    citations: [{ seq: 1, quote: 'run make check' }, { seq: 1, quote: 'publish the report' }] } }] : []);
+  assert.equal((await run(env)).written, 0);
+  assert.equal((await env.pctx.store.listEntries()).length, 0);
+});

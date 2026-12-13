@@ -11,6 +11,9 @@ const ENV_ARG = /(?:--(?:env(?:ironment)?|lane|target)(?:\s+|=)|\b(?:NODE_ENV|DE
 const normalize = (value) => String(value ?? '').trim();
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
+/** `source.kind` of attached memories; Dream ignores it like any injected context. */
+export const RECALL_SOURCE_KIND = 'plugin:cc-memory-recall';
+
 export function recallUserKey(message, text) {
   return typeof message?.id === 'string' && message.id !== '' ? 'id:' + message.id : 'text:' + hash(text.trim()).slice(0, 16);
 }

@@ -10,8 +10,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-export { writeJsonAtomic } from './atomic-file.js';
-
 function stamp(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace(/:/g, '-');
 }

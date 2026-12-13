@@ -5,8 +5,6 @@ import { memoryUseRules } from './memory-applicability.js';
 import { bodyHashOf } from './memory-version.js';
 import { parseWikiCitation } from './wiki-reference.js';
 
-export { parseWikiCitation };
-
 export const WIKI_CITED_MAX = 20;
 
 // Keep old body-only versions for plain notes. A matching quote cannot make

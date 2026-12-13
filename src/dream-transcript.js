@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { messageOf } from './session-events.js';
 
-export { untilAborted } from './async-io.js';
-
 // An exact match over the entire conversation. A short reply can confirm a
 // decision in context, so never drop individual turns with this rule.
 const SOCIAL_ONLY = /^(?:hi|hello|hey|good morning|good evening|thanks|thank you|you're welcome|你好|您好|早上好|晚上好|谢谢|多谢|不客气)[\s.!！。]*$/iu;

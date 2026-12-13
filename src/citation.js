@@ -7,7 +7,8 @@
  * context) or in a note, and who said it. Whether a note follows from its
  * quote is the model's call.
  */
-import { normalizeForMatch, splitEvidenceClauses } from './claim-support.js';
+import { normalizeForMatch } from './memory-body.js';
+import { splitEvidenceClauses } from './claim-support.js';
 import { contentToText, editedPaths, isMemoryToolName, localDate, looksPasted, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
@@ -47,7 +48,6 @@ const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hang
 const MAX_CITATIONS = 20;
 /** When no seq is given, the event with the strongest provenance wins. */
 const ROLE_ORDER = ['user', 'user-pasted', 'tool-result', 'assistant', 'tool-call', 'tool'];
-
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 

@@ -46,8 +46,6 @@ function skipPointer(pointer, offset, input) {
   return ' ';
 }
 
-export { normalizeForMatch };
-
 /**
  * Extract concrete values from prose and Markdown. Presentation markers
  * and ordinary capitalization do not establish a new value.

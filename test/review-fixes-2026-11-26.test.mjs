@@ -204,7 +204,7 @@ test('a failed backup restore rolls back files and leaves the prior index intact
   const first = path.join(paths.memoryDir, files[0]);
   const second = path.join(paths.memoryDir, files[1]);
   const originalCopy = fs.copyFile;
-  const originalWrite = store._atomicWrite.bind(store);
+  const originalWrite = store.backend.atomicWrite.bind(store.backend);
   let appliedFirst = false;
   const fail = () => Object.assign(new Error('simulated restore IO failure'), { code: 'EIO' });
   fs.copyFile = async (source, target, ...args) => {
@@ -213,7 +213,7 @@ test('a failed backup restore rolls back files and leaves the prior index intact
     if (target === first && path.dirname(source) === root) appliedFirst = true;
     return result;
   };
-  store._atomicWrite = async (target, raw) => {
+  store.backend.atomicWrite = async (target, raw) => {
     if (target === second && String(raw).includes('Before switch.')) throw fail();
     const result = await originalWrite(target, raw);
     if (target === first && String(raw).includes('Before switch.')) appliedFirst = true;
@@ -226,7 +226,7 @@ test('a failed backup restore rolls back files and leaves the prior index intact
     assert.equal(await store.indexText(), originalIndex);
   } finally {
     fs.copyFile = originalCopy;
-    store._atomicWrite = originalWrite;
+    store.backend.atomicWrite = originalWrite;
   }
 });
 
@@ -273,7 +273,7 @@ test('an interrupted restore journals prior bytes until the next store read', as
   const revised = original.replace('Original local note.', 'Uncommitted restore.');
   await store.withWriteTransaction(async () => {
     await startRestoreJournal(store, [{ name, previous: Buffer.from(original), next: Buffer.from(revised) }]);
-    await store._atomicWrite(target, revised);
+    await store.backend.atomicWrite(target, revised);
   });
   assert.equal(await exists(dreamSwitchJournalPath(paths)), true);
   assert.equal((await store.readEntry(name)).raw, original);
