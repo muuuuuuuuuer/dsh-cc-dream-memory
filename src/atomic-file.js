@@ -7,20 +7,20 @@ import { randomBytes } from 'node:crypto';
  * holds (antivirus, editor, a concurrent reader). Retry those specific codes a
  * few times; every other failure surfaces immediately.
  */
-const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-export async function renameWithRetry(from, to, attempts = 5) {
-  let lastError;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+const TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY']);
+export async function retryFile(operation, attempts = 5) {
+  for (let i = 1; ; i++) {
     try {
-      await fs.rename(from, to);
-      return;
+      return await operation();
     } catch (error) {
-      lastError = error;
-      if (!RENAME_RETRY_CODES.has(error?.code) || attempt + 1 === attempts) throw error;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(20 * (attempt + 1), 150)));
+      if (!TRANSIENT.has(error?.code) || i >= attempts) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(i * 20, 150)));
     }
   }
-  throw lastError;
+}
+
+export function renameWithRetry(from, to, attempts) {
+  return retryFile(() => fs.rename(from, to), attempts);
 }
 
 export async function writeJsonAtomic(file, value) {
@@ -30,7 +30,13 @@ export async function writeJsonAtomic(file, value) {
   // already moved the file away.
   const tmp = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const handle = await fs.open(tmp, 'wx', 0o600);
+    try {
+      await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     // Status polling can keep a manifest open for longer on Windows.
     await renameWithRetry(tmp, file, 25);
   } catch (error) {

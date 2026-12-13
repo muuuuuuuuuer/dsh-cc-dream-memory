@@ -114,14 +114,11 @@ export function normalizeUse(value) {
 // action can use the same tool as a lookup without being the lookup itself.
 function repeatsLookup(action, lookups) {
   if (lookups.includes(action)) return true;
-  const source = /(?:可(?:以)?查(?:阅|询|看)?|可(?:以)?读取|\bmay (?:read|check|consult))\s*(.+)$/iu.exec(action)?.[1];
+  const normalize = text => text.replaceAll('`', '').trim().toLowerCase();
+  const read = /(?:可(?:以)?查(?:阅|询|看)?|可(?:以)?读取|\bmay (?:read|check|consult))\s*([\w./-]+)/u;
+  const source = read.exec(normalize(action))?.[1];
   if (!source) return false;
-  const key = text => text.replaceAll('`', '').trim().replace(/[。.,，]$/u, '').toLowerCase();
-  const name = key(source);
-  return name !== '' && lookups.some(item => {
-    const text = key(item);
-    return text.endsWith(name) && !/[\w./-]/u.test(text.slice(0, -name.length).at(-1) ?? '');
-  });
+  return lookups.some(item => normalize(item).match(/[\w./-]+/gu)?.includes(source));
 }
 
 export function environmentBits(names) {

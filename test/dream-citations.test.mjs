@@ -716,3 +716,23 @@ test('Dream and the memory tools check citations with the same function', async 
   assert.match(viaTool.problems[0], /not in any event of session s1/u);
   assert.match((await checkCitation({ quote: USER, session_id: 's1' }, { session, requireSeq: true })).problem, /needs session_id and seq/u);
 });
+
+test('screening requires delivery of a complete digest or actual session data, including after done', async t => {
+  const long = Array.from({ length: 130 }, (_, i) => event(i, 'user/message', 'Release issue ' + i + ' ' + 'details '.repeat(14)));
+  const env = await setup(t, { s1: [event(0, 'user/message', USER)], s2: long });
+  env.child(async (invoke, spec) => {
+    assert.match(spec.prompt[0].text, /s1 \(complete digest/);
+    assert.doesNotMatch(spec.prompt[0].text, /s2 \(complete digest/);
+    await submit(invoke, [], { skipped_sessions: ['s1', 's2'] });
+    await submit(invoke, [], { skipped_sessions: ['s2'] });
+  });
+  const result = await env.run();
+  assert.equal(result.sessionsReviewed, 1);
+  assert.equal(result.sessionsRead, 0);
+  assert.equal(result.sessionsScreened, 1);
+  assert.equal(result.skipReason, 'incomplete-review');
+  assert.ok(!env.pctx.state.snapshot().dreamProcessedSessions.some(item => item.id === 's2'));
+  const status = await env.runtime.dreamRun(env.pctx, result.runId);
+  assert.equal(status.sessionsScreened, 1);
+  assert.equal(status.sessionsRead, 0);
+});

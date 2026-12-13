@@ -66,9 +66,16 @@ export async function wasVerified(store, scope, existing) {
 const USE_ENV_LIST = { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS } };
 const USE_LIST = { type: 'array', items: { type: 'string' } };
 /** Reusable steps and their actual constraints. */
+export const DURATION = { type: 'string', enum: ['lasting', 'once', 'historical'] };
+
+export function durationError(duration) {
+  if (duration === 'once') return { ok: false, written: false, error: 'SINGLE_USE', message: 'Keep one-off instructions in the current session.' };
+  if (duration !== undefined && !DURATION.enum.includes(duration)) return { ok: false, error: 'INVALID_ARGUMENT', message: 'Invalid duration.' };
+}
+
 export const USE_SCHEMA = Object.freeze({
   type: 'object',
-  description: 'run: required actions. lookup: conditional reads with trigger and source. verify: outcome checks. edit: repo paths.',
+  description: 'run: required <tool> <action>. lookup: trigger + source. verify: checks. edit: paths.',
   properties: { kind: { type: 'string', enum: USE_KINDS }, env: USE_ENV_LIST, not_env: USE_ENV_LIST, run: USE_LIST, lookup: { ...USE_LIST, maxItems: 3 }, verify: USE_LIST, edit: USE_LIST, avoid: USE_LIST },
 });
 
@@ -82,7 +89,7 @@ export const CITATIONS_SCHEMA = Object.freeze({
     },
     required: ['quote'],
   },
-  description: 'Exact supporting quotes from this conversation.',
+  description: 'Exact user quotes.',
 });
 
 /**

@@ -196,6 +196,8 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     ...(manifest.retryReason === 'MALFORMED_RESPONSE' ? { retryReason: manifest.retryReason } : {}),
     blockedReason: manifest.blockedReason,
     skipReason: manifest.skipReason,
+    sessionsRead: Number(manifest.sessionsRead) || 0,
+    sessionsScreened: Number(manifest.sessionsScreened) || 0,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,
     usage: manifest.usage,
     reviewRanges: manifest.reviewRanges,

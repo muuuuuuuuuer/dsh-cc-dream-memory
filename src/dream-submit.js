@@ -13,7 +13,7 @@ import { textOf, canonicalNoteName } from './dream-workspace.js';
 export function createSubmission({ review, draft, reader, config, loopSignal, state, policy, automatic, writeDiagnostics, store, refreshUsage }) {
   const { scope, scopeInstruction, reviewingOutcomes, allowWiki } = policy;
   const { sessions, work } = review;
-  const { skipped, settleReady } = reader;
+  const { screen, settleReady } = reader;
   const {
     noteFiles, shadowStore, allowNote, onWrite, links, onEvidence, origins, rationales,
     failures, shadowBase, checkpointNow, writes, evidence,
@@ -268,8 +268,8 @@ export function createSubmission({ review, draft, reader, config, loopSignal, st
       replies.push(...claimFeedback.slice(0, 5));
       const unknown = [];
       for (const id of Array.isArray(args.skipped_sessions) ? args.skipped_sessions : []) {
-        if (sessions.some((item) => item.id === id)) skipped.add(id);
-        else unknown.push(String(id));
+        if (!sessions.some(item => item.id === id)) unknown.push(String(id));
+        else if (!work.has(id) && !screen(id)) replies.push('Not screened: read session ' + id + ' first.');
       }
       if (unknown.length) replies.push('Not in the offered sessions, ignored: ' + unknown.join(', '));
       await refreshUsage();

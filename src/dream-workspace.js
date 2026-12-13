@@ -9,7 +9,7 @@ import { wikiSizeProblem, wikiUsage } from './wiki.js';
 import { scanSecrets } from './secrets.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
-import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion, WIKI_CITED_MAX } from './wiki-citations.js';
+import { parseWikiCitation, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion, wikiCitations } from './wiki-citations.js';
 import { useOf } from './memory-applicability.js';
 
 const PAGE_CHARS = 8_000;
@@ -67,7 +67,7 @@ function wikiFieldsFor(args, previous, content, valid, corrections, files) {
     .map(({ memoryFile, sourceBodyHash }) => [memoryFile, sourceBodyHash]));
   const fields = {
     verified: new Date().toISOString().slice(0, 10),
-    cited: [...new Set([...keep, ...cited, ...earlier])].slice(0, WIKI_CITED_MAX),
+    cited: wikiCitations([...keep, ...cited, ...earlier]),
   };
   // Quotes are verified against the live note, even when the same draft changes that note.
   fields.citedVersions = wikiNoteSources(fields.cited).flatMap((file) => {

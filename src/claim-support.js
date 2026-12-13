@@ -37,7 +37,14 @@ const EXIT_CODE_RE = /(?:\b(?:exit(?:s|ed|ing)?(?:\s+with)?(?:\s+(?:code|status)
 const TEMPLATE_PLACEHOLDER_RE = /<[^<>\n]{1,40}>|\.{3}|…/gu;
 const EXIT_MARKER_RE = /^\[?exit(?:\s+code)?[\s:=]+(-?\d+)\]?$/iu;
 // Skip internal pointers, keeping counts, command arguments and values on the same line.
-const DOCUMENT_REFERENCE = /\bsteps? \d+(?:(?:\s*,\s*|\s+(?:and|or|to)\s+|\s*[-–]\s*)\d+)*\b|(?:见|重复|返回|回到)第?\s*\d+\s*步|第\s*\d+\s*步|(?:按|见|参考|依据|根据|回到)\s*第\s*\d+(?:\.\d+)*\s*[章节](?!点|电池)/giu;
+const words = new Intl.Segmenter('zh', { granularity: 'word' });
+const DOCUMENT_REFERENCE = /\b(?:steps?|sections?|chapters?) \d+(?:\.\d+)*(?:(?:\s*,\s*|\s+(?:and|or|to)\s+|\s*[-–]\s*)\d+)*\b|(?:见|重复|返回|回到)第?\s*\d+\s*步|第\s*\d+\s*步|(?:按|见|参考|依据|根据|回到)\s*第\s*\d+(?:\.\d+)*\s*[章节]/giu;
+
+function skipPointer(pointer, offset, input) {
+  const end = offset + pointer.length;
+  if (/[章节]$/u.test(pointer) && words.segment(input).containing(end - 1)?.segment !== pointer.at(-1)) return pointer;
+  return ' ';
+}
 
 export { normalizeForMatch };
 
@@ -72,7 +79,7 @@ export function extractValueTokens(text) {
   }
   for (const m of exits) add(`exit ${m[1]}`);
   for (const m of input.matchAll(ISO_DATE)) add(m[0]);
-  const freeNumbers = input.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').replace(DOCUMENT_REFERENCE, ' ');
+  const freeNumbers = input.replace(EXIT_CODE_RE, ' ').replace(ISO_DATE, ' ').replace(DOCUMENT_REFERENCE, skipPointer);
   // A number inside a name such as HERON-503 is checked as part of that name.
   for (const m of freeNumbers.matchAll(/\b\d{1,2}:\d{2}\b|(?<![A-Za-z][-_])\b\d+(?:\.\d+)*\b/gu)) add(m[0]);
   for (const m of input.matchAll(/"([^"\s]{1,60})"|'([^'\s]{1,60})'|「([^」\s]{1,60})」|『([^』\s]{1,60})』/gu)) {

@@ -74,7 +74,7 @@ export function currentFactsInContext(body) {
 export const SUPERSEDED_LINE_RE = /^\s*[-*]\s+Superseded:/iu;
 
 /** Heading that starts a history section; everything after it is history. */
-export const HISTORY_HEADING_RE = /^##\s+history\s*$/iu;
+export const HISTORY_HEADING_RE = /^##\s+(?:history|历史(?:记录)?)\s*$/iu;
 
 /** Host-managed verbatim tool observation appendix kept inside currentBody. */
 export const OBSERVED_EVIDENCE_HEADING_RE = /^##\s+observed\s+evidence\s*$/iu;

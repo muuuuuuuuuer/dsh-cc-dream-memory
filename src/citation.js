@@ -18,13 +18,24 @@ const MAX_QUOTE = 500;
 // An explicit one-case qualifier protects its own statement. Never discard
 // an unrelated fact elsewhere in the same turn or infer a lasting preference
 // from the absence of a qualifier.
-const SINGLE_CASE = /(?<!不|非|不是|不再)(?:仅|只)(?:对|限于?|在)?(?:本|这)一?(?:单(?!位|元|词|据)|次|轮|回|个任务|笔订单)|(?<!\bnot )\b(?:for (?:this|one) (?:order|task|run|request) only|only for this (?:order|task|run|request))\b/iu;
+const words = new Intl.Segmenter('zh', { granularity: 'word' });
+const TEMPORARY = /(?:仅|只)(?:对|限于?|在)?(?:本|这|此)一?(?:单|次|轮|回|个任务|笔订单)|\b(?:(?:only|just) for (?:this|one) (?:order|task|run|request)|for (?:this|one) (?:order|task|run|request) only|this time only)\b/giu;
+
+function explicitlyTemporary(text) {
+  for (const { index, 0: phrase } of text.matchAll(TEMPORARY)) {
+    if (/(?:不|非|不是|并非|不再|\bnot|\bnever)\s*$/iu.test(text.slice(0, index))) continue;
+    const end = index + phrase.length;
+    if (phrase.endsWith('单') && words.segment(text).containing(end - 1)?.segment !== '单') continue;
+    return true;
+  }
+  return false;
+}
 
 export function singleUseOnly(text, wanted) {
-  if (!SINGLE_CASE.test(text)) return false;
+  if (!explicitlyTemporary(text)) return false;
   const clauses = splitEvidenceClauses(text);
   const cited = wanted ? clauses.filter(part => normalizeForMatch(part).includes(wanted)) : clauses;
-  return cited.length > 0 && cited.every(part => SINGLE_CASE.test(part));
+  return cited.length > 0 && cited.every(part => explicitlyTemporary(part));
 }
 
 const MAX_OBSERVED_OUTPUT = 320;

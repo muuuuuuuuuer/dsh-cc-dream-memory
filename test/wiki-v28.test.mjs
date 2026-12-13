@@ -805,3 +805,58 @@ test('Windows Dream uses canonical names for a Wiki change and its cited note', 
   const entry = await env.pctx.store.readEntry('wiki_release.md');
   assert.deepEqual(entry.frontmatter.cited, ['project_release.md']);
 });
+
+test('legacy guide tracks a fully replaced link target even without cited', async t => {
+  const env = await dreamSetup(t);
+  const { store } = env.pctx;
+  for (const cited of [[], ['session:s1#0']]) {
+    await writePage(store, 'release', { body: 'Use ORCHID-70. See [[project_release]].', cited,
+      source: { via: 'dream-agent' }, modified: '2025-01-01T00:00:00Z', hub: true });
+    await store.writeRawEntry('project_release.md', { type: 'project', body: 'Use EMERALD-92.' });
+    const result = await env.definitions.get('memory_read').execute({ file: 'wiki_release.md' }, { sessionId: 's2', agent: { id: 's2' } });
+    assert.equal(result.wikiNeedsReview, true);
+    assert.deepEqual(result.wikiModifiedSources, ['project_release.md']);
+    assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: {} })).text, /wiki_release/);
+    assert.equal((await store.searchPage('ORCHID-70', { wikiCorrections: {} })).items.some(x => x.file === 'wiki_release.md'), false);
+  }
+});
+
+test('Wiki dependencies survive a full citation list and deletion requires review', async t => {
+  const env = await dreamSetup(t);
+  const { store } = env.pctx;
+  const sources = Array.from({ length: 20 }, (_, i) => 'project_part' + i + '.md');
+  for (const file of sources) await store.writeRawEntry(file, { type: 'project', body: USER });
+  await writePage(store, 'release', { body: 'Release rule.', cited: sources });
+  env.child(async invoke => {
+    const { version } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
+    await submit(invoke, [page({ version, body: USER + '\n[[project_release]]', citations: [noteCite('project_release.md', USER)] })]);
+  });
+  const result = await env.run();
+  assert.ok(result.ready, JSON.stringify(result));
+  await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['wiki_release.md'] });
+  const { frontmatter: fm } = await store.readEntry('wiki_release.md');
+  assert.ok(fm.cited_versions.some(line => line.startsWith('project_release.md=')));
+  for (const name of [...sources, 'project_release.md']) assert.ok(fm.cited.includes(name));
+  await store.writeRawEntry('project_release.md', { body: 'Different command.', type: 'project' });
+  assert.ok((await store.wikiModifiedSources(fm.cited, fm.cited_versions)).includes('project_release.md'));
+  await store.trashEntry(sources[0]);
+  assert.ok((await store.wikiModifiedSources(fm.cited, fm.cited_versions)).includes(sources[0]));
+});
+
+test('Dream review warns when a cited note is deleted in the same batch', async t => {
+  const env = await dreamSetup(t);
+  const file = 'project_release.md';
+  env.child(async invoke => {
+    const { version } = JSON.parse((await invoke('dream_read_note', { file })).split('\n')[0]);
+    const reply = await submit(invoke, [
+      page({ body: 'Deploy after checks. Use pnpm release for production.', citations: [noteCite(file, USER)] }),
+      { op: 'delete', file, version, citations: [cite(0, USER)] },
+    ]);
+    assert.match(reply, /WROTE wiki_release/);
+  });
+  const result = await env.run();
+  assert.equal(result.ready, true, JSON.stringify(result));
+  const proof = env.pending().proofs.find(x => x.file === 'wiki_release.md');
+  assert.match(proof.unsupportedClaims.join(' '), /project_release\.md/);
+  assert.equal(proof.requiresExplicitReview, true);
+});

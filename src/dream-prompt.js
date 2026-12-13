@@ -70,7 +70,7 @@ function sessionLine(candidate, suspects, title = '', { extractSeqs = {}, extrac
 }
 
 export async function buildDreamPrompt({
-  sessionQuery, review, draft, listed, visibleNotes, pendingTargets, policy, config, firstSeq,
+  sessionQuery, review, draft, listed, visibleNotes, pendingTargets, policy, config, firstSeq, shownDigests,
   automatic, retry, safeFocus, rules, search, toolObservations, rejected,
 }) {
   const { scope, allowWiki, allowNotes, scopeInstruction } = policy;
@@ -107,6 +107,7 @@ export async function buildDreamPrompt({
     if (page.text.length > PROMPT_INLINE_SINGLE_SESSION_CHARS) continue;
     const block = `### ${item.id} (complete digest, from_seq=${from}, last_seq=${item.bounds.lastSeq})\n${page.text}`;
     if (inlineSessionChars + block.length > PROMPT_INLINE_SESSIONS_CHARS) continue;
+    shownDigests.add(item.id);
     inlineSessionBlocks.push(block);
     inlineSessionChars += block.length + 2;
   }

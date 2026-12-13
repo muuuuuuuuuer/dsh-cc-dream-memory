@@ -572,8 +572,13 @@ export class ProjectState {
   /** Under the project lock, check the latest queue including sessions not yet eligible for settlement. */
   async hasPendingDreamEdit(sessionId, file) {
     const { dreamPending } = await this.read();
-    return dreamPending.some(batch => batch.files?.some(item => item.file === file)
-      && (batch.sessions?.includes(sessionId) || batch.reviewRecords?.some(item => item.id === sessionId)));
+    return dreamPending.some(batch => {
+      if (!batch.sessions?.includes(sessionId) && !batch.reviewRecords?.some(item => item.id === sessionId)) return false;
+      if (!file) return true;
+      const targets = [...(batch.files ?? []).map(item => item.file), ...Object.keys(batch.base ?? {}),
+        ...(batch.dependencies ?? []), ...(batch.groups ?? []).flatMap(group => group.dependencies ?? [])];
+      return targets.some(name => String(name).toLowerCase() === file.toLowerCase());
+    });
   }
 
   /**

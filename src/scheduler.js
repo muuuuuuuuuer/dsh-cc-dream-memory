@@ -20,7 +20,7 @@ import { warn } from './log.js';
 // runAutoExtract results that are not failures: nothing to read, nothing durable, or extraction off.
 const BENIGN_EXTRACT_REASONS = new Set([
   'disabled', 'learn-off', 'no-session-query', 'no-new-events', 'empty-transcript',
-  'external-tools', 'no-user-material', 'no-model', 'no-tools', 'no-writes',
+  'external-tools', 'no-user-material', 'no-model', 'no-tools', 'no-writes', 'dream-pending',
 ]);
 const EXTRACT_BACKOFF_BASE_MS = 60_000;
 const EXTRACT_BACKOFF_MAX_MS = 3_600_000;
@@ -331,7 +331,7 @@ export function registerScheduler(ctx, runtime) {
     const failures = (extractBackoff.get(sessionId)?.failures ?? 0) + 1;
     extractBackoff.delete(sessionId);
     const entry = {
-      failures,
+      failures, throughSeq: retry?.throughSeq,
       until: Date.now() + Math.min((retry?.delayMs ?? EXTRACT_BACKOFF_BASE_MS) * 2 ** (failures - 1), EXTRACT_BACKOFF_MAX_MS),
     };
     extractBackoff.set(sessionId, entry);
@@ -351,6 +351,23 @@ export function registerScheduler(ctx, runtime) {
         await maybeAutoExtract(retry.projectContext, sessionId, retry.at, retry.session, { throughSeq: retry.throughSeq, idlePass: true });
       }).catch((error) => warn('extract retry', error)));
     }, Math.max(0, entry.until - Date.now()) + 50);
+    timer.unref?.();
+    backoffTimers.set(sessionId, timer);
+  }
+
+  // A different host can settle the shadow. Poll only the queue, with one
+  // unref'ed timer per waiting session. No retry budget or model calls.
+  function waitForReview(sessionId, retry) {
+    if (disposed) return;
+    const { projectContext, at, session, throughSeq } = retry;
+    const timer = setTimeout(() => {
+      runtime.track(queueProject(projectContext, async () => {
+        if (backoffTimers.get(sessionId) !== timer) return;
+        backoffTimers.delete(sessionId);
+        if (await projectContext.state.hasPendingDreamEdit(sessionId)) return waitForReview(sessionId, retry);
+        await maybeAutoExtract(projectContext, sessionId, at, session, { throughSeq, idlePass: true });
+      }).catch(error => warn('deferred extraction', error)));
+    }, 5000);
     timer.unref?.();
     backoffTimers.set(sessionId, timer);
   }
@@ -385,7 +402,10 @@ export function registerScheduler(ctx, runtime) {
     }
     if (turnEvent && activity.get(sessionId) === turnEvent) activity.delete(sessionId);
     // Failed windows are retried with a growing delay; explicit requests skip it.
-    if (!urgent && (extractBackoff.get(sessionId)?.until ?? 0) > Date.now()) return;
+    const prior = extractBackoff.get(sessionId);
+    if (prior && prior.until <= Date.now() && (prior.throughSeq !== throughSeq || !backoffTimers.has(sessionId) && !idlePass)) {
+      noteExtractOutcome(sessionId, true);
+    } else if (!urgent && prior?.until > Date.now()) return;
     runtime.resetExtractTurns?.(sessionId);
     const state = projectContext.state;
     const retry = { projectContext, at, session, throughSeq };
@@ -408,6 +428,10 @@ export function registerScheduler(ctx, runtime) {
         const schedule = stalled && extractBackoff.has(sessionId) ? null : retry;
         noteExtractOutcome(sessionId, (result?.ok === true && !capped) || BENIGN_EXTRACT_REASONS.has(result?.reason),
           capped ? { ...retry, delayMs: config.autoExtractIdleMs || EXTRACT_BACKOFF_BASE_MS } : schedule);
+        if (result?.reason === 'dream-pending') {
+          waitForReview(sessionId, retry);
+          return;
+        }
         await state.markExtractResult({
           ok: result?.ok === true,
           reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),

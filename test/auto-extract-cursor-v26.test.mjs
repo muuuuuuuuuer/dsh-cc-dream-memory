@@ -463,3 +463,77 @@ test('extraction saves use fields only when the user said each value', async (t)
   assert.deepEqual([saved.frontmatter.env, saved.frontmatter.not_env, saved.frontmatter.run], [['staging'], ['production'], ['make deploy-stage']]);
   assert.equal(saved.frontmatter.avoid, undefined);
 });
+
+test('pending Wiki dependencies defer extraction before any model call, across filename casing', async t => {
+  const env = await extractEnv(t, [userEvent(1, 'Remember the staging port is 1888.')]);
+  const calls = scriptModel(env, () => []);
+  await env.pctx.state.enqueueDreamPending({ dir: 'draft', runId: 'hold', files: [{ file: 'wiki_ports.md' }],
+    sessions: ['s1'], base: { 'project_port.md': 'v1' }, groups: [{ files: ['wiki_ports.md'], dependencies: ['project_other.md'] }] });
+  assert.equal(await env.pctx.state.hasPendingDreamEdit('s1', 'PROJECT_PORT.md'), true);
+  assert.equal(await env.pctx.state.hasPendingDreamEdit('s1', 'project_other.md'), true);
+  assert.equal(await env.pctx.state.hasPendingDreamEdit('other', 'project_port.md'), false);
+  assert.equal((await run(env)).reason, 'dream-pending');
+  assert.equal(calls(), 0);
+  assert.equal(cursor(env), undefined);
+  await env.pctx.state.enqueueDreamPending(null);
+  await run(env);
+  assert.equal(calls(), 1);
+});
+
+test('extraction never promotes archived sections to default descriptions', async t => {
+  const text = 'Remember the new team name is Juniper.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_save', arguments: { name: 'team', type: 'project',
+    content: text + '\n\n## 历史记录\nFormer name.', citations: [{ seq: 1, quote: text }] } }] : []);
+  assert.equal((await run(env)).written, 1);
+  assert.equal((await env.pctx.store.listEntries())[0].description, text);
+});
+
+test('a new extraction window gets its own first backoff after an earlier transport failure', async t => {
+  const env = await extractEnv(t, [userEvent(1, 'Local builds use the east mirror.')], { autoExtractEveryTurns: 1 });
+  const timers = [];
+  const real = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms > 60000) timers.push(ms);
+    return real(fn, ms, ...args);
+  });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const dispose = registerScheduler(env.host, env.runtime);
+  t.after(dispose);
+  const turn = async seq => {
+    env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', seq, time: now });
+    await env.runtime.drain();
+  };
+  env.host.services.llm.stream = () => { throw Error('offline'); };
+  await turn(2);
+  now += 61000;
+  env.log.push(userEvent(3, 'Releases use the west mirror.'));
+  scriptModel(env, n => n === 1 ? [{ name: 'memory_save', arguments: { name: 'bad' } }] : []);
+  await turn(4);
+  assert.deepEqual(timers, [60050, 60050]);
+});
+
+test('a pending review wakes one deferred extraction after settlement and makes no model calls while waiting', async t => {
+  const env = await extractEnv(t, [userEvent(1, 'Our release steps changed today.')], { autoExtractEveryTurns: 1 });
+  await env.pctx.state.enqueueDreamPending({ dir: env.workspaceDir, runId: 'A', sessions: ['s1'], files: [{ file: 'project_new.md' }] });
+  const calls = scriptModel(env, () => []);
+  const timers = [];
+  const real = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 5000) timers.push(fn);
+    return real(fn, ms, ...args);
+  });
+  t.after(registerScheduler(env.host, env.runtime));
+  env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', seq: 2, time: Date.now() });
+  await env.runtime.drain();
+  assert.equal(calls(), 0);
+  timers.shift()();
+  await env.runtime.drain();
+  assert.equal(calls(), 0);
+  await env.pctx.state.enqueueDreamPending(null);
+  timers.shift()();
+  await env.runtime.drain();
+  assert.equal(calls(), 1);
+  assert.equal(cursor(env), 1);
+});

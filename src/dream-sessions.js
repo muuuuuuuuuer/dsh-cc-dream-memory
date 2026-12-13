@@ -252,6 +252,12 @@ export function createSessionReader({ readable, sessions, work }, { seenSessions
   const readThrough = new Map();
   const pendingPages = new Map();
   const skipped = new Set();
+  const shownDigests = new Set();
+  function screen(id) {
+    if (!seenSessions.has(id) && !shownDigests.has(id)) return false;
+    skipped.add(id);
+    return true;
+  }
   const firstSeq = (item) => (item.lookback ? 0 : (item.readSeq ?? -1) + 1);
   const pageKey = ({ session_id, from_seq, limit, mode }) => JSON.stringify([session_id, from_seq, limit, mode ?? 'work']);
   const effectiveReadMode = (rawMode) => (rawMode === 'dialogue' ? 'dialogue' : rawMode === 'digest' ? 'digest' : 'work');
@@ -299,11 +305,11 @@ export function createSessionReader({ readable, sessions, work }, { seenSessions
       const read = (readThrough.get(item.id) ?? -2) >= seq;
       if (!read && !skipped.has(item.id)) continue;
       work.set(item.id, { id: item.id, seq, readSeq: item.readSeq, sourceHash: sourceHash(item, seq),
-        rawSourceRead: seenSessions.has(item.id),
+        rawSourceRead: seenSessions.has(item.id), screened: !read && shownDigests.has(item.id) && !seenSessions.has(item.id),
         summary: read ? 'read to the end' : 'screened: nothing reusable' });
       settledNow.push(item.id);
     }
     return settledNow;
   };
-  return { readSession, sessionDelivered, settleReady, skipped, firstSeq };
+  return { readSession, sessionDelivered, settleReady, screen, shownDigests, firstSeq };
 }

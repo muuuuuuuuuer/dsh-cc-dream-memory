@@ -9,7 +9,7 @@ import {
   projectFor, userLayer, sessionIsolated,
 } from './tool-common.js';
 import {
-  recordExplicitVerification, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory, citedBy,
+  durationError, DURATION, recordExplicitVerification, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory, citedBy,
   quoteMismatch, recordedBody, extractionSaveProblem, learningOff, scopeNoticeFields,
   withSourceWarnings, sourcesSchema, subagentReadonly,
 } from './tool-write.js';
@@ -18,7 +18,7 @@ export function createSaveTool(runtime, config) {
   return {
     name: 'memory_save',
     description:
-      'Save a new durable fact with its evidence. Skip routine successes, secrets and repo facts.',
+      'Save lasting facts. Skip secrets, logs and repo facts.',
     parameters: {
       type: 'object',
       properties: {
@@ -27,9 +27,10 @@ export function createSaveTool(runtime, config) {
           type: 'string',
           enum: ['user', 'feedback', 'project', 'reference'],
         },
-        description: { type: 'string', description: 'One-line index summary.' },
+        description: { type: 'string', description: 'Index cue.' },
         content: { type: 'string', description: 'Markdown details.' },
-        sources: sourcesSchema('Repo-relative paths or path#symbol to track (max 10).'),
+        sources: sourcesSchema('Repo paths or path#symbol.'),
+        duration: DURATION,
         use: USE_SCHEMA,
         historical: { type: 'boolean' },
         citations: CITATIONS_SCHEMA,
@@ -54,6 +55,8 @@ export function createSaveTool(runtime, config) {
       if (isolated) return isolated;
       const learnOff = learningOff(runtime, resolved.projectContext, exec);
       if (learnOff) return learnOff;
+      const invalid = durationError(input.duration);
+      if (invalid) return invalid;
       let projectContext = resolved.projectContext;
       const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       const projectRoot = projectContext.paths?.projectRoot ?? '';
@@ -103,10 +106,10 @@ export function createSaveTool(runtime, config) {
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config, allowEntry);
         // Words the user wrote make this the current value only when the claim matches the quote.
-        const historical = cited.singleUse || Boolean(exec?.extractionEvidence) && input.historical === true
+        const historical = cited.singleUse || input.duration === 'historical' && cited.userHeld || Boolean(exec?.extractionEvidence) && input.historical === true
           && cited.userQuotes.some(({ quote }) => /\b(?:old|former|previous|historical|retired)\b|旧(?:版|的|约定|规程)|历史|已废弃/u.test(quote.toLowerCase()));
         const writeContent = input.content;
-        const hiding = input.historical === true ? statusHidingPage(undefined, 'historical') : '';
+        const hiding = input.historical === true || input.duration === 'historical' ? statusHidingPage(undefined, 'historical') : '';
         if (hiding && !historical) return { ok: false, error: 'STATUS_HIDES_PAGE', message: statusHidingMessage(hiding, false) };
         // The user's own words make this the current value; an old value the user asked to keep is historical.
         const lifecycle = historical ? { status: 'historical' } : cited.userHeld ? {} : undefined;

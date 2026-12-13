@@ -17,7 +17,7 @@ import {
   projectFor, sessionIsolated, locate,
 } from './tool-common.js';
 import {
-  recordExplicitVerification, wasVerified, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory,
+  durationError, DURATION, recordExplicitVerification, wasVerified, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory,
   citedBy, quoteMismatch, extractionCorrectionProblem, learningOff, scopeNoticeFields,
   withSourceWarnings, sourcesSchema, subagentReadonly,
 } from './tool-write.js';
@@ -44,15 +44,12 @@ function carriedHistory(existingBody, content) {
   return `${content.replace(/\s+$/u, '')}\n${missing.join('\n')}`;
 }
 
-// Preserve line order so a correction is distinct from inserting a run log.
-function addsProcedureLines(before, after) {
+// A pure insertion preserves the original prefix and suffix at any offset.
+function isInsertion(before, after) {
   if (!before || after.length <= before.length) return false;
-  const original = before.split('\n');
-  let index = 0;
-  for (const line of after.split('\n')) {
-    if (line === original[index]) index++;
-  }
-  return index === original.length;
+  let i = 0;
+  while (i < before.length && before[i] === after[i]) i++;
+  return after.endsWith(before.slice(i));
 }
 
 export function createUpdateTool(runtime, config, { readsFor, readHashKey, rememberVersion }) {
@@ -65,11 +62,12 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
       properties: {
         file: { type: 'string' },
         name: { type: 'string', description: 'Renames file and index.' },
-        content: { type: 'string', description: 'New body, or the replacement for old_text; omit to keep.' },
+        content: { type: 'string', description: 'Body or old_text replacement.' },
         old_text: { type: 'string', description: 'Exact passage to replace; kept in History.' },
-        why: { type: 'string', description: 'Procedure additions: lasting change or requested record.' },
+        why: { type: 'string', description: 'Reason for procedure addition.' },
         description: { type: 'string', description: 'New index summary.' },
         sources: sourcesSchema('Replaces sources; same rules.'),
+        duration: DURATION,
         use: { ...USE_SCHEMA, description: 'Replaces all use fields. Preserve unaffected fields.' },
         // No description: the tool schemas have a 4200 character budget, and memory_read and recall say when to use it.
         recheckSources: { type: 'boolean' },
@@ -95,6 +93,8 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
       if (isolated) return isolated;
       const learnOff = learningOff(runtime, resolved.projectContext, exec);
       if (learnOff) return learnOff;
+      const invalid = durationError(input.duration);
+      if (invalid) return invalid;
       let projectContext = resolved.projectContext;
       const projectRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       let scope = 'project';
@@ -121,6 +121,9 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         }
         const { sources, dropped: droppedSources } = await dropUnresolvedSources(projectRoot, requestedSources, existing.frontmatter?.sources ?? []);
         if (existing.frontmatter?.type === WIKI_TYPE) return { ok: false, error: 'WIKI_READONLY', message: WIKI_READONLY_MESSAGE };
+        if (input.duration === 'historical' && memoryStatusOf(existing) !== 'historical') {
+          return { ok: false, error: 'HISTORICAL_NOTE', message: 'Save history separately. Never replace a current rule with a past case.' };
+        }
         const batch = exec?.extractionEvidence && Array.isArray(input.edits) && input.edits.length > 0;
         if (exec?.extractionEvidence && memoryStatusOf(existing) === 'historical') {
           return { ok: false, error: 'HISTORICAL_NOTE', message: 'Preserve this historical note. Save the user’s current decision in a separate note.' };
@@ -216,7 +219,7 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
           && !(typeof input.why === 'string' && input.why.trim())) {
           const before = stripObservedEvidence(currentBody(existing.body));
           const after = stripObservedEvidence(currentBody(newBody));
-          if (addsProcedureLines(before, after)) {
+          if (input.duration !== 'lasting' && isInsertion(before, after)) {
             return { ok: false, written: false, error: 'PROCEDURE_APPEND', file: existing.file,
               message: 'Leave routine runs in session history. Only retry for a lasting change or requested record. Explain the change in "why" or cite the user instruction.' };
           }
@@ -258,7 +261,7 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
           : (correction?.changed ? correction.content : carriedHistory(existing.body, input.content));
         const writeContent = composed;
         // The user's own words put the new value in force, whatever the page was before.
-        let lifecycle = cited.userHeld && typeof composed === 'string' ? {} : undefined;
+        let lifecycle = input.duration === 'historical' ? { status: 'historical' } : cited.userHeld && typeof composed === 'string' ? {} : undefined;
         // The user says another note replaces this one: this one stays readable, marked superseded.
         const replacedBy = typeof input.superseded_by === 'string' ? input.superseded_by.trim() : '';
         if (replacedBy) {

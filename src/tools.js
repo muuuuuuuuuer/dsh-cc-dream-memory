@@ -154,6 +154,7 @@ export function registerTools(ctx, runtime) {
             path: typeof result?.path === 'string' ? result.path : '',
             dryRun: input?.dryRun === true,
             sessionsOffered: Number(result?.sessionsOffered) || 0,
+            sessionsScreened: Number(result?.sessionsScreened) || 0,
             sessionsRead: Number(result?.sessionsRead) || 0,
             sessionsPartial: Number(result?.sessionsPartial) || 0,
             sessionsReviewed: Number(result?.sessionsReviewed ?? 0) || 0,

@@ -2,18 +2,12 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { renameWithRetry } from './atomic-file.js';
+import { renameWithRetry, retryFile } from './atomic-file.js';
 import { withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { warn } from './log.js';
 import { isInside } from './paths.js';
 import { INDEX_NAME, CHANGELOG_NAME, CASE_INSENSITIVE_FS, memoryError, isMissing, validateFileName } from './store-format.js';
-
-/** Whether a head buffer contains the complete `---` frontmatter block. */
-export function hasCompleteFrontmatter(raw) {
-  if (!raw.startsWith('---')) return true;
-  return /\n---[ \t]*(?:\r?\n|$)/.test(raw.slice(3));
-}
 
 const writeTransaction = new AsyncLocalStorage();
 
@@ -180,9 +174,9 @@ export class StoreFiles {
     const entry = this._entryTarget(file, scope);
     if (!CASE_INSENSITIVE_FS) return entry;
     try {
-      const info = await fs.lstat(entry.target);
+      const info = await retryFile(() => fs.lstat(entry.target));
       if (info.isSymbolicLink()) return entry;
-      const actual = path.basename(await fs.realpath(entry.target));
+      const actual = path.basename(await retryFile(() => fs.realpath(entry.target)));
       // Reuse the spelling; callers still validate the original directory and target.
       if (actual !== entry.name && actual.toLowerCase() === entry.name.toLowerCase()) {
         return this._entryTarget(actual, scope);
@@ -265,7 +259,7 @@ export class StoreFiles {
   /** Read a text file, returning `undefined` when it does not exist. */
   async _readText(file) {
     try {
-      return await fs.readFile(file, 'utf8');
+      return await retryFile(() => fs.readFile(file, 'utf8'));
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;
@@ -276,7 +270,7 @@ export class StoreFiles {
   async _readSafeText(file, label = path.basename(file)) {
     let info;
     try {
-      info = await fs.lstat(file);
+      info = await retryFile(() => fs.lstat(file));
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;
@@ -286,7 +280,7 @@ export class StoreFiles {
     }
     if (!info.isFile()) return undefined;
     try {
-      return await fs.readFile(file, 'utf8');
+      return await retryFile(() => fs.readFile(file, 'utf8'));
     } catch (error) {
       if (isMissing(error)) return undefined;
       throw error;
@@ -302,7 +296,7 @@ export class StoreFiles {
   async _readContent(file) {
     let info;
     try {
-      info = await fs.lstat(file);
+      info = await retryFile(() => fs.lstat(file));
     } catch (error) {
       if (isMissing(error)) {
         this._contentCache.delete(file);
@@ -319,7 +313,7 @@ export class StoreFiles {
     if (cached?.revision === revision) return cached.raw;
     let raw;
     try {
-      raw = await fs.readFile(file, 'utf8');
+      raw = await retryFile(() => fs.readFile(file, 'utf8'));
     } catch (error) {
       if (isMissing(error)) {
         this._contentCache.delete(file);
@@ -327,40 +321,15 @@ export class StoreFiles {
       }
       throw error;
     }
-    this._contentCache.set(file, { revision, raw });
+    this._contentCache.set(file, { revision, raw, modifiedMs: info.mtimeMs });
     this.contentReads += 1;
     return raw;
-  }
-
-  /**
-   * Read only the frontmatter head of a topic file. Listing a directory needs
-   * name/description/type, not the body; reading the full file there is the
-   * hot-path waste this method removes.
-   * @param {string} file absolute path.
-   * @param {number} limit maximum bytes to read.
-   * @returns {Promise<string|undefined>}
-   */
-  async _readHead(file, limit = 8192) {
-    let handle;
-    try {
-      handle = await fs.open(file, 'r');
-      const info = await handle.stat();
-      const size = Math.min(limit, info.size);
-      const buffer = Buffer.alloc(size);
-      const { bytesRead } = await handle.read(buffer, 0, size, 0);
-      return buffer.subarray(0, bytesRead).toString('utf8');
-    } catch (error) {
-      if (isMissing(error)) return undefined;
-      throw error;
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-    }
   }
 
   /** Whether a path exists (without following a final symbolic link). */
   async _exists(file) {
     try {
-      await fs.lstat(file);
+      await retryFile(() => fs.lstat(file));
       return true;
     } catch (error) {
       if (isMissing(error)) return false;
@@ -376,7 +345,7 @@ export class StoreFiles {
     const dir = path.dirname(target);
     await fs.mkdir(dir, { recursive: true });
     try {
-      const existing = await fs.lstat(target);
+      const existing = await retryFile(() => fs.lstat(target));
       if (existing.isSymbolicLink()) {
         throw memoryError('PATH_ESCAPE', `refusing to write through symbolic link: ${path.basename(target)}`);
       }
@@ -411,7 +380,7 @@ export class StoreFiles {
   async _assertReadableFile(target, file) {
     let info;
     try {
-      info = await fs.lstat(target);
+      info = await retryFile(() => fs.lstat(target));
     } catch (error) {
       if (isMissing(error)) throw memoryError('NOT_FOUND', `memory file not found: ${file}`);
       throw error;

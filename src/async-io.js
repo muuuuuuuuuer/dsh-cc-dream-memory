@@ -4,9 +4,14 @@ import { addAbortListener } from 'node:events';
 
 export async function untilAborted(promise, signal) {
   if (!signal) return promise;
+  const pending = Promise.resolve(promise);
+  if (signal.aborted) {
+    pending.catch(() => {});
+    throw signal.reason;
+  }
   let listener;
   try {
-    return await Promise.race([promise, new Promise((_, reject) => {
+    return await Promise.race([pending, new Promise((_, reject) => {
       listener = addAbortListener(signal, () => reject(signal.reason));
     })]);
   } finally {

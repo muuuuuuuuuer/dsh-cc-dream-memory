@@ -8,7 +8,7 @@ import { isMemorySnapshot, memoryUseRules, useOf } from './memory-applicability.
 import { retrievalTokens } from './retrieval-terms.js';
 import { buildSearchIdf, buildSearchSnippets, prepareSearchQuery, scoreSearchEntry, searchSnippets, searchTokens } from './store-search.js';
 import { readMetrics } from './metrics.js';
-import { copiedWikiSources, wikiLinks, sameWikiConditions, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
+import { linkedNotes, wikiLinks, sameWikiConditions, wikiCorrectionSources, wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
 import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
 import { scanSecrets } from './secrets.js';
 import {
@@ -21,13 +21,13 @@ import {
   INDEX_LINE_MAX_CHARS, indexTags, indexLine, MOVED_TO_RE, referencedFile, INDEX_MARKERS,
   wikiIndexBody, wikiListedPages, isIndexEntryReference, orderByUsage, buildIndexHead,
 } from './store-index.js';
-import { hasCompleteFrontmatter, fileRevision, StoreFiles } from './store-files.js';
+import { retryFile } from './atomic-file.js';
+import { fileRevision, StoreFiles } from './store-files.js';
 import { mapNoteFiles } from './async-io.js';
 
 export class StoreCatalog extends StoreFiles {
   /**
-   * Metadata for one topic file, validated by stat. Default listings need the
-   * frontmatter head. Recall listings cache searchable facts for that revision.
+   * Metadata for one topic file, validated by stat. Applicability may occur anywhere in the body. Recall listings cache searchable facts for that revision.
    * @param {string} name topic file name.
    * @param {string} target absolute path.
    * @param {boolean} currentOnly exclude empty or inactive pages.
@@ -36,7 +36,7 @@ export class StoreCatalog extends StoreFiles {
   async _loadMeta(name, target, currentOnly) {
     let info;
     try {
-      info = await fs.lstat(target);
+      info = await retryFile(() => fs.lstat(target));
     } catch (error) {
       if (isMissing(error)) {
         this._metaCache.delete(name);
@@ -50,13 +50,10 @@ export class StoreCatalog extends StoreFiles {
     if (cached?.revision === revision && (!currentOnly || cached.recall !== undefined)) {
       return currentOnly ? cached.recall : cached.meta;
     }
-    let raw = currentOnly ? await this._readContent(target) : await this._readHead(target);
+    const raw = await this._readContent(target);
     if (raw === undefined) {
       this._metaCache.delete(name);
       return undefined;
-    }
-    if (!currentOnly && !hasCompleteFrontmatter(raw) && info.size > raw.length) {
-      raw = (await this._readContent(target)) ?? raw;
     }
     const parsed = parseFrontmatter(raw);
     const meta = this._entryMeta(name, parsed, raw);
@@ -65,6 +62,7 @@ export class StoreCatalog extends StoreFiles {
     if (memoryStatusOf(parsed.data) === 'historical') meta.historical = true;
     const rules = memoryUseRules(parsed.body, parsed.data);
     const useRules = Object.keys(rules).length > 0 ? rules : undefined;
+    if (rules.appliesWhen) meta.appliesWhen = rules.appliesWhen;
     if (isMemorySnapshot(useRules)) meta.snapshot = true;
     let recall;
     if (currentOnly) {
@@ -299,7 +297,7 @@ export class StoreCatalog extends StoreFiles {
       modified.set(file, entry.modified);
       if (!isCurrentPage(entry) || (limits.allowEntry && !await limits.allowEntry(entry))) return [file, ''];
       if (limits.compact && ['feedback', 'user'].includes(entry.type)) preferences.add(file);
-      if (isWikiFile(file) && limits.wikiCorrections !== undefined
+      if (isWikiFile(file)
         && await this.wikiNeedsReview(entry.cited, limits.wikiCorrections, undefined, entry.citedVersions, { sourceRoot: limits.sourceRoot, citedQuotes: entry.citedQuotes, page: entry })) return [file, ''];
       // The note keeps its own index line (name and description are what the
       // agent and the recall selector rely on); a short marker is appended.
@@ -357,19 +355,32 @@ export class StoreCatalog extends StoreFiles {
     const entries = Object.entries(expected);
     const wanted = new Set(wikiNoteSources(cited));
     const modified = [];
-    // Older Dream guides can have session citations but no baseline for
-    // copied parameters. Never stamp today's version onto a legacy page.
+    // Legacy Dream pages lack version baselines. Compare explicit targets
+    // against the last file write, including notes that no longer share any text.
     if (isWikiFile(page?.file) && (page.frontmatter ?? page).via === 'dream-agent') {
       const guide = page.frontmatter ? page : await this.readEntry(page.file);
-      const copied = await copiedWikiSources(this, guide, { newerOnly: true });
-      modified.push(...copied.keys());
+      const links = new Set([...linkedNotes(guide), ...wanted]);
+      for (const name of links) {
+        if (expected[name]) continue;
+        const target = await this.readEntry(name).catch(error => {
+          if (error.code !== 'NOT_FOUND') throw error;
+        });
+        if (target && expected[target.file]) continue;
+        const baseline = guide.modifiedMs ?? Date.parse(guide.frontmatter.modified);
+        const updated = target?.modifiedMs ?? Date.parse(target?.frontmatter.modified);
+        if (!target || !isCurrentPage(target) || !(updated <= baseline)) modified.push(target?.file ?? name);
+      }
     }
     for (const [file, version] of entries) {
       if (!wanted.has(file) || !version) continue;
       const currentHash = knownHashes?.has(file)
         ? knownHashes.get(file)
         : await this.entryBodyHash(file, 'project').catch(() => '');
-      if (!currentHash || currentHash === version) continue;
+      if (!currentHash) {
+        modified.push(file);
+        continue;
+      }
+      if (currentHash === version) continue;
       if (sameWikiConditions(version, currentHash) && await this.wikiMissingQuotes(file, citedQuotes) === 0) continue;
       modified.push(file);
     }
@@ -415,7 +426,7 @@ export class StoreCatalog extends StoreFiles {
     const data = frontmatter;
     const files = await checkSources(sourceRoot, data.sources, { expectedVersions: data.source_versions });
     // A guide can cite ordinary notes. Those notes in turn depend on repository files.
-    const modifiedCited = wikiCorrections && data.cited?.length
+    const modifiedCited = isWikiFile(page?.file) || data.cited?.length
       ? await this.wikiModifiedSources(data.cited, data.cited_versions, undefined, data.cited_quotes, page) : [];
     const wiki = modifiedCited.length > 0 || Boolean(wikiCorrections && data.cited?.length
       && await this.wikiNeedsReview(data.cited, wikiCorrections, undefined, undefined, { sourceRoot }));
@@ -435,7 +446,7 @@ export class StoreCatalog extends StoreFiles {
     const dir = this._scopeDir();
     let names;
     try {
-      names = await fs.readdir(dir);
+      names = await retryFile(() => fs.readdir(dir));
     } catch (error) {
       if (isMissing(error)) {
         this._metaCache.clear();
@@ -450,13 +461,7 @@ export class StoreCatalog extends StoreFiles {
     for (const name of this._metaCache.keys()) {
       if (!present.has(name)) this._metaCache.delete(name);
     }
-    return mapNoteFiles(noteNames, async (name) => {
-      try {
-        return await this._loadMeta(name, path.join(dir, name), currentOnly);
-      } catch {
-        return undefined;
-      }
-    });
+    return mapNoteFiles(noteNames, name => this._loadMeta(name, path.join(dir, name), currentOnly));
   }
 
   /** Build one `EntryMeta` from a parsed file. */
@@ -543,6 +548,7 @@ export class StoreCatalog extends StoreFiles {
       },
       body: parsed.body,
       raw,
+      modifiedMs: this._contentCache.get(target)?.modifiedMs,
       revision: this._contentCache.get(target)?.revision,
       bytes: byteLength(raw),
     };
@@ -790,10 +796,10 @@ export class StoreCatalog extends StoreFiles {
     const catalog = currentOnly || (typeFilter !== '' && typeFilter !== WIKI_TYPE)
       ? undefined : await this._loadMeta(WIKI_INDEX_FILE, path.join(dir, WIKI_INDEX_FILE), false).catch(() => undefined);
     const all = catalog ? [...entries, catalog] : entries;
-    const knownSources = options.wikiCorrections === undefined ? undefined : new Set(entries.map(({ file }) => file));
+    const knownSources = new Set(entries.map(({ file }) => file));
     const candidates = all.filter(({ type }) => typeFilter === '' || type === typeFilter);
     const loaded = await mapNoteFiles(candidates, async (meta) => {
-      if (knownSources && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions, { sourceRoot: options.sourceRoot, citedQuotes: meta.citedQuotes, page: meta })) return undefined;
+      if (isWikiFile(meta.file) && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions, { sourceRoot: options.sourceRoot, citedQuotes: meta.citedQuotes, page: meta })) return undefined;
       let raw;
       try {
         raw = await this._readContent(path.join(dir, meta.file));
@@ -875,7 +881,7 @@ export class StoreCatalog extends StoreFiles {
     const root = this.trashRoot;
     let names;
     try {
-      names = await fs.readdir(root);
+      names = await retryFile(() => fs.readdir(root));
     } catch (error) {
       if (isMissing(error)) return 0;
       throw error;
@@ -885,14 +891,14 @@ export class StoreCatalog extends StoreFiles {
       const batch = path.join(root, name);
       let info;
       try {
-        info = await fs.stat(batch);
+        info = await retryFile(() => fs.stat(batch));
       } catch {
         continue;
       }
       if (!info.isDirectory()) continue;
       let files;
       try {
-        files = await fs.readdir(batch);
+        files = await retryFile(() => fs.readdir(batch));
       } catch {
         continue;
       }

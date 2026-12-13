@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeJsonAtomic } from './atomic-file.js';
+import { writeJsonAtomic, retryFile } from './atomic-file.js';
 import { serialized, withFileLock } from './lock.js';
 import { warn } from './log.js';
 
@@ -67,7 +67,7 @@ export async function readMetrics(paths) {
   const file = metricsFileOf(paths);
   if (file === '') return emptyMetrics();
   try {
-    return normalizeMetrics(JSON.parse(await fs.readFile(file, 'utf8')));
+    return normalizeMetrics(JSON.parse(await retryFile(() => fs.readFile(file, 'utf8'))));
   } catch (error) {
     if (!isMissing(error) && !(error instanceof SyntaxError)) warn('read metrics', error);
     return emptyMetrics();

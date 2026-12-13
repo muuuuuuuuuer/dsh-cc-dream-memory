@@ -102,7 +102,7 @@ export async function executeDreamWorker(run, review, draft, progress, {
   });
 
   const prompt = await buildDreamPrompt({
-    sessionQuery, review, draft, listed, visibleNotes, pendingTargets, policy, config, firstSeq,
+    sessionQuery, review, draft, listed, visibleNotes, pendingTargets, policy, config, firstSeq, shownDigests: reader.shownDigests,
     automatic, retry, safeFocus, rules, search, toolObservations, rejected,
   });
   const agentPreset = await resolveDreamPreset(ctx);

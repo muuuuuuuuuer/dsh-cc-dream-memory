@@ -7,7 +7,7 @@ import { diffShadow, shadowConflicts, clearShadow, sealDreamDraft } from './drea
 import { buildDreamGroups, pendingDreams } from './dream-proposals.js';
 import { parseSourceVersions } from './sources.js';
 import { IMMEDIATE_DREAM } from './dream-trigger.js';
-import { sameWikiConditions, copiedWikiSources, WIKI_CITED_MAX } from './wiki-citations.js';
+import { sameWikiConditions, linkedNotes, wikiCitations, wikiNoteSources } from './wiki-citations.js';
 import { oneLine, parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 
 const MAX_REJECTED_PROMPT = 4;
@@ -41,17 +41,20 @@ async function refreshDraftedCitations({ store, shadowStore, pages, notes }) {
         versions[note] = drafted;
         touched = true;
       }
-      const copied = await copiedWikiSources(shadowStore, entry);
-      if (!touched && !copied.size) return;
-      // Keep note dependencies ahead of old session pointers. The complete
-      // evidence list and withdrawal checks are independent of this display cap.
+      // Only links to notes drafted together add dependencies here. An
+      // ordinary navigation link does not attest to the contents of a note.
       const prior = parsed.data.cited ?? [];
-      const cited = [...prior, ...copied.keys()];
-      if (cited.length > WIKI_CITED_MAX) {
-        cited.sort((a, b) => Number(a.startsWith('session:')) - Number(b.startsWith('session:')));
-        cited.length = WIKI_CITED_MAX;
+      const added = [];
+      for (const target of linkedNotes(entry)) {
+        if (!notes.has(target) || versions[target]) continue;
+        const version = await shadowStore.entryBodyHash(target);
+        if (version) {
+          versions[target] = version;
+          added.push(target);
+        }
       }
-      for (const [note, version] of copied) versions[note] = version;
+      if (!touched && !added.length) return;
+      const cited = wikiCitations([...prior, ...added]);
       const citedVersions = Object.entries(versions).map(([note, version]) => `${note}=${version}`);
       await shadowStore.restoreNoteBytes(file, stringifyFrontmatter({ ...parsed.data, cited, cited_versions: citedVersions }, parsed.body));
       refreshed = true;
@@ -150,6 +153,7 @@ export async function reviewDreamDraft(run, review, draft, progress, {
   const coverage = {
     sessionsOffered: activeReviewable.length,
     sessionsRead: activeReviewable.filter(({ id }) => seenSessions.has(id)).length,
+    sessionsScreened: records.filter(item => item.complete && work.get(item.id)?.screened).length,
     sessionsReviewed: records.filter((item) => item.complete).length,
     sessionsPartial: activeReviewable.filter((item) => seenSessions.has(item.id) && !records.some((record) => record.id === item.id && record.complete)).length,
   };
@@ -162,7 +166,7 @@ export async function reviewDreamDraft(run, review, draft, progress, {
     if (failures.size > 0) {
       await state.completeDreamRun({ runId, status: 'failed', skipReason: '', error: 'unfinished-writes', finishedAt: Date.now() }, settledReads);
       await state.markDreamFailed?.('unfinished-writes').catch((error) => warn('record run failure', error));
-      await save({ status: 'failed', stage: 'done', error: 'unfinished-writes', sessionsReviewed: coverage.sessionsReviewed, finishedAt: Date.now() });
+      await save({ status: 'failed', stage: 'done', error: 'unfinished-writes', ...coverage, finishedAt: Date.now() });
       await clearCheckpoint();
       return finish({ ...coverage, ok: false, error: 'unfinished-writes', usage });
     }
@@ -197,7 +201,7 @@ export async function reviewDreamDraft(run, review, draft, progress, {
     store,
     shadowStore,
     pages: [...diff.added, ...diff.changed].filter(isWikiFile),
-    notes: new Set(diff.changed.filter((file) => !isWikiFile(file))),
+    notes: new Set([...diff.added, ...diff.changed].filter((file) => !isWikiFile(file))),
   });
   if (heldClaims.size > 0 || refreshed) {
     proofs = (await citationProofs({ diff, shadowStore, baseStore: store, links, evidence }))
@@ -207,8 +211,12 @@ export async function reviewDreamDraft(run, review, draft, progress, {
   // conditions never inherit the old proof just because its words survived.
   for (const proof of proofs) {
     if (proof.action === 'removed' || !isWikiFile(proof.file)) continue;
-    const { frontmatter: page } = await shadowStore.readEntry(proof.file);
-    const stale = await shadowStore.wikiModifiedSources(page.cited, page.cited_versions, undefined, page.cited_quotes);
+    const guide = await shadowStore.readEntry(proof.file);
+    const page = guide.frontmatter;
+    const stale = await shadowStore.wikiModifiedSources(page.cited, page.cited_versions, undefined, page.cited_quotes, guide);
+    for (const name of wikiNoteSources(page.cited)) {
+      if (diff.removed.includes(name) && !stale.includes(name)) stale.push(name);
+    }
     if (!stale.length) continue;
     proof.unsupportedClaims.push(`Wiki will need review after adoption. Changed sources: ${stale.join(', ')}`);
     proof.requiresExplicitReview = true;
@@ -234,7 +242,7 @@ export async function reviewDreamDraft(run, review, draft, progress, {
   const revisions = new Map(proofs.map((item) => [item.file, item.revision]));
   const incompleteReview = coverage.sessionsReviewed < coverage.sessionsOffered;
   const outcome = { runId, status: 'ready', skipReason: failures.size > 0 ? 'unfinished-writes' : incompleteReview ? 'incomplete-review' : '',
-    error: '', finishedAt: Date.now(), counts: diff.files.length, sessionsReviewed: coverage.sessionsReviewed };
+    error: '', finishedAt: Date.now(), counts: diff.files.length, ...coverage };
   const reviewedCorrections = new Set(checked.filter(({ file }) => changedFiles.has(file)).map(({ file }) => file));
   const pendingRationales = Object.fromEntries(
     Object.entries(rationales).filter(([file, value]) => changedFiles.has(file) && typeof value === 'string' && value !== ''),

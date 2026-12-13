@@ -18,7 +18,7 @@ import { committedCorrectionEvidence, correctionCovered, historicalRequest } fro
 import { resolveModel, describeLlmError, resolveBackgroundReasoningEffort } from './llm-call.js';
 import { buildSessionTranscript, chunkTranscript } from './dream-session-text.js';
 import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.js';
-import { isCurrentPage, normalizeForMatch } from './memory-body.js';
+import { currentBody, isCurrentPage, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
 import { oneLine } from './frontmatter.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { rankForQuery, recallManifest } from './recall-candidates.js';
@@ -108,7 +108,7 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, ex
   if (call.name === 'memory_save') {
     exec = execFor(agent, sessionId, true);
     args.name = oneLine(args.name, NAME_MAX);
-    args.description = oneLine(args.description || args.content, DESCRIPTION_MAX);
+    args.description = oneLine(args.description || stripObservedEvidence(currentBody(args.content)), DESCRIPTION_MAX);
     args.content = String(args.content ?? '');
     // Refuse instead of cutting: a cut note saves fine and the tail is lost
     // without anyone knowing. The model gets the reason and can retry.
@@ -283,6 +283,9 @@ async function extractWindow({ ctx, runtime, pctx, sessionId, agent, trigger = '
     return { ok: true, reason: 'already-committed', written: 0, maxSeq };
   }
 
+  // The model can propose either a save or an update. Defer this session
+  // before paying for inference, then recheck under the write lock below.
+  if (await pctx?.state?.hasPendingDreamEdit?.(sessionId)) return { ok: false, reason: 'dream-pending' };
   const model = resolveModel(hostCtx, {
     provider: config.recallProvider,
     model: config.recallModel,
@@ -416,8 +419,7 @@ ${userIndexText.slice(0, 2_000)}
             controller.signal.throwIfAborted();
             // A queued extraction can outlive Dream's lock. Defer only overlapping
             // work from the reviewed sessions so newer corrections stay live.
-            if (call.name === 'memory_update' && !String(call.arguments.file).trim().startsWith('user/')
-                && await pctx.state.hasPendingDreamEdit(sessionId, key)) {
+            if (await pctx.state.hasPendingDreamEdit(sessionId)) {
               controller.abort('dream-pending');
               return { ok: false, error: 'dream-pending' };
             }

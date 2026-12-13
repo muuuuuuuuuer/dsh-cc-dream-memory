@@ -1,4 +1,4 @@
-import { currentBody, currentFactLines, memoryBodyLines, stripObservedEvidence } from './memory-body.js';
+import { currentBody, memoryBodyLines } from './memory-body.js';
 import { isMemoryNoteFile, isWikiName } from './store-format.js';
 import { isUserLayerFile } from './user-layer.js';
 import { memoryUseRules } from './memory-applicability.js';
@@ -55,28 +55,15 @@ export function wikiLinks(body) {
   return [...targets];
 }
 
-// A link alone is navigation. Only an active fact copied verbatim from an
-// ordinary note establishes a version dependency. Never use this as proof.
-function factTexts(body) {
-  return currentFactLines(stripObservedEvidence(body)).filter(fact => !fact.fenced)
-    .map(({ text, heading }) => heading ? text.slice(heading.length + 3) : text);
+// Keep every note dependency. Only historical session pointers share the
+// remaining display budget. Their full provenance lives in evidence_sessions.
+export function wikiCitations(sources) {
+  const unique = [...new Set(sources)];
+  let slots = WIKI_CITED_MAX - unique.filter(s => parseWikiCitation(s).kind === 'note').length;
+  return unique.filter(s => parseWikiCitation(s).kind === 'note' || slots-- > 0);
 }
 
-export async function copiedWikiSources(store, page, { newerOnly = false } = {}) {
-  const cited = new Set(wikiNoteSources(page.frontmatter.cited));
-  const facts = new Set(factTexts(page.body));
-  const versions = new Map();
-  for (const target of wikiLinks(page.body)) {
-    const file = target.replace(/\.md$/iu, '') + '.md';
-    if (!isMemoryNoteFile(file) || isWikiName(file) || isUserLayerFile(file) || cited.has(file)) continue;
-    const note = await store.readEntry(file).catch(error => {
-      if (error.code !== 'NOT_FOUND') throw error;
-    });
-    if (!note || cited.has(note.file) || versions.has(note.file)) continue;
-    if (newerOnly && !(Date.parse(note.frontmatter.modified) > Date.parse(page.frontmatter.modified))) continue;
-    if (factTexts(note.body).some(text => facts.has(text))) {
-      versions.set(note.file, wikiSourceVersion(note.body, note.frontmatter));
-    }
-  }
-  return versions;
+export function linkedNotes(page) {
+  return wikiLinks(page.body).map(target => target.replace(/\.md$/iu, '') + '.md')
+    .filter(file => isMemoryNoteFile(file) && !isWikiName(file) && !isUserLayerFile(file));
 }

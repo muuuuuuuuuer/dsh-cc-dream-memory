@@ -4,22 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { serialized, withFileLock } from './lock.js';
 
-const RETRY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function readFileWithRetry(file) {
-  let lastError;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      return await fs.readFile(file, 'utf8');
-    } catch (error) {
-      lastError = error;
-      if (!RETRY_CODES.has(error?.code) || attempt === 4) throw error;
-      await sleep(20 * (attempt + 1));
-    }
-  }
-  throw lastError;
-}
+import { retryFile } from './atomic-file.js';
 
 // A dot file, so the memory folder a user opens or copies holds only notes.
 export const LEDGER_FILE = '.verification.json';
@@ -39,7 +24,7 @@ export function isFieldRecord(record) {
 async function parseLedgerFile(store, scope, { strict = false } = {}) {
   let parsed;
   try {
-    parsed = JSON.parse(await readFileWithRetry(ledgerPath(store, scope)));
+    parsed = JSON.parse(await retryFile(() => fs.readFile(ledgerPath(store, scope), 'utf8')));
   } catch (error) {
     if (strict && error?.code !== 'ENOENT') throw error;
     return { version: LEDGER_VERSION, entries: {} };

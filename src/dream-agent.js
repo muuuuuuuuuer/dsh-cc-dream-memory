@@ -405,7 +405,7 @@ export class DreamAgent {
         const incomplete = coverage.sessionsReviewed < coverage.sessionsOffered;
         const skipReason = incomplete ? 'incomplete-review' : 'nothing-new';
         const summary = incomplete ? 'stopped before finishing session review' : 'nothing to change';
-        const outcome = { runId, status: 'done', skipReason, finishedAt: Date.now(), sessionsReviewed: coverage.sessionsReviewed };
+        const outcome = { runId, status: 'done', skipReason, finishedAt: Date.now(), ...coverage };
         await state.completeDreamRun({ ...outcome, error: '' }, records, incomplete ? [] : checked);
         if (!incomplete) await state.markRecallOutcomesReviewed?.(checked).catch((error) => warn('mark recall outcomes reviewed', error));
         if (automatic && !incomplete && checked.length > 0) {
@@ -459,7 +459,7 @@ export class DreamAgent {
           loopSignal.throwIfAborted();
           await save({ turns: 0, input: { sessions: settled.map(({ id }) => ({ id })), memoryFiles: 0 } });
           ran = true;
-          return await finishNoChanges({ sessionsOffered: settled.length, sessionsReviewed: settled.length, sessionsRead: 0, sessionsPartial: 0 },
+          return await finishNoChanges({ sessionsOffered: settled.length, sessionsReviewed: settled.length, sessionsRead: 0, sessionsScreened: 0, sessionsPartial: 0 },
             emptySessions.map(({ hasNewEvents, ...record }) => record));
         }
         if (!publishCheckpoint && !delegation) {

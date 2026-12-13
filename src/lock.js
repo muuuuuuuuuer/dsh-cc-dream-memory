@@ -6,6 +6,7 @@
  * reclaimed. If contention cannot be resolved the operation still runs
  * best-effort so a dead process can never wedge memory writes forever.
  */
+import { retryFile } from './atomic-file.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -66,7 +67,7 @@ export async function withFileLock(file, fn, options = {}) {
         }
         handle = null;
         try {
-          await fs.unlink(file);
+          await retryFile(() => fs.unlink(file));
         } catch {
           /* lock already gone */
         }
@@ -117,7 +118,7 @@ export async function withFileLock(file, fn, options = {}) {
         /* already closed */
       }
       try {
-        await fs.unlink(file);
+        await retryFile(() => fs.unlink(file));
       } catch {
         /* lock already reclaimed */
       }
@@ -135,9 +136,9 @@ async function reclaimDeadLock(file, ttlMs) {
   if (!await stale()) return false;
   return withFileLock(`${file}.reclaim`, async () => {
     if (!await stale()) return false;
-    await fs.unlink(file);
+    await retryFile(() => fs.unlink(file));
     return true;
-  }, { waitMs: 0, strict: true, allowAgeReclaim: true });
+  }, { waitMs: 0, strict: true });
 }
 
 /** Serialize age-based stale recovery for callers that do not set `reclaimDeadOwner`. */
@@ -153,7 +154,7 @@ async function reclaimStaleLock(file, ttlMs) {
   // Reclaim locks are themselves reclaimed purely by age so a dead reclaimer cannot wedge recovery.
   if (file.endsWith('.reclaim')) {
     try {
-      await fs.unlink(file);
+      await retryFile(() => fs.unlink(file));
       return true;
     } catch {
       return false;
@@ -161,7 +162,7 @@ async function reclaimStaleLock(file, ttlMs) {
   }
   return withFileLock(`${file}.reclaim`, async () => {
     if (!await stale()) return false;
-    await fs.unlink(file);
+    await retryFile(() => fs.unlink(file));
     return true;
   }, { waitMs: 0, strict: true });
 }
