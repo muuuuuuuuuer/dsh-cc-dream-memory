@@ -8,7 +8,7 @@
 
 import { USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { randomUUID } from 'node:crypto';
-import { untilAborted } from './dream-transcript.js';
+import { untilAborted } from './async-io.js';
 
 /** Fallback preset when the host does not mount the lighter `minimal` preset. */
 export const DREAM_CHILD_PRESET = 'standard';
@@ -80,8 +80,8 @@ const submitSchema = {
               kind: { type: 'string', enum: USE_KINDS },
               env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Explicit applicability limits. Omit when only the environment of past runs is known.' },
               not_env: { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS }, description: 'Environments it must not be used in.' },
-              run: { type: 'array', items: { type: 'string' }, description: 'Reusable actions only. Omit optional lookups and case-specific examples. Use exact commands or "<tool> <action>".' },
-              lookup: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Optional. For each recurring uncertainty give its trigger, missing fact and the source that can answer it.' },
+              run: { type: 'array', items: { type: 'string' }, description: 'Required every time, even with all inputs known. Exact commands or "<tool> <action>". Omit uncertain steps.' },
+              lookup: { type: 'array', maxItems: 3, items: { type: 'string' }, description: 'Optional. Name the missing decision-changing fact, its trigger and a source that supplies it. Skip resolved exceptions.' },
               verify: { type: 'array', items: { type: 'string' }, description: 'Outcome checks after the action, in the same form.' },
               edit: { type: 'array', items: { type: 'string' }, description: 'Repo-relative files the remedy changes.' },
               avoid: { type: 'array', items: { type: 'string' }, description: 'Commands the user ruled out, as they wrote them. Leave out unless the user said so.' },

@@ -1,13 +1,16 @@
 /**
  * Dream run records.
  *
- * A run is a directory under `<project>/.dreams/<runId>/`. The manifest is
+ * A run is a directory under `<project>/.dreams/<runId>/`. The manifest
  * records the run's progress and outcome. A separate checkpoint keeps the
  * session ranges and draft work needed to resume an interrupted run.
  */
+import { writeJsonAtomic } from './atomic-file.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+
+export { writeJsonAtomic } from './atomic-file.js';
 
 function stamp(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace(/:/g, '-');
@@ -79,30 +82,6 @@ export async function reconcileRunOutcomes(paths, state) {
       await writeRunManifest(dir, { ...manifest, ...outcome, stage: 'done' });
     }
     if (hasCheckpoint) await clearRunCheckpoint(dir);
-  }
-}
-
-export async function writeJsonAtomic(file, value) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  // Unique per call: several units can finish in the same millisecond, and a
-  // shared temp name would make one rename fail with ENOENT after the other
-  // already moved the file away.
-  const tmp = `${file}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
-  await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  // Windows refuses to rename onto a file another reader has open. Status polls
-  // read the manifest constantly, so retry briefly instead of losing an update.
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await fs.rename(tmp, file);
-      return;
-    } catch (error) {
-      const transient = error?.code === 'EPERM' || error?.code === 'EBUSY' || error?.code === 'EACCES';
-      if (!transient || attempt >= 24) {
-        await fs.rm(tmp, { force: true }).catch(() => {});
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(20 * (attempt + 1), 150)));
-    }
   }
 }
 
@@ -250,4 +229,15 @@ export async function listSwitches(paths) {
     }
   }
   return metas.sort((left, right) => (Number(right.appliedAt) || 0) - (Number(left.appliedAt) || 0));
+}
+
+/** Total tokens of one usage object (falls back to input+output). */
+export function totalTokensOf(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const total = Number(usage.totalTokens);
+  if (Number.isFinite(total) && total >= 0) return total;
+  const input = Number(usage.inputTokens);
+  const output = Number(usage.outputTokens);
+  if (Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0) return input + output;
+  return null;
 }

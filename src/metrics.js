@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeJsonAtomic } from './dream-run.js';
+import { writeJsonAtomic } from './atomic-file.js';
 import { serialized, withFileLock } from './lock.js';
 import { warn } from './log.js';
 

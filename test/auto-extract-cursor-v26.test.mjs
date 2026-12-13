@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
 import { runAutoExtract } from '../src/auto-extract.js';
+import { registerScheduler } from '../src/scheduler.js';
 import { withFileLock } from '../src/lock.js';
 import { correctionCovered } from '../src/correction-coverage.js';
 
@@ -50,6 +51,40 @@ function scriptModel(env, reply) {
 const run = (env) => runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1', agent: { id: 's1' } });
 const cursor = (env) => env.pctx.state.snapshot().extractSeqs?.s1;
 
+test('a stalled write gets one idle retry and stays available to the next turn', async t => {
+  const env = await extractEnv(t, [userEvent(1, 'The staging server uses port 4211.')], { autoExtractEveryTurns: 1 });
+  const calls = scriptModel(env, n => n < 5 && n % 2 ? [{ name: 'memory_save', arguments: { name: 'port' } }] : []);
+  const timers = [];
+  const original = globalThis.setTimeout;
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const timer = original(fn, ms, ...args);
+    if (ms > 60_000) timers.push({ fn, ms });
+    return timer;
+  };
+  const dispose = registerScheduler(env.host, env.runtime);
+  t.after(() => { globalThis.setTimeout = original; Date.now = realNow; dispose(); });
+  const turn = async () => {
+    env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: clock });
+    await env.runtime.drain();
+  };
+  await turn();
+  assert.equal(calls(), 2);
+  const retry = timers.shift();
+  clock += retry.ms;
+  retry.fn();
+  await env.runtime.drain();
+  assert.equal(calls(), 4);
+  assert.equal(cursor(env), undefined);
+  assert.equal(timers.length, 0);
+  clock += 121_000;
+  await turn();
+  assert.equal(calls(), 5);
+  assert.equal(cursor(env), 1);
+});
+
 test('a single-use override advances the cursor without becoming a standing rule', async (t) => {
   const env = await extractEnv(t, [userEvent(1, '端口 B6X、墨表 P12，只对本单生效，不改变常设线路。'),
     userEvent(2, 'Use cobalt for this order only.')]);
@@ -73,6 +108,27 @@ test('a temporary instruction cannot hide an unrelated fact in the same user tur
   const note = await env.pctx.store.readEntry(entry.file);
   assert.equal(note.body.trim(), fact);
   assert.doesNotMatch(note.raw, /B31/);
+});
+
+test('one-order exceptions in multi-sentence requests never seed current snapshots', async t => {
+  for (const quote of ['仅本单借用端口 B31，墨表和印章不变，不改今后规则', '仅本单特批印章 T96，明天起恢复原规则', '仅本单，借用端口 B31']) {
+    const env = await extractEnv(t, [userEvent(1, '请交付。' + quote + '。请简报。')]);
+    scriptModel(env, n => n === 1 ? [{ name: 'memory_save', arguments: { name: 'exception', type: 'project',
+      description: quote, content: quote, use: { kind: 'snapshot' }, citations: [{ seq: 1, quote: quote.includes('，借用') ? '借用端口 B31' : quote }] } }] : []);
+    const result = await run(env);
+    assert.equal(cursor(env), 1, JSON.stringify(result));
+    assert.equal(result.reason, 'no-writes');
+    assert.deepEqual(await env.pctx.store.listEntries(), []);
+    assert.equal((await env.pctx.store.listEntries('project', { currentOnly: true })).length, 0, quote);
+    assert.doesNotMatch((await env.pctx.store.injectedIndex('project', {})).text, /B31|T96/);
+  }
+});
+
+test('negated single-use qualifiers keep permanent instructions eligible', async t => {
+  const env = await extractEnv(t, [userEvent(1, '不只本单生效，以后都用 B31。')]);
+  const calls = scriptModel(env, () => []);
+  await run(env);
+  assert.ok(calls() > 0);
 });
 
 test('a competing host lock leaves extraction retryable without writing through Dream', async (t) => {
@@ -216,6 +272,32 @@ test('a note changed after preloading is still version guarded', async (t) => {
   assert.equal(cursor(env), undefined);
 });
 
+test('a late extraction waits for review of the same session and file, then retries', async t => {
+  const text = 'From now on the staging route is snow-v3.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'staging route', type: 'project', content: 'Staging route: snow-v1.' });
+  const pending = { dir: 'draft', runId: 'review', files: [{ file }], reviewRecords: [{ id: 's1' }] };
+  const extract = () => {
+    scriptModel(env, call => call === 1 ? [{ name: 'memory_update', arguments: {
+      file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: 'Staging route: snow-v1.', content: 'Staging route: snow-v3.' }],
+    } }] : []);
+    return run(env);
+  };
+  await env.pctx.state.enqueueDreamPending(pending);
+  assert.equal((await extract()).reason, 'dream-pending');
+  assert.equal(cursor(env), undefined);
+  assert.match((await env.pctx.store.readEntry(file)).body, /snow-v1/);
+  // Day 25: a pending batch may have no settled reads yet.
+  await env.pctx.state.enqueueDreamPending({ ...pending, sessions: ['s1'], reviewRecords: [] });
+  assert.equal((await extract()).reason, 'dream-pending');
+  assert.equal(cursor(env), undefined);
+  assert.match((await env.pctx.store.readEntry(file)).body, /snow-v1/);
+  await env.pctx.state.enqueueDreamPending({ ...pending, reviewRecords: [{ id: 'other' }] });
+  assert.equal((await extract()).written, 1);
+  assert.equal(cursor(env), 1);
+});
+
 test('only unresolved explicit extraction gets two additional tool rounds', async (t) => {
   for (const [text, count] of [['The release path has several settings.', 5], ['Correction: staging route is snow-v3.', 7]]) {
     const env = await extractEnv(t, [userEvent(1, text)]);
@@ -329,6 +411,22 @@ test('a backlog longer than the budget is read oldest-first, without losing its 
     assert.ok(seen.some((prompt) => prompt.includes(marker)), `${marker} was never shown to the extractor`);
   }
   assert.equal(cursor(env), 3);
+});
+
+test('moving old evidence to History never promotes it to the current index', async t => {
+  const text = 'The current import tag is green, replacing blue.';
+  const env = await extractEnv(t, [userEvent(1, text)]);
+  const { file } = await env.pctx.store.saveEntry({ name: 'import steps', type: 'project',
+    description: 'Import steps', content: 'Check access.\n\n## Observed Evidence\nUsed blue.' });
+  scriptModel(env, call => call === 1 ? [{ name: 'memory_read', arguments: { file } }] : call === 2 ? [{
+    name: 'memory_update', arguments: { file, citations: [{ seq: 1, quote: text }],
+      edits: [{ old_text: '## Observed Evidence\nUsed blue.', content: '## History\nUsed blue before green.' }] },
+  }] : []);
+  const result = await run(env);
+  assert.equal(result.written, 1, JSON.stringify(result));
+  const note = await env.pctx.store.readEntry(file);
+  assert.match(note.body, /Used blue before green/);
+  assert.equal(note.frontmatter.description, 'Import steps');
 });
 
 test('an extractor edit that only adds text keeps the index summary', async (t) => {

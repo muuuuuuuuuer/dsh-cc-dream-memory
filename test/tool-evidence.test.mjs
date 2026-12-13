@@ -108,8 +108,9 @@ test('explicit history supports one keyword and scoped, revocable evidence reads
   hostSessions(env, [source, other, inherited]);
   const read = file => definitions.get('memory_read').execute({ file }, exec);
   const hits = await definitions.get('memory_search').execute({ query: 'quartz', history: true }, exec);
-  assert.match(hits.history, /origin#2/u);
-  const found = await read('origin#2');
+  const args = JSON.parse(hits.history.split(' ').find(token => token.startsWith('{"file":')));
+  assert.deepEqual(args, { file: 'origin#2' });
+  const found = await definitions.get('memory_read').execute(args, exec);
   assert.match(found.evidence.output, /receipt quartz/u);
   assert.equal(found.evidence.command, 'archive compile');
   for (const ref of ['fork#2', 'other#2', 'origin#1', '../origin#2', 'origin#9999']) {

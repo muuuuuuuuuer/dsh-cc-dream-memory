@@ -1,0 +1,150 @@
+/** Dream review actions and their display data. */
+
+import { listSwitches } from './dream-run.js';
+import { bodyLineChanges } from './claim-support.js';
+import { shadowPathsOf } from './dream-shadow.js';
+import { mergeIndexText } from './store-publication.js';
+import { pendingDreamTarget } from './dream-proposals.js';
+import { MemoryStore } from './store.js';
+import { memoryHash } from './memory-version.js';
+import { coded, evidenceForFile, lossless, requireStore } from './status-common.js';
+
+export function createDreamService(rt) {
+  async function dreamDiff(pctx, runId, file) {
+    const store = requireStore(pctx);
+    await pctx.state.read?.();
+    const target = runId && pendingDreamTarget(pctx.state.snapshot(), runId);
+    if (!target) {
+      throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
+    }
+    const { batch: pending, group } = target;
+    const change = pending.files?.find((item) => item.file === file);
+    if (file !== 'MEMORY.md' && (!change || (group && !group.files.includes(file)))) {
+      throw coded('no-file', 'This file is not part of the pending Dream.');
+    }
+    const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, pending.dir), getConfig: () => rt.config });
+    const raw = async (from) => (await from.readEntry(file, 'project')).raw;
+    const [before, draft] = await Promise.all(file === 'MEMORY.md'
+      ? [store.indexText('project'), copy.indexText('project')]
+      : [change.action === 'added' ? '' : raw(store).catch((error) => {
+        if (error?.code !== 'NOT_FOUND') throw error;
+        return '';
+      }), change.action === 'removed' ? '' : raw(copy)]);
+    const after = file === 'MEMORY.md' && pending.groups?.length
+      ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file)))
+      : draft;
+    const proof = (pending.proofs ?? []).find((item) => item.file === file);
+    if (pending.groups?.length && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
+      throw coded('stale-dream', 'The reviewed draft changed. Refresh the Memory page.');
+    }
+    await pctx.state.read?.();
+    if (!pendingDreamTarget(pctx.state.snapshot(), runId)) {
+      throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
+    }
+    return {
+      before,
+      after,
+      ...(pending.rationales?.[file] ? { rationale: pending.rationales[file] } : {}),
+      evidence: evidenceForFile(pending.evidence, file),
+      unsupportedClaims: proof?.unsupportedClaims ?? [],
+      heldClaims: proof?.heldClaims ?? [],
+      claimReviews: proof?.claimReviews ?? [],
+      highImpact: proof?.highImpact === true,
+      impactKinds: proof?.impactKinds ?? [],
+      ...bodyLineChanges(before, after),
+    };
+  }
+
+  /**
+   * Dream switches (newest first). Only the newest one not undone yet can be
+   * undone, because undo always reverts that one.
+   * @param {object} pctx
+   */
+  async function dreamHistory(pctx) {
+    const switches = await listSwitches(pctx.paths);
+    const target = switches.find((meta) => meta.undone !== true);
+    const items = switches.map((meta) => {
+      const allFiles = Array.isArray(meta.files) ? meta.files : [];
+      return {
+        ts: meta.batch,
+        appliedAt: Number(meta.appliedAt) || 0,
+        summary: typeof meta.summary === 'string' ? meta.summary : '',
+        files: allFiles,
+        ops: allFiles.length,
+        undoable: meta === target,
+        undone: meta.undone === true,
+      };
+    });
+    return { ok: true, items };
+  }
+
+  /**
+   * Dispatch one dream action. `start` launches a background run and returns
+   * its id; `run` launches the same way and waits for the result.
+   * @param {object} pctx
+   * @param {{agent?:object,sessionId?:string,action?:string,runId?:string,
+   *   trigger?:string,reason?:string,focus?:string,noSessions?:boolean,
+   *   reject?:string[]}} [options]
+   */
+  async function dream(pctx, options = {}) {
+    const action = String(options.action ?? 'start').toLowerCase();
+    const agent = options.agent ?? pctx?.agent;
+    const runId = String(options.runId ?? '');
+    const launch = {
+      agent,
+      sessionId: options.sessionId,
+      force: true,
+      trigger: options.trigger || 'manual',
+      reason: options.reason || '',
+      focus: typeof options.focus === 'string' ? options.focus : '',
+      noSessions: options.noSessions === true,
+    };
+    /** A started run's `done` promise stays in-process. */
+    const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
+    switch (action) {
+      case 'estimate':
+        return { ok: true, result: lossless(await rt.estimateDream(pctx, { noSessions: launch.noSessions })) };
+      case 'start':
+      case 'run': {
+        const started = await rt.startDream(pctx, launch);
+        if (action === 'run' && started.done) return { ok: true, result: lossless(await started.done) };
+        return launched(started);
+      }
+      case 'resume': {
+        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true });
+        if (options.wait === true && started.done) return { ok: true, result: lossless(await started.done) };
+        return launched(started);
+      }
+      case 'status':
+        return { ok: true, result: lossless(await rt.dreamRun(pctx, runId)) };
+      case 'cancel':
+        return { ok: true, result: lossless(await rt.cancelDreamRun(pctx, runId)) };
+      case 'switch': {
+        const files = (value) => (Array.isArray(value) ? value.filter((file) => typeof file === 'string') : []);
+        const reject = files(options.reject);
+        const result = await rt.switchDream({ pctx, agent, reject, defer: files(options.defer), confirm: files(options.confirm), runId });
+        return { ok: true, result: lossless(result) };
+      }
+      case 'discard':
+        return { ok: true, result: lossless(await rt.discardDream({ pctx, agent, runId })) };
+      case 'undo': {
+        // The user's own latest correction comes back first; Dream's batch is the next undo.
+        const correction = await pctx.state?.takeUserCorrection?.();
+        if (correction) {
+          const restored = [];
+          for (const { file, hash } of correction.files) {
+            if (await pctx.store.restoreFromHistory(file, { expectedHash: hash }).catch(() => false)) restored.push(file);
+          }
+          if (restored.length) await rt.invalidateMemory(pctx, 'correction-undo');
+          return { ok: true, result: { ok: restored.length > 0, correction: restored, ...(restored.length === 0 ? { error: 'correction-changed-since' } : {}) } };
+        }
+        const result = await rt.undoLastDream(pctx, { agent });
+        return { ok: true, result: lossless(result) };
+      }
+      default:
+        throw coded('unknown-action', `unknown dream action: ${action}`);
+    }
+  }
+
+  return { dream, dreamHistory, dreamDiff };
+}

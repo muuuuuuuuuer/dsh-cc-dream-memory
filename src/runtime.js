@@ -12,9 +12,10 @@ import fsSync from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
 import { resolveIdentity } from './identity.js';
-import { MemoryStore, renameWithRetry } from './store.js';
+import { renameWithRetry } from './atomic-file.js';
+import { MemoryStore } from './store.js';
 import { DreamEngine } from './dream.js';
-import { dreamSwitchJournalPath, recoverDreamSwitch } from './dream-shadow.js';
+import { dreamSwitchJournalPath, recoverDreamSwitch } from './store-publication.js';
 import { DreamAgent } from './dream-agent.js';
 import { SubagentTracker } from './dream-subagent.js';
 import { isDelegated } from './session-kind.js';
@@ -300,7 +301,7 @@ export class MemoryRuntime {
     const maxChars = Number(this.config.rulesMaxChars) || 8000;
     await saveRulesFile(file, text, { maxChars });
     await this._auditRulesChange(projectContext, scope, text, options.source || 'api');
-    this.invalidateAllInjections("rules");
+    await this.invalidateMemory(projectContext, 'rules', scope === 'global' ? 'user' : 'project');
     return this.rulesFor(projectContext);
   }
 
@@ -323,15 +324,14 @@ export class MemoryRuntime {
   invalidateAllInjections(reason = "config") {
     const notified = new Set(this.bySession.keys());
     const updates = [...notified].map((sessionId) => this.invalidateInjection(sessionId, reason));
-    for (const listener of [...this.listeners]) {
-      try {
-        const update = listener({ all: true, reason, notified });
-        if (update) updates.push(update);
-      } catch (error) {
-        warn('invalidate listener', error);
-      }
-    }
+    updates.push(this.#notify({ all: true, reason, notified }));
     return Promise.allSettled(updates);
+  }
+
+  /** A project owns one store across its worktrees, even when the session cache evicts an agent. */
+  invalidateMemory(project, reason, scope = 'project') {
+    if (scope === 'user') return this.invalidateAllInjections(reason);
+    return this.#notify({ projectStore: project.store, reason });
   }
 
   /** Drop every cached reference for one disposed session (v12 leak fix). */
@@ -742,10 +742,14 @@ export class MemoryRuntime {
 
   /** Notify prompt-cache owners that one session's memory changed. */
   invalidateInjection(sessionId, reason = "memory-write") {
+    return this.#notify({ sessionId, agent: this.bySession.get(sessionId)?.agent, reason });
+  }
+
+  #notify(event) {
     const updates = [];
     for (const listener of [...this.listeners]) {
       try {
-        const update = listener({ sessionId, agent: this.bySession.get(sessionId)?.agent, reason });
+        const update = listener(event);
         if (update) updates.push(update);
       } catch (error) {
         warn('invalidate listener', error);
@@ -836,14 +840,8 @@ export class MemoryRuntime {
     const projectContext = pctx ?? (agent ? await this.forAgent(agent) : undefined);
     if (!projectContext) return { ok: false, error: 'no-project' };
     try {
-      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, agent: agent ?? projectContext.agent, reject, defer, confirm, runId });
-      if (result?.ok === true) {
-        try {
-          this.invalidateAllInjections('dream-switch');
-        } catch {
-          /* cache refresh is best-effort */
-        }
-      }
+      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, reject, defer, confirm, runId });
+      if ((result.ok && result.counts) || result.partial) await this.invalidateMemory(projectContext, 'dream-switch');
       return result;
     } catch (error) {
       warn('switchDream', error);
@@ -874,7 +872,7 @@ export class MemoryRuntime {
    */
   async undoLastDream(projectContextOrAgent, options = {}) {
     let projectContext = projectContextOrAgent;
-    let agent = options.agent;
+    const agent = options.agent;
     const looksLikeContext =
       projectContext
       && typeof projectContext === 'object'
@@ -883,16 +881,11 @@ export class MemoryRuntime {
     if (!looksLikeContext) {
       const targetAgent = agent ?? projectContextOrAgent;
       projectContext = targetAgent ? await this.forAgent(targetAgent) : undefined;
-      agent = targetAgent;
     }
     if (!projectContext) return { ok: false, error: 'no-project' };
     try {
-      const result = await this.#dreamEngine.undoLastDream({ pctx: projectContext, agent: agent ?? projectContext.agent });
-      try {
-        this.invalidateAllInjections('undo');
-      } catch {
-        /* cache refresh is best-effort */
-      }
+      const result = await this.#dreamEngine.undoLastDream({ pctx: projectContext });
+      if (result.ok || result.partial) await this.invalidateMemory(projectContext, 'dream-undo');
       return result;
     } catch (error) {
       warn('undoLastDream', error);

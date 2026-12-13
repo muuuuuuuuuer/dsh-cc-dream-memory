@@ -7,18 +7,18 @@
  * context) or in a note, and who said it. Whether a note follows from its
  * quote is the model's call.
  */
-import { normalizeForMatch, splitEvidenceClauses } from './dream-evidence.js';
-import { contentToText, editedPaths, isMemoryToolName, localDate, looksPasted, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { normalizeForMatch, splitEvidenceClauses } from './claim-support.js';
+import { contentToText, editedPaths, isMemoryToolName, localDate, looksPasted, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
-import { isWikiName } from './store.js';
+import { isWikiName } from './store-format.js';
 
 const MAX_QUOTE = 500;
 
 // An explicit one-case qualifier protects its own statement. Never discard
 // an unrelated fact elsewhere in the same turn or infer a lasting preference
 // from the absence of a qualifier.
-const SINGLE_CASE = /(?:仅|只)(?:对|限于?|在)?(?:本|这)(?:一)?(?:单|次|轮|回|个任务|笔订单)(?:有效|生效|适用|使用|用|[，。；！\s]|$)|\b(?:for (?:this|one) (?:order|task|run|request) only|only for this (?:order|task|run|request))\b/iu;
+const SINGLE_CASE = /(?<!不|非|不是|不再)(?:仅|只)(?:对|限于?|在)?(?:本|这)一?(?:单(?!位|元|词|据)|次|轮|回|个任务|笔订单)|(?<!\bnot )\b(?:for (?:this|one) (?:order|task|run|request) only|only for this (?:order|task|run|request))\b/iu;
 
 export function singleUseOnly(text, wanted) {
   if (!SINGLE_CASE.test(text)) return false;

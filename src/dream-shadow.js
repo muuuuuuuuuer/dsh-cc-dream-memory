@@ -10,18 +10,17 @@
  * `switchShadow`, which backs the live notes up first.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { MemoryStore, WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile, mapNoteFiles } from './store.js';
+import { MemoryStore } from './store.js';
+import { WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile } from './store-format.js';
+import { mapNoteFiles } from './async-io.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 import { validRunId } from './dream-run.js';
 import { USER_LAYER_PREFIX } from './user-layer.js';
+import { hashText, mergeIndexText, publishStagedPages } from './store-publication.js';
 
-/** Hash of one file's text, used to notice a note edited during a run. */
-export function hashText(value) {
-  return crypto.createHash('sha256').update(Buffer.isBuffer(value) ? value : String(value ?? ''), 'utf8').digest('hex');
-}
+export { hashText, mergeIndexText, dreamSwitchJournalPath, recoverDreamSwitch, startRestoreJournal } from './store-publication.js';
 
 /** Directory holding the pending copy, beside the run artifacts. */
 export function shadowDirOf(paths, runId) {
@@ -122,8 +121,7 @@ export async function restoreShadowDraft(shadowStore, draft, { exactIndex = fals
         if (error?.code !== 'NOT_FOUND') throw error;
       });
     } else {
-      const { target } = shadowStore._entryTarget(file, 'project');
-      await shadowStore._atomicWrite(target, raw);
+      await shadowStore.restoreNoteBytes(file, raw);
     }
   }
   const index = exactIndex ? draft.index : mergeIndexText(await shadowStore.indexText('project'), draft.index,
@@ -245,117 +243,6 @@ export async function shadowConflicts({ store, base, files }) {
   return conflicts;
 }
 
-const INDEX_FILE_RE = /\]\(([^)\s]+\.md)\)/u;
-
-/**
- * The live index with the lines of the passed files taken from the copy. A
- * rejected file keeps its live line; a passed removal keeps the copy's
- * `MOVED TO` stub when it has one.
- */
-export function mergeIndexText(liveText, shadowText, passed) {
-  const fileOf = (line) => INDEX_FILE_RE.exec(line)?.[1] ?? '';
-  const copyLines = new Map();
-  for (const line of String(shadowText).split('\n')) {
-    const file = fileOf(line);
-    if (file !== '' && !copyLines.has(file)) copyLines.set(file, line);
-  }
-  const out = [];
-  const placed = new Set();
-  for (const line of String(liveText).split('\n')) {
-    const file = fileOf(line);
-    if (file === '' || !passed.has(file)) {
-      out.push(line);
-      continue;
-    }
-    if (copyLines.has(file)) {
-      out.push(copyLines.get(file));
-      placed.add(file);
-    }
-  }
-  const added = [...copyLines].filter(([file]) => passed.has(file) && !placed.has(file)).map(([, line]) => line);
-  return `${[...out, ...added].join('\n').replace(/\n+$/u, '')}\n`;
-}
-
-export function dreamSwitchJournalPath(paths) {
-  return path.join(paths.projectDir, '.dream-switch.json');
-}
-
-/** The caller holds the project write lock, including during startup recovery. */
-export async function recoverDreamSwitch(store) {
-  const { paths } = store;
-  const journalPath = dreamSwitchJournalPath(paths);
-  const raw = await store._readText(journalPath);
-  if (raw === undefined) return;
-  const journal = JSON.parse(raw);
-  const { stamp, files, mode, committed } = journal;
-  if (!/^[0-9TZ-]+$/u.test(stamp) || !Array.isArray(files)
-    || files.some(({ file }) => !isMemoryNoteFile(file))) {
-    throw new Error('Invalid Dream switch recovery record');
-  }
-  const restoreMode = mode === 'restore';
-  let state = {};
-  if (!restoreMode) {
-    try {
-      const stateRaw = await store._readText(paths.stateFile);
-      state = stateRaw ? JSON.parse(stateRaw) : {};
-    } catch {
-      state = {};
-    }
-  }
-  const backupBatch = path.join(paths.dreamsDir, restoreMode ? 'restore-' + stamp : stamp);
-  const backup = path.join(backupBatch, 'memory');
-  if (restoreMode ? !committed : state?.dreamSwitchReceipt !== stamp) {
-    // Check all targets before restoring any. A manual edit while the host was
-    // stopped is neither the published revision nor the one we backed up.
-    const restore = [];
-    for (const { file, before, after } of files) {
-      const target = path.join(paths.memoryDir, file);
-      const current = restoreMode ? await fs.readFile(target).catch((error) => {
-        if (error.code !== 'ENOENT') throw error;
-        return undefined;
-      }) : await store._readText(target);
-      const currentHash = current === undefined ? null : hashText(current);
-      if (currentHash === before) continue;
-      if (currentHash !== after) throw new Error('Dream recovery conflicts with an external edit of ' + file);
-      const original = before === null ? null : await fs.readFile(path.join(backup, file), restoreMode ? undefined : 'utf8');
-      if (original !== null && hashText(original) !== before) throw new Error('Dream recovery backup changed for ' + file);
-      restore.push({ target, original });
-    }
-    const index = await fs.readFile(path.join(backup, 'MEMORY.md'), 'utf8');
-    for (const { target, original } of restore) {
-      if (original === null) await fs.rm(target, { force: true });
-      else await store._atomicWrite(target, original);
-    }
-    await store._atomicWrite(paths.indexFile, index);
-    await store.syncWikiIndexFile();
-    await fs.rm(path.join(backupBatch, 'meta.json'), { force: true });
-  }
-  await fs.rm(journalPath, { force: true });
-  if (restoreMode) await fs.rm(backupBatch, { recursive: true, force: true }).catch(() => {});
-}
-
-/** Use the same durable publication journal for an ordinary backup or trash restore. */
-export async function startRestoreJournal(store, plan) {
-  const { paths } = store;
-  const stamp = String(Date.now()) + '-' + String(crypto.randomInt(100_000_000));
-  const backup = path.join(paths.dreamsDir, 'restore-' + stamp, 'memory');
-  await fs.mkdir(backup, { recursive: true });
-  await fs.copyFile(paths.indexFile, path.join(backup, 'MEMORY.md'));
-  for (const { name, previous } of plan) {
-    if (previous !== undefined) await store._atomicWrite(path.join(backup, name), previous);
-  }
-  const files = plan.map(({ name, previous, next }) => ({
-    file: name, before: previous === undefined ? null : hashText(previous), after: hashText(next),
-  }));
-  const journal = { stamp, files, mode: 'restore' };
-  const file = dreamSwitchJournalPath(paths);
-  await store._atomicWrite(file, JSON.stringify(journal));
-  return async () => {
-    await store._atomicWrite(file, JSON.stringify({ ...journal, committed: true }));
-    await recoverDreamSwitch(store).catch((error) => console.warn('[cc-memory] clear restore journal:', error?.message ?? error));
-  };
-}
-
 /**
  * Apply the passed changes of the pending copy to the live notes.
  *
@@ -399,49 +286,6 @@ export async function switchShadow({ store, readStore, shadowStore, paths, base,
     const revoked = await beforePublish?.() ?? [];
     if (revoked.length > 0) return { ok: false, error: 'evidence-required', files: revoked,
       message: 'A cited session was changed, withdrawn, or could not be read. Rebuild this proposal from available sources.' };
-    const backupStamp = stamp || Date.now().toString();
-    const backupDir = path.join(paths.dreamsDir, backupStamp, 'memory');
-    await fs.mkdir(backupDir, { recursive: true });
-    await fs.cp(paths.memoryDir, backupDir, { recursive: true });
-    const journalPath = dreamSwitchJournalPath(paths);
-    const journal = {
-      stamp: backupStamp,
-      files: [...staged].map(([file, page]) => ({
-        file,
-        before: base?.[file] ?? null,
-        after: page ? hashText(page.raw) : null,
-      })),
-    };
-    await store._atomicWrite(journalPath, JSON.stringify(journal));
-    const counts = { added: 0, changed: 0, removed: 0 };
-    try {
-      for (const [file, page] of staged) {
-        if (page) {
-          await store._atomicWrite(path.join(paths.memoryDir, file), page.raw);
-          counts[live.has(file) ? 'changed' : 'added'] += 1;
-        } else if (live.has(file)) {
-          await store.trashEntry(file, { scope: 'project', reason: 'dream consolidation' });
-          counts.removed += 1;
-        }
-      }
-      await store.writeIndex(mergeIndexText(await store.indexText('project'), await shadowStore.indexText('project'), passed), 'project');
-      await store.refreshIndex('project');
-      await recordSwitch?.({ backupDir, counts, switchReceipt: backupStamp });
-    } catch (error) {
-      const rollbackFailed = [];
-      try {
-        await recoverDreamSwitch(store);
-      } catch (rollbackError) {
-        rollbackFailed.push({ file: '.dream-switch.json', error: String(rollbackError?.message ?? rollbackError) });
-      }
-      return { ok: false, error: 'switch-failed', partial: rollbackFailed.length > 0,
-        backupDir, rollbackFailed, cause: error?.message ?? String(error) };
-    }
-    // If cleanup is interrupted, the state receipt tells the next opener that
-    // publication committed and the live pages must be kept.
-    await fs.rm(journalPath, { force: true }).catch((error) => {
-      console.warn('[cc-memory] clear committed Dream journal:', error?.message ?? error);
-    });
-    return { ok: true, backupDir, counts };
+    return publishStagedPages({ store, shadowStore, paths, stamp, staged, live, passed, base, recordSwitch });
   });
 }

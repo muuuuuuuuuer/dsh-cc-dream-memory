@@ -1,9 +1,7 @@
 /** Body composition shared by every memory write (corrections, hashes). */
-import { createHash } from 'node:crypto';
+export { memoryHash } from './memory-version.js';
 import { currentBody, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { normalizeNewlines, oneLine } from './frontmatter.js';
-
-export const memoryHash = (raw) => createHash('sha256').update(raw).digest('hex');
 
 /** Heading separating the current value from superseded values (v21). */
 export const HISTORY_HEADING = '## History';

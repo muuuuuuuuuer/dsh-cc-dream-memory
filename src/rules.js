@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { renameWithRetry } from './store.js';
+import { renameWithRetry } from './atomic-file.js';
 
 /** No built-in block: the index is the whole memory surface on the first turn. */
 export const DEFAULT_RULES = '';
@@ -26,7 +26,7 @@ export const MEMORY_SELECTION = [
   'Keep a fact when it will change a later answer or action: an explicit standing preference, style or workflow constraint, correction, dated change of state, continuing goal, decision, or useful external reference. Preserve who, when, and whether something was planned or actually happened.',
   'A question, a hypothetical, an assistant suggestion, or a one-turn formatting request alone establishes no lasting user fact. Repeated actions alone establish no requirement. Keep optional steps optional, including in titles, descriptions and checklists.',
   'Set env only for an evidenced limit stated in the note. A successful run in one environment does not imply exclusivity. Keep optional lookups and case-specific commands out of run. Distinguish the source of a standing rule from the source and duration of an exception.',
-  'Skip facts already recorded with the same meaning. A routine success that changes no future decision needs no new entry or appended example.',
+  'Skip facts already recorded with the same meaning. A routine success that changes no future decision needs no new entry or appended example. On a rule change, move examples using retired values to History. Past receipts describe individual runs, not current defaults.',
 ].join(' ');
 
 /**

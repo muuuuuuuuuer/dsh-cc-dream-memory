@@ -11,6 +11,14 @@ import { checkCitation } from '../src/citation.js';
 import { analyzeClaimSupport, extractValueTokens } from '../src/dream-evidence.js';
 import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
 
+test('section pointers are presentation, while nearby counts and values still need evidence', () => {
+  const unsupported = after => analyzeClaimSupport({ after, quotes: [{ quote: '用 compose 生成样张。' }] }).unsupportedClaims;
+  assert.deepEqual(unsupported('1. 用 `compose` 生成样张，参数按第 1 节选择。'), []);
+  assert.deepEqual(extractValueTokens('见第2.3节，重复第 4 步，参数为 999。'), ['999']);
+  assert.match(unsupported('按第 1 节选择参数 999。')[0], /999/);
+  assert.deepEqual(extractValueTokens('第 3 天使用第 4 节电池。'), ['3', '4']);
+});
+
 test('the cited event timestamp supports an observation date and leaves deadlines to the source text', async () => {
   const quote = 'Staging release check returned POLLEN_GATE_READY.';
   const today = '2026-12-02';
@@ -114,6 +122,21 @@ async function setup(t, sessions = { s1: [event(0, 'user/message', USER)] }, con
 }
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
+
+test('after done a screening receipt can settle only offered IDs without reopening edits', async t => {
+  const env = await setup(t, { s1: [event(0, 'user/message', USER)], s2: [event(0, 'user/message', 'Routine follow-up')] });
+  env.child(async invoke => {
+    await submit(invoke, [note({ citations: [cite(0, USER)] })]);
+    assert.match(await submit(invoke, [note()], { skipped_sessions: ['s1'] }), /already finished/);
+    const receipt = await submit(invoke, [], { skipped_sessions: ['s2', 'unknown'] });
+    assert.match(receipt, /Reviewed: s2/);
+    assert.match(receipt, /ignored: unknown/);
+    assert.doesNotMatch(await submit(invoke, [], { skipped_sessions: ['s2'] }), /Reviewed:/);
+  });
+  const result = await env.run();
+  assert.equal(result.sessionsReviewed, 1);
+  assert.deepEqual(env.pending().reviewRecords.map(x => x.id), ['s2']);
+});
 
 test('a Dream note based only on a single-use instruction stays out of current recall even with a partial quote', async t => {
   const quote = '临展封卷时间是 19:05 UTC';
@@ -673,9 +696,10 @@ test('a switched page that cites words the user wrote is recorded in the ledger;
 test('Dream and the memory tools check citations with the same function', async (t) => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/dream-agent.js', import.meta.url), 'utf8');
-  assert.match(source, /from '\.\/citation\.js'/u);
-  assert.doesNotMatch(source, /function (isInjectedEvent|eventText|eventRole|checkCitation)\b/u);
-  const tools = await readFile(new URL('../src/tools.js', import.meta.url), 'utf8');
+  const workspace = await readFile(new URL('../src/dream-workspace.js', import.meta.url), 'utf8');
+  assert.match(workspace, /from '\.\/citation\.js'/u);
+  assert.doesNotMatch(source + workspace, /function (isInjectedEvent|eventText|eventRole|checkCitation)\b/u);
+  const tools = await readFile(new URL('../src/tool-write.js', import.meta.url), 'utf8');
   assert.match(tools, /checkSessionCitations/u);
   const { checkCitation, checkSessionCitations } = await import('../src/citation.js');
   const events = new Map([[0, event(0, 'user/message', USER)], [1, event(1, 'assistant/message', 'The canary waits for approval.')]]);

@@ -409,7 +409,7 @@ test('auto-extract and Dream carry the same recording standard', async (t) => {
   assert.match(MEMORY_SELECTION, /missing fact could change a future decision/u);
   assert.match(MEMORY_SELECTION, /source and duration of an exception/u);
   assert.match(dream.prompts[0], /Audit inherited steps and scope against original sources/u);
-  assert.match(dream.prompts[0], /Keep exploratory lookups out of the standard sequence/u);
+  assert.ok(dream.prompts[0].includes('Put conditional reads in use.lookup with their trigger'));
   assert.match(dream.prompts[0], /Say when the known rule suffices/u);
 });
 

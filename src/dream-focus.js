@@ -6,7 +6,8 @@
  */
 import { checkSources } from './sources.js';
 import { readMetrics } from './metrics.js';
-import { isWikiFile, mapNoteFiles } from './store.js';
+import { isWikiFile } from './store-format.js';
+import { mapNoteFiles } from './async-io.js';
 import { isCurrentPage } from './memory-body.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { isolatedProcedureScope } from './memory-applicability.js';
@@ -85,9 +86,8 @@ async function focusFrom(pctx, entries, metrics, snapshot, wikiOnly = false, onU
     const disputed = wikiNoteSources(entry.cited).filter((file) => knownFiles.has(file)).flatMap(failedUse);
     if (onUse && !usedWithExpiredSource(entry) && !disputed.length) return undefined;
     const correctedCited = wikiCorrectionSources(entry.cited, snapshot.wikiCorrections).filter((file) => knownFiles.has(file));
-    const modifiedCited = entry.citedVersions
-      ? (await pctx.store.wikiModifiedSources(entry.cited, entry.citedVersions, undefined, entry.citedQuotes)).filter((file) => knownFiles.has(file))
-      : [];
+    const modifiedCited = (await pctx.store.wikiModifiedSources(entry.cited, entry.citedVersions, undefined, entry.citedQuotes, entry))
+      .filter((file) => knownFiles.has(file));
     const related = [...new Set([...correctedCited, ...modifiedCited])];
     const missing = wikiNoteSources(entry.cited).filter((file) => !knownFiles.has(file));
     const unchecked = (await pctx.store.wikiUncheckedSources(entry.cited, knownFiles)).filter((file) => knownFiles.has(file));

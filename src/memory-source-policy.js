@@ -1,4 +1,4 @@
-import { untilAborted } from './dream-transcript.js';
+import { untilAborted } from './async-io.js';
 import { parseWikiCitation, wikiNoteSources } from './wiki-citations.js';
 
 export async function memorySourceStatus(runtime, project, signal) {

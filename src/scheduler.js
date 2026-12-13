@@ -4,7 +4,7 @@
  */
 import { isDirectMemoryEvent, runAutoExtract } from './auto-extract.js';
 import { dreamTopicSignals, selectDreamTopic } from './dream-topics.js';
-import { projectSessions } from './dream-agent.js';
+import { projectSessions } from './project-sessions.js';
 import { isInjectedEvent } from './citation.js';
 import { indexToolEvidence } from './tool-evidence.js';
 import { dreamReadiness } from './readiness.js';
@@ -400,9 +400,14 @@ export function registerScheduler(ctx, runtime) {
       signal: runtime.disposeSignal,
     })
       .then(async (result) => {
-          const capped = result?.ok === true && result.incomplete;
-          noteExtractOutcome(sessionId, (result?.ok === true && !capped) || BENIGN_EXTRACT_REASONS.has(result?.reason),
-            capped ? { ...retry, delayMs: config.autoExtractIdleMs || EXTRACT_BACKOFF_BASE_MS } : retry);
+        const capped = result?.ok === true && result.incomplete;
+        // One unattended retry for a stalled window. Keep its cursor pending for
+        // the next turn or Dream. Transient transport failures retain full backoff.
+        const stalled = !result?.written && !result?.extraction?.explicitOpen
+          && ['max-turns', 'stalled', 'write-incomplete'].includes(result?.reason);
+        const schedule = stalled && extractBackoff.has(sessionId) ? null : retry;
+        noteExtractOutcome(sessionId, (result?.ok === true && !capped) || BENIGN_EXTRACT_REASONS.has(result?.reason),
+          capped ? { ...retry, delayMs: config.autoExtractIdleMs || EXTRACT_BACKOFF_BASE_MS } : schedule);
         await state.markExtractResult({
           ok: result?.ok === true,
           reason: result?.ok === true ? (result.incomplete ? 'write-limit' : String(result.mode ?? 'ok')) : String(result?.reason ?? 'failed'),

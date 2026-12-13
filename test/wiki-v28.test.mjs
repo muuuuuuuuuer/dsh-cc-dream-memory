@@ -509,6 +509,102 @@ test('an unrelated Dream edit keeps a Wiki held until the changed note is actual
   assert.equal(await needsReview(), false);
 });
 
+test('incremental Wiki feedback checks earlier citations on this file only', async t => {
+  const env = await dreamSetup(t);
+  const file = 'wiki_release.md';
+  const fact = 'Use port 9127.';
+  await env.pctx.store.writeRawEntry('project_release.md', { type: 'project', body: fact + '\nOnly for the release check.' });
+  env.child(async invoke => {
+    await invoke('dream_read_note', { file: 'project_release.md' });
+    await invoke('dream_read_note', { file: 'feedback_testing.md' });
+    const first = await submit(invoke, [page({ body: fact, citations: [noteCite('project_release.md', fact)] })], { done: false });
+    assert.match(first, /WROTE wiki_release/);
+    const citations = [noteCite('feedback_testing.md', TESTING)];
+    const second = await submit(invoke, [page({ body: fact + '\n' + TESTING, citations }),
+      page({ file: 'wiki_other.md', body: 'A different operation uses port 9127.', citations })]);
+    assert.doesNotMatch(second, /wiki_release\.md needs claim review/);
+    assert.match(second, /wiki_other\.md needs claim review.*9127/);
+  });
+  const run = await env.run({ noSessions: true });
+  assert.equal(run.ready, true, JSON.stringify(run));
+  assert.deepEqual(env.pending().proofs.find(item => item.file === file).unsupportedClaims, []);
+});
+
+test('a Wiki copying a parameter from a same-batch note tracks its version in either write order', async t => {
+  for (const wikiFirst of [true, false]) {
+    const env = await dreamSetup(t);
+    const { store } = env.pctx;
+    const file = 'wiki_release.md';
+    const source = 'project_ports.md';
+    const fact = '端口：栖河 → `Q7N`；云渡 → `H2V`';
+    const writeSource = body => store.writeRawEntry(source, { type: 'project', body });
+    env.child(async invoke => {
+      await invoke('dream_read_session', { session_id: 's1' });
+      const changes = [
+        { file: source, op: 'write', type: 'project', description: 'Ports', body: '## 参数\n- ' + fact, citations: [cite(0, USER)] },
+        page({ hub: true, body: '## 路由\n- ' + fact + '\n\nSee [[project_ports|ports]] and [[feedback_testing]].' }),
+      ];
+      const reply = await submit(invoke, wikiFirst ? changes.reverse() : changes);
+      assert.match(reply, /WROTE wiki_release/);
+    });
+    const run = await env.run();
+    assert.equal(run.ready, true, JSON.stringify(run));
+    const adopted = await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [file, source] });
+    assert.equal(adopted.ok, true, JSON.stringify(adopted));
+    const read = () => env.definitions.get('memory_read').execute({ file }, { sessionId: 's2', agent: { id: 's2' } });
+    const original = await read();
+    assert.equal(original.applicability.verdict, 'usable');
+    assert.ok(!original.frontmatter.cited.includes('feedback_testing.md'));
+    await writeSource(fact.replace('Q7N', 'L9K'));
+    const after = await read();
+    assert.equal(after.wikiNeedsReview, true);
+    assert.deepEqual(after.wikiModifiedSources, [source]);
+    assert.notEqual(after.applicability.verdict, 'usable');
+    assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: {} })).text, /wiki_release\.md/);
+  }
+});
+
+test('legacy Dream links to newer notes trigger review only when a current fact is shared', async t => {
+  const env = await dreamSetup(t);
+  const { store } = env.pctx;
+  const file = 'wiki_release.md';
+  const source = 'project_release.md';
+  const write = body => writePage(store, 'release', { body: body + '\nSee [[project_release]].',
+    cited: ['session:s1#0'], source: { via: 'dream-agent' }, modified: '2026-01-01T00:00:00Z', hub: true });
+  const read = () => env.definitions.get('memory_read').execute({ file }, { sessionId: 's2', agent: { id: 's2' } });
+  await write('Use the linked guide for deployment.');
+  assert.equal((await read()).applicability.verdict, 'usable');
+  await write('## Parameters\n- Port: Q7N\n- Ink: M42');
+  await store.writeRawEntry(source, { type: 'project', body: 'Port: L9K\nInk: M42' });
+  const before = await store.readEntry(file);
+  const after = await read();
+  assert.deepEqual(after.wikiModifiedSources, [source]);
+  assert.equal(after.wikiNeedsReview, true);
+  assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: {} })).text, /wiki_release\.md/);
+  assert.equal((await store.search('Q7N', { wikiCorrections: {} })).some(entry => entry.file === file), false);
+  assert.match((await buildFocus(env.pctx)).text, /wiki_release\.md/);
+  assert.equal((await store.readEntry(file)).raw, before.raw);
+});
+
+test('a Wiki review warns before adoption when a quoted procedure changes scope in the draft', async t => {
+  const env = await dreamSetup(t);
+  const source = 'project_release.md';
+  const file = 'wiki_release.md';
+  env.child(async invoke => {
+    await invoke('dream_read_note', { file: source });
+    const reply = await submit(invoke, [
+      page({ citations: [noteCite(source, USER)] }),
+      { file: source, op: 'write', body: USER, use: { kind: 'procedure', env: ['production'] }, citations: [noteCite(source, USER)] },
+    ]);
+    assert.match(reply, /WROTE wiki_release/);
+  });
+  const run = await env.run({ noSessions: true });
+  assert.equal(run.ready, true, JSON.stringify(run));
+  const proof = env.pending().proofs.find(item => item.file === file);
+  assert.match(proof.unsupportedClaims.join(' '), /project_release\.md/);
+  assert.equal(proof.requiresExplicitReview, true);
+});
+
 test('a Wiki page and the update to its cited note share one proposal', async (t) => {
   for (const deferNote of [false, true]) {
     const env = await dreamSetup(t);

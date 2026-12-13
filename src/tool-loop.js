@@ -14,7 +14,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { untilAborted } from './dream-transcript.js';
+import { untilAborted } from './async-io.js';
 import { warn } from './log.js';
 
 const MAX_TOOL_RESULT_CHARS = 12_000;

@@ -1,6 +1,6 @@
 import { eventText, isInjectedEvent } from './citation.js';
 import { isDirectMemoryEvent } from './dream-topics.js';
-import { EDIT_TOOL_RE, countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { EDIT_TOOL_RE, countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { environmentConflict, environmentsIn } from './memory-applicability.js';
 
 export const IMMEDIATE_DREAM = 'immediate-event';

@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { writeJsonAtomic } from './dream-run.js';
-import { untilAborted } from './dream-transcript.js';
+import { writeJsonAtomic } from './atomic-file.js';
+import { untilAborted } from './async-io.js';
 import { withFileLock } from './lock.js';
-import { physicalToolResults } from './dream-coverage.js';
-import { projectSessions } from './dream-agent.js';
-import { mapNoteFiles } from './store.js';
+import { physicalToolResults } from './tool-results.js';
+import { projectSessions } from './project-sessions.js';
+import { mapNoteFiles } from './async-io.js';
 import { scanSecrets } from './secrets.js';
 import { expandQueryTerms } from './recall-aliases.js';
 import { isStopTerm } from './retrieval-terms.js';
@@ -14,7 +14,7 @@ import { tokenize } from './policy.js';
 import { declaredEnvironments } from './memory-applicability.js';
 import { isDelegated } from './session-kind.js';
 import { eventText, isInjectedEvent } from './citation.js';
-import { editedPaths, isErrorResult, looksPasted, parseToolArguments, toolCallIdOf } from './dream-session-text.js';
+import { editedPaths, isErrorResult, looksPasted, parseToolArguments, toolCallIdOf } from './session-events.js';
 import { commandKey } from './recall-events.js';
 import { passiveExcerpt } from './correction-coverage.js';
 
@@ -561,7 +561,9 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
   const append = (row, label, values) => {
     if (!eligibleSource(pctx, row.sessionId, finalFlags) || !/^[a-z0-9._-]+$/iu.test(row.sessionId)) return false;
     const date = row.time > 0 && row.time <= 8.64e15 ? new Date(row.time).toISOString() : 'date unavailable';
-    const entry = '\n' + date + ' [' + row.sessionId + '#' + row.seq + '] ' + label + '\n'
+    const file = row.sessionId + '#' + row.seq;
+    const ref = force ? JSON.stringify({ file }) : '[' + file + ']';
+    const entry = '\n' + date + ' ' + ref + ' ' + label + '\n'
       + JSON.stringify(values).replaceAll('<', '\\u003c') + '\n';
     if (header.length + body.length + entry.length + footer.length > maxChars) return false;
     body += entry;

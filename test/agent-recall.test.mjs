@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { buildInjectionText, memoryInstructions, openingDirectories } from '../src/inject.js';
 import { buildFocus, buildSuspects } from '../src/dream-focus.js';
 import { recordVerification, ruleHashOf } from '../src/verification-ledger.js';
-import { evaluateApplicability, normalizeUse } from '../src/memory-applicability.js';
+import { evaluateApplicability, memoryUseRules, normalizeUse, useLine } from '../src/memory-applicability.js';
 import { attachRecall } from '../src/recall.js';
 import { wikiSourceVersion } from '../src/wiki-citations.js';
 import { commandEnv, toolsEnv } from './v10-helpers.mjs';
@@ -56,12 +56,11 @@ test('default agent mode supplies a compact directory and never invokes the auto
   assert.ok(memoryInstructions(runtime.config).length < memoryInstructions({ recallMode: 'model' }).length / 2);
   for (const recallMode of ['agent', 'model']) {
     const instructions = memoryInstructions({ recallMode });
-    assert.match(instructions, /Reuse verified stable facts when conditions match/);
+    assert.ok(instructions.includes('Use applicable facts directly when sufficient'));
     assert.match(instructions, /One-off exceptions expire with their case/);
-    assert.match(instructions, /gap or conflict the source can resolve/);
+    assert.ok(instructions.includes('gaps or conflicts that could change the decision'));
     assert.match(instructions, /For verify-first resolve the stated issue/);
     assert.match(instructions, /Keep required outcome checks/);
-    assert.match(instructions, /Skip lookup when the task already supplies the answer/);
     assert.match(instructions, /Name the fact and a source that can resolve it/);
   }
   let step;
@@ -93,6 +92,18 @@ test('agent search keeps bilingual cues without adding same-language synonyms', 
   assert.equal((await search('ship downgrade')).count, 0);
 });
 
+test('compact directory exposes a directly readable file without changing the Markdown link', async t => {
+  const { pctx, definitions } = await toolsEnv(t);
+  const { file } = await pctx.store.saveEntry({ type: 'reference', name: 'press-rules', description: 'Active routes', content: 'Route B.' });
+  const directory = async prefix => (await pctx.store.injectedIndex('project', { compact: true, prefix })).text.trim();
+  assert.equal(await directory('user/'), '- user/' + file + ' — Active routes');
+  const line = await directory('');
+  assert.equal(line, '- ' + file + ' — Active routes');
+  const note = await definitions.get('memory_read').execute({ file: line.split(' ')[1] }, { agent: { id: 'agent-1' } });
+  assert.equal(note.body.trim(), 'Route B.');
+  assert.ok((await pctx.store.indexText()).includes('[press-rules](' + file + ')'));
+});
+
 test('a settled decision, a conditional lookup and an outcome check survive a tool round trip independently', async t => {
   const { definitions } = await toolsEnv(t);
   const exec = { sessionId: 'worker', agent: { id: 'agent-1' } };
@@ -115,12 +126,14 @@ test('a settled decision, a conditional lookup and an outcome check survive a to
     return JSON.parse(text);
   };
   const note = await read();
+  assert.equal((await tool.execute({ file: file.slice(0, -3) }, exec)).hash, note.hash);
   assert.equal(note.body.trim(), content);
   assert.equal(note.applicability.verdict, 'usable');
   assert.deepEqual(note.applicability.verify, use.verify);
   assert.equal(note.textEvidence, undefined);
   assert.deepEqual(note.frontmatter.run, use.run);
   assert.deepEqual(note.frontmatter.lookup, use.lookup);
+  assert.ok(useLine(memoryUseRules(note.body, note.frontmatter)).includes('Run: `press print` · Lookup if needed: ' + use.lookup[0]));
   const update = await definitions.get('memory_update').execute({
     file, description: 'Matte stock and single-order substitutions', expectedHash: note.hash,
   }, exec);
@@ -234,6 +247,35 @@ test('stated conditions, exclusions, unreviewed failures and source drift take p
   assert.equal((await read()).applicability.disputed, true);
 });
 
+test('a conditional lookup cannot double as a required step', () => {
+  const lookup = ['参数不确定时查阅 manual'];
+  for (const run of [lookup, ['缺信息可查 manual']]) {
+    assert.throws(() => normalizeUse({ kind: 'procedure', run, lookup }), /lookup/);
+  }
+  const required = { run: ['manual verify'], lookup };
+  assert.deepEqual(normalizeUse(required), required);
+});
+
+test('reading a procedure separates past receipts from the editable rule and preserves them on rewrite', async t => {
+  const { pctx, definitions } = await toolsEnv(t);
+  const file = 'project_ports.md';
+  const body = 'Route via L9K.\n\n## Observed Evidence\n- inspect passed Q7N\n\n## History\nOlder port Z99';
+  await pctx.store.writeRawEntry(file, { type: 'project', body, use: { kind: 'procedure' } });
+  const exec = { sessionId: 'reader', agent: { id: 'reader' } };
+  const read = definitions.get('memory_read');
+  const result = await read.execute({ file }, exec);
+  const data = JSON.parse(read.output.render({}, result)[0].text);
+  assert.equal(data.body, 'Route via L9K.');
+  assert.match(data.pastObservations, /Q7N/);
+  assert.doesNotMatch(JSON.stringify(data), /Z99/);
+  const update = content => definitions.get('memory_update').execute({ file, content }, exec);
+  assert.equal((await update(data.body)).unchanged, true);
+  assert.equal((await update('Route via H2V.')).ok, true);
+  const saved = await pctx.store.readEntry(file);
+  assert.match(saved.body, /inspect passed Q7N/);
+  assert.match(saved.body, /Older port Z99/);
+});
+
 test('Wiki tolerates unrelated edits but checks changed scope and quotes moved to history', async t => {
   const { pctx, definitions } = await toolsEnv(t);
   const file = 'project_catalog.md';
@@ -253,6 +295,8 @@ test('Wiki tolerates unrelated edits but checks changed scope and quotes moved t
   assert.equal((await read()).applicability.verdict, 'usable');
   await save(quote, 'production');
   assert.deepEqual((await read()).wikiModifiedSources, [file]);
+  await save('Do not rebuild.\n\n## Observed Evidence\n- ' + quote, 'staging');
+  assert.equal((await read()).wikiNeedsReview, true);
   await save('Do not rebuild.\n\n## History\n' + quote, 'staging');
   assert.equal((await read()).wikiNeedsReview, true);
 });
@@ -294,6 +338,25 @@ test('echoing the current body preserves history and does not refresh the note',
   assert.equal((await pctx.store.readEntry(file)).raw, before.raw);
   assert.equal((await update({ description: 'Vector export' })).ok, true);
   assert.equal((await pctx.store.readEntry(file)).frontmatter.description, 'Vector export');
+});
+
+test('procedure log insertion needs a purpose even before the sources section', async t => {
+  const { pctx, definitions } = await toolsEnv(t);
+  const file = 'reference_exports.md';
+  const body = 'Export in SVG.\n\n## Sources\nDesign manual';
+  await pctx.store.writeRawEntry(file, { type: 'reference', body, use: { kind: 'procedure' } });
+  const exec = { sessionId: 'reader', agent: { id: 'agent-1' } };
+  const read = () => definitions.get('memory_read').execute({ file }, exec);
+  const before = await read();
+  for (const edit of [
+    { content: 'One-off: PDF.\n' + body },
+    { old_text: 'Export in SVG.', content: 'Export in SVG.\nOne-off: PDF.' },
+    { content: body.replace('## Sources', 'One-off: PDF.\n## Sources') },
+  ]) {
+    const result = await definitions.get('memory_update').execute({ file, ...edit }, exec);
+    assert.equal(result.error, 'PROCEDURE_APPEND');
+    assert.equal((await read()).hash, before.hash);
+  }
 });
 
 test('appending to a procedure needs a purpose, while a correction still applies directly', async t => {

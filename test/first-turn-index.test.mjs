@@ -78,5 +78,5 @@ test('v23 navigation: the user index is gone; project summaries are the only fir
   await waitFor(() => /prefers short answers/.test(agentText(env.agent)), { timeout: 6000 });
   const text = agentText(env.agent);
   assert.equal(/<user-index>/.test(text), false, 'no user index is injected');
-  assert.match(text, /- \[tone\]\(user_tone\.md\) — prefers short answers/);
+  assert.ok(text.includes('- user_tone.md — prefers short answers'));
 });

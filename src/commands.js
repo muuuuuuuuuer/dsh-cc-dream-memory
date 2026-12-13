@@ -1,12 +1,12 @@
 /** Human-facing /memory and /remember commands. */
 import { VERSION } from './meta.js';
-import { createStatusService, recordUserConfirmedSave } from './status.js';
+import { createStatusService } from './status.js';
 import { evaluateWrite, textSimilarity } from './policy.js';
-import { loadPolicyEntries, policyCandidate } from './tools.js';
+import { loadPolicyEntries, policyCandidate } from './write-policy.js';
 import { warn } from './log.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { openingFact, openingPins } from './opening-pins.js';
-import { readLedger, setOpeningPin } from './verification-ledger.js';
+import { readLedger, recordUserConfirmedSave, setOpeningPin } from './verification-ledger.js';
 
 const MEMORY_NAME = 'memory';
 const REMEMBER_NAME = 'remember';
@@ -188,8 +188,7 @@ function formatDreamRun(run) {
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx plugin context.
  * @param {{config: object, forAgent: Function, dream: Function, undoLastDream?: Function,
- *   setOverrides?: Function, overrides?: Function, rulesFor?: Function, invalidateInjection?: Function,
- *   invalidateAllInjections?: Function}} runtime
+ *   setOverrides?: Function, overrides?: Function, rulesFor?: Function, invalidateMemory?: Function}} runtime
  * @returns {() => void} disposer that unregisters both commands.
  */
 export function registerCommands(ctx, runtime) {
@@ -208,16 +207,6 @@ export function registerCommands(ctx, runtime) {
       throw new Error('the memory directory is unavailable for this session');
     }
     return pctx;
-  }
-
-  /** Invalidate the prompt-injection cache after a memory mutation. */
-  function invalidate(invocation) {
-    try {
-      const sessionId = invocation?.agent?.id;
-      if (typeof sessionId === 'string') runtime.invalidateInjection(sessionId);
-    } catch (error) {
-      warn('invalidateInjection', error);
-    }
   }
 
   /** Write commands refuse delegated subagents when `subagentMemory:'off'`. Returns a failed result or null. */
@@ -271,7 +260,6 @@ export function registerCommands(ctx, runtime) {
     } catch (error) {
       return fail(`memory import: ${errorText(error)}`);
     }
-    invalidate(invocation);
     const lines = [
       `imported ${result.imported.length} file(s) from ${result.sourceDir}${result.format === 'full' ? ' (full backup)' : ''}`,
       `skipped: ${result.skipped.length}   errors: ${result.errors.length}`,
@@ -314,7 +302,6 @@ export function registerCommands(ctx, runtime) {
     if (!response.ok || result.ok === false || result.error) {
       return fail(`dream undo: ${result.error || response.message || response.error || 'no-undoable-batch'}`);
     }
-    invalidate(invocation);
     if (result.correction) return ok(`undid your correction: restored ${result.correction.join(', ')}`);
     return ok(`undid dream batch ${result.batch}: restored ${result.restored?.length ?? 0}, trashed ${result.trashed?.length ?? 0}`);
   }
@@ -375,7 +362,6 @@ export function registerCommands(ctx, runtime) {
         noSessions: flags['memory-only'] === true,
       });
       if (failure) return failure;
-      invalidate(invocation);
       if (wait) {
         return result.ran === undefined && result.ok === false
           ? fail(`dream ${sub}: ${result.error}`)
@@ -460,8 +446,7 @@ export function registerCommands(ctx, runtime) {
       lifecycle: {},
       source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
     });
-    invalidate(invocation);
-    runtime.invalidateAllInjections?.('memory-write', invocation?.agent?.id);
+    await runtime.invalidateMemory?.(pctx, 'memory-write', user ? 'user' : 'project');
     // The user typed the note, so the saved bytes are the confirmed value (the
     // trust badge in the Memory panel).
     const verification = typeof saved?.file === 'string' && saved.file !== ''
@@ -534,7 +519,7 @@ export function registerCommands(ctx, runtime) {
       hash = fact.hash;
     }
     await setOpeningPin(pctx.store, file, hash, stale);
-    await runtime.invalidateAllInjections?.('manual');
+    await runtime.invalidateMemory(pctx, 'manual');
     return ok(`${hash ? 'Pinned this version' : 'Unpinned'} for this project: ${file}`);
   }
 

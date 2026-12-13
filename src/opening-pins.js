@@ -1,9 +1,9 @@
 import { currentBody, isCurrentPage, stripVerification } from './memory-body.js';
 import { memoryUseRules, useOf } from './memory-applicability.js';
 import { pendingCounterexamples, unresolvedOutcome, visibleFeedback } from './recall-outcomes.js';
-import { isMemoryNoteFile } from './store.js';
+import { isMemoryNoteFile } from './store-format.js';
 import { scanSecrets } from './secrets.js';
-import { memoryHash } from './write-review.js';
+import { memoryHash } from './memory-version.js';
 import { readLedger } from './verification-ledger.js';
 
 // A pin is an exact, short fact. Never truncate a condition or silently

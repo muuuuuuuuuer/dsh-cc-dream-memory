@@ -14,74 +14,13 @@
  * Only per-field records count: a record without those fingerprints is dropped
  * when the ledger is read.
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { serialized, withFileLock } from './lock.js';
-import { stripVerification } from './memory-body.js';
-import { useOf } from './memory-applicability.js';
 
-const RETRY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { fieldHash, fieldHashes } from './memory-version.js';
+import { readLedger, isFieldRecord, editLedger } from './store-ledger.js';
 
-async function readFileWithRetry(file) {
-  let lastError;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      return await fs.readFile(file, 'utf8');
-    } catch (error) {
-      lastError = error;
-      if (!RETRY_CODES.has(error?.code) || attempt === 4) throw error;
-      await sleep(20 * (attempt + 1));
-    }
-  }
-  throw lastError;
-}
+export { bodyHashOf, ruleHashOf, fieldHashes } from './memory-version.js';
 
-// A dot file, so the memory folder a user opens or copies holds only notes.
-export const LEDGER_FILE = '.verification.json';
-export const LEDGER_VERSION = 2;
-
-function ledgerPath(store, scope) {
-  return path.join(store._scopeDir(scope), LEDGER_FILE);
-}
-
-function digest(value) {
-  return crypto.createHash('sha256').update(String(value ?? ''), 'utf8').digest('hex').slice(0, 16);
-}
-
-/**
- * Hash of the fields that decide where a note's commands apply or are refused (`env`, `not_env`, `avoid`, `run`).
- * A record that carries it proves the user held those values too; one without it proves only the text.
- * @param {object} [data] parsed frontmatter
- */
-export function ruleHashOf(data = {}) {
-  const use = useOf(data);
-  return digest(JSON.stringify(['env', 'not_env', 'avoid', 'run'].map((key) => use[key] ?? [])));
-}
-
-/**
- * Hash of a page body as the ledger sees it. Host markers do not count, so
- * re-stamping a page does not invalidate a record.
- * @param {string} [body]
- * @returns {string}
- */
-export function bodyHashOf(body = '') {
-  return digest(stripVerification(String(body ?? '')));
-}
-
-/**
- * Fingerprints of the three parts of a note: name, summary and body.
- * @param {{name?:string, description?:string, body?:string}} [page]
- * @returns {{nameHash:string, descriptionHash:string, bodyHash:string}}
- */
-export function fieldHashes({ name = '', description = '', body = '' } = {}) {
-  return {
-    nameHash: digest(name),
-    descriptionHash: digest(description),
-    bodyHash: bodyHashOf(body),
-  };
-}
+export { LEDGER_FILE, LEDGER_VERSION, readLedger } from './store-ledger.js';
 
 /** True when one ledger record covers exactly this name, summary and body. */
 export function matchesRecord(record, { name = '', description = '', body = '' } = {}) {
@@ -94,45 +33,10 @@ export function matchesRecord(record, { name = '', description = '', body = '' }
   );
 }
 
-/** True when a record carries the per-field fingerprints. */
-function isFieldRecord(record) {
-  return Boolean(record)
-    && typeof record.nameHash === 'string'
-    && typeof record.descriptionHash === 'string';
-}
-
-async function parseLedgerFile(store, scope, { strict = false } = {}) {
-  let parsed;
-  try {
-    parsed = JSON.parse(await readFileWithRetry(ledgerPath(store, scope)));
-  } catch (error) {
-    if (strict && error?.code !== 'ENOENT') throw error;
-    return { version: LEDGER_VERSION, entries: {} };
-  }
-  const entries = {};
-  for (const [file, record] of Object.entries(parsed?.entries ?? {})) {
-    if (isFieldRecord(record)) entries[file] = record;
-  }
-  const pins = Array.isArray(parsed?.pins) ? parsed.pins.filter(pin =>
-    typeof pin?.file === 'string' && typeof pin.hash === 'string').slice(0, 3) : [];
-  return { version: LEDGER_VERSION, entries, ...(pins.length ? { pins } : {}) };
-}
-
-/** Read the ledger; a missing or unreadable file means "nothing verified". */
-export async function readLedger(store, scope = 'project') {
-  return parseLedgerFile(store, scope, { strict: false });
-}
-
-async function writeLedger(store, scope, ledger) {
-  await store._atomicWrite(ledgerPath(store, scope), `${JSON.stringify(ledger, null, 2)}\n`);
-}
-
 // Human-selected opening references are project-local and separate from
 // verification. A pin grants neither trust nor authority over tool calls.
 export async function setOpeningPin(store, file, hash, stale = []) {
-  const key = ledgerPath(store, 'project');
-  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
-    const ledger = await parseLedgerFile(store, 'project', { strict: true });
+  return editLedger(store, 'project', ledger => {
     const pins = (ledger.pins ?? []).filter(pin => pin.file !== file
       && !stale.some(old => old.file === pin.file && old.hash === pin.hash));
     if (hash) {
@@ -141,8 +45,7 @@ export async function setOpeningPin(store, file, hash, stale = []) {
     }
     if (pins.length) ledger.pins = pins;
     else delete ledger.pins;
-    await writeLedger(store, 'project', ledger);
-  }, { strict: true, reclaimDeadOwner: true }));
+  });
 }
 
 /**
@@ -150,19 +53,16 @@ export async function setOpeningPin(store, file, hash, stale = []) {
  * @returns {Promise<object>} the stored record
  */
 async function writeRecord({ store, scope, file, record }) {
-  const key = ledgerPath(store, scope);
   const dated = {
     ...record,
     date: typeof record.date === 'string' && record.date !== ''
       ? record.date
       : new Date().toISOString().slice(0, 10),
   };
-  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
-    const ledger = await parseLedgerFile(store, scope, { strict: true });
+  return editLedger(store, scope, ledger => {
     ledger.entries[file] = dated;
-    await writeLedger(store, scope, ledger);
     return dated;
-  }, { strict: true, reclaimDeadOwner: true }));
+  });
 }
 
 /**
@@ -219,8 +119,8 @@ export async function recordVerifiedEntry({
     scope,
     file,
     record: {
-      nameHash: digest(name),
-      descriptionHash: digest(description),
+      nameHash: fieldHash(name),
+      descriptionHash: fieldHash(description),
       bodyHash,
       date,
       source,
@@ -232,14 +132,11 @@ export async function recordVerifiedEntry({
 /** Remove one file's ledger entry when that file is deleted, renamed, or undone. */
 export async function removeVerification(store, scope = 'project', file) {
   if (typeof file !== 'string' || file === '') return false;
-  const key = ledgerPath(store, scope);
-  return serialized(key, () => withFileLock(`${key}.lock`, async () => {
-    const ledger = await parseLedgerFile(store, scope, { strict: true });
+  return editLedger(store, scope, ledger => {
     if (!Object.hasOwn(ledger.entries, file)) return false;
     delete ledger.entries[file];
-    await writeLedger(store, scope, ledger);
     return true;
-  }, { strict: true, reclaimDeadOwner: true }));
+  });
 }
 
 /** Restore a previously captured verification ledger record (used by Dream undo and full backup import). */
@@ -260,4 +157,35 @@ export async function verifiedPage({ store, scope = 'project', entry, body = '' 
     description: entry.description,
     body,
   });
+}
+
+/**
+ * Record a save the user made deliberately: a `/remember` command, a panel
+ * save, or an `/memory edit`. All three mean "the user looked at these exact
+ * bytes and committed them", so they share one post-save step: mark the bytes
+ * verified (the trust badge in the Memory panel). The record is best-effort: a
+ * note that is written but not recorded is still saved.
+ * @param {{store:object, scope?:string, file?:string,
+ *   entry?:{name?:string, description?:string, bodyHash?:string}}} [options]
+ * @returns {Promise<'recorded'|'pending'>} whether this exact version is in the
+ *   ledger now; `pending` means the bytes are on disk but not recorded
+ */
+export async function recordUserConfirmedSave({ store, scope = 'project', file, entry } = {}) {
+  if (typeof file !== 'string' || file === '') return 'pending';
+  if (!entry || typeof entry.bodyHash !== 'string' || entry.bodyHash === '') return 'pending';
+  try {
+    const record = await recordVerifiedEntry({
+      store,
+      scope,
+      file,
+      name: entry.name ?? '',
+      description: entry.description ?? '',
+      bodyHash: entry.bodyHash,
+      rulesHash: entry.rulesHash,
+    });
+    return record ? 'recorded' : 'pending';
+  } catch {
+    /* a note that is written but not recorded is still saved */
+    return 'pending';
+  }
 }

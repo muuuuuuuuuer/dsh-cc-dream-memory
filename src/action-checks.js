@@ -12,7 +12,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isInjectedEvent } from './citation.js';
-import { EDIT_TOOL_RE, editedPaths, editPath, isShellTool, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { EDIT_TOOL_RE, editedPaths, editPath, isShellTool, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { declaredEnvironments, environmentBits, environmentName, useLine } from './memory-applicability.js';
 import { isCurrentPage } from './memory-body.js';
 import { memorySourcePolicy } from './memory-source-policy.js';

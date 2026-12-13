@@ -1,5 +1,5 @@
 /** Match requested facts against committed, cited memory content. */
-import { ENV_PATTERNS, extractValueTokens, normalizeForMatch, splitEvidenceClauses } from './dream-evidence.js';
+import { ENV_PATTERNS, extractValueTokens, normalizeForMatch, splitEvidenceClauses } from './claim-support.js';
 import { currentFactLines, isCurrentPage, memoryStatusOf } from './memory-body.js';
 
 const TURN_CONTROL = /^(?:只(?:需|要)?(?:回复|回答|输出)|(?:请)?(?:本|这)(?:轮|次)(?:只|先)(?:回复|回答|输出|别|不要)|(?:please\s+)?(?:just|only)\s+(?:reply|respond|say)\b|(?:please\s+)?reply\s+only\b)|^(?:(?:请)?(?:不要|别|无需)(?:再)?(?:调用|使用)工具|(?:please\s+)?(?:do not|don't) (?:call|use)(?: any)? tools?)$/iu;

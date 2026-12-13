@@ -1,18 +1,7 @@
-import { addAbortListener } from 'node:events';
 import { createHash } from 'node:crypto';
-import { messageOf } from './dream-session-text.js';
+import { messageOf } from './session-events.js';
 
-export async function untilAborted(promise, signal) {
-  if (!signal) return promise;
-  let listener;
-  try {
-    return await Promise.race([promise, new Promise((_, reject) => {
-      listener = addAbortListener(signal, () => reject(signal.reason));
-    })]);
-  } finally {
-    listener?.[Symbol.dispose]();
-  }
-}
+export { untilAborted } from './async-io.js';
 
 // An exact match over the entire conversation. A short reply can confirm a
 // decision in context, so never drop individual turns with this rule.

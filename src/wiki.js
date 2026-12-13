@@ -12,9 +12,11 @@
  * @module dsh-cc-dream-memory/wiki
  */
 import { TUNING } from './config.js';
-import { currentBody, currentFactsInContext, isCurrentPage, memoryBodyLines } from './memory-body.js';
-import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
-import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile, mapNoteFiles, wikiCategoryGroups } from './store.js';
+import { currentFactsInContext, isCurrentPage } from './memory-body.js';
+import { wikiCorrectionSources, wikiLinks, wikiNoteSources } from './wiki-citations.js';
+import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile } from './store-format.js';
+import { mapNoteFiles } from './async-io.js';
+import { wikiCategoryGroups } from './store-index.js';
 
 /** Days after the last cited update before a page is marked `stale`. */
 export const WIKI_VERIFY_DAYS = 30;
@@ -22,21 +24,7 @@ export const WIKI_VERIFY_DAYS = 30;
 export const WIKI_SUSPECT_PAGES = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const LINK_RE = /\[\[([^\]\n|]+?)(?:\|[^\]\n]*)?\]\]/gu;
-
-/**
- * The `[[targets]]` of a body, outside code fences and history (`- Superseded:`
- * lines and anything under `## History`): a page no longer links a file once the
- * link moved into history, so deleting that file must not be blocked by it.
- */
-export function wikiLinks(body) {
-  const targets = new Set();
-  for (const { line, fenced } of memoryBodyLines(currentBody(body))) {
-    if (fenced) continue;
-    for (const match of line.matchAll(LINK_RE)) targets.add(match[1].trim());
-  }
-  return [...targets];
-}
+export { wikiLinks };
 
 /** The file a link names: `[[feedback_x]]` and `[[feedback_x.md]]` are one file, `[[x]]` may be `wiki_x.md`. */
 export function resolveWikiLink(target, files) {
@@ -295,8 +283,7 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
     .map((line) => LINKED_FILE_RE.exec(line)?.[1] ?? '').filter((file) => isWikiFile(file));
   const modifiedSources = new Map();
   for (const page of pages) {
-    if (!page.citedVersions) continue;
-    const changed = await store.wikiModifiedSources(page.cited, page.citedVersions, undefined, page.citedQuotes);
+    const changed = await store.wikiModifiedSources(page.cited, page.citedVersions, undefined, page.citedQuotes, page);
     if (changed.length > 0) modifiedSources.set(page.file, changed);
   }
   const reviewPages = await mapNoteFiles(pages, async (page) => (!modifiedSources.has(page.file)

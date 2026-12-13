@@ -14,6 +14,26 @@ const update = (env, file, content, caller = exec) =>
   env.definitions.get('memory_update').execute({ file, content }, caller);
 const read = (env, file) => env.definitions.get('memory_read').execute({ file }, exec);
 
+test('only the writer advances across edits and rename, with stale versions still rejected', async t => {
+  const env = await toolsEnv(t);
+  const { file } = await save(env, 'Delivery routes', 'Default route A.');
+  const peer = { agent: { id: 's2' }, sessionId: 's2' };
+  const initial = await read(env, file);
+  await env.definitions.get('memory_read').execute({ file }, peer);
+  const edit = args => env.definitions.get('memory_update').execute({ file, ...args }, exec);
+  const first = await edit({ old_text: 'route A', content: 'route B' });
+  assert.equal(first.hash?.length, 64);
+  assert.equal((await update(env, file, 'Peer.', peer)).error, 'STALE');
+  assert.equal((await edit({ content: 'Old.', expectedHash: initial.hash })).error, 'STALE');
+  assert.equal((await edit({ old_text: 'route B', content: 'route C' })).ok, true);
+  const renamed = await edit({ name: 'Shipping routes' });
+  assert.ok(renamed.ok && renamed.file !== file);
+  assert.equal((await update(env, renamed.file, 'Default route D.')).ok, true);
+  await env.pctx.store.updateEntry(renamed.file, { content: 'External edit.' });
+  assert.equal((await update(env, renamed.file, 'Default route E.')).error, 'STALE');
+  assert.equal(await body(env, renamed.file), 'External edit.');
+});
+
 function cite(env, ...quotes) {
   const events = quotes.map((text, index) => ({ seq: index + 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } }));
   env.host.services.sessionQuery = {

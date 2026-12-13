@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isWikiFile } from './store.js';
+import { isWikiFile } from './store-format.js';
 import { resolveWikiLink, wikiLinks } from './wiki.js';
 import { wikiNoteSources } from './wiki-citations.js';
 

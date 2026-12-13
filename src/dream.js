@@ -10,7 +10,6 @@
  * confirm, defer or reject each change before applying the selected pages.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
@@ -20,17 +19,12 @@ import { RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-r
 import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream-proposals.js';
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { untilAborted } from './dream-transcript.js';
+import { untilAborted } from './async-io.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
-import {
-  mergeIndexText,
-  diffShadow,
-  shadowConflicts,
-  shadowPathsOf,
-  switchShadow as commitShadow,
-  hashText,
-} from './dream-shadow.js';
+import { diffShadow, shadowConflicts, shadowPathsOf, switchShadow as commitShadow } from './dream-shadow.js';
+import { hashText, writeSwitchMeta } from './store-publication.js';
 import { warn } from './log.js';
+import { restoreSwitchFiles, saveUndoMeta } from './store-restore.js';
 
 /** Directory-name timestamp for one backup batch. */
 function timestampName(ms) {
@@ -40,30 +34,7 @@ function timestampName(ms) {
 /** Switch batches and run folders kept under `.dreams/`; older ones are deleted after a switch. */
 const DREAM_KEEP = 30;
 
-/** Total tokens of one usage object (falls back to input+output). */
-export function totalTokensOf(usage) {
-  if (!usage || typeof usage !== 'object') return null;
-  const total = Number(usage.totalTokens);
-  if (Number.isFinite(total) && total >= 0) return total;
-  const input = Number(usage.inputTokens);
-  const output = Number(usage.outputTokens);
-  if (Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0) return input + output;
-  return null;
-}
-
-/** Drop one session's cached injection so the next turn re-reads memory. */
-function invalidate(runtime, agent) {
-  try {
-    const sessionId = typeof agent?.session?.id === 'string'
-      ? agent.session.id
-      : typeof agent?.id === 'string' ? agent.id : '';
-    if (sessionId && runtime && typeof runtime.invalidateInjection === 'function') {
-      runtime.invalidateInjection(sessionId);
-    }
-  } catch (error) {
-    warn('invalidate injection', error);
-  }
-}
+export { totalTokensOf } from './dream-run.js';
 
 /** Proposal keys the pending copy recorded for these files. */
 function proposalsOf(pending, files) {
@@ -123,18 +94,18 @@ export class DreamEngine {
    * `confirm`, which the reviewer sends after reading that file's diff; the
    * run id and the page revisions still bind the decision to those exact bytes.
    * Rejecting every file is the same as {@link discardShadow} with a rejection.
-   * @param {{pctx:object, agent?:object, reject?:string[], defer?:string[], confirm?:string[], runId?:string}} options
+   * @param {{pctx:object, reject?:string[], defer?:string[], confirm?:string[], runId?:string}} options
    * @returns {Promise<{ok:boolean, error?:string, conflicts?:object[], backupDir?:string, counts?:object, rejected?:string[], deferred?:string[], confirmedWithoutSource?:string[]}>}
    */
-  async switchShadow({ pctx, agent, reject = [], defer = [], confirm = [], runId = '' } = {}) {
+  async switchShadow({ pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
     if (!pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile, async () => {
       await pctx.state?.read?.();
-      return this.#switchShadow({ pctx, agent, reject, defer, confirm, runId });
+      return this.#switchShadow({ pctx, reject, defer, confirm, runId });
     }, { strict: true, reclaimDeadOwner: true });
   }
 
-  async #switchShadow({ pctx, agent, reject, defer, confirm, runId, discardDeferred = false }) {
+  async #switchShadow({ pctx, reject, defer, confirm, runId, discardDeferred = false }) {
     const store = pctx?.store;
     const paths = pctx?.paths;
     const state = pctx?.state;
@@ -368,8 +339,6 @@ export class DreamEngine {
     // The copy is settled into live memory; the backup under `.dreams/` stays.
     if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
     await pruneDreams(paths);
-    this.runtime?.invalidateAllInjections?.('dream-switch');
-    invalidate(this.runtime, agent);
     return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
   }
 
@@ -404,13 +373,13 @@ export class DreamEngine {
    * it created to the trash, and leave every other note alone.
    * @returns {Promise<{ok:boolean, error?:string, batch?:string, restored?:string[], trashed?:string[], conflicts?:Array<object>}>}
    */
-  async undoLastDream({ pctx, agent } = {}) {
+  async undoLastDream({ pctx } = {}) {
     if (!pctx?.store || !pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile,
-      () => pctx.store.withWriteTransaction(() => this.#undoLastDream(pctx, agent)), { strict: true, reclaimDeadOwner: true });
+      () => pctx.store.withWriteTransaction(() => this.#undoLastDream(pctx)), { strict: true, reclaimDeadOwner: true });
   }
 
-  async #undoLastDream(pctx, agent) {
+  async #undoLastDream(pctx) {
     const store = pctx?.store;
     const paths = pctx?.paths;
     const state = pctx?.state;
@@ -418,101 +387,9 @@ export class DreamEngine {
     const switches = await listSwitches(paths);
     const meta = switches.find((item) => item.undone !== true);
     if (!meta) return { ok: false, error: 'no-undoable-batch' };
-    const hashes = meta.hashes && typeof meta.hashes === 'object' ? meta.hashes : {};
-    const backupDir = meta.backupDir;
-    const rewritten = Array.isArray(meta.rewritten) ? meta.rewritten.filter((name) => hashes[name]) : [];
-    const created = Array.isArray(meta.created) ? meta.created.filter((name) => hashes[name]) : [];
-    // Pages the switch removed come back from the backup, unless a page of
-    // that name exists again (then it is the human's, and undo stops).
-    const removed = Array.isArray(meta.removed) ? meta.removed.filter((name) => typeof name === 'string' && name !== '') : [];
-    const conflicts = [];
-    const alreadyRestored = new Set();
-    const removing = new Set(Array.isArray(meta.undoRemoving) ? meta.undoRemoving : []);
-    const saveUndoMeta = async (patch) => {
-      const { file, batch, ...data } = meta;
-      await store._atomicWrite(file, `${JSON.stringify({ ...data, ...patch }, null, 2)}\n`);
-    };
-    const backupHash = async (name) => {
-      try {
-        return `sha256:${hashText(await fs.readFile(path.join(backupDir, name), 'utf8'))}`;
-      } catch {
-        return '';
-      }
-    };
-    for (const name of removed) {
-      if (await fs.stat(path.join(paths.memoryDir, name)).then(() => true, () => false)) {
-        // A retry after a partial undo: the backup is already live again.
-        if ((await backupHash(name)) === `sha256:${hashText(await fs.readFile(path.join(paths.memoryDir, name), 'utf8'))}`) {
-          alreadyRestored.add(name);
-          continue;
-        }
-        conflicts.push({ file: name, expected: 'missing', actual: 'present', reason: 'recreated since the switch' });
-      }
-    }
-    for (const name of [...rewritten, ...created]) {
-      if (alreadyRestored.has(name)) continue;
-      const expected = hashes[name];
-      let actual = 'missing';
-      try {
-        actual = `sha256:${hashText((await store.readEntry(name, 'project')).raw)}`;
-      } catch {
-        if (actual === 'missing' && created.includes(name) && removing.has(name)
-          && !(await store._exists(path.join(paths.memoryDir, name)))) continue;
-      }
-      if (actual !== expected) {
-        if (actual === (await backupHash(name))) {
-          alreadyRestored.add(name);
-          continue;
-        }
-        conflicts.push({ file: name, expected, actual, reason: 'edited since the switch' });
-      }
-    }
-    if (conflicts.length > 0) return { ok: false, error: 'conflict', conflicts };
-    const restored = [];
-    const failed = [];
-    for (const name of [...rewritten, ...removed]) {
-      if (alreadyRestored.has(name)) {
-        restored.push(name);
-        continue;
-      }
-      try {
-        const raw = await fs.readFile(path.join(backupDir, name), 'utf8');
-        await store._atomicWrite(path.join(paths.memoryDir, name), raw);
-        restored.push(name);
-      } catch (error) {
-        failed.push({ file: name, error: error?.message ?? String(error) });
-        warn(`restore ${name}`, error);
-      }
-    }
-    const trashed = [];
-    for (const name of created) {
-      try {
-        if (removing.has(name) && !(await store._exists(path.join(paths.memoryDir, name)))) {
-          trashed.push(name);
-          continue;
-        }
-        removing.add(name);
-        await saveUndoMeta({ undoRemoving: [...removing] });
-        await store.trashEntry(name, { scope: 'project', reason: 'dream undo', expectedHash: hashes[name].slice(7) });
-        trashed.push(name);
-      } catch (error) {
-        failed.push({ file: name, error: error?.message ?? String(error) });
-        warn(`trash ${name}`, error);
-      }
-    }
-    if (failed.length > 0) {
-      // Keep the batch undoable: the retry sees restored files as already done.
-      await store.refreshIndex('project').catch(() => {});
-      this.runtime.invalidateAllInjections('dream-undo');
-      invalidate(this.runtime, agent);
-      return { ok: false, error: 'undo-partial', partial: true, restored, trashed, failed, backupDir };
-    }
-    // Reconciliation preserves existing hooks, so restore just this batch's
-    // index lines from the backup before reconciling the restored pages.
-    const backupIndex = (await store._readText(path.join(backupDir, 'MEMORY.md'))) ?? '';
-    const touched = new Set([...rewritten, ...removed, ...created]);
-    await store.writeIndex(mergeIndexText(await store.indexText('project'), backupIndex, touched), 'project');
-    await store.refreshIndex('project');
+    const result = await restoreSwitchFiles(store, meta);
+    if (!result.ok) return result;
+    const { restored, trashed, rewritten, backupDir, removing } = result;
     // Restore verification records from before the undone Dream switch so prior
     // verified notes keep their user/citation approval while newly added entries
     // are removed cleanly.
@@ -553,7 +430,7 @@ export class DreamEngine {
       runId: otherApplied || stillPending ? undefined : meta.runId, ranges: meta.readRanges,
       pendingRunId: stillPending && !otherApplied ? meta.runId : undefined,
     });
-    await saveUndoMeta({ undoRemoving: [...removing], undone: true, undoneAt: Date.now() });
+    await saveUndoMeta(store, meta, { undoRemoving: [...removing], undone: true, undoneAt: Date.now() });
     const batch = path.basename(path.dirname(backupDir));
     await store
       .writeChangelog(
@@ -565,47 +442,8 @@ export class DreamEngine {
         ].join('\n'),
       )
       .catch((error) => warn('undo changelog', error));
-    this.runtime.invalidateAllInjections('dream-undo');
-    invalidate(this.runtime, agent);
     return { ok: true, batch, restored, trashed, backupDir };
   }
-}
-
-/**
- * Write `meta.json` beside the backup copy: what changed, which files, the
- * hashes the switch produced (undo refuses when a note moved since).
- */
-async function writeSwitchMeta(store, paths, payload) {
-  const backupDir = payload.backupDir;
-  const dir = path.dirname(backupDir);
-  const diff = Array.isArray(payload.files) ? payload.files : [];
-  const created = diff.filter((item) => item.action === 'added').map((item) => item.file);
-  const rewritten = diff.filter((item) => item.action === 'changed').map((item) => item.file);
-  const removed = diff.filter((item) => item.action === 'removed').map((item) => item.file);
-  const hashes = {};
-  for (const file of [...created, ...rewritten]) {
-    hashes[file] = `sha256:${hashText(await fs.readFile(path.join(paths.memoryDir, file), 'utf8'))}`;
-  }
-  await store._atomicWrite(path.join(dir, 'meta.json'), `${JSON.stringify({
-    kind: 'dream-switch',
-    stamp: payload.stamp,
-    appliedAt: Date.now(),
-    runId: payload.runId,
-    summary: payload.summary,
-    sessions: payload.sessions,
-    ...(payload.proposalId ? { proposalId: payload.proposalId, readRanges: payload.readRanges } : {}),
-    counts: payload.counts,
-    files: diff.map((item) => item.file),
-    created,
-    rewritten,
-    removed,
-    // Changes the reviewer accepted after reading the diff, without a checked source.
-    confirmedWithoutSource: Array.isArray(payload.confirmedWithoutSource) ? payload.confirmedWithoutSource : [],
-    evidence: payload.evidence,
-    ...(payload.priorVerification ? { priorVerification: payload.priorVerification } : {}),
-    backupDir,
-    hashes,
-  }, null, 2)}\n`);
 }
 
 /**

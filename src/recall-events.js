@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
-import { contentToText, editedPaths, editPath, isErrorResult, isMemoryToolName, isReadOnlyExplorationTool, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { contentToText, editedPaths, editPath, isErrorResult, isMemoryToolName, isReadOnlyExplorationTool, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { declaredEnvironments, environmentBits, environmentConflict, environmentName, environmentsIn } from './memory-applicability.js';
 import { isCurrentPage } from './memory-body.js';
 import { scanSecrets } from './secrets.js';

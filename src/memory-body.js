@@ -124,6 +124,23 @@ export function stripObservedEvidence(body) {
   return kept.join('\n').replace(/\s+$/u, '');
 }
 
+/** A procedure's past receipts are read-only context, outside the editable instructions. */
+export function procedureObservations(entry) {
+  return entry.frontmatter.kind === 'procedure' ? observedEvidenceSection(entry.body) : '';
+}
+
+/** Restore the detached appendix before history on whole-body tool edits. */
+export function withProcedureObservations(entry, content) {
+  const receipts = procedureObservations(entry);
+  if (!receipts || observedEvidenceSection(content)) return content;
+  const current = currentBody(entry.body);
+  if (content === stripObservedEvidence(current)) return current;
+  const lines = [...memoryBodyLines(content)];
+  const start = lines.findIndex(({ line, fenced }) => !fenced && HISTORY_HEADING_RE.test(line.trim()));
+  lines.splice(start < 0 ? lines.length : start, 0, { line: '\n' + receipts + '\n' });
+  return lines.map(({ line }) => line).join('\n');
+}
+
 /**
  * Append deduplicated host-verified tool observation lines into a direct note's
  * `## Observed Evidence` section (placed before `## History` so `currentBody`
@@ -332,4 +349,13 @@ export function statusHidingMessage(status, canRetire = true) {
     ? 'To retire a page, delete it with moved_to or merges; to record an old value, put it under ## History. Set retire: true only if you mean to hide this page.'
     : 'To retire a page, delete it with memory_update (delete: true); to replace a passage while keeping the old value in History, use memory_update with old_text.';
   return `status: ${status} would hide this whole page from the index and recall. ${guidance}`;
+}
+
+/** Compare text ignoring case, whitespace, markdown and punctuation, while keeping signed numeric minus signs. */
+export function normalizeForMatch(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/(?<![a-z0-9_])-(?=\d)/g, '\uE000')
+    .replace(/[\\\s`*_#>|\-—:：,，.。;；!！?？()（）[\]{}"'“”‘’「」…/]+/g, '')
+    .replace(/\uE000/g, '-');
 }

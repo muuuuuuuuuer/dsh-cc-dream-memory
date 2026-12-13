@@ -1,4 +1,4 @@
-import { editPath } from './dream-session-text.js';
+import { editPath } from './session-events.js';
 import { currentBody, memoryBodyLines } from './memory-body.js';
 
 export const STAGING = 1;
@@ -104,7 +104,24 @@ export function normalizeUse(value) {
   if (use.env?.some(name => use.not_env?.includes(name))) {
     throw invalidUse('An environment cannot appear in both use.env and use.not_env');
   }
+  if (use.lookup && use.run?.some(action => repeatsLookup(action, use.lookup))) {
+    throw invalidUse('Keep a conditional read and its trigger only in use.lookup. Remove it from use.run.');
+  }
   return use;
+}
+
+// Compare only an explicit optional read of the same named source. A required
+// action can use the same tool as a lookup without being the lookup itself.
+function repeatsLookup(action, lookups) {
+  if (lookups.includes(action)) return true;
+  const source = /(?:可(?:以)?查(?:阅|询|看)?|可(?:以)?读取|\bmay (?:read|check|consult))\s*(.+)$/iu.exec(action)?.[1];
+  if (!source) return false;
+  const key = text => text.replaceAll('`', '').trim().replace(/[。.,，]$/u, '').toLowerCase();
+  const name = key(source);
+  return name !== '' && lookups.some(item => {
+    const text = key(item);
+    return text.endsWith(name) && !/[\w./-]/u.test(text.slice(0, -name.length).at(-1) ?? '');
+  });
 }
 
 export function environmentBits(names) {
@@ -132,7 +149,7 @@ export function isolatedProcedureScope({ frontmatter: data, body }) {
  * is matched by words only.
  */
 export function memoryUseRules(body, data = {}) {
-  const { kind, env, not_env: notEnv, run, verify, edit, avoid } = useOf(data);
+  const { kind, env, not_env: notEnv, run, verify, edit, avoid, lookup } = useOf(data);
   const rules = {
     ...(kind ? { kind } : {}), ...(env ? { env } : {}), ...(notEnv ? { notEnv } : {}),
     ...(run ? { run } : {}), ...(verify ? { verify } : {}), ...(edit ? { edit } : {}), ...(avoid ? { avoid } : {}),
@@ -144,6 +161,8 @@ export function memoryUseRules(body, data = {}) {
       break;
     }
   }
+  // Keep lookup last for existing Wiki source hashes.
+  if (lookup) rules.lookup = lookup;
   return rules;
 }
 
@@ -156,6 +175,7 @@ export function useLine(rules = {}) {
     rules.env?.length && `Use in: ${rules.env.join(', ')}`,
     rules.notEnv?.length && `Not in: ${rules.notEnv.join(', ')}`,
     rules.run?.length && `Run: ${quoted(rules.run)}`,
+    rules.lookup?.length && `Lookup if needed: ${rules.lookup.join(' · ')}`,
     rules.avoid?.length && `Avoid: ${quoted(rules.avoid)}`,
     rules.edit?.length && `Edits: ${quoted(rules.edit)}`,
     rules.verify?.length && `Verify: ${quoted(rules.verify)}`,

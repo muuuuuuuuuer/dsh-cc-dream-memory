@@ -10,10 +10,11 @@
  * what makes a quote from them citable.
  */
 import { isInjectedEvent } from './citation.js';
-import { buildSessionTranscript, isMemoryToolName, renderTranscriptPage, toolCallIdOf } from './dream-session-text.js';
+import { buildSessionTranscript, renderTranscriptPage } from './dream-session-text.js';
+import { isMemoryToolName, toolCallIdOf } from './session-events.js';
 import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
-import { memoryHash } from './write-review.js';
+import { memoryHash } from './memory-version.js';
 
 const SESSION_HITS = 10;
 const EVENT_HITS = 20;

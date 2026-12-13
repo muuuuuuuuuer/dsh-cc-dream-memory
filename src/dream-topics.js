@@ -1,6 +1,6 @@
 import { eventRole, eventText, isInjectedEvent } from './citation.js';
-import { ENV_PATTERNS } from './dream-evidence.js';
-import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './dream-session-text.js';
+import { ENV_PATTERNS } from './claim-support.js';
+import { countFailedToolResults, isMemoryToolName, isReadOnlyExplorationTool, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { scanSecrets } from './secrets.js';
 
 const IMMEDIATE_MEMORY_EN = /(?:^|[.!?]\s*)\s*remember\b|\b(?:please remember|from now on|going forward|for future (?:sessions|runs|tasks)|we (?:decided|agreed|now use)|always (?:use|run)|never (?:use|run))\b|\bcorrection(?:\s+(?:for|to)\s+[^.!?\r\n:：]{1,100})?\s*[:：,，]/iu;
