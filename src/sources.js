@@ -1,9 +1,4 @@
-/**
- * Note sources: repo-relative anchors (`path` or `path#symbol`) a note's facts
- * depend on. The host checks them against the project root with plain file
- * reads; there is no model call. A source is "broken" when its file is gone,
- * its symbol no longer appears in the file text, or it points outside the root.
- */
+// Note sources: repo-relative anchors (`path` or `path#symbol`) a note's facts depend on.
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -11,7 +6,7 @@ import path from 'node:path';
 import { isInside } from './paths.js';
 
 export const MAX_SOURCES = 10;
-/** Larger files are not read for a symbol; the check says `unknown`, never broken. */
+// Larger files are not read for a symbol; the check says `unknown`, never broken.
 const MAX_SYMBOL_FILE_BYTES = 1024 * 1024;
 
 function invalid(message) {
@@ -34,12 +29,7 @@ async function fileFingerprint(file) {
   return 'v1:' + hash.digest('hex').slice(0, 16);
 }
 
-/**
- * Fingerprint a source file or symbol region so value edits (e.g. changing
- * `DEPLOY_REGION = "west"` to `"central"` or modifying lines inside a
- * multi-line function body) are detected even when the file and symbol name
- * stay intact.
- */
+// Fingerprint a source file or symbol region so value edits (e.g.
 export function sourceFingerprint(content, symbol = '') {
   const normalized = String(content ?? '').replace(/\r\n?/g, '\n');
   if (symbol === '') return hashSnippet(normalized);
@@ -98,7 +88,6 @@ export function encodeSourceVersions(items) {
   return out;
 }
 
-/** Capture new anchors and preserve the baseline of every existing anchor. */
 export async function captureSourceVersions(root, sources, previous) {
   if (!Array.isArray(sources)) return undefined;
   const known = new Set(previous?.sources ?? []);
@@ -110,18 +99,13 @@ export async function captureSourceVersions(root, sources, previous) {
   });
 }
 
-/** Split `path#symbol` at the first `#`. */
+// Split `path#symbol` at the first `#`.
 export function parseSource(source) {
   const text = String(source ?? '').trim();
   const at = text.indexOf('#');
   return at < 0 ? { path: text, symbol: '' } : { path: text.slice(0, at).trim(), symbol: text.slice(at + 1).trim() };
 }
 
-/**
- * Validate the `sources` argument of a write: a list of at most ten
- * repo-relative paths, none absolute and none climbing out with `..`.
- * @returns {string[]|undefined} the cleaned list, or undefined when absent.
- */
 export function normalizeSources(value) {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw invalid('sources must be a list of repo-relative paths');
@@ -139,7 +123,7 @@ export function normalizeSources(value) {
   return clean;
 }
 
-/** Check one source: ok | changed | missing | symbol-missing | outside | unknown. */
+// Check one source: ok | changed | missing | symbol-missing | outside | unknown.
 async function checkOne(root, source, withRevision, expectedVersions) {
   const { path: file, symbol } = parseSource(source);
   const target = path.resolve(root, file);
@@ -172,18 +156,11 @@ async function checkOne(root, source, withRevision, expectedVersions) {
   }
 }
 
-/** Sources that prevent model-facing reuse until they can be checked. */
+// Sources that prevent model-facing reuse until they can be checked.
 export function sourcesNeedingReview(check) {
   return check.items.filter(({ status }) => status !== 'ok');
 }
 
-/**
- * Check every source of one note against the project root.
- * @param {string} root project root (absolute).
- * @param {string[]} sources
- * @param {{withRevision?:boolean,expectedVersions?:Record<string,string>}} [options] Include file revision or compare against recorded fingerprints.
- * @returns {Promise<{items:Array<{source:string,status:string,fingerprint?:string}>, broken:Array<{source:string,status:string}>}>}
- */
 export async function checkSources(root, sources, { withRevision = false, expectedVersions } = {}) {
   const list = Array.isArray(sources) ? sources.slice(0, MAX_SOURCES) : [];
   if (list.length === 0 || typeof root !== 'string' || root === '') return { items: [], broken: [] };
@@ -193,13 +170,7 @@ export async function checkSources(root, sources, { withRevision = false, expect
   return { items, broken: items.filter((item) => item.status !== 'ok' && item.status !== 'unknown') };
 }
 
-/**
- * Drop anchors a write adds that do not resolve in the workspace now. Such a
- * note could never pass the recall source check (another note's filename, for
- * example). Anchors the note already had are kept, so a later deletion is still
- * reported.
- * @returns {Promise<{sources:string[]|undefined, dropped:Array<{source:string,status:string}>}>}
- */
+// Drop anchors a write adds that do not resolve in the workspace now.
 export async function dropUnresolvedSources(root, requested, known = []) {
   if (!Array.isArray(requested)) return { sources: requested, dropped: [] };
   const added = requested.filter((source) => !known.includes(source));
@@ -210,10 +181,9 @@ export async function dropUnresolvedSources(root, requested, known = []) {
   return { sources: kept.length === 0 && dropped.length > 0 ? undefined : kept, dropped };
 }
 
-/** What to do once a note whose source changed has been checked against the current file. */
+// What to do once a note whose source changed has been checked against the current file.
 export const RECHECK_HINT = 'Verify the note against the current file, then call memory_update with recheckSources: true (or fix the note).';
 
-/** One short line naming the broken sources, or ''. */
 export function brokenNote(check) {
   const issues = check ? sourcesNeedingReview(check) : [];
   if (issues.length === 0) return '';

@@ -174,10 +174,10 @@ test('overrides: setOverrides persists atomically and runtime.config merges them
   const leftovers = (await readdir(path.dirname(stateFile))).filter((name) => name.includes('.tmp'));
   assert.deepEqual(leftovers, [], 'atomic write must not leave temporary files behind');
 
-  const merged = await runtime.setOverrides({ autoMemoryEnabled: false, autoDreamEnabled: true });
-  assert.deepEqual(merged, { enabled: false, autoMemoryEnabled: false, autoDreamEnabled: true });
+  const merged = await runtime.setOverrides({ autoMemoryEnabled: false, recallMode: 'off' });
+  assert.deepEqual(merged, { enabled: false, autoMemoryEnabled: false, recallMode: 'off' });
   assert.equal(runtime.config.autoMemoryEnabled, false);
-  assert.equal(runtime.config.autoDreamEnabled, true);
+  assert.equal(runtime.config.recallMode, 'off');
   assert.equal(runtime.effectiveEnabled(), false, 'effectiveEnabled follows the enabled override');
   await runtime.setOverrides({ enabled: true });
   assert.equal(runtime.effectiveEnabled(), true);
@@ -418,7 +418,7 @@ test('http: GET /status returns the documented status shape', async (t) => {
   for (const key of [
     'enabled',
     'autoMemoryEnabled',
-    'autoDreamEnabled',
+    'recallMode',
     'indexMaxLines',
     'indexMaxBytes',
     'dreamAllowDelete',
@@ -438,14 +438,10 @@ test('http: GET /status returns the documented status shape', async (t) => {
 
   for (const key of [
     'lastDreamAt',
-    'lastDreamAttemptAt',
     'lastDreamSummary',
     'lastDreamSessions',
     'lastDreamOps',
     'lastError',
-    'consecutiveFailures',
-    'counters',
-    'sessionsSince',
   ]) {
     assert.ok(Object.prototype.hasOwnProperty.call(body.state, key), `status.state.${key} is missing`);
   }
@@ -531,20 +527,20 @@ test('http: POST /toggle updates overrides and /status reflects the new config',
     method: 'POST',
     path: '/toggle',
     token,
-    body: { autoMemoryEnabled: false, autoDreamEnabled: true },
+    body: { autoMemoryEnabled: false, recallMode: 'off' },
   });
   assert.equal(toggled.statusCode, 200);
   const toggledBody = toggled.json();
   assert.equal(toggledBody.ok, true);
   assert.equal(toggledBody.overrides.autoMemoryEnabled, false);
-  assert.equal(toggledBody.overrides.autoDreamEnabled, true);
+  assert.equal(toggledBody.overrides.recallMode, 'off');
   assert.equal(toggledBody.config.autoMemoryEnabled, false);
-  assert.equal(toggledBody.config.autoDreamEnabled, true);
+  assert.equal(toggledBody.config.recallMode, 'off');
   assert.equal(runtime.overrides().autoMemoryEnabled, false, 'toggle must persist into runtime overrides');
 
   const status = (await callHttp(handle, { token, path: '/status' })).json();
   assert.equal(status.config.autoMemoryEnabled, false);
-  assert.equal(status.config.autoDreamEnabled, true);
+  assert.equal(status.config.recallMode, 'off');
   assert.equal(status.overrides.autoMemoryEnabled, false);
 
   // Plugin-level toggle: /status must stay available when the plugin is off.

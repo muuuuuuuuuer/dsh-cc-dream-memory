@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCases } from '../eval/mt-moon/lib.mjs';
 import { makeEnv } from './v10-helpers.mjs';
-import { buildSuspects } from '../src/dream-focus.js';
+
 import { buildPaths } from '../src/paths.js';
 import { MemoryStore } from '../src/store.js';
 import { ProjectState } from '../src/state.js';
@@ -41,24 +41,4 @@ test('fake model that changes nothing: every wrong note fails, the two controls 
   const { report } = await runFake(t, '--fake-model=noop');
   assert.deepEqual(report.cases.map(({ id, pass }) => [id, pass]),
     (await loadCases()).map(({ id }) => [id, id.includes('control')]));
-});
-
-test('the runner seeds what the case describes: notes with their source session, reviewed sessions, suspects', async (t) => {
-  const { runRoot } = await runFake(t, '--fake-model');
-  for (const testCase of await loadCases()) {
-    const env = await makeEnv(t);
-    const workspaceDir = path.join(runRoot, testCase.id, 'workspace');
-    const paths = buildPaths({ memoryRoot: path.join(runRoot, testCase.id, 'memory-root'), homeDir: env.tmp, workspaceDir, projectId: 'eval-project' });
-    const store = new MemoryStore({ paths, getConfig: () => env.config });
-    const state = new ProjectState(paths);
-    await state.load();
-    const entries = await store.listEntries('project');
-    const sessionOf = (id) => `mt-${testCase.id}-${id}`;
-    assert.deepEqual(entries.map(({ file, sourceSession }) => [file, sourceSession]).sort(),
-      testCase.notes.map(({ file, sourceSession }) => [file, sessionOf(sourceSession)]).sort());
-    assert.deepEqual(state.snapshot().dreamProcessedSessions.map(({ id }) => id).sort(),
-      testCase.sessions.filter(({ reviewed }) => reviewed).map(({ id }) => sessionOf(id)).sort());
-    const suspects = await buildSuspects({ paths, store, state }, env.config);
-    assert.deepEqual(suspects.map(({ file }) => file), testCase.suspect ? [testCase.suspect.file] : []);
-  }
 });

@@ -223,7 +223,7 @@ test('v21 correction: an update without a citation writes the body verbatim', as
   await env.definitions.get('memory_read').execute({ file: seed.file }, exec);
   const result = await update(env).execute({ file: seed.file, content: 'New note body.' }, exec);
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.verification, 'not-applicable');
+  assert.equal(result.verification, undefined);
   assert.equal(result.correction, undefined);
   const entry = await env.pctx.store.readEntry(seed.file);
   assert.equal(entry.body, 'New note body.', 'backward-compatible: no active/history markers are invented');
@@ -252,7 +252,7 @@ test('v21 correction: an assistant or pasted citation writes directly without th
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.written, true, JSON.stringify(result));
     assert.equal(result.citations[0].role, role);
-    assert.equal(result.verification, 'not-applicable', 'only the user\'s own words verify');
+    assert.equal(result.verification, undefined);
     assert.equal(result.correction, undefined, 'only cited user words compose the trace');
     const { body } = await env.pctx.store.readEntry(seed.file);
     assert.equal(body, '用户讨厌中文回复。', 'the model-reported value replaces the body verbatim');

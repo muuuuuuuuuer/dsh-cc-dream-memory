@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
-import { runAutoExtract } from '../src/auto-extract.js';
 
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content) => env.pctx.store.saveEntry({ name, content, type: 'project' });
@@ -40,46 +39,23 @@ test('deferring a change keeps the page and records no rejection', async (t) => 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.decision, 'deferred');
   assert.match((await env.pctx.store.readEntry(file)).body, /用户偏好使用中文进行沟通/);
-  assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
   // The deferred change waits in the pending draft (it is neither applied nor
   // rejected); discarding the draft is what finally drops it.
   assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].files.map((item) => item.file), [file]);
   assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
   assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
-  assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
 });
 
-test('a rejection records the exact change and is shown with the next proposal on that page', async (t) => {
+test('rejecting a proposal leaves the note intact and keeps rejected text out of the next prompt', async (t) => {
   const env = await toolsEnv(t);
   const { file } = await save(env, 'preferences', '周四发布。\n用中文回答。');
   const cite = [{ memory_file: file, quote: '周四发布。 用中文回答。' }];
   model(env, [[['memory_write', { file, body: '周一发布。\n用中文回答。', citations: cite }]]]);
   const first = await dream(env);
-  await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId, reject: [file] });
-  const [line] = env.pctx.state.snapshot().dreamRejected;
-  assert.match(line, new RegExp(`^changed ${file.replace('.', '\\.')} \\(page [0-9a-f]{8}\\)`));
-  assert.match(line, /removed "周四发布。"/);
-  assert.match(line, /added "周一发布。"/);
-
+  const result = await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId, reject: [file] });
+  assert.deepEqual(result.rejected, [file]);
+  assert.match((await env.pctx.store.readEntry(file)).body, /周四发布/);
   const requests = model(env, [[['memory_write', { file, body: '周四发布。\n用英文回答。', citations: cite }]]]);
   await dream(env);
-  assert.ok(JSON.stringify(requests[0].messages).includes('周一发布'), 'the next run sees the exact rejected change');
-  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].rejectedBefore[file], [line]);
-});
-
-test('auto-extract refuses over-long content instead of saving a cut copy', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true });
-  env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember the full release checklist.' }] } },
-  ] });
-  const requests = model(env, [[['memory_save', { name: 'Release checklist', content: 'step. '.repeat(1_000), citations: [{ seq: 1, quote: 'Remember the full release checklist.' }] }]]]);
-  const result = await runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
-  assert.notEqual(result.ok, true);
-  assert.deepEqual(await env.pctx.store.listEntries('project'), []);
-  const feedback = JSON.stringify(requests[1]?.messages ?? []);
-  assert.match(feedback, /TOO_LONG/);
-  const dir = env.pctx.store.backend.scopeDir('project');
-  const names = await fs.readdir(dir).catch(() => []);
-  assert.ok(!names.some((name) => name.endsWith('.md') && name !== 'MEMORY.md'), names.join(','));
-  assert.equal(path.basename(dir), 'memory');
+  assert.doesNotMatch(JSON.stringify(requests[0].messages), /周一发布/);
 });

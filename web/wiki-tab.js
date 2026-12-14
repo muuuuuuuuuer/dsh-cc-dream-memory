@@ -21,7 +21,7 @@ function VerifiedText(props) {
 }
 
 export function WikiTab(props) {
-  const { status, backend, t, busy, run, readOnly, focus, openFile } = props;
+  const { status, backend, t, busy, run, notify, readOnly, focus, openFile } = props;
   const wiki = status.wiki;
   const allEntries = status.entries;
   const pages = allEntries.filter(isWikiPage);

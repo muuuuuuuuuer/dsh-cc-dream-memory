@@ -1,23 +1,13 @@
-/** Configuration, session flags and model selection. */
-
 import { memoryInstructions } from './opening.js';
 import { RECALL_MODES } from './config.js';
 import { SECRET_DETECTED, scanSecrets, secretScanDecision, secretScanMode, secretWarnings } from './secrets.js';
 import { coded, pick } from './status-common.js';
 
-/** Boolean runtime overrides a caller may toggle. */
 export const TOGGLE_FIELDS = Object.freeze([
   'enabled',
   'autoMemoryEnabled',
-  'autoDreamEnabled',
-  'autoExtract',
 ]);
 
-/**
- * Normalize one `rulesFor()` result into the stable rules payload.
- * @param {unknown} value
- * @param {object} pctx
- */
 function normalizeRules(value, pctx) {
   const projectPath = String(pctx?.paths?.projectRulesFile ?? '');
   const globalPath = String(pctx?.paths?.globalRulesFile ?? '');
@@ -35,7 +25,7 @@ function normalizeRules(value, pctx) {
 }
 
 export function createSettingsService(rt) {
-  /** Scan rules text and enforce the v11 secret-severity policy. */
+  // Scan rules text and enforce the v11 secret-severity policy.
   function scanRulesText(text) {
     const config = rt.config;
     const mode = secretScanMode(config);
@@ -51,17 +41,13 @@ export function createSettingsService(rt) {
     return warnings;
   }
 
-  /** The rules actually injected for this project, plus the built-in block sent with them. */
+  // The rules actually injected for this project, plus the built-in block sent with them.
   function rules(pctx) {
     const builtin = memoryInstructions(rt.config ?? {});
     return { ...normalizeRules(rt.rulesFor(pctx), pctx), builtin };
   }
 
-  /**
-   * Persist one rules override; empty text removes it. `deny` secret scanning
-   * refuses the write with code `SECRET_DETECTED`; `warn` returns the rules plus a
-   * `warnings` array.
-   */
+  // Persist one rules override; empty text removes it.
   async function saveRules(pctx, scope, text, options = {}) {
     const targetScope = scope === undefined || scope === null ? 'project' : String(scope).toLowerCase();
     if (targetScope !== 'project' && targetScope !== 'global') {
@@ -75,11 +61,6 @@ export function createSettingsService(rt) {
     return normalized;
   }
 
-  /**
-   * Merge live switches and the retrieval mode, then report the effective config.
-   * @param {object} targetRuntime runtime to mutate (defaults to the service's).
-   * @param {{enabled?:boolean,autoMemoryEnabled?:boolean,autoDreamEnabled?:boolean,autoExtract?:boolean,recallMode?:string}} patch
-   */
   async function toggle(targetRuntime, patch) {
     const target = targetRuntime && typeof targetRuntime === 'object' ? targetRuntime : rt;
     const clean = {};
@@ -106,7 +87,7 @@ export function createSettingsService(rt) {
     return listings.flatMap((result) => result.status === 'fulfilled' ? result.value : []);
   }
 
-  /** Throws unless the host offers this model. */
+  // Throws unless the host offers this model.
   async function checkDreamModel(provider, model) {
     const llm = rt.ctx?.get?.('llm');
     if (!llm?.resolveModelInfo) {
@@ -131,26 +112,6 @@ export function createSettingsService(rt) {
     return route;
   }
 
-  /**
-   * The user marked a recalled note not relevant: recall never attaches it again
-   * in that session, and the dismissal is counted.
-   */
-  async function dismissRecall(pctx, request = {}) {
-    const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
-    if (sessionId === '') throw coded('invalid-id', 'a session id is required');
-    const file = typeof request.file === 'string' ? request.file.trim() : '';
-    if (!/^[^/\\]+\.md$/u.test(file)) throw coded('invalid-file', 'a memory file name is required');
-    const scope = request.scope === undefined || request.scope === '' ? 'project' : request.scope;
-    if (scope !== 'project' && scope !== 'user') throw coded('invalid-scope', 'scope must be project or user');
-    const target = scope === 'user' ? await rt.userContext?.(pctx) : pctx;
-    if (!target) throw coded('invalid-scope', 'the user memory layer is off');
-    if (await pctx.state.dismissRecall(sessionId, `${scope}/${file}`)) {
-      await rt.invalidateInjection?.(sessionId, 'recall-dismissed');
-    }
-    return { ok: true, dismissed: true, file, scope, sessionId };
-  }
-
-  /** Switch one per-session flag: `learn` (off: no auto extract/Dream and the session is withdrawn as a source) or `isolate` (blocks automatic memory and tools). */
   async function setSessionFlag(pctx, request = {}) {
     const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : '';
     if (sessionId === '') throw coded('invalid-id', 'a session id is required');
@@ -164,5 +125,5 @@ export function createSettingsService(rt) {
     return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
   }
 
-  return { dismissRecall, setSessionFlag, rules, saveRules, toggle, dreamModels, saveDreamModel };
+  return { setSessionFlag, rules, saveRules, toggle, dreamModels, saveDreamModel };
 }

@@ -1,4 +1,3 @@
-/** Lexical ranking and evidence snippets for explicit memory search. */
 import { aliasGroupsForQuery, boundaryBigrams } from './recall-aliases.js';
 import { LATIN_WORD_CHAR } from './policy.js';
 import {
@@ -33,7 +32,6 @@ function queryKeys(text) {
   return ranked.length <= 24 ? ranked : [...ranked.slice(0, 16), ...ranked.slice(-8)];
 }
 
-/** Unprefixed query tokens used by the store's inspection helpers. */
 export function searchTokens(text) {
   return [...new Set(queryKeys(text).map((key) => key.slice(2)))];
 }
@@ -116,10 +114,6 @@ function fieldMatches(value, query, { ignoreTypeWords = false } = {}) {
   };
 }
 
-/**
- * Compute corpus-level IDF weights for a prepared query across candidate texts.
- * Rare identifiers and low-DF terms receive higher weight than ubiquitous words.
- */
 export function buildSearchIdf(docs, query) {
   const total = Array.isArray(docs) ? docs.length : 0;
   if (total <= 1 || !query?.keys?.length) return null;
@@ -172,7 +166,6 @@ export function buildSearchSnippets(body, tokens, phrase, maxLength = 240) {
   return searchSnippets(body, prepareSearchQuery(phrase, { tokens }), maxLength);
 }
 
-/** Pick the strongest two lines, centering a bounded excerpt on matching text. */
 export function searchSnippets(body, query, maxLength, idf = null) {
   if (maxLength < 1) return [];
   const rawLines = String(body ?? '').split(/\r\n?|\n/u).map((line) => line.trim());
@@ -217,7 +210,7 @@ export function searchSnippets(body, query, maxLength, idf = null) {
   return lines.sort((a, b) => b.score - a.score).slice(0, 2).map(({ text }) => text.slice(0, maxLength));
 }
 
-/** Bonus when multiple distinct query terms/concepts co-occur on the same body line. */
+// Bonus when multiple distinct query terms/concepts co-occur on the same body line.
 function bodyCooccurrenceBonus(body, query, idf) {
   if ((query.keys.length + query.groups.length) < 2) return 0;
   let bestLineDistinct = 0;
@@ -240,7 +233,6 @@ function bodyCooccurrenceBonus(body, query, idf) {
   return bestLineDistinct >= 2 ? Math.min(8, bestLineScore * 0.6) : 0;
 }
 
-/** Scores are comparable across project and user stores, which are searched separately. */
 export function scoreSearchEntry({
   meta,
   body,

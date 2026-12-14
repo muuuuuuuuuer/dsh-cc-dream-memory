@@ -1,17 +1,8 @@
-/**
- * Dream works on a copy of the memory directory.
- *
- * The analyzer and the organizer write into that copy, never into the live
- * notes. When the run finishes the human sees a file-level diff and either
- * switches to the copy or throws it away. This is the upstream dream shape: a
- * run produces a new store, and adopting it is one explicit step.
- *
- * Nothing in this module writes to the live memory directory except
- * `switchShadow`, which backs the live notes up first.
- */
+// Dream works on a copy of the memory directory.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { checkSources } from './sources.js';
 import { MemoryStore } from './store.js';
 import { WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
@@ -22,17 +13,12 @@ import { hashText, mergeIndexText, publishStagedPages } from './store-publicatio
 
 export { dreamSwitchJournalPath, startRestoreJournal } from './store-publication.js';
 
-/** Directory holding the pending copy, beside the run artifacts. */
 export function shadowDirOf(paths, runId) {
   if (!validRunId(runId)) throw new Error('Invalid Dream run ID');
   return path.join(paths.dreamsDir, runId, 'shadow');
 }
 
-/**
- * A paths object whose memory directory is the shadow copy. Its trash lives
- * inside the copy, so a page the run deletes never shows up in the live trash
- * and disappears with a discarded copy.
- */
+// A paths object whose memory directory is the shadow copy.
 export function shadowPathsOf(paths, dir) {
   return {
     ...paths,
@@ -42,16 +28,10 @@ export function shadowPathsOf(paths, dir) {
   };
 }
 
-/** Remove the pending copy, if any. */
 export async function clearShadow(paths, runId) {
   await fs.rm(shadowDirOf(paths, runId), { recursive: true, force: true });
 }
 
-/**
- * Copy the live project notes into a fresh shadow directory.
- * @param {{store: import('./store.js').MemoryStore, paths: Record<string, string>}} input
- * @returns {Promise<{shadowStore: import('./store.js').MemoryStore, base: Record<string, string>}>}
- */
 export async function prepareShadow({ store, paths, config, runId, userStore }) {
   await clearShadow(paths, runId);
   const shadowPaths = shadowPathsOf(paths, shadowDirOf(paths, runId));
@@ -87,7 +67,7 @@ export async function prepareShadow({ store, paths, config, runId, userStore }) 
   return { shadowStore, base };
 }
 
-/** Seal only changed pages and their index lines for later human review. */
+// Seal only changed pages and their index lines for later human review.
 export async function sealDreamDraft(paths, runId, shadowStore, files) {
   if (!validRunId(runId)) throw new Error('Invalid Dream run ID');
   const dir = path.join(paths.dreamsDir, runId, 'pending');
@@ -101,7 +81,7 @@ export async function sealDreamDraft(paths, runId, shadowStore, files) {
   return dir;
 }
 
-/** Save only pages Dream touched. The regular shadow remains disposable. */
+// Save only pages Dream touched.
 export async function captureShadowDraft(shadowStore, files) {
   const pages = [];
   for (const file of new Set(files)) {
@@ -117,7 +97,7 @@ export async function captureShadowDraft(shadowStore, files) {
 export async function restoreShadowDraft(shadowStore, draft, { exactIndex = false } = {}) {
   for (const { file, raw } of draft.pages) {
     if (raw === null) {
-      await shadowStore.trashEntry(file, { scope: 'project', reason: 'restore Dream checkpoint' }).catch((error) => {
+      await shadowStore.trashEntry(file, { scope: 'project', reason: 'roll back Dream edits' }).catch((error) => {
         if (error?.code !== 'NOT_FOUND') throw error;
       });
     } else {
@@ -130,17 +110,7 @@ export async function restoreShadowDraft(shadowStore, draft, { exactIndex = fals
   await shadowStore.syncWikiIndexFile?.();
 }
 
-/**
- * File-level difference between the live notes and the pending copy.
- *
- * With `base` (the snapshot hashes the copy was made from) the diff is what
- * the run changed: a copy page that still matches its snapshot is untouched
- * even if the live page moved on, and a live page newer than the snapshot is
- * not a removal. Live edits to pages the run did change are conflicts
- * ({@link shadowConflicts}).
- * @param {{store:object, shadowStore:object, base?:Record<string,string>}} input
- * @returns {Promise<{added: string[], changed: string[], removed: string[], files: Array<{file: string, action: 'added'|'changed'|'removed'}>}>}
- */
+// File-level difference between the live notes and the pending copy.
 export async function diffShadow({ store, shadowStore, base }) {
   const copy = new Map((await shadowStore.listEntries('project')).map((entry) => [entry.file, entry]));
   const added = [];
@@ -199,10 +169,6 @@ export async function diffShadow({ store, shadowStore, base }) {
   return { added, changed, removed, files };
 }
 
-/**
- * Notes edited while the run was building the copy.
- * @returns {Promise<Array<{file: string, reason: string}>>}
- */
 export async function shadowConflicts({ store, base, files }) {
   if (files) {
     // MEMORY.md and wiki_index.md are generated, not pages: Dream may read them, but they never conflict.
@@ -243,17 +209,16 @@ export async function shadowConflicts({ store, base, files }) {
   return conflicts;
 }
 
-/**
- * Apply the passed changes of the pending copy to the live notes.
- *
- * `files` are the changed files the human passed; every other file of the
- * copy is ignored. Order matters: the backup is complete before the first live
- * file changes, so a failure part-way through is recoverable by restoring that
- * directory.
- * @param {{store:object, shadowStore:object, paths:object, base?:Record<string,string>, stamp?:string, files:Iterable<string>}} input
- * @returns {Promise<{ok: boolean, error?: string, conflicts?: Array<{file:string,reason:string}>, backupDir?: string, counts?: Record<string, number>}>}
- */
-export async function switchShadow({ store, readStore, shadowStore, paths, base, stamp = '', files, revisions, dependencies = [], beforePublish, recordSwitch }) {
+// Apply the passed changes of the pending copy to the live notes.
+// Compare with the files as they were during review. A previously stale anchor stays stale.
+export async function sourceSnapshot(paths, page) {
+  const sources = page?.frontmatter.sources;
+  if (!sources?.length) return undefined;
+  const { items } = await checkSources(paths.workspaceRoot || paths.projectRoot, sources);
+  return hashText(JSON.stringify(items.map(({ source, status, fingerprint }) => [source, status, fingerprint])));
+}
+
+export async function switchShadow({ store, readStore, shadowStore, paths, base, stamp = '', files, revisions, sourceHashes, dependencies = [], beforePublish, recordSwitch }) {
   const passed = new Set(files);
   return store.withWriteTransaction(async () => {
     // Only a passed file can be overwritten, so only its live edits conflict.
@@ -275,6 +240,10 @@ export async function switchShadow({ store, readStore, shadowStore, paths, base,
       const fingerprint = page ? hashText(page.raw) : 'removed';
       if (revisions && revisions.get(change.file) !== fingerprint) {
         return { ok: false, error: 'stale-dream', cause: 'The reviewed copy changed: ' + change.file };
+      }
+      const expected = sourceHashes?.get(change.file);
+      if (expected && await sourceSnapshot(paths, page ?? await store.readEntry(change.file)) !== expected) {
+        return { ok: false, error: 'conflict', conflicts: [{ file: change.file, reason: 'repository source changed during review' }] };
       }
       staged.set(change.file, page);
       if (page && isWikiFile(change.file)) change.body = page.body;

@@ -15,18 +15,18 @@ function textOf(node) {
   return textOf(node.children);
 }
 
-test('trust line renders a note verified by outcomes alone without a ledger record', () => {
+test('trust line shows the source review state and ignores obsolete outcomes', () => {
   initializeReact({
     Component: class {},
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
     Fragment: 'Fragment',
   });
-  const entry = { name: 'n', type: 'project', verified: null, effectiveTrust: 'verified', outcomes: { helped: 2, verified: true } };
+  const entry = { name: 'n', type: 'project', effectiveTrust: 'needs-review', outcomes: { helped: 2 } };
   const t = (key, vars) => key + (vars ? JSON.stringify(vars) : '');
   const tree = TrustLine({ entry, t });
   const text = textOf(tree);
-  assert.match(text, /detail\.verifiedByOutcome/u);
-  assert.match(text, /detail\.outcomesLine.*detail\.outcomeHelped/u);
+  assert.match(text, /trust\.needs-review/u);
+  assert.doesNotMatch(text, /outcome/i);
 });
 
 async function sourcesNote(t) {

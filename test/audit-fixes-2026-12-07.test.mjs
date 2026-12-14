@@ -9,14 +9,13 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { withFileLock } from '../src/lock.js';
-import { recordVerifiedEntry } from '../src/verification-ledger.js';
+
 import { exportClaudeMemory, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 
 import { registerInjection } from '../src/inject.js';
 import { registerTools } from '../src/tools.js';
-import { runAutoExtract } from '../src/auto-extract.js';
-import { runToolLoop } from '../src/tool-loop.js';
+
 import { createHttpHandler, API_PREFIX } from '../src/http.js';
 import { createStatusService } from '../src/status.js';
 import { registerCommands } from '../src/commands.js';
@@ -70,17 +69,6 @@ test('store: reconcileIndex drops all duplicate dangling lines; renameEntry avoi
 
   const updated = await store.renameEntry(renamed.file, 'feedback_deploy_v2', { sources: ['ops.txt', 'README.md'] });
   assert.deepEqual((await store.readEntry(updated.file)).frontmatter.sources, ['ops.txt', 'README.md']);
-});
-
-test('verification-ledger: non-ENOENT error fails instead of wiping existing verification entries', async (t) => {
-  const env = await runtimeEnv(t);
-  const { store } = env.pctx;
-  const ledgerFile = path.join(env.pctx.paths.memoryDir, '.verification.json');
-  await recordVerifiedEntry({ store, scope: 'project', file: 'a.md', name: 'A', description: 'D', bodyHash: '1234', source: 'user' });
-  await fs.rm(ledgerFile);
-  // Make .verification.json a directory so readFile throws EISDIR (non-ENOENT)
-  await fs.mkdir(ledgerFile);
-  await assert.rejects(() => recordVerifiedEntry({ store, scope: 'project', file: 'b.md', name: 'B', description: 'D', bodyHash: '5678', source: 'user' }));
 });
 
 test('import-export: overwrite restore does not leak overwritten provenance', async (t) => {
@@ -226,87 +214,6 @@ test('inject: parent isolate invalidates live child subagents', async (t) => {
   await service.setSessionFlag(env.pctx, { sessionId: 'parent-1', key: 'isolate', value: false });
   assert.match(env.runtime.getInjectedText(grandchild.id), /project_fact\.md/u);
   assert.equal(grandchild.restricted.at(-1), 'lifted');
-});
-
-test('auto-extract: ALREADY_EXISTS recovered via memory_update clears pendingWrites and advances cursor', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, autoDreamEnabled: false });
-  await env.pctx.store.saveEntry({ name: 'deploy guide', type: 'project', description: 'Deploy', content: 'Deploy v1' });
-  const quote = 'Remember our deploy guide: always use v2 now.';
-  env.host.services.sessionQuery = {
-    filterSessions: async () => [],
-    readSession: async () => ({ session: { id: 's1', cwd: env.workspaceDir }, events: [{ type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: quote }] } }] }),
-  };
-  let turn = 0;
-  env.host.services.llm.stream = () => {
-    turn += 1;
-    if (turn === 1) {
-      return streamOf([
-        { type: 'block-end', block: { type: 'tool-call', id: 'c1', name: 'memory_save', arguments: { name: 'deploy guide', type: 'project', content: 'Deploy v2', citations: [{ seq: 1, quote }] } } },
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    if (turn === 2) {
-      return streamOf([
-        { type: 'block-end', block: { type: 'tool-call', id: 'c2', name: 'memory_read', arguments: { file: 'project_deploy_guide.md' } } },
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    if (turn === 3) {
-      return streamOf([
-        { type: 'block-end', block: { type: 'tool-call', id: 'c3', name: 'memory_update', arguments: { file: 'project_deploy_guide.md', old_text: 'Deploy v1', content: 'Deploy v2', citations: [{ seq: 1, quote }] } } },
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    return streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
-  };
-  const res = await runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1', agent: { id: 's1' } });
-  assert.equal(res.ok, true);
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1);
-});
-
-test('tool-loop: tool-call-delta by index merged with block-end by id executes once with full args', async () => {
-  const executed = [];
-  let turn = 0;
-  const llm = {
-    async *stream() {
-      turn += 1;
-      if (turn === 1) {
-        yield { type: 'tool-call-delta', index: 0, name: 'memory_save', argumentsDelta: '{"name":"x",' };
-        yield { type: 'tool-call-delta', index: 0, argumentsDelta: '"content":"y"}' };
-        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'call_real_1', name: 'memory_save', arguments: '{"name":"x","content":"y"}' } };
-        yield { type: 'finish', reason: { kind: 'tool-calls' } };
-        return;
-      }
-      yield { type: 'text-delta', text: 'done' };
-      yield { type: 'finish', reason: { kind: 'stop' } };
-    },
-  };
-  const res = await runToolLoop({
-    ctx: {
-      get(name) {
-        if (name === 'llm') return llm;
-        if (name !== 'tools') return undefined;
-        return {
-          async execute(_name, args) {
-            executed.push(args);
-            return { ok: true };
-          },
-        };
-      },
-    },
-    model: { provider: 'p', model: 'm' },
-    system: 's',
-    prompt: 'p',
-    tools: [{ name: 'memory_save', description: 'd', parameters: { type: 'object', properties: {} } }],
-    executeTool: async (call) => {
-      executed.push(call);
-      return { ok: true };
-    },
-  });
-  assert.equal(res.toolCalls.length, 1);
-  assert.equal(executed.length, 1);
-  assert.equal(executed[0].id, 'call_real_1');
-  assert.deepEqual(executed[0].arguments, { name: 'x', content: 'y' });
 });
 
 test('http: >256 KiB POST over real socket returns HTTP 413 JSON', async (t) => {

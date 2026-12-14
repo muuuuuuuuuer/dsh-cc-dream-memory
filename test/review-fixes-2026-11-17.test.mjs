@@ -141,7 +141,6 @@ for (const stopReason of ['error', 'max-tokens']) {
         filterSessions: async () => [{ header: { id: 's1', cwd: env.workspaceDir, createdAt: Date.now() - 1000 } }],
         readSession: async () => ({ events: [event] }),
       };
-      await env.pctx.state.ensureSession('s1', Date.now() - 1000);
       env.host.services.subagents.startActivation = async (spec) => {
         mountDreamFixture(env.host, spec);
         if (changed) await fs.writeFile(path.join(spec.cwd, 'project_deploy.md'), '---\nname: Deploy\ntype: project\n---\n\nUse blue deployment.\n');
@@ -149,13 +148,11 @@ for (const stopReason of ['error', 'max-tokens']) {
       };
       const runId = `run-${stopReason}-${changed}`;
       const result = await env.runtime.dream({ pctx: env.pctx, force: true, runId });
-      assert.equal(result.status, 'paused');
+      assert.equal(result.status, 'failed');
       assert.equal(result.error, 'subagent-' + stopReason);
       const state = env.pctx.state.snapshot();
       assert.equal(state.dreamPending.length, 0);
-      assert.deepEqual(state.dreamProcessedSessions, []);
-      assert.ok(state.sessionsSince.some(({ id }) => id === 's1'));
-      assert.equal((await env.runtime.dreamRun(env.pctx, runId)).resumable, true);
+      await assert.rejects(env.pctx.store.readEntry('project_deploy.md'), { code: 'NOT_FOUND' });
     });
   }
 }

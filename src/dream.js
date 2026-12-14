@@ -1,45 +1,24 @@
-/**
- * Dream engine: the filesystem half of a run.
- *
- * Analysis and model work live in `src/dream-agent.js`, which writes its result
- * into a copy of the memory directory (see `src/dream-shadow.js`). This module
- * owns what happens to that copy: the human either switches to it or throws it
- * away, and a switch can be undone from the backup taken right before it.
- *
- * A run ends with a pending copy and a file-level diff. The reviewer can
- * confirm, defer or reject each change before applying the selected pages.
- */
+// Dream engine: the filesystem half of a run.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
-import { matchesRecord, readLedger, recordVerification, removeVerification, restoreVerificationRecord } from './verification-ledger.js';
-import { ruleHashOf } from './memory-version.js';
-import { RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
-import { pendingDreamSessions, pendingDreamTarget, pendingDreams } from './dream-proposals.js';
+import { pendingDreamTarget, pendingDreams, RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { untilAborted } from './async-io.js';
+import { projectSessions, readSnapshot } from './project-sessions.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
-import { diffShadow, shadowConflicts, shadowPathsOf, switchShadow as commitShadow } from './dream-shadow.js';
-import { hashText, writeSwitchMeta } from './store-publication.js';
+import { diffShadow, shadowPathsOf, switchShadow as commitShadow } from './dream-shadow.js';
+import { writeSwitchMeta } from './store-publication.js';
 import { warn } from './log.js';
 import { restoreSwitchFiles, saveUndoMeta } from './store-restore.js';
 
-/** Directory-name timestamp for one backup batch. */
 function timestampName(ms) {
   return new Date(ms).toISOString().replace(/[:.]/g, '-');
 }
 
-/** Switch batches and run folders kept under `.dreams/`; older ones are deleted after a switch. */
 const DREAM_KEEP = 30;
-
-/** Proposal keys the pending copy recorded for these files. */
-function proposalsOf(pending, files) {
-  const byFile = pending?.proposals && typeof pending.proposals === 'object' ? pending.proposals : {};
-  return files.flatMap((file) => (Array.isArray(byFile[file]) ? byFile[file] : []));
-}
 
 async function removePendingDraft(paths, pending) {
   if (!validRunId(pending.runId)) return;
@@ -48,30 +27,15 @@ async function removePendingDraft(paths, pending) {
   await fs.rm(dir, { recursive: true, force: true });
 }
 
-async function settleWithoutSwitch(store, state, pending, decision, rejected, reads, remaining) {
-  const sources = new Set(pending.groups?.length ? [] : pending.analysisFiles ?? []);
-  if (sources.size === 0 || reads.length === 0) return state.settleShadowPending(pending.runId, decision, rejected, { reads, remaining });
-  return store.withWriteTransaction(async () => {
-    const changed = (await shadowConflicts({ store, base: pending.base, files: sources })).length > 0;
-    await state.settleShadowPending(pending.runId, decision, rejected,
-      { reads: changed ? [] : reads, remaining: changed && remaining ? { ...remaining, reviewRecords: pending.reviewRecords } : remaining });
-  });
-}
-
-/**
- * The dream engine.
- */
 export class DreamEngine {
   constructor({ runtime } = {}) {
     this.runtime = runtime;
   }
 
-  /** Current settings, honoring runtime overrides. */
   get effectiveConfig() {
     return this.runtime.config;
   }
 
-  /** The pending copy and its diff, or null. */
   async pendingSwitch(pctx = {}, id = '') {
     const target = pendingDreamTarget(pctx.state?.snapshot(), id);
     if (!target) return null;
@@ -83,19 +47,7 @@ export class DreamEngine {
     return target;
   }
 
-  /**
-   * Apply the pending copy. Every changed file is passed unless it is named in
-   * `reject` or `defer`. A rejected file stays as it is, and the change it
-   * proposed is remembered so a later Dream does not propose it again. A
-   * deferred file also stays as it is and nothing is remembered: it stays in
-   * the pending draft, with the sessions it came from still under review,
-   * until it is decided or the draft is discarded. A high-impact change or a change without checked claim support applies only when it is in
-   * `confirm`, which the reviewer sends after reading that file's diff; the
-   * run id and the page revisions still bind the decision to those exact bytes.
-   * Rejecting every file is the same as {@link discardShadow} with a rejection.
-   * @param {{pctx:object, reject?:string[], defer?:string[], confirm?:string[], runId?:string}} options
-   * @returns {Promise<{ok:boolean, error?:string, conflicts?:object[], backupDir?:string, counts?:object, rejected?:string[], deferred?:string[], confirmedWithoutSource?:string[]}>}
-   */
+  // Apply the pending copy.
   async switchShadow({ pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
     if (!pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile, async () => {
@@ -133,6 +85,9 @@ export class DreamEngine {
             together.add(into);
           }
         }
+        for (const { file, memoryFile } of pending.evidence ?? []) {
+          if (memoryFile && together.has(memoryFile)) together.add(file);
+        }
         for (const component of pending.groups ?? []) {
           if (component.files.some((file) => together.has(file))) {
             for (const file of component.files) together.add(file);
@@ -150,41 +105,16 @@ export class DreamEngine {
     const evidence = pending.evidence ?? [];
     const boundEvidence = evidence.filter((item) => item?.verified);
     const deferredFiles = changedFiles.filter((file) => deferred.has(file));
-    // Without bound evidence, the sessions whose Dream task changed the file hold it.
-    const originOf = (file) => (Array.isArray(pending.origins?.[file]) ? pending.origins[file] : null);
-    const sourcesOf = (file) => {
-      const proof = proofs.get(file);
-      if (['preserved', 'description'].includes(proof?.kind)) return [];
-      if (proof?.kind !== 'citation' || proof.unsupportedClaims?.length !== 0) return originOf(file);
-      const sources = boundEvidence.filter((item) => item.file === file);
-      return sources.length > 0 ? sources.flatMap((item) => item.sessionId ? [item.sessionId] : []) : originOf(file);
-    };
-    const heldFiles = passed.filter(({ file }) => proofs.get(file)?.heldClaims?.length > 0).map(({ file }) => file);
-    const newlyDeferred = [...deferredFiles, ...heldFiles].map(sourcesOf);
-    const blockedReadIds = new Set(pending.blockedReadIds ?? []);
-    for (const id of newlyDeferred.includes(null) ? (pending.reviewRecords ?? []).map(({ id }) => id) : newlyDeferred.flat()) {
-      blockedReadIds.add(id);
-    }
     const kept = discardDeferred ? others : [...others, ...selected.filter(({ file }) => deferred.has(file))];
     const keptNames = new Set(kept.map(({ file }) => file));
-    const deferredSources = kept.map(({ file }) => sourcesOf(file));
-    const heldSessions = new Set([...blockedReadIds, ...deferredSources.flat()]);
-    for (const id of pendingDreamSessions({ dreamPending: pendingDreams(state.snapshot()).filter((item) => item.runId !== pending.runId) })) {
-      heldSessions.add(id);
-    }
-    const settledReads = deferredSources.includes(null) ? []
-      : (pending.reviewRecords ?? []).filter(({ id }) => !heldSessions.has(id));
-    const settledIds = new Set(settledReads.map(({ id }) => id));
     const remaining = kept.length > 0 ? {
       ...pending, files: kept, groups: (pending.groups ?? []).filter((item) => item.files.some((file) => keptNames.has(file))),
       counts: Object.fromEntries(['added', 'changed', 'removed'].map((action) => [action, kept.filter((item) => item.action === action).length])),
-      reviewRecords: (pending.reviewRecords ?? []).filter(({ id }) => !settledIds.has(id)),
-      blockedReadIds: [...blockedReadIds],
     } : undefined;
     const rejectedFiles = changedFiles.filter((file) => rejected.has(file));
     if (passed.length === 0) {
       const decision = deferredFiles.length > 0 ? 'deferred' : 'rejected';
-      await settleWithoutSwitch(store, state, pending, decision, proposalsOf(pending, rejectedFiles), settledReads, remaining);
+      await state.settleShadowPending(pending.runId, decision, [], { remaining });
       if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
       return { ok: true, discarded: !remaining, decision, rejected: rejectedFiles, deferred: deferredFiles };
     }
@@ -210,12 +140,6 @@ export class DreamEngine {
     const citesShared = boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
     const userStore = citesShared ? (await this.runtime.userContext?.(pctx))?.store : undefined;
     const readStore = userStore ? withUserLayer(store, userStore) : store;
-    const appliedSources = passed.map(({ file }) => sourcesOf(file));
-    const appliedSessions = new Set(appliedSources.flat());
-    const undoScope = group ? pending.reviewRecords ?? [] : settledReads;
-    const undoReads = appliedSources.includes(null) ? undoScope : undoScope.filter(({ id }) => appliedSessions.has(id));
-    const priorLedger = await readLedger(store, 'project').catch(() => ({ entries: {} }));
-    const priorVerification = Object.fromEntries(passed.map(({ file }) => [file, priorLedger.entries?.[file] ?? null]));
     const result = await commitShadow({
       store,
       readStore,
@@ -224,6 +148,7 @@ export class DreamEngine {
       base: pending.base,
       stamp,
       files: passedFiles,
+      sourceHashes: new Map(passed.map(({ file }) => [file, proofs.get(file).sourceHash])),
       revisions: new Map(passed.map(({ file }) => [file, proofs.get(file).revision])),
       // A quote taken from another page is a dependency too: editing that page
       // before the switch leaves the approved change without the support the
@@ -232,7 +157,7 @@ export class DreamEngine {
         ...(pending.groups ?? []).filter((component) => component.files.some((file) => passedFiles.has(file)))
           .flatMap((component) => component.dependencies),
         ...passed.map(({ file }) => proofs.get(file).dependsOn).filter(Boolean),
-        ...(!pending.groups?.length && settledReads.length > 0 ? pending.analysisFiles ?? [] : []),
+        ...(!pending.groups?.length ? pending.analysisFiles ?? [] : []),
         ...boundEvidence
           .filter((item) => item.source === 'memory' && passedFiles.has(item.file))
           .map((item) => item.memoryFile),
@@ -245,6 +170,11 @@ export class DreamEngine {
         const query = this.runtime.ctx?.get?.('sessionQuery');
         const snapshots = new Map();
         const signal = AbortSignal.timeout(4000);
+        const wanted = new Set(refs.map(item => item.sessionId));
+        const { sessions, scopeOf } = refs.length
+          ? await projectSessions({ ctx: this.runtime.ctx, config, pctx, signal, wanted })
+          : { sessions: [] };
+        const allowed = new Set(sessions.map(item => item.id));
         const invalid = new Set();
         const allowNote = await memorySourcePolicy(this.runtime, pctx, signal);
         for (const { file, memoryFile } of noteRefs) {
@@ -257,14 +187,15 @@ export class DreamEngine {
             invalid.add(file);
             continue;
           }
-          if (typeof query?.readSession !== 'function') {
+          if (!allowed.has(sessionId) || typeof query?.readSession !== 'function') {
             invalid.add(file);
             continue;
           }
-          if (!snapshots.has(sessionId)) snapshots.set(sessionId, untilAborted(query.readSession(sessionId), signal)
-            .then((snapshot) => new Map((snapshot?.events ?? []).map((event) => [event.seq, event]))).catch(() => new Map()));
+          if (!snapshots.has(sessionId)) snapshots.set(sessionId, readSnapshot(query, sessionId, signal,
+            cwd => scopeOf(cwd) === scopeOf(pctx.workspaceDir))
+            .then((events) => new Map((events ?? []).map((event) => [event.seq, event]))).catch(() => new Map()));
           const events = await snapshots.get(sessionId);
-          const verified = await checkCitations([{ session_id: sessionId, seq, quote }], { session: () => events });
+          const verified = await checkCitations([{ session_id: sessionId, seq, quote }], { session: () => events, requireToolOrigin: () => true });
           if (verified.evidence[0]?.role !== role) invalid.add(file);
         }
         const finalFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
@@ -277,10 +208,9 @@ export class DreamEngine {
         const publish = async () => {
           await writeSwitchMeta(store, paths, {
             stamp, backupDir, counts, files: passed, summary: group ? passed.map(({ file }) => file).join(', ') : pending.summary,
-            sessions: undoReads.map(({ id }) => id), runId: pending.runId, confirmedWithoutSource,
-            ...(group ? { proposalId: group.id, readRanges: undoReads } : {}),
+            sessions: [...new Set(boundEvidence.filter(item => passedFiles.has(item.file)).map(item => item.sessionId).filter(Boolean))], runId: pending.runId, confirmedWithoutSource,
+            ...(group ? { proposalId: group.id } : {}),
             evidence: evidence.filter((item) => passedFiles.has(item.file)),
-            priorVerification,
           });
           // Settlement is the last step under the write transaction. A failed
           // state write must restore the same pages and index as a failed copy.
@@ -298,7 +228,7 @@ export class DreamEngine {
           }
           await state.settleShadowPending(pending.runId,
             rejectedFiles.length > 0 || deferredFiles.length > 0 ? 'partially-applied' : 'applied',
-            proposalsOf(pending, rejectedFiles), { reads: settledReads, appliedFiles: passedFiles, remaining, groupOnly: Boolean(group), switchReceipt });
+            [], { appliedFiles: passedFiles, remaining, groupOnly: Boolean(group), switchReceipt });
         };
         return publish();
       },
@@ -306,44 +236,13 @@ export class DreamEngine {
     if (result.ok !== true) {
       return result;
     }
-    // A page whose final revision cites words the user wrote is recorded the
-    // same way a tool write with such a citation is. Best-effort: the switch
-    // already happened.
-    for (const item of passed) {
-      const { file, action } = item;
-      if (action === 'removed') {
-        await removeVerification(store, 'project', file).catch(() => {});
-        continue;
-      }
-      if (!sourced(item)) continue;
-      const revision = proofs.get(file)?.revision;
-      if (!revision || revision === 'removed'
-        || !boundEvidence.some((ev) => ev.file === file && ev.role === 'user' && ev.revision === revision)) continue;
-      try {
-        const entry = await store.readEntry(file);
-        if (hashText(entry.raw) !== revision) continue;
-        await recordVerification({
-          store,
-          file,
-          name: entry.frontmatter.name,
-          description: entry.frontmatter.description,
-          body: entry.body,
-          rulesHash: ruleHashOf(entry.frontmatter),
-          source: 'user-citation',
-        });
-      } catch {
-        /* the page stays listed by name */
-      }
-    }
     // The copy is settled into live memory; the backup under `.dreams/` stays.
     if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
     await pruneDreams(paths);
     return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
   }
 
-  /**
-   * Defer the pending copy without consuming its evidence or rejecting its facts.
-   */
+  // Defer the pending copy without consuming its evidence or rejecting its facts.
   async discardShadow({ pctx, runId = '' } = {}) {
     if (!pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile, async () => {
@@ -362,16 +261,12 @@ export class DreamEngine {
     if (!target) return { ok: false, error: 'no-pending' };
     const { batch: pending, group } = target;
     if (group) return this.#switchShadow({ pctx, reject: [], confirm: [], defer: group.files, runId, discardDeferred: true });
-    await settleWithoutSwitch(pctx.store, pctx.state, pending, 'deferred', [], []);
+    await pctx.state.settleShadowPending(pending.runId, 'deferred');
     await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
     return { ok: true, discarded: true, decision: 'deferred' };
   }
 
-  /**
-   * Undo the last switch: restore the notes the switch rewrote, move the ones
-   * it created to the trash, and leave every other note alone.
-   * @returns {Promise<{ok:boolean, error?:string, batch?:string, restored?:string[], trashed?:string[], conflicts?:Array<object>}>}
-   */
+  // Undo the last switch: restore the notes the switch rewrote, move the ones it created to the trash, and leave every other note alone.
   async undoLastDream({ pctx } = {}) {
     if (!pctx?.store || !pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile,
@@ -388,40 +283,7 @@ export class DreamEngine {
     if (!meta) return { ok: false, error: 'no-undoable-batch' };
     const result = await restoreSwitchFiles(store, meta);
     if (!result.ok) return result;
-    const { restored, trashed, rewritten, backupDir, removing } = result;
-    // Restore verification records from before the undone Dream switch so prior
-    // verified notes keep their user/citation approval while newly added entries
-    // are removed cleanly.
-    try {
-      if (meta.priorVerification && typeof meta.priorVerification === 'object') {
-        for (const name of new Set([...restored, ...trashed])) {
-          if (!Object.hasOwn(meta.priorVerification, name)) continue;
-          const prev = meta.priorVerification[name];
-          if (prev && typeof prev === 'object') {
-            await restoreVerificationRecord({ store, scope: 'project', file: name, record: prev });
-          } else {
-            await removeVerification(store, 'project', name);
-          }
-        }
-      } else {
-        const ledger = await readLedger(store, 'project');
-        for (const name of trashed) {
-          if (Object.hasOwn(ledger.entries, name)) await removeVerification(store, 'project', name);
-        }
-        for (const name of rewritten) {
-          const record = ledger.entries[name];
-          if (!record || record.source !== 'user-citation') continue;
-          const entry = await store.readEntry(name, 'project').catch(() => null);
-          if (!entry || !matchesRecord(record, { name: entry.frontmatter.name, description: entry.frontmatter.description, body: entry.body })) {
-            await removeVerification(store, 'project', name);
-          }
-        }
-      }
-    } catch {
-      /* ledger cleanup is best effort */
-    }
-    // The run consumed these sessions; an undo makes them eligible again so the
-    // human can dream them once more.
+    const { restored, trashed, backupDir, removing } = result;
     await state.read?.();
     const otherApplied = switches.some((item) => item !== meta && !item.undone && item.runId === meta.runId);
     const stillPending = pendingDreams(state.snapshot()).some((item) => item.runId === meta.runId);
@@ -445,12 +307,7 @@ export class DreamEngine {
   }
 }
 
-/**
- * Keep the newest `DREAM_KEEP` switch batches and the newest `DREAM_KEEP` run
- * folders under `.dreams/`. Only run folders with a readable terminal manifest
- * are eligible for pruning. Best-effort: a failure warns, never throws.
- * @param {{dreamsDir:string}} paths
- */
+// Keep the newest `DREAM_KEEP` switch batches and the newest `DREAM_KEEP` run folders under `.dreams/`.
 export async function pruneDreams(paths) {
   try {
     const doomed = (await listSwitches(paths)).slice(DREAM_KEEP).map((meta) => path.dirname(meta.file));

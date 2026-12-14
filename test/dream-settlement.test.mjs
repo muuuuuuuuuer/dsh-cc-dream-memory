@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { streamOf, toolsEnv } from './v10-helpers.mjs';
-import { pendingProposalViews } from '../src/dream-proposals.js';
-import { dreamReadiness } from '../src/readiness.js';
 
 const facts = { s1: 'Use make release for deployments.', s2: 'Keep bug reports in Markdown.' };
 const release = 'project_release.md';
@@ -73,113 +71,6 @@ test('a sourced correction updates the command and retains its separate staging 
   assert.match(readBack.body, /Use pnpm release/u);
   assert.match(readBack.body, /Staging still uses npm release/u);
   assert.doesNotMatch(readBack.body, /make release/u);
-});
-
-test('a failed write reports unfinished work and only blocks the linked session', async (t) => {
-  const { pctx, runtime, run } = await setup(t, { dreamAllowDelete: false });
-  const runId = 'run-failed-write';
-  await pctx.store.writeRawEntry(release, { type: 'project', body: 'Use make release for deployments.' });
-  const result = await run([
-    read('s1'), read('s2'),
-    ['memory_delete', { file: release, citations: citations('s1') }],
-    review('s1'), review('s2'),
-  ], runId);
-  assert.equal(result.error, 'unfinished-writes');
-  assert.equal((await runtime.dreamRun(pctx, runId)).status, 'failed');
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s2']);
-});
-
-test('deferring one sourced proposal lets an independent accepted proposal settle', async (t) => {
-  const { pctx, runtime, run } = await setup(t);
-  const runId = 'run-partial-review';
-  const result = await run([read('s1'), read('s2'), write(release, 's1'), write(reports, 's2'), review('s1'), review('s2')], runId);
-  assert.equal(result.ready, true);
-  assert.equal((await runtime.switchDream({ pctx, runId, defer: [release] })).ok, true);
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s2']);
-  await assert.rejects(pctx.store.readEntry(release), { code: 'NOT_FOUND' });
-  assert.equal((await pctx.store.readEntry(reports)).body, facts.s2);
-  const [retained] = pendingProposalViews(pctx.state.snapshot());
-  assert.deepEqual(retained.files.map(({ file }) => file), [release]);
-  assert.equal((await runtime.undoLastDream(pctx)).ok, true);
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions, []);
-});
-
-test('undo reopens the applied session and leaves an independently rejected session settled', async (t) => {
-  const { pctx, runtime, run } = await setup(t);
-  const result = await run([read('s1'), read('s2'), write(release, 's1'), write(reports, 's2'), review('s1'), review('s2')], 'run-undo-partial-review');
-  assert.equal((await runtime.switchDream({ pctx, runId: result.runId, reject: [release] })).ok, true);
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s1', 's2']);
-  assert.equal((await runtime.undoLastDream(pctx)).ok, true);
-  const undone = await runtime.dreamRun(pctx, result.runId);
-  assert.deepEqual([undone.status, undone.decision, undone.applied], ['done', 'undone', false]);
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s1']);
-});
-
-test('another Dream queues independent proposals and stale alternatives do not hold the queue', async (t) => {
-  const { pctx, runtime, run, mods } = await setup(t);
-  await pctx.store.writeRawEntry('project_unrelated.md', { type: 'project', body: 'Leave this note alone.' });
-  const first = await run([read('s1'), write(release, 's1'), review('s1')], 'run-one', { reviewSessionIds: ['s1'] });
-  assert.equal(first.ready, true, JSON.stringify(first));
-  assert.equal(dreamReadiness(pctx, { config: { ...runtime.config, autoDreamEnabled: true } }).reasons
-    .some(({ code }) => code === 'pending-switch'), false);
-  const second = await run([read('s2'), write(release, 's2'), write(reports, 's2'), review('s2')], 'run-two', { reviewSessionIds: ['s2'] });
-  assert.equal(second.ready, true, JSON.stringify(second));
-  await pctx.state.read();
-  const [one, alternative, independent] = pendingProposalViews(pctx.state.snapshot());
-  assert.deepEqual(one.overlaps, [alternative.runId]);
-  assert.deepEqual(alternative.overlaps, [one.runId]);
-  assert.deepEqual(independent.overlaps, []);
-  assert.deepEqual((await readdir(one.dir)).sort(), ['MEMORY.md', release]);
-  const service = mods.status.createStatusService(runtime);
-  assert.equal((await service.status(pctx)).state.dreamProposals.length, 3);
-  assert.match((await service.dreamDiff(pctx, one.runId, release)).after, /Use make release/u);
-  await assert.rejects(service.dreamDiff(pctx, one.runId, reports), { code: 'no-file' });
-
-  assert.equal((await runtime.switchDream({ pctx, runId: one.runId })).ok, true);
-  const conflict = await runtime.switchDream({ pctx, runId: alternative.runId });
-  assert.equal(conflict.error, 'conflict');
-  assert.equal(conflict.conflicts[0].file, release);
-  assert.equal((await runtime.switchDream({ pctx, runId: independent.runId })).ok, true);
-  assert.deepEqual(pendingProposalViews(pctx.state.snapshot()).map(({ runId }) => runId), [alternative.runId]);
-  assert.equal((await runtime.undoLastDream(pctx)).ok, true);
-  assert.equal((await pctx.store.readEntry(release)).body, facts.s1);
-  await assert.rejects(pctx.store.readEntry(reports), { code: 'NOT_FOUND' });
-  assert.equal((await runtime.discardDream({ pctx, runId: alternative.runId })).ok, true);
-  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
-});
-
-test('deferring just one group keeps its session eligible after a different proposal is accepted', async (t) => {
-  const { pctx, runtime, run } = await setup(t);
-  const result = await run([read('s1'), read('s2'), write(release, 's1'), write(reports, 's2'), review('s1'), review('s2')], 'run-group-deferral');
-  assert.equal(result.ready, true, JSON.stringify(result));
-  const [defer, accept] = pendingProposalViews(pctx.state.snapshot());
-  assert.equal((await runtime.discardDream({ pctx, runId: defer.runId })).ok, true);
-  assert.equal((await runtime.switchDream({ pctx, runId: accept.runId })).ok, true);
-  assert.deepEqual(pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s2']);
-  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
-});
-
-test('Dream sees pending targets and does not publish the same edit twice', async (t) => {
-  const { pctx, run, prompts } = await setup(t);
-  const draft = [read('s1'), write(release, 's1'), review('s1')];
-  const scope = { reviewSessionIds: ['s1'] };
-  assert.equal((await run(draft, 'run-first-copy', scope)).ready, true);
-  const before = prompts.length;
-  const repeat = await run(draft, 'run-repeat-copy', scope);
-  assert.equal(repeat.skipReason, 'nothing-new', JSON.stringify(repeat));
-  assert.match(prompts.slice(before).join('\n'), /Pending human review[\s\S]*project_release\.md/u);
-  assert.equal(pctx.state.snapshot().dreamPending.length, 1);
-  assert.equal(pctx.state.snapshot().dreamProcessedSessions.length, 0);
-});
-
-test('a draft cannot publish after its cited session is withdrawn by another state owner', async (t) => {
-  const { pctx, runtime, run } = await setup(t);
-  const result = await run([read('s1'), write(release, 's1'), review('s1')], 'run-withdrawn-source');
-  assert.equal(result.ready, true);
-  await runtime.sourceState().setSessionFlag('s1', 'learn', false);
-  assert.equal((await runtime.switchDream({ pctx, runId: result.runId })).error, 'evidence-required');
-  await assert.rejects(pctx.store.readEntry(release), { code: 'NOT_FOUND' });
-  assert.equal(pendingProposalViews(pctx.state.snapshot()).length, 1);
 });
 
 test('revoking a source blocks a previously published note from model-facing reads', async (t) => {

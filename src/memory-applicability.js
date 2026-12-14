@@ -17,29 +17,9 @@ export function environmentsIn(text) {
   return (staging ? STAGING : 0) | (production ? PRODUCTION : 0) | (preview ? PREVIEW : 0) | (local ? LOCAL : 0);
 }
 
-export function environmentConflict(scope, candidate) {
-  return scope !== 0 && candidate !== 0 && (scope & candidate) === 0;
-}
-
 export const declaredEnvironments = environmentsIn;
 
-export function environmentName(scope) {
-  return ({ [STAGING]: 'staging', [PRODUCTION]: 'production', [PREVIEW]: 'preview', [LOCAL]: 'local' })[scope] ?? '';
-}
-
-/**
- * The note side: how a note may be used is stated in frontmatter fields the
- * writer fills, never inferred from prose.
- *
- *   kind     procedure | snapshot (absent: a plain fact)
- *   env      environments it applies in (absent: any)
- *   not_env  environments it must not be used in
- *   run      actions to take: a shell command as written, or `<tool> <action>`
- *   lookup   optional guidance: when a fact is missing, which source can resolve it
- *   verify   checks that show it worked
- *   edit     repo-relative files the remedy changes
- *   avoid    commands the user ruled out, as written; only the user's words may fill it
- */
+// The note side: how a note may be used is stated in frontmatter fields the writer fills, never inferred from prose.
 export const USE_KINDS = Object.freeze(['procedure', 'snapshot']);
 export const USE_ENVIRONMENTS = Object.freeze(['staging', 'production', 'preview', 'local']);
 const ENV_BITS = { staging: STAGING, production: PRODUCTION, preview: PREVIEW, local: LOCAL };
@@ -51,7 +31,7 @@ function invalidUse(message) {
   return Object.assign(new Error(message), { code: 'INVALID_ARGUMENT' });
 }
 
-/** The `use` fields of one parsed frontmatter bag; empty when the note has none. */
+// The `use` fields of one parsed frontmatter bag; empty when the note has none.
 export function useOf(data = {}) {
   const use = {};
   const kind = String(data?.kind ?? '').trim().toLowerCase();
@@ -63,10 +43,7 @@ export function useOf(data = {}) {
   return use;
 }
 
-/**
- * Validate a write's `use` argument. Undefined keeps the note's fields; an
- * object replaces all of them (an empty object clears them).
- */
+// Validate a write's `use` argument.
 export function normalizeUse(value) {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) throw invalidUse('use must be an object');
@@ -140,11 +117,7 @@ export function isolatedProcedureScope({ frontmatter: data, body }) {
   return !declaredEnvironments(context.join('\n'));
 }
 
-/**
- * How a note may be used: its frontmatter fields, plus the first `Applies when:`
- * line of its body. That line holds conditions other than the environment and
- * is matched by words only.
- */
+// How a note may be used: its frontmatter fields, plus the first `Applies when:` line of its body.
 export function memoryUseRules(body, data = {}) {
   const { kind, env, not_env: notEnv, run, verify, edit, avoid, lookup } = useOf(data);
   const rules = {
@@ -165,7 +138,6 @@ export function memoryUseRules(body, data = {}) {
 
 const quoted = (list) => list.map((item) => `\`${item}\``).join(', ');
 
-/** One line that states a note's fields where it is delivered. */
 export function useLine(rules = {}) {
   return [
     rules.kind && `Kind: ${rules.kind}`,
@@ -180,10 +152,6 @@ export function useLine(rules = {}) {
   ].filter(Boolean).join(' · ');
 }
 
-/**
- * Shared use policy: set operations on the note's fields and the task's
- * environment. Source drift and retired pages remain readable for inspection.
- */
 export function evaluateApplicability(rules = {}, { query = '', observedEnvironment, sourceChanged = false, current = true } = {}) {
   const result = (verdict, reason = '') => ({ verdict, ...(reason ? { reason } : {}),
     ...(rules?.appliesWhen ? { appliesWhen: rules.appliesWhen } : {}), ...(rules?.verify ? { verify: rules.verify } : {}) });

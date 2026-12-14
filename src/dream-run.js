@@ -1,10 +1,3 @@
-/**
- * Dream run records.
- *
- * A run is a directory under `<project>/.dreams/<runId>/`. The manifest
- * records the run's progress and outcome. A separate checkpoint keeps the
- * session ranges and draft work needed to resume an interrupted run.
- */
 import { writeJsonAtomic } from './atomic-file.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +7,6 @@ function stamp(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace(/:/g, '-');
 }
 
-/** A sortable, unique run id: `2026-11-12T09-20-31-ab12cd`. */
 export function newRunId(now = Date.now()) {
   return `${stamp(now)}-${randomBytes(3).toString('hex')}`;
 }
@@ -23,63 +15,21 @@ export function runDirOf(paths, runId) {
   return path.join(paths.dreamsDir, runId);
 }
 
-/** Folder names `newRunId` produces. */
 export const RUN_DIR_RE = /^\d{4}-\d{2}-\d{2}T[\d-]+-[0-9a-f]{6}$/u;
 
 export function validRunId(runId) {
   return typeof runId === 'string' && /^[a-z0-9_-]{1,100}$/iu.test(runId);
 }
 
-const checkpointFile = (dir) => path.join(dir, 'checkpoint.json');
-const CHECKPOINT_VERSION = 2;
-
-export async function readRunCheckpoint(dir) {
-  try {
-    const record = JSON.parse(await fs.readFile(checkpointFile(dir), 'utf8'));
-    if (record?.version !== CHECKPOINT_VERSION || !Array.isArray(record.work)
-      || !Array.isArray(record.sessionIds) || !Array.isArray(record.bases) || !Array.isArray(record.draft?.pages)
-      || typeof record.draft.index !== 'string' || !Array.isArray(record.evidence)) return null;
-    const valid = record.sessionIds.every((id) => typeof id === 'string' && id !== '')
-      && record.work.every((item) => record.sessionIds.includes(item?.id) && Number.isSafeInteger(item.seq)
-        && (item.readSeq === null || Number.isSafeInteger(item.readSeq))
-        && typeof item.sourceHash === 'string' && typeof item.summary === 'string')
-      && record.bases.every((item) => Array.isArray(item) && item.length === 2 && typeof item[0] === 'string'
-        && (item[1] === null || typeof item[1] === 'string'))
-      && record.draft.pages.every((item) => typeof item?.file === 'string' && (item.raw === null || typeof item.raw === 'string'))
-      && record.evidence.every((item) => item && typeof item.quote === 'string');
-    const frozen = Number.isFinite(record.capturedAt) && record.capturedAt > 0
-      && Array.isArray(record.ranges) && record.ranges.length === record.sessionIds.length
-      && new Set(record.ranges.map(({ id }) => id)).size === record.sessionIds.length
-      && record.ranges.every(({ id, lastSeq, fingerprint, readSeq }) => record.sessionIds.includes(id)
-        && Number.isSafeInteger(lastSeq) && lastSeq >= 0 && typeof fingerprint === 'string'
-        && (readSeq === null || Number.isSafeInteger(readSeq)));
-    return valid && frozen ? record : null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeRunCheckpoint(dir, record) {
-  return writeJsonAtomic(checkpointFile(dir), { ...record, version: CHECKPOINT_VERSION });
-}
-
-export function clearRunCheckpoint(dir) {
-  return fs.rm(checkpointFile(dir), { force: true });
-}
-
-/** Repair interrupted bookkeeping before a later run may evict its outcome. */
 export async function reconcileRunOutcomes(paths, state) {
   for (const outcome of state?.snapshot?.().dreamRunOutcomes ?? []) {
     if (!validRunId(outcome.runId)) continue;
     const dir = runDirOf(paths, outcome.runId);
-    const hasCheckpoint = await fs.stat(checkpointFile(dir)).then((stat) => stat.isFile(), () => false);
-    if (!outcome.decision && !hasCheckpoint) continue;
     const manifest = await readRunManifest(dir);
     if (manifest && (['running', 'paused'].includes(manifest.status)
       || (outcome.decision && manifest.decision !== outcome.decision))) {
       await writeRunManifest(dir, { ...manifest, ...outcome, stage: 'done' });
     }
-    if (hasCheckpoint) await clearRunCheckpoint(dir);
   }
 }
 
@@ -98,7 +48,7 @@ export async function writeRunManifest(dir, manifest) {
   return manifest;
 }
 
-/** Newest first; unreadable run directories are skipped, not fatal. */
+// Newest first; unreadable run directories are skipped, not fatal.
 export async function listRunManifests(paths, limit = 20) {
   let names = [];
   try {
@@ -117,9 +67,7 @@ export async function listRunManifests(paths, limit = 20) {
     const dir = path.join(paths.dreamsDir, name);
     const manifest = await readRunManifest(dir);
     if (!manifest) continue;
-    const saved = ['running', 'paused'].includes(manifest.status) && await readRunCheckpoint(dir);
-    out.push({ dir, runId: manifest.runId || name, manifest,
-      checkpoint: Boolean(saved) });
+    out.push({ dir, runId: manifest.runId || name, manifest });
   }
   return out;
 }
@@ -155,30 +103,21 @@ export function dreamRunOutcome(state, runId) {
     applied: last.decision === 'applied' || last.decision === 'partially-applied' };
 }
 
-export function summarizeRun(manifest, { running = false, checkpoint = false, outcome } = {}) {
+export function summarizeRun(manifest, { running = false, outcome } = {}) {
   if (!manifest) return null;
   if (outcome && (outcome.decision || ['running', 'paused'].includes(manifest.status))) {
     manifest = { ...manifest, ...outcome, stage: 'done' };
   }
-  // A paused run requires a readable checkpoint.
-  if (manifest.status === 'paused' && !checkpoint) {
-    manifest = { ...manifest, status: 'failed', error: 'checkpoint-unavailable' };
-  }
   // A manifest still marked running with no worker behind it was left by a
-  // process that stopped mid-run. A published checkpoint lets it resume.
-  const interrupted = manifest.status === 'running' && !running;
-  const resumable = !running && checkpoint && ['running', 'paused'].includes(manifest.status);
+  // process that stopped mid-run.
+  const interrupted = (manifest.status === 'running' && !running) || manifest.status === 'paused';
   return {
     runId: manifest.runId,
-    status: resumable ? 'paused' : interrupted ? 'failed' : manifest.status,
+    status: interrupted ? 'failed' : manifest.status,
     interrupted,
-    resumable,
-    checkpointed: Number(manifest.checkpointed) || 0,
     stage: manifest.stage,
     trigger: manifest.trigger,
     reason: manifest.reason,
-    ...(manifest.trigger === 'auto' && manifest.parameters?.focus ? { focus: manifest.parameters.focus } : {}),
-    dryRun: manifest.dryRun,
     startedAt: manifest.startedAt,
     finishedAt: manifest.finishedAt,
     models: manifest.models,
@@ -189,28 +128,16 @@ export function summarizeRun(manifest, { running = false, checkpoint = false, ou
     counts: manifest.counts,
     applied: manifest.applied,
     decision: manifest.decision,
-    error: interrupted && !resumable && !manifest.error ? 'stopped before finishing (the host process ended); run Dream again' : manifest.error,
+    error: interrupted && !manifest.error ? 'stopped before finishing (the host process ended); run Dream again' : manifest.error,
     ...(manifest.errorDetail ? { errorDetail: manifest.errorDetail } : {}),
-    ...(manifest.retryReason === 'MALFORMED_RESPONSE' ? { retryReason: manifest.retryReason } : {}),
-    blockedReason: manifest.blockedReason,
     skipReason: manifest.skipReason,
-    sessionsRead: Number(manifest.sessionsRead) || 0,
-    sessionsScreened: Number(manifest.sessionsScreened) || 0,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,
     usage: manifest.usage,
-    reviewRanges: manifest.reviewRanges,
     errors: manifest.errors ?? [],
   };
 }
 
-/**
- * Every Dream switch recorded under `.dreams/`, newest first. This is the only
- * reader of switch metadata: undo takes the newest one not undone yet, and the
- * history lists them all. A folder without switch metadata is a run artifact,
- * not a switch.
- * @param {{dreamsDir:string}} paths
- * @returns {Promise<Array<object>>} each meta plus `batch` (its folder name)
- */
+// Every Dream switch recorded under `.dreams/`, newest first.
 export async function listSwitches(paths) {
   let names = [];
   try {
@@ -231,7 +158,6 @@ export async function listSwitches(paths) {
   return metas.sort((left, right) => (Number(right.appliedAt) || 0) - (Number(left.appliedAt) || 0));
 }
 
-/** Total tokens of one usage object (falls back to input+output). */
 export function totalTokensOf(usage) {
   if (!usage || typeof usage !== 'object') return null;
   const total = Number(usage.totalTokens);
@@ -240,4 +166,50 @@ export function totalTokensOf(usage) {
   const output = Number(usage.outputTokens);
   if (Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0) return input + output;
   return null;
+}
+
+export function pendingDreams(snapshot) {
+  return snapshot?.dreamPending ?? [];
+}
+
+export function pendingDreamTarget(snapshot, id = '') {
+  for (const batch of pendingDreams(snapshot)) {
+    if (!id || batch.runId === id) return { batch };
+    const group = batch.groups?.find((item) => item.id === id);
+    if (group) return { batch, group };
+  }
+  return null;
+}
+
+export function pendingProposalViews(snapshot) {
+  const queue = pendingDreams(snapshot);
+  const proposals = queue.flatMap((batch) => batch.groups?.length
+    ? batch.groups.map((group) => ({ batch, group })) : [{ batch, group: null }]);
+  const targets = new Map();
+  for (const item of proposals) {
+    for (const name of item.group?.files ?? item.batch.files?.map(({ file }) => file) ?? []) {
+      const key = name.toLowerCase();
+      const touching = targets.get(key) ?? [];
+      touching.push(item);
+      targets.set(key, touching);
+    }
+  }
+  return proposals.map(({ batch, group }) => {
+    const files = group ? batch.files.filter(({ file }) => group.files.includes(file)) : batch.files ?? [];
+    const names = new Set(files.map(({ file }) => file));
+    const counts = { added: 0, changed: 0, removed: 0 };
+    for (const { action } of files) if (Object.hasOwn(counts, action)) counts[action] += 1;
+    const overlaps = [...new Set([...names].flatMap((file) => (targets.get(file.toLowerCase()) ?? [])
+      .filter((item) => item.batch !== batch).map((item) => item.group?.id ?? item.batch.runId)))];
+    return {
+      runId: group?.id ?? batch.runId, parentRunId: batch.runId, createdAt: batch.createdAt, dir: batch.dir,
+      summary: batch.summary, files, counts, wiki: batch.wiki, overlaps,
+      ...(proposals.length === 1 && batch.usage ? { usage: batch.usage } : {}),
+      proofs: batch.proofs?.filter(({ file }) => names.has(file)),
+      evidence: batch.evidence?.filter(({ file, verified }) => names.has(file) && verified).map(({ file }) => ({ file, verified: true })),
+      links: Object.fromEntries(Object.entries(batch.links ?? {}).filter(([from, to]) => names.has(from) && names.has(to))),
+      rejectedBefore: Object.fromEntries(Object.entries(batch.rejectedBefore ?? {}).filter(([file]) => names.has(file))),
+      rationales: Object.fromEntries(Object.entries(batch.rationales ?? {}).filter(([file]) => names.has(file))),
+    };
+  });
 }

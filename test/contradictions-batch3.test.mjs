@@ -16,7 +16,7 @@ import { wikiCreationGuidance } from '../src/wiki.js';
 
 import { observedEvidenceSection } from '../src/memory-body.js';
 import { MemoryRuntime } from '../src/runtime.js';
-import * as dreamCoverage from '../src/dream-coverage.js';
+
 import * as dreamAgent from '../src/dream-agent.js';
 import { buildSearchSnippets, scoreSearchEntry, searchTokens } from '../src/store-search.js';
 import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
@@ -31,7 +31,6 @@ test('C3: new Wiki guidance depends on a recurring task with several sources', (
   assert.match(advice, /answering a recurring task needs several sources.*a question one source answers gets no page/u);
   assert.match(advice, /A few related notes can justify a guide/u);
   assert.match(advice, /Keep isolated facts, preferences, and one-off fixes in direct notes/u);
-  assert.match(wikiCreationGuidance({ automatic: true }), /at least two distinct sessions or notes/u);
 });
 
 test('C3: client.js includes the one-click Wiki Revise with Dream action and i18n keys', async () => {
@@ -49,23 +48,6 @@ test('C3: client.js includes the one-click Wiki Revise with Dream action and i18
 // ---------------------------------------------------------------------------
 // Contradiction 6: Modular extractions, 20 KB+ store
 // ---------------------------------------------------------------------------
-
-test('C6: extracted modules dream-coverage.js and store-search.js preserve exports and behavior', () => {
-  assert.equal(dreamAgent.collectToolObservations, dreamCoverage.collectToolObservations);
-  assert.equal(dreamAgent.toolCoverageGaps, dreamCoverage.toolCoverageGaps);
-
-  const tokens = searchTokens('回滚部署 staging');
-  assert.ok(tokens.includes('staging'));
-  assert.ok(tokens.includes('回滚'));
-  const scored = scoreSearchEntry({
-    meta: { file: 'project_deploy.md', name: 'staging deploy', description: '回滚部署指南', type: 'project', modified: new Date().toISOString() },
-    body: 'Run heron rollback --env staging\nSecond line',
-    tokens,
-    phrase: 'staging',
-  });
-  assert.ok(scored && scored.score > 5);
-  assert.deepEqual(buildSearchSnippets('foo\nRun heron rollback --env staging\nbar', ['staging'], 'staging'), ['Run heron rollback --env staging']);
-});
 
 test('a page that cites several sources directly gets room for them in the page limit', async () => {
   const { wikiSizeProblem } = await import('../src/wiki.js');

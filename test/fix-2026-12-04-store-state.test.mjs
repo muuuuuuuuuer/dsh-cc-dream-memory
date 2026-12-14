@@ -102,12 +102,12 @@ test('a corrupt state file is copied aside, then the next mutation starts a fres
   await fs.writeFile(paths.stateFile, corrupt, 'utf8');
   const state = new ProjectState(paths);
   // A corrupt file used to reject every later mutation forever; it is now replaced.
-  await state.ensureSession('s1');
+  await state.markDreamDone({summary:'s1'});
   const copies = (await fs.readdir(path.dirname(paths.stateFile))).filter((f) => f.includes('.state.json.corrupt-'));
   assert.equal(copies.length, 1);
   assert.equal(await fs.readFile(path.join(path.dirname(paths.stateFile), copies[0]), 'utf8'), corrupt);
   const written = JSON.parse(await fs.readFile(paths.stateFile, 'utf8'));
-  assert.equal(written.sessionsSince[0].id, 's1');
+  assert.equal(written.lastDreamSummary, 's1');
   assert.equal(written.stateRecovery.backup, path.join(path.dirname(paths.stateFile), copies[0]));
 });
 
@@ -118,7 +118,7 @@ test('a missing state file is created by the first mutation; session flags go to
   await state.setSessionFlag('s1', 'isolate', true);
   const flagsFile = path.join(path.dirname(paths.stateFile), '.session-flags.json');
   assert.equal(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags.s1.isolate, true);
-  await state.ensureSession('s1');
+  await state.markDreamDone({summary:'s1'});
   assert.equal('sessionFlags' in JSON.parse(await fs.readFile(paths.stateFile, 'utf8')), false);
   assert.equal(state.flagsOf('s1').isolate, true);
 });

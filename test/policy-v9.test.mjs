@@ -28,7 +28,7 @@ function modules() {
       state: await loadModule('../src/state.js', { requireExports: ['ProjectState'] }),
       runtime: await loadModule('../src/runtime.js', { requireExports: ['MemoryRuntime'] }),
       policy: await loadModule('../src/policy.js', {
-        requireExports: ['POLICY_DEFAULTS', 'textSimilarity', 'entrySimilarity', 'detectConflict', 'evaluateWrite'],
+        requireExports: ['POLICY_DEFAULTS', 'textSimilarity', 'entrySimilarity', 'similarEntries'],
       }),
       tools: await loadModule('../src/tools.js', { requireExports: ['registerTools'] }),
       commands: await loadModule('../src/commands.js', { requireExports: ['registerCommands'] }),
@@ -228,50 +228,9 @@ test('v9 policy: textSimilarity scores identity high, related text mid, unrelate
   assert.ok(mixed > 0.4, 'shared latin words dominate the score');
 });
 
-test('v9 policy: detectConflict finds Chinese and English polarity conflicts on the same topic', async (t) => {
-  await makeEnv(t);
-  const { detectConflict } = (await modules()).policy;
-  const entries = [
-    {
-      file: 'user_language.md',
-      name: '回复语言',
-      description: '用户喜欢中文回复',
-      body: '用户喜欢用中文回复所有问题。',
-      type: 'user',
-    },
-    {
-      file: 'user_indent.md',
-      name: 'indent style',
-      description: 'prefer tabs for indentation',
-      body: 'Always prefer tabs when editing code.',
-      type: 'feedback',
-    },
-  ];
-
-  const cnConflict = detectConflict(
-    { name: '回复语言', description: '用户讨厌中文回复', body: '用户讨厌中文回复，希望用英文。', type: 'user' },
-    entries,
-  );
-  assert.ok(cnConflict, 'expected a Chinese polarity conflict');
-  assert.equal(cnConflict.existingFile, 'user_language.md');
-
-  const enConflict = detectConflict(
-    { name: 'indent style', description: 'avoid tabs in indentation', body: 'Never use tabs when editing code.', type: 'feedback' },
-    entries,
-  );
-  assert.ok(enConflict, 'expected an English polarity conflict');
-  assert.equal(enConflict.existingFile, 'user_indent.md');
-
-  const noConflict = detectConflict(
-    { name: '回复语言', description: '用户喜欢中文回复', body: '用户喜欢用中文回复，很好。', type: 'user' },
-    entries,
-  );
-  assert.equal(noConflict, null, 'same polarity is not a conflict');
-});
-
-test('v9 policy: evaluateWrite returns allow/duplicate/possible-duplicate/conflict', async (t) => {
+test('v9 policy: similarEntries returns allow/duplicate/possible-duplicate', async (t) => {
   const env = await makeEnv(t);
-  const { evaluateWrite, entrySimilarity, POLICY_DEFAULTS } = env.mods.policy;
+  const { similarEntries, entrySimilarity, POLICY_DEFAULTS } = env.mods.policy;
   assert.equal(POLICY_DEFAULTS.duplicateThreshold, 0.82);
   assert.equal(POLICY_DEFAULTS.suggestThreshold, 0.55);
 
@@ -286,14 +245,14 @@ test('v9 policy: evaluateWrite returns allow/duplicate/possible-duplicate/confli
   ];
   const config = env.config;
 
-  const allowed = evaluateWrite({
+  const allowed = similarEntries({
     candidate: { name: '部署流程', description: 'CI pipeline 在 GitHub Actions', body: '部署走 GitHub Actions，测试后发布。', type: 'project' },
     entries,
     config,
   });
   assert.equal(allowed.action, 'allow');
 
-  const duplicate = evaluateWrite({
+  const duplicate = similarEntries({
     candidate: { name: '回复语言', description: '用户喜欢中文回复', body: '用户喜欢用中文回复所有问题。', type: 'user' },
     entries,
     config,
@@ -317,25 +276,14 @@ test('v9 policy: evaluateWrite returns allow/duplicate/possible-duplicate/confli
     policyDuplicateThreshold: Math.min(0.99, estimated + 0.05),
     policySuggestThreshold: Math.max(0.01, estimated - 0.05),
   });
-  const possible = evaluateWrite({ candidate: similarCandidate, entries, config: bandConfig });
+  const possible = similarEntries({ candidate: similarCandidate, entries, config: bandConfig });
   assert.equal(possible.action, 'possible-duplicate', JSON.stringify(possible));
   assert.ok(Array.isArray(possible.candidates) && possible.candidates.length >= 1);
   assert.equal(possible.candidates[0].file, 'user_language.md');
   assert.ok(possible.candidates[0].similarity >= bandConfig.policySuggestThreshold);
 
-  const conflict = evaluateWrite({
-    candidate: { name: 'reply preference', description: 'Chinese replies', body: '用户讨厌中文回复。', type: 'user' },
-    entries,
-    config,
-  });
-  assert.equal(conflict.action, 'conflict');
-  assert.equal(conflict.advisory, true);
-  assert.ok(Array.isArray(conflict.conflicts) && conflict.conflicts.length >= 1);
-  assert.equal(conflict.conflicts[0].file, 'user_language.md');
-  assert.equal(typeof conflict.conflicts[0].reason, 'string');
-
   // A legacy confidence field does not change the outcome.
-  const lowConfidence = evaluateWrite({
+  const lowConfidence = similarEntries({
     candidate: { name: 'tmp', description: 'd', body: 'short', type: 'user', confidence: 'low' },
     entries,
     config,

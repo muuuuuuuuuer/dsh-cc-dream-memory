@@ -1,24 +1,4 @@
-/**
- * Prompt injection: register one dynamic prompt context per live agent that
- * advertises the project memory directory, the memory rules, and the head of
- * `MEMORY.md`.
- *
- * Claude Code parity: a session gets one snapshot of `MEMORY.md` (first 200
- * lines / 25 KB) when it starts. The snapshot is rebuilt only when the request
- * prefix changes anyway (a compaction) or the user changes configuration or
- * rules. A saved pin also needs a fresh version check when its project or
- * shared user layer changes. Other topic files are read on demand.
- *
- * `systemPrompt.context()` needs a synchronous `text` function, so this module
- * owns a `Map<sessionId, string>` cache that the prompt provider reads.
- *
- * The context registration lives on `agent.ctx` so it disappears with the agent;
- * its disposer is also kept here so plugin unload removes it too. Every failure
- * degrades to an empty injected string plus a warning — never a throw
- * into the host.
- *
- * @module dsh-cc-dream-memory/inject
- */
+// Prompt injection: register one dynamic prompt context per live agent that advertises the project memory directory, the memory rules, and the head of `MEMORY.md`.
 import { buildInjectionText, openingDirectories } from './opening.js';
 export { buildInjectionText, openingDirectories, memoryInstructions, MEMORY_INSTRUCTIONS } from './opening.js';
 import { warn } from './log.js';
@@ -26,17 +6,8 @@ import { warn } from './log.js';
 export const CONTEXT_NAME = 'cc-memory';
 export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 'memory_read', 'memory_search']);
 const DEFAULT_ORDER = 850;
-/** Reasons that rebuild a session's snapshot; everything else leaves it frozen. */
 const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual', 'recall-dismissed', 'source-revocation']);
 
-/**
- * Register the memory prompt context for every existing agent and every agent
- * created while this plugin is loaded.
- * @param {import('@deepseek-ai/cordis').Context} ctx plugin context.
- * @param {object} runtime `MemoryRuntime` from `src/runtime.js`.
- * @returns {() => void} disposer removing every listener and per-agent context
- *   registration.
- */
 export function registerInjection(ctx, runtime) {
   // `runtime.config` includes runtime overrides, so `/memory on` and the Web
   // toggles apply without reloading the plugin.
@@ -44,17 +15,13 @@ export function registerInjection(ctx, runtime) {
   const orderValue = Number(configNow().contextOrder);
   const order = Number.isFinite(orderValue) ? orderValue : DEFAULT_ORDER;
 
-  /** @type {Map<string, string>} sessionId -> injected text */
   const cache = new Map();
-  /** @type {Map<string, {agent:object, dispose:(()=>void)|null, building:Promise<void>|null, again:boolean}>} */
   const records = new Map();
-  /** @type {Array<() => void>} */
   const cleanups = [];
   let disposed = false;
 
   const agentsService = () => ctx.get('agents');
 
-  /** Build one agent's injected text from the current store contents. */
   const buildSnapshot = async (record) => {
     const { agent } = record;
     const effective = configNow();
@@ -107,10 +74,7 @@ export function registerInjection(ctx, runtime) {
     }
   };
 
-  /**
-   * (Re)build one session's snapshot. Concurrent requests coalesce: a request
-   * that arrives during a build schedules exactly one more build afterwards.
-   */
+  // (Re)build one session's snapshot.
   const build = (record) => {
     if (record.restrictedOnly) {
       syncToolRestriction(record, false);
@@ -148,7 +112,6 @@ export function registerInjection(ctx, runtime) {
     return record.building;
   };
 
-  /** Register the prompt context on one agent's own context and build its snapshot once. */
   const attach = (agent) => {
     const sessionId = agent?.id;
     if (disposed || typeof sessionId !== 'string' || sessionId === '') return Promise.resolve();
@@ -190,7 +153,6 @@ export function registerInjection(ctx, runtime) {
     return build(record);
   };
 
-  /** Drop everything owned by one disposed agent. */
   const detach = (sessionId) => {
     const record = records.get(sessionId);
     if (record) {
@@ -206,7 +168,6 @@ export function registerInjection(ctx, runtime) {
     cache.delete(sessionId);
   };
 
-  /** Rebuild one live session's snapshot (compaction, config, rules, manual refresh). */
   const rebuild = (sessionId, agent) => {
     const record = records.get(sessionId);
     if (!record) return;

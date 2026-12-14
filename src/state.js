@@ -1,15 +1,4 @@
-/**
- * Durable per-project dream state.
- *
- * A single JSON file beside the memory directory tracks dream cadence, the
- * sessions touched since the last dream, and the last outcome. Writes are
- * serialized and atomic (temp file + rename) so a crash cannot leave a torn
- * state file.
- *
- * v6: state is shared by every Host process pointed at the same project, so
- * each mutation re-reads the file under a cross-process lock and merges into
- * the fresh copy instead of overwriting it with a stale in-memory snapshot.
- */
+// Durable per-project dream state.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,14 +6,12 @@ import { createHash } from 'node:crypto';
 import { withFileLock } from './lock.js';
 import { renameWithRetry, retryFile } from './atomic-file.js';
 import { warn } from './log.js';
-import { STATE_VERSION, MAX_CORRECTED, BLOCK_COUNTERS, emptyState, normalizeSessionFlags, normalize } from './state-format.js';
+import { STATE_VERSION, MAX_CORRECTED, emptyState, normalizeSessionFlags, normalize } from './state-format.js';
 import { DreamState } from './state-dream.js';
-import { ExtractState } from './state-extract.js';
-import { RecallState } from './state-recall.js';
 
 const LOCK_TTL_MS = 10_000;
 const LOCK_MAX_WAIT_MS = 3_000;
-/** Read a text file; `undefined` when it is missing. A transient lock error is retried, then thrown. */
+// Read a text file; `undefined` when it is missing.
 async function readTextRetry(file) {
   try {
     return await retryFile(() => fs.readFile(file, 'utf8'));
@@ -34,14 +21,10 @@ async function readTextRetry(file) {
   }
 }
 
-/** Corrupt files already warned about in this process: one warning per backup. */
+// Corrupt files already warned about in this process: one warning per backup.
 const warnedCorrupt = new Set();
 
-/**
- * Keep a copy of an unreadable file named by its content (retries against the
- * same bytes share one copy), warn once, and describe the recovery.
- * @returns {Promise<{at:number, backup:string}>}
- */
+// Keep a copy of an unreadable file named by its content (retries against the same bytes share one copy), warn once, and describe the recovery.
 async function backupUnreadable(file, text, reason, action = 'starting fresh') {
   const backup = `${file}.corrupt-${createHash('sha256').update(text).digest('hex').slice(0, 12)}`;
   try {
@@ -57,7 +40,6 @@ async function backupUnreadable(file, text, reason, action = 'starting fresh') {
 }
 
 export class ProjectState {
-  /** @param {{stateFile:string}} paths */
   constructor(paths) {
     this.paths = paths;
     this.stateFile = paths.stateFile;
@@ -79,8 +61,6 @@ export class ProjectState {
       current: () => this.state,
     };
     this.dream = new DreamState(storage);
-    this.extract = new ExtractState(storage);
-    this.recall = new RecallState(storage);
     this.saving = Promise.resolve();
   }
 
@@ -94,7 +74,6 @@ export class ProjectState {
     return JSON.parse(JSON.stringify(this.state));
   }
 
-  /** Read the authoritative state and session flags from disk (used by mutations and callers). */
   async read() {
     let raw;
     try {
@@ -109,7 +88,7 @@ export class ProjectState {
     return this.state;
   }
 
-  /** Atomically replace `file` with `value` as JSON; the data is synced before the rename. */
+  // Atomically replace `file` with `value` as JSON; the data is synced before the rename.
   async _writeJson(file, value) {
     const payload = JSON.stringify(value, null, 2);
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -136,7 +115,7 @@ export class ProjectState {
     await this._writeJson(this.stateFile, persisted);
   }
 
-  /** Mutate the latest persisted state under a cross-process lock. */
+  // Mutate the latest persisted state under a cross-process lock.
   async _mutate(mutator) {
     return withFileLock(this.lockFile, async () => {
       const raw = await this._readForMutation();
@@ -152,14 +131,7 @@ export class ProjectState {
     }, { ttlMs: LOCK_TTL_MS, waitMs: LOCK_MAX_WAIT_MS, strict: true, reclaimDeadOwner: true });
   }
 
-  /**
-   * Read the persisted state for a mutation. A missing file means fresh state.
-   * A transient lock error (EBUSY, EPERM, EACCES) is retried and then thrown, so
-   * nothing is written over state that could not be read. A file that is
-   * readable but not a JSON object (for example zero bytes after a power loss)
-   * is copied aside under a content-named backup and replaced by a fresh state
-   * that records the recovery, so one bad file cannot block every later write.
-   */
+  // Read the persisted state for a mutation.
   async _readForMutation() {
     const raw = await readTextRetry(this.stateFile);
     if (raw === undefined) return undefined;
@@ -206,7 +178,6 @@ export class ProjectState {
     return backup;
   }
 
-  /** The session flags to use; a missing flags file means none are set. */
   async _syncFlags() {
     let stored = await this._readFlags();
     if (stored === undefined) {
@@ -236,7 +207,7 @@ export class ProjectState {
     }
   }
 
-  /** Change the flags under their own cross-process lock; same discipline as the state file. */
+  // Change the flags under their own cross-process lock; same discipline as the state file.
   async _mutateFlags(mutator) {
     return withFileLock(this.flagsLockFile, async () => {
       let flags = await this._readFlags() ?? {};
@@ -259,7 +230,6 @@ export class ProjectState {
     }, { ttlMs: LOCK_TTL_MS, waitMs: LOCK_MAX_WAIT_MS, strict: true, reclaimDeadOwner: true });
   }
 
-  /** Write the current in-memory state (kept for callers that need an explicit flush). */
   async save() {
     const write = async () => {
       await this._mutate(() => {});
@@ -269,14 +239,12 @@ export class ProjectState {
     return this.saving;
   }
 
-  /** Remember the user's explicit correction so `/memory undo` can put it back. */
   async noteUserCorrection(files) {
     await this._mutate((state) => {
       state.lastCorrection = { at: Date.now(), files: files.slice(0, 4) };
     });
   }
 
-  /** The correction `/memory undo` should revert (no older than a day), cleared as it is taken. */
   async takeUserCorrection() {
     let taken = null;
     await this._mutate((state) => {
@@ -287,15 +255,6 @@ export class ProjectState {
     return taken;
   }
 
-  /** Count one outcome of an enforced rule (`blockDenied`, `blockRerouted`, ...); shown by /memory status. */
-  async countBlock(kind) {
-    if (!BLOCK_COUNTERS.includes(kind)) return;
-    await this._mutate((state) => {
-      state.counters[kind] = (Number(state.counters[kind]) || 0) + 1;
-    });
-  }
-
-  /** The per-session switches of one session (`true` = on, the default). */
   flagsOf(sessionId) {
     if (this.flagsUnavailable) return { learn: false, isolate: true };
     const stored = this.state.sessionFlags?.[sessionId] ?? {};
@@ -303,17 +262,15 @@ export class ProjectState {
     return { learn: stored.learn !== false };
   }
 
-  /** The flags on disk (fresh, for decisions that must not use a stale copy). */
+  // The flags on disk (fresh, for decisions that must not use a stale copy).
   async readSessionFlags() {
     return this._refreshFlags();
   }
 
-  /** Whether this session is fully isolated from memory tools as well as automatic features. */
   isSessionIsolated(sessionId) {
     return this.flagsOf(sessionId).isolate === true;
   }
 
-  /** Switch one session's `learn` or `isolate`; default values drop the record. */
   async setSessionFlag(sessionId, key, value) {
     if (typeof sessionId !== 'string' || sessionId === '' || !['learn', 'isolate'].includes(key)) return;
     await this._mutateFlags((all) => {
@@ -334,7 +291,7 @@ export class ProjectState {
     });
   }
 
-  /** Restore backup metadata (wikiCorrections, correctedFiles) after a full backup import. */
+  // Restore backup metadata (wikiCorrections, correctedFiles) after a full backup import.
   async restoreBackupState({ wikiCorrections, correctedFiles, correctionVersions } = {}, imported) {
     await this._mutate((state) => {
       if (wikiCorrections && typeof wikiCorrections === 'object') {
@@ -359,36 +316,14 @@ export class ProjectState {
     });
   }
 
-  ensureSession(...args) { return this.dream.ensureSession(...args); }
   restoreDreamProcessed(...args) { return this.dream.restoreDreamProcessed(...args); }
-  clearDreamError(...args) { return this.dream.clearDreamError(...args); }
-  markDreamStart(...args) { return this.dream.markDreamStart(...args); }
+  markDreamFailed(error) { return this.dream.markDreamFailed(error); }
   markDreamDone(...args) { return this.dream.markDreamDone(...args); }
-  markAutoDreamCancelled(...args) { return this.dream.markAutoDreamCancelled(...args); }
-  markDreamFailed(...args) { return this.dream.markDreamFailed(...args); }
-  hasPendingDreamEdit(...args) { return this.dream.hasPendingDreamEdit(...args); }
   enqueueDreamPending(...args) { return this.dream.enqueueDreamPending(...args); }
-  completeDreamRun(...args) { return this.dream.completeDreamRun(...args); }
   settleShadowPending(...args) { return this.dream.settleShadowPending(...args); }
   dropStaleShadowPending(...args) { return this.dream.dropStaleShadowPending(...args); }
-  noteScan(...args) { return this.dream.noteScan(...args); }
-  markSkipped(...args) { return this.dream.markSkipped(...args); }
   noteCorrected(...args) { return this.dream.noteCorrected(...args); }
   clearWikiCorrection(...args) { return this.dream.clearWikiCorrection(...args); }
-  clearReviewedCorrections(...args) { return this.dream.clearReviewedCorrections(...args); }
   carryWikiCorrection(...args) { return this.dream.carryWikiCorrection(...args); }
 
-  markExtractResult(...args) { return this.extract.markExtractResult(...args); }
-  noteExtractSeq(...args) { return this.extract.noteExtractSeq(...args); }
-  noteExplicitCorrection(...args) { return this.extract.noteExplicitCorrection(...args); }
-  settleExtractCorrections(...args) { return this.extract.settleExtractCorrections(...args); }
-
-  recordRecallOutcomes(...args) { return this.recall.recordRecallOutcomes(...args); }
-  recordRecallOutcomeSignal(...args) { return this.recall.recordRecallOutcomeSignal(...args); }
-  markRecallOutcomesReviewed(...args) { return this.recall.markRecallOutcomesReviewed(...args); }
-  noteRecallSourceCheck(...args) { return this.recall.noteRecallSourceCheck(...args); }
-  readRecallDismissals(...args) { return this.recall.readRecallDismissals(...args); }
-  dismissRecall(...args) { return this.recall.dismissRecall(...args); }
-  recallExposuresOf(...args) { return this.recall.recallExposuresOf(...args); }
-  recordRecallExposure(...args) { return this.recall.recordRecallExposure(...args); }
 }

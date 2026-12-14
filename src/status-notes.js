@@ -1,4 +1,5 @@
-/** Read, edit, merge and delete notes from the panel. */
+import { changePin } from './opening-pins.js';
+import { lookupToolEvidence } from './tool-evidence.js';
 
 import { warn } from './log.js';
 import fs from 'node:fs/promises';
@@ -8,16 +9,10 @@ import { assertWikiDeletes } from './wiki.js';
 import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiName, entryVersion, normalizeScope } from './store-format.js';
 import { memoryHash } from './memory-version.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
-import { removeVerification, recordUserConfirmedSave } from './verification-ledger.js';
 import { coded, evidenceForFile, requireStore, panelFile } from './status-common.js';
 
 export function createNoteService(rt) {
-  /**
-   * Ranked search with pagination. The store computes the ranked hits; `total`
-   * is the number of matches before the offset/limit window.
-   * @param {object} pctx
-   * @param {{query:string,limit?:number,offset?:number,type?:string,scope?:string}} [options]
-   */
+  // Ranked search with pagination.
   async function search(pctx, options = {}) {
     const requestedScope = typeof options.scope === 'string' ? options.scope.trim().toLowerCase() : '';
     const query = typeof options.query === 'string' ? options.query : '';
@@ -64,7 +59,6 @@ export function createNoteService(rt) {
     return { items, total: page.total, limit, offset };
   }
 
-  /** Full contents of one memory file (provenance included in `frontmatter`). */
   async function file(pctx, file, scope) {
     if (typeof file !== 'string' || file.trim() === '') {
       throw coded('invalid-file', 'a memory file name is required');
@@ -85,15 +79,7 @@ export function createNoteService(rt) {
     };
   }
 
-  /**
-   * Create or update one memory file from the editor (v10).
-   * Updates keep the original `created`/provenance and record `via:'api:edit'`;
-   * creation names the file exactly like a tool save. Secret scanning and size
-   * limits are enforced by the store.
-   * @param {object} pctx
-   * @param {{file?:string,scope?:string,name?:string,type?:string,
-   *   description?:string,content?:string,expectedHash?:string,recheckSources?:boolean}} [input]
-   */
+  // Create or update one memory file from the editor (v10).
   async function writeFile(pctx, input = {}) {
     const scope = normalizeScope(input.scope);
     const ref = typeof input.file === 'string' ? input.file.trim() : '';
@@ -121,12 +107,6 @@ export function createNoteService(rt) {
         source,
       });
       const entry = await store.readEntry(result.file, scope);
-      const verification = await recordUserConfirmedSave({
-        store,
-        scope,
-        file: result.file,
-        entry: result,
-      });
       await rt.invalidateMemory(pctx, 'edit', prefix ? 'user' : 'project');
       return {
         ok: true,
@@ -138,7 +118,6 @@ export function createNoteService(rt) {
         created: result.created === true,
         version: result.version,
         expectedHash: memoryHash(entry.raw),
-        verification,
       };
     }
     let existing = null;
@@ -202,12 +181,6 @@ export function createNoteService(rt) {
         warn('noteCorrected after save', error);
       }
     }
-    const verification = await recordUserConfirmedSave({
-      store,
-      scope,
-      file: result.file,
-      entry: result,
-    });
     await rt.invalidateMemory(pctx, 'edit', prefix ? 'user' : 'project');
     return {
       ok: true,
@@ -219,17 +192,9 @@ export function createNoteService(rt) {
       created: result.created === true,
       version: result.version,
       expectedHash: memoryHash(entry.raw),
-      verification,
     };
   }
 
-  /**
-   * Merge two or more memory files into one: each source body becomes a
-   * `## <name>` section of the new file, the sources move to the trash and the
-   * index is reconciled.
-   * @param {object} pctx
-   * @param {{files:string[],scope?:string,name?:string,type?:string,description?:string}} [input]
-   */
   async function mergeFiles(pctx, input = {}) {
     const store = requireStore(pctx);
     const scope = normalizeScope(input.scope);
@@ -337,12 +302,7 @@ export function createNoteService(rt) {
     return { ok: true, file: result.file, entry, trashed, reconciled };
   }
 
-  /**
-   * Audit one memory file: provenance, changelog lines that mention it and the
-   * dream/pending plan references that include it.
-   * @param {object} pctx
-   * @param {string} file
-   */
+  // Audit one memory file: provenance, changelog lines that mention it and the dream/pending plan references that include it.
   async function fileHistory(pctx, file) {
     const { target: layer, file: target, prefix } = await panelFile(rt, pctx, typeof file === 'string' ? file.trim() : '');
     const store = requireStore(layer);
@@ -378,7 +338,7 @@ export function createNoteService(rt) {
     return { ok: true, file: prefix + target, provenance, changelog: changelog.slice(-20), planRefs };
   }
 
-  /** Soft-delete one memory file (still gated by `dreamAllowDelete`). */
+  // Soft-delete one memory file (still gated by `dreamAllowDelete`).
   async function deleteFile(pctx, file, scope) {
     if (typeof file !== 'string' || file.trim() === '') {
       throw coded('invalid-file', 'a memory file name is required');
@@ -395,7 +355,6 @@ export function createNoteService(rt) {
       await target.state?.clearWikiCorrection?.(result.file, { cited: cited.has(result.file) }).catch(() => {});
       return result;
     });
-    await removeVerification(store, normalizeScope(scope), result.file).catch(() => {});
     await rt.invalidateMemory(pctx, 'delete', prefix ? 'user' : 'project');
     return {
       file: prefix + result.file,
@@ -404,5 +363,27 @@ export function createNoteService(rt) {
     };
   }
 
-  return { file, deleteFile, search, writeFile, mergeFiles, fileHistory };
+  async function pin(pctx, { sessionId, file, pin, expectedHash }) {
+    const flags = rt.sessionFlags(pctx, sessionId);
+    if (!rt.config.enabled || flags.isolate || flags.learn === false || flags.flagsUnavailable
+      || typeof pin !== 'boolean' || (pin && !expectedHash)) throw coded('invalid-query', 'Cannot pin this version');
+    await changePin(rt, pctx, file, pin, expectedHash);
+  }
+
+  async function history(pctx, { sessionId, q, reference, order, command, exitCode, failed }) {
+    const blocked = () => !rt.config.enabled || rt.sessionFlags(pctx, sessionId).isolate || pctx.state.flagsUnavailable;
+    if (blocked() || (!reference && !q?.trim()) || (exitCode && !Number.isSafeInteger(Number(exitCode)))
+      || (order && !['oldest', 'newest'].includes(order)) || (failed && !['true', 'false'].includes(failed))) {
+      throw coded('invalid-query', 'History unavailable');
+    }
+    const result = await lookupToolEvidence({ ctx: rt.ctx, pctx, config: rt.config, sessionId, text: q ?? '',
+      reference, nearby: true, maxChars: reference ? 16000 : 6000, readFlags: () => rt.readEvidenceFlags(pctx),
+      filters: { order, command: command?.trim() || undefined, exitCode: exitCode ? Number(exitCode) : undefined,
+        failed: failed === 'true' ? true : undefined } });
+    if (blocked()) throw coded('invalid-query', 'History unavailable');
+    if (reference) return { evidence: result };
+    return { items: result?.hits ?? [], partial: result?.partial ?? false };
+  }
+
+  return { pin, history, file, deleteFile, search, writeFile, mergeFiles, fileHistory };
 }

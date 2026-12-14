@@ -3,8 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { registerScheduler } from '../src/scheduler.js';
-import { indexToolEvidence, lastRecoveryFor, lookupToolEvidence, readToolEvidenceIndex } from '../src/tool-evidence.js';
+import { indexToolEvidence, lookupToolEvidence, readToolEvidenceIndex } from '../src/tool-evidence.js';
 import { history, questions, observationFields } from '../eval/host-auto/fixture-kestrel.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
 
@@ -38,8 +37,8 @@ function emitSession(env, { header, events }) {
 
 test('history filters run before limit and only include actual matching executions', async t => {
   const env = await toolsEnv(t);
-  assert.equal(env.runtime.config.autoExtract, false);
-  assert.equal(env.runtime.config.autoDreamEnabled, false);
+  assert.ok(!('autoExtract' in env.runtime.config));
+  assert.ok(!('autoDreamEnabled' in env.runtime.config));
   const old = fixtureSession('before', env.workspaceDir, [['npm test', 'alpha failed\n[exit code: 7]']]);
   const recent = fixtureSession('after', env.workspaceDir, [
     ['npm test', 'alpha ok\n[exit code: 0]'],
@@ -166,7 +165,7 @@ test('index is derived metadata and evidence is revalidated against scope, opt-o
   // A non-git subdirectory has its own project identity for this fixture.
   hostSessions(env, sessions);
   const text = 'What was the latest successful orbit sync run in staging?';
-  const query = () => lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader', text, maxChars: 3200 });
+  const query = () => lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader', text, filters: { command: 'orbit sync --env staging', failed: false, order: 'newest' }, limit: 1, maxChars: 3200 });
   assert.equal(await readToolEvidenceIndex(pctx, latest.header.id), null);
   const first = await query(); // historical on-demand backfill
   assert.match(first.text, /r-8210/u);
@@ -187,7 +186,7 @@ test('index is derived metadata and evidence is revalidated against scope, opt-o
   sessions.splice(sessions.indexOf(old), 1);
   assert.equal(await query(), null);
   assert.equal(await lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader',
-    text: 'Run orbit sync now.', maxChars: 3200 }), null);
+    text: 'orbit sync', filters: { command: 'orbit sync --env staging' }, maxChars: 3200 }), null);
 });
 
 test('an unresponsive session query does not hold opening recall past cancellation', async (t) => {
@@ -219,11 +218,11 @@ test('latest success catches up an existing index and handles variants, custom s
   hostSessions(env, [history, newRun, failed, uat]);
   await indexToolEvidence({ ctx: host, pctx, sessionId: 'older' });
   await indexToolEvidence({ ctx: host, pctx, sessionId: 'newer', throughSeq: 1 });
-  const ask = (text) => lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader', text, maxChars: 3200 });
-  const latest = await ask('What was the latest success for orbit sync in staging?');
+  const ask = env => lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader', text: 'orbit sync', filters: { command: 'orbit sync --env ' + env, failed: false, order: 'newest' }, limit: 1, maxChars: 3200 });
+  const latest = await ask('staging');
   assert.match(latest.text, /r-new/u);
   assert.doesNotMatch(latest.text, /r-old|r-failed|r-uat/u);
-  assert.equal(await ask('What was the latest successful orbit sync run in qa?'), null);
+  assert.equal(await ask('qa'), null);
 });
 
 test('an indexed decision stays findable beyond six newer chats and after an introductory line', async (t) => {
@@ -259,11 +258,6 @@ test('the index keeps each command, its error line and the way a failure was fix
   assert.equal(rows[0].errorLine, 'TypeError: x is not a function');
   assert.deepEqual(rows[0].recovery, { seq: 6, actions: [{ edited: ['C:/repo/src/x.js'] }] });
   const args = { ctx: host, pctx, config: env.runtime.config, sessionId: 'now' };
-  const same = await lastRecoveryFor({ ...args, command: 'cd web && npm run build' });
-  assert.match(same, /session fixer.*`npm run build` failed with exit 2; then edited C:\/repo\/src\/x\.js; the command then passed/u);
-  assert.match(await lastRecoveryFor({ ...args, command: 'make other', errorLine: 'TypeError: x is not a function' }), /session fixer/u);
-  assert.equal(await lastRecoveryFor({ ...args, command: 'make other' }), null);
-  assert.equal(await lastRecoveryFor({ ...args, sessionId: 'fixer', command: 'npm run build' }), null, 'not from the session itself');
   // memory_search with history asks for the same record, with no historical wording needed.
   env.runtime.forAgent = async () => pctx;
   const found = await env.definitions.get('memory_search').execute({ query: 'npm run build', history: true }, { agent: { id: 'now' } });

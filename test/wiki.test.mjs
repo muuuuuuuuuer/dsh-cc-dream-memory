@@ -60,32 +60,6 @@ async function setup(t, config = {}) {
 
 const submit = (invoke, changes, extra = {}) => invoke('dream_submit', { changes, done: true, ...extra });
 
-test('a scoped Wiki run rejects ordinary writes and can repair an unsupported draft', async (t) => {
-  const env = await setup(t);
-  env.child(async (invoke) => {
-    await invoke('dream_read_note', { file: 'project_release.md' });
-    const citation = [noteCite('project_release.md', USER)];
-    const outside = await submit(invoke, [{ file: 'project_extra.md', op: 'write', body: USER, citations: citation }]);
-    assert.match(outside, /may propose Wiki pages only/u);
-
-    const draft = await submit(invoke, [page({ body: 'The release command is `npm run release` for production.', citations: citation })]);
-    assert.match(draft, /needs claim review/u);
-    assert.match(draft, /Submit done: true again/u);
-
-    const { version } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
-    const repaired = await submit(invoke, [page({ version, body: 'For production, the release command is pnpm release.', citations: citation })]);
-    assert.match(repaired, /Call structured_output/u);
-    assert.doesNotMatch(repaired, /needs claim review/u);
-  });
-  const result = await env.run({ noSessions: true, proposalScope: 'wiki' });
-  assert.equal(result.ready, true, result.error);
-  assert.match(env.prompts[0], /Ordinary notes are read-only evidence/u);
-  assert.match(env.prompts[0], /Shared user-layer notes cannot support a Wiki citation/u);
-  assert.doesNotMatch(env.prompts[0], /Name new ordinary notes|Use kind procedure|update the ordinary note|Put a correction of one in a project note/u);
-  assert.deepEqual(env.pending().files, [{ file: 'wiki_release.md', action: 'added' }]);
-  assert.deepEqual(env.pending().proofs[0].unsupportedClaims, []);
-});
-
 test('Dream reuses an ordinary note or existing guide when a new page only copies it', async (t) => {
   const env = await setup(t);
   const handbook = page();
@@ -249,46 +223,6 @@ test('a failed wiki edit cannot unblock deleting the note it still links', async
   assert.equal(env.pending(), undefined);
 });
 
-test('deferring a new Wiki link target defers its whole proposal', async (t) => {
-  const env = await setup(t);
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    await submit(invoke, [page({ body: 'See [[wiki_deploy]].' }), page({ file: 'wiki_deploy.md', body: 'Use pnpm release.' })]);
-  });
-  const result = await env.run();
-  assert.equal(result.ready, true);
-  const deferred = await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, defer: ['wiki_deploy.md'] });
-  assert.equal(deferred.ok, true);
-  assert.deepEqual([...deferred.deferred].sort(), ['wiki_deploy.md', 'wiki_release.md']);
-  await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
-  await assert.rejects(env.live('wiki_deploy.md'), { code: 'NOT_FOUND' });
-  // Both pages stay together in the pending draft; passing it later applies them as one.
-  assert.deepEqual(env.pending().files.map(({ file }) => file).sort(), ['wiki_deploy.md', 'wiki_release.md']);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok, true);
-  assert.match((await env.live('wiki_release.md')).body, /\[\[wiki_deploy\]\]/u);
-});
-
-test('selecting suspect lookups reads just the final batch, without reading a session twice', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 2 });
-  const query = env.host.services.sessionQuery;
-  const ids = ['s1', 's2', 's3'];
-  query.filterSessions = async (filters) => ids.filter((id) => !filters.length || filters[0].values.includes(id))
-    .map((id, i) => ({ header: { id, cwd: env.workspaceDir, createdAt: i + 1 } }));
-  const reads = [];
-  const readSession = query.readSession;
-  query.readSession = async (id) => {
-    if (ids.includes(id)) reads.push(id);
-    return readSession(id);
-  };
-  await env.pctx.store.writeRawEntry('project_release.md', { body: USER, source: { sessionId: 's1' } });
-  await env.pctx.state.noteCorrected('project_release.md');
-  env.child(async (invoke) => {
-    await submit(invoke, [], { skipped_sessions: ['s1', 's2'] });
-  });
-  await env.run();
-  assert.deepEqual(reads.sort(), ['s1', 's2']);
-});
-
 async function movedNote(t) {
   const env = await setup(t);
   env.child(async (invoke) => {
@@ -307,19 +241,6 @@ async function movedNote(t) {
 test('rejecting the page keeps the note it absorbed: they are one decision', async (t) => {
   const { env, result } = await movedNote(t);
   await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, reject: ['wiki_release.md'] });
-  assert.equal((await env.live('project_release.md')).body, USER);
-  await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
-});
-
-test('a note moved into a page leaves the index on switch and comes back on undo', async (t) => {
-  const { env, result } = await movedNote(t);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['project_release.md'] })).ok, true);
-  await assert.rejects(env.live('project_release.md'), { code: 'NOT_FOUND' });
-  assert.equal((await env.live('wiki_release.md')).frontmatter.type, 'wiki');
-  const index = await env.pctx.store.indexText();
-  assert.match(index, /wiki_release\.md/u);
-  assert.doesNotMatch(index, /\(project_release\.md\)/u, 'the moved note leaves the index');
-  assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
   assert.equal((await env.live('project_release.md')).body, USER);
   await assert.rejects(env.live('wiki_release.md'), { code: 'NOT_FOUND' });
 });
@@ -461,7 +382,6 @@ test('the correction rule is always available but Wiki navigation requires a Wik
   assert.doesNotMatch(plain, /Entries named wiki_|wiki_index\.md|project handbook/iu);
   const withWiki = buildInjectionText({ index: { text: '- [W](wiki_w.md) — w\n- [A](project_a.md) — a\n' } });
   assert.match(withWiki, /wiki_w\.md/u);
-  assert.match(withWiki, /For Wiki corrections update the source note/u);
   assert.ok(env);
 });
 

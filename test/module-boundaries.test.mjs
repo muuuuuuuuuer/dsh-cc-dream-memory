@@ -35,13 +35,12 @@ test('each workflow branch is assembled by its owner, never by a sibling', () =>
   const owners = {
     runtime: ['runtime-background', 'runtime-config'],
     'runtime-background': ['dream-agent', 'dream'],
-    state: ['state-dream', 'state-extract', 'state-recall'],
-    'dream-agent': ['dream-worker', 'dream-review', 'dream-draft'],
-    'dream-worker': ['dream-submit', 'dream-prompt'],
+    state: ['state-dream'],
+    'dream-agent': ['dream-review'],
+    'dream-review': ['dream-workspace'],
     tools: ['tool-save', 'tool-update', 'tool-read'],
     status: ['status-notes', 'status-settings', 'status-backups', 'status-dream'],
     store: ['store-catalog', 'store-files', 'store-notes'],
-    'verification-ledger': ['store-ledger'],
   };
   const parent = new Map();
   for (const [owner, children] of Object.entries(owners)) {

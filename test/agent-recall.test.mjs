@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildInjectionText, memoryInstructions, openingDirectories } from '../src/inject.js';
-import { buildFocus, buildSuspects } from '../src/dream-focus.js';
-import { recordVerification, ruleHashOf } from '../src/verification-ledger.js';
+
 import { evaluateApplicability, memoryUseRules, normalizeUse, useLine } from '../src/memory-applicability.js';
 import { wikiSourceVersion } from '../src/wiki-citations.js';
 import { commandEnv, toolsEnv } from './v10-helpers.mjs';
@@ -142,26 +141,6 @@ test('a settled decision, a conditional lookup and an outcome check survive a to
   assert.deepEqual(after.frontmatter.run, use.run);
 });
 
-test('a quote, user confirmation and edits describe text evidence independently of scope', async t => {
-  const { pctx, definitions } = await toolsEnv(t);
-  const file = 'project_matte.md';
-  const { store } = pctx;
-  const write = body => store.writeRawEntry(file, { type: 'project', body, use: { env: ['preview'] } });
-  await write('P31 for matte stock.');
-  const { frontmatter, body } = await store.readEntry(file);
-  const read = () => definitions.get('memory_read').execute({ file, context: 'production' },
-    { sessionId: 'reader', agent: { id: 'agent-1' } });
-  for (const [source, kind] of [['user-citation', 'user-quote-found'], ['user-explicit', 'user-confirmed']]) {
-    await recordVerification({ store, file, name: frontmatter.name, description: frontmatter.description, body, source });
-    const note = await read();
-    assert.equal(note.textEvidence, kind);
-    assert.equal(note.applicability.verdict, 'scope-mismatch');
-    assert.equal(note.frontmatter.lookup, undefined);
-  }
-  await write('P33 for matte stock.');
-  assert.equal((await read()).textEvidence, 'edited-since-check');
-});
-
 test('agent reads keep scope checks and evidence without repeating provenance', async t => {
   const { pctx, definitions, host } = await toolsEnv(t);
   host.services.sessionQuery.filterSessions = async () => [{ header: { id: 'run-17' } }];
@@ -195,31 +174,7 @@ test('an environment remains binding without a kind and cannot also be excluded'
   assert.equal(evaluateApplicability({ env: ['staging'], notEnv: ['staging'] }, { query: 'staging' }).verdict, 'verify-first');
 });
 
-test('an isolated model scope on a reference separates facts from procedure replay and becomes a Dream lead', async t => {
-  const { pctx, host, definitions } = await toolsEnv(t);
-  host.services.sessionQuery.filterSessions = async () => [{ header: { id: 'earlier' } }];
-  const file = 'reference_palette.md';
-  const use = { kind: 'procedure', env: ['preview'], run: ['lookup table', 'export orange'], verify: ['inspect result'] };
-  await pctx.store.writeRawEntry(file, { type: 'reference', body: 'Official palette: orange = P31.',
-    use, source: { via: 'tool:memory_update', sessionId: 'writer', evidenceSessions: ['earlier'] } });
-  const before = await pctx.store.readEntry(file);
-  const read = async context => definitions.get('memory_read').execute({ file, context }, { sessionId: 'reader', agent: { id: 'agent-1' } });
-  const value = await read();
-  assert.equal(value.applicability.verdict, 'reference-only');
-  assert.deepEqual(value.applicability.verify, use.verify);
-  assert.deepEqual(value.frontmatter.env, ['preview']);
-  assert.equal((await read('production')).applicability.verdict, 'scope-mismatch');
-  assert.equal((await read('preview')).applicability.verdict, 'usable');
-  assert.ok((await buildSuspects(pctx)).some(s => s.file === file && /only in metadata/u.test(s.reasons.join(' '))));
-  assert.equal((await buildFocus(pctx)).text, '');
-  assert.equal((await pctx.store.readEntry(file)).raw, before.raw);
-  await recordVerification({ store: pctx.store, file, name: before.frontmatter.name, description: before.frontmatter.description,
-    body: before.body, source: 'user-explicit', rulesHash: ruleHashOf(before.frontmatter), date: '2026-12-12' });
-  assert.equal((await read()).applicability.verdict, 'verify-first');
-  assert.deepEqual(await buildSuspects(pctx), []);
-});
-
-test('stated conditions, exclusions, unreviewed failures and source drift take priority over reference reuse', async t => {
+test('stated conditions, exclusions, source drift take priority over reference reuse', async t => {
   const { pctx, definitions } = await toolsEnv(t);
   const file = 'reference_colors.md';
   const read = () => definitions.get('memory_read').execute({ file }, { sessionId: 'reader', agent: { id: 'agent-1' } });
@@ -232,12 +187,6 @@ test('stated conditions, exclusions, unreviewed failures and source drift take p
   await write('Use palette P31.', {}, { sources: ['missing-source.md'] });
   assert.equal((await read()).applicability.verdict, 'stale');
   await write('Use palette P32.', {}, { sources: [] });
-  const note = await pctx.store.readEntry(file);
-  await pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, {
-    revision: note.revision, evidence: { sessionId: 'failure', seq: 7 },
-    record: { verification: { command: 'check', exitCode: 5 } },
-  });
-  assert.equal((await read()).applicability.disputed, true);
 });
 
 test('a conditional lookup cannot double as a required step', () => {
@@ -294,25 +243,6 @@ test('Wiki tolerates unrelated edits but checks changed scope and quotes moved t
   assert.equal((await read()).wikiNeedsReview, true);
 });
 
-test('withdrawing a writer hides its note and legacy Wiki dependants from reads and edits', async t => {
-  const { pctx, definitions } = await toolsEnv(t);
-  const note = 'project_catalog.md';
-  const guide = 'wiki_catalog.md';
-  await pctx.store.writeRawEntry(note, { type: 'project', body: 'Rebuild.', source: { sessionId: 'writer' } });
-  await pctx.store.writeRawEntry(guide, { type: 'wiki', body: 'Catalog guide.', wiki: { cited: [note] } });
-  const exec = { sessionId: 'reader', agent: { id: 'agent-1' } };
-  assert.ok((await definitions.get('memory_read').execute({ file: guide }, exec)).ok);
-  await pctx.state.noteCorrected(note);
-  assert.ok((await buildFocus(pctx)).text.includes(note));
-  await pctx.state.setSessionFlag('writer', 'learn', false);
-  assert.equal((await buildFocus(pctx)).text, '');
-  for (const file of [note, guide]) {
-    assert.equal((await definitions.get('memory_read').execute({ file }, exec)).error, 'SOURCE_WITHDRAWN');
-  }
-  assert.equal((await definitions.get('memory_update').execute({ file: note, delete: true }, exec)).error, 'SOURCE_WITHDRAWN');
-  assert.equal((await pctx.store.readEntry(note)).body.trim(), 'Rebuild.');
-});
-
 test('echoing the current body preserves history and does not refresh the note', async t => {
   const { pctx, definitions } = await toolsEnv(t);
   const file = 'project_format.md';
@@ -333,7 +263,7 @@ test('echoing the current body preserves history and does not refresh the note',
   assert.equal((await pctx.store.readEntry(file)).frontmatter.description, 'Vector export');
 });
 
-test('procedure log insertion needs a purpose even before the sources section', async t => {
+test('procedure insertion is local and preserves sources even before the sources section', async t => {
   const { pctx, definitions } = await toolsEnv(t);
   const file = 'reference_exports.md';
   const body = 'Export in SVG.\n\n## Sources\nDesign manual';
@@ -347,12 +277,15 @@ test('procedure log insertion needs a purpose even before the sources section', 
     { content: body.replace('## Sources', 'One-off: PDF.\n## Sources') },
   ]) {
     const result = await definitions.get('memory_update').execute({ file, ...edit }, exec);
-    assert.equal(result.error, 'PROCEDURE_APPEND');
-    assert.equal((await read()).hash, before.hash);
+    assert.equal(result.written, true);
+    assert.match((await read()).body, /One-off: PDF/);
+    assert.match((await read()).body, /Design manual/);
+    await definitions.get('memory_update').execute({ file, content: body }, exec);
+    await read();
   }
 });
 
-test('appending to a procedure needs a purpose, while a correction still applies directly', async t => {
+test('procedures can be appended directly and a correction still applies directly', async t => {
   const { pctx, definitions } = await toolsEnv(t);
   const file = 'reference_exports.md';
   const old = 'Export in SVG.';
@@ -365,12 +298,9 @@ test('appending to a procedure needs a purpose, while a correction still applies
   const update = args => definitions.get('memory_update').execute({ file, ...args }, exec);
   const before = await read();
   const more = old + '\nAnother successful export.';
-  for (const args of [{ old_text: old, content: more }, { content: before.body.replace(old, more) }]) {
-    const result = await update(args);
-    assert.equal(result.error, 'PROCEDURE_APPEND');
-    assert.equal(result.written, false);
-  }
+  assert.equal((await update({ content: more, duration: 'historical' })).error, 'HISTORICAL_NOTE');
   assert.equal((await read()).hash, before.hash);
+  assert.equal((await update({ old_text: old, content: more })).written, true);
   assert.ok((await update({ old_text: old, content: 'Export in PNG.' })).ok);
   const changed = await read();
   assert.match(changed.body, /Export in PNG/);

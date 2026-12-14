@@ -417,7 +417,7 @@ test('v6: HTTP API rejects cross-origin mutations with 403 bad-origin, GET unaff
     method: 'POST',
     path: '/toggle',
     token,
-    body: { autoDreamEnabled: true },
+    body: { autoMemoryEnabled: true },
   });
   assert.equal(noOrigin.statusCode, 200, 'mutations without an Origin header (non-browser) stay allowed');
 

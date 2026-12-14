@@ -22,12 +22,9 @@ import path from 'node:path';
 import { BAD_REQUEST_CODES, DEFAULT_LOG_LINES, createStatusService, readTail } from './status.js';
 import { lossless } from './status-common.js';
 
-/** URL prefix served to the browser. */
 export const API_PREFIX = '/api/cc-memory';
-/** Body limit accepted by the JSON endpoints. */
 const MAX_BODY_BYTES = 256 * 1024;
 
-/** Constant-time string comparison. */
 function sameToken(provided, expected) {
   if (typeof provided !== 'string' || typeof expected !== 'string') return false;
   const a = Buffer.from(provided);
@@ -40,7 +37,7 @@ function sameToken(provided, expected) {
   }
 }
 
-/** Loopback-only carrier addresses. */
+// Loopback-only carrier addresses.
 function isLoopbackAddress(address) {
   if (typeof address !== 'string' || address === '') return false;
   const value = address.toLowerCase();
@@ -48,10 +45,7 @@ function isLoopbackAddress(address) {
   return value.startsWith('127.');
 }
 
-/**
- * Trust only explicit loopback HTTP authorities, never DNS or proxy headers.
- * URL parsing alone would accept userinfo and normalize ambiguous IP forms.
- */
+// Trust only explicit loopback HTTP authorities, never DNS or proxy headers.
 function hasLoopbackHost(req) {
   const host = req.headers?.host;
   if (typeof host !== 'string') return false;
@@ -70,7 +64,7 @@ function hasLoopbackHost(req) {
   return true;
 }
 
-/** Reject cross-origin mutations; require exact host:port (or matching loopback port) and deny Origin: null / cross-site fetches. */
+// Reject cross-origin mutations; require exact host:port (or matching loopback port) and deny Origin: null / cross-site fetches.
 function isSameOriginRequest(req) {
   const secFetchSite = String(req.headers?.['sec-fetch-site'] ?? '').toLowerCase();
   if (secFetchSite === 'cross-site') return false;
@@ -103,7 +97,6 @@ function isSameOriginRequest(req) {
   return loopbackHosts.has(parsed.hostname.toLowerCase());
 }
 
-/** Stable per-profile API token: survives plugin reloads (open pages keep working). */
 function loadOrCreateApiToken(file) {
   try {
     if (file !== '') {
@@ -136,7 +129,6 @@ function sendJson(res, status, payload, headers = {}) {
   res.end(body);
 }
 
-/** Read a small JSON request body with a hard size limit. */
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -177,23 +169,10 @@ function readBody(req) {
   });
 }
 
-/**
- * Create the request handler. Exported separately so tests can call it with
- * fake `req`/`res` objects and a known token.
- * @param {{runtime:object, token:string}} options
- * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>}
- */
 export function createHttpHandler({ runtime, token }) {
   const service = createStatusService(runtime);
 
-  /**
-   * Resolve one project context for the request.
-   *
-   * An explicit session id that this process cannot map is a hard error: a
-   * stale page must never be served by, or write into, whichever project
-   * happens to be loaded. Only a request that names no session may fall back
-   * to the single loaded project.
-   */
+  // Resolve one project context for the request.
   async function resolveProject(sessionId) {
     const explicit = typeof sessionId === 'string' ? sessionId.trim() : '';
     if (explicit !== '') {
@@ -211,7 +190,7 @@ export function createHttpHandler({ runtime, token }) {
     return undefined;
   }
 
-  /** Send a coded service error, mapping caller mistakes to HTTP 400. */
+  // Send a coded service error, mapping caller mistakes to HTTP 400.
   function sendCoded(res, error, fallbackCode) {
     const code = typeof error?.code === 'string' && error.code !== '' ? error.code : fallbackCode;
     const status = BAD_REQUEST_CODES.includes(code) ? 400 : 200;
@@ -222,7 +201,6 @@ export function createHttpHandler({ runtime, token }) {
     });
   }
 
-  /** Resolve the project for one dream action; shared by every dream route. */
   async function dreamContext(res, body, action = '') {
     const resolved = await resolveProject(body?.sessionId);
     const projectContext = resolved;
@@ -234,7 +212,7 @@ export function createHttpHandler({ runtime, token }) {
       sendJson(res, 200, { ok: false, error: 'plugin-disabled', message: 'memory is disabled; enable it first' });
       return undefined;
     }
-    const startsRun = ['start', 'run', 'resume', 'estimate'].includes(String(action).toLowerCase());
+    const startsRun = ['start', 'run'].includes(String(action).toLowerCase());
     if (runtime.config.autoMemoryEnabled === false && startsRun) {
       sendJson(res, 200, { ok: false, error: 'auto-memory-disabled', message: 'auto memory is off; enable it in the Memory panel (Settings) or plugin config' });
       return undefined;
@@ -245,7 +223,7 @@ export function createHttpHandler({ runtime, token }) {
   async function handleAction(res, action, body) {
     const projectContext = await dreamContext(res, body, action);
     if (!projectContext) return;
-    if (['switch', 'discard', 'resume'].includes(String(action).toLowerCase())
+    if (['switch', 'discard'].includes(String(action).toLowerCase())
       && (typeof body.runId !== 'string' || !body.runId.trim())) {
       return sendJson(res, 400, { ok: false, error: 'missing-run-id', message: 'Open the current Dream before reviewing it.' });
     }
@@ -257,6 +235,7 @@ export function createHttpHandler({ runtime, token }) {
         action,
         runId: typeof body.runId === 'string' ? body.runId : '',
         focus: body.focus,
+        sourceSession: body.sourceSession,
         noSessions: body.noSessions === true,
         reject: Array.isArray(body.reject) ? body.reject : [],
         defer: Array.isArray(body.defer) ? body.defer : [],
@@ -352,14 +331,7 @@ export function createHttpHandler({ runtime, token }) {
         if (view === 'opening') {
           return sendJson(res, 200, { ok: true, opening: await service.openingPreview(projectContext, sessionId) });
         }
-        if (view === 'dream-coverage') {
-          return sendJson(res, 200, { ok: true, dreamTasks: await runtime.dreamCoverage(projectContext) });
-        }
-        return sendJson(
-          res,
-          200,
-          await service.status(projectContext, { sessionId, includeDreamCoverage: view !== 'panel' }),
-        );
+          return sendJson(res, 200, await service.status(projectContext, { sessionId }));
       }
       if (route === '/rules' && method === 'GET') {
         const projectContext = await resolveProject(url.searchParams.get('sessionId') ?? undefined);
@@ -415,6 +387,18 @@ export function createHttpHandler({ runtime, token }) {
           return sendJson(res, 200, result);
         } catch (error) {
           return sendCoded(res, error, 'history-failed');
+        }
+      }
+      if ((route === '/history' && method === 'GET') || (route === '/pin' && method === 'POST')) {
+        const args = method === 'GET' ? Object.fromEntries(url.searchParams) : await readBody(req);
+        const project = await resolveProject(args.sessionId);
+        if (!project) return sendJson(res, 400, { ok: false, error: 'no-project' });
+        try {
+          if (method === 'GET') return sendJson(res, 200, { ok: true, ...await service.history(project, args) });
+          await service.pin(project, args);
+          return sendJson(res, 200, { ok: true });
+        } catch (error) {
+          return sendCoded(res, error, 'invalid-query');
         }
       }
       if (route === '/search' && method === 'GET') {
@@ -557,16 +541,6 @@ export function createHttpHandler({ runtime, token }) {
           return sendCoded(res, error, 'restore-failed');
         }
       }
-      if (route === '/recall-dismiss' && method === 'POST') {
-        const body = await readBody(req);
-        const projectContext = await resolveProject(body.sessionId);
-        if (!projectContext) return sendJson(res, 400, { ok: false, error: 'no-project' });
-        try {
-          return sendJson(res, 200, await service.dismissRecall(projectContext, body));
-        } catch (error) {
-          return sendCoded(res, error, 'dismiss-failed');
-        }
-      }
       if (route === '/session-flags' && method === 'POST') {
         const body = await readBody(req);
         const projectContext = await resolveProject(body.sessionId);
@@ -606,12 +580,7 @@ export function createHttpHandler({ runtime, token }) {
   };
 }
 
-/**
- * Register the silent HTTP API on the Host web server (no-op without one).
- * The Host starts webServer asynchronously, often after this plugin, so a
- * lookup at load time can miss it. Injecting it registers whenever it is up.
- * @returns {() => void} disposer.
- */
+// Register the silent HTTP API on the Host web server (no-op without one).
 export function registerHttpApi(ctx, runtime) {
   const fiber = ctx.inject(['webServer'], (webCtx) => {
     const dispose = mountHttpApi(webCtx.get('webServer'), runtime);

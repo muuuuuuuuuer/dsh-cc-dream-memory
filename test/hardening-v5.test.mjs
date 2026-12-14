@@ -482,11 +482,11 @@ test('v5: unknown config keys are ignored; DATA_SCHEMA exists', async (t) => {
     memoryRoot: env.memoryRoot,
     unknownFutureKey: 'ignored',
     anotherOne: 42,
-    minHours: 7,
+    dreamMaxSessions: 7,
   });
   assert.equal(Object.prototype.hasOwnProperty.call(withUnknown, 'unknownFutureKey'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(withUnknown, 'anotherOne'), false);
-  assert.equal(withUnknown.minHours, 7, 'known keys still apply next to unknown ones');
+  assert.equal(withUnknown.dreamMaxSessions, 7, 'known keys still apply next to unknown ones');
   assert.deepEqual(
     testConfig({ memoryRoot: env.memoryRoot, unknownFutureKey: 'ignored' }),
     testConfig({ memoryRoot: env.memoryRoot }),
@@ -505,7 +505,7 @@ test('v5: corrupt state / override / rules data degrade to defaults without thro
   const state = new env.mods.state.ProjectState(paths);
   await assert.doesNotReject(() => state.load());
   const snapshot = state.snapshot();
-  assert.deepEqual(snapshot.sessionsSince, []);
+  assert.deepEqual(snapshot.dreamPending, []);
   assert.equal(snapshot.lastDreamAt, 0);
   assert.equal(snapshot.lastError, '');
 

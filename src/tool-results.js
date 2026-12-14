@@ -1,5 +1,3 @@
-/** Collect physical results from host events for both evidence search and Dream. */
-
 import { createHash } from 'node:crypto';
 import { eventText, isInjectedEvent } from './citation.js';
 import { isErrorResult, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
@@ -21,11 +19,6 @@ function invocationOf(call) {
   return { name, key, command: command.length <= 2048 && scanSecrets(command).matches.length === 0 ? command.trim() : '' };
 }
 
-/**
- * Pure-kernel physical inventory of verified tool results across offered
- * sessions: distinct non-zero exit outcomes and the latest exit-0 outcome for
- * commands that ran multiple times with different outputs. Domain-agnostic.
- */
 export function physicalToolResults(events, { minSeq = 0, createdAt = 0 } = {}) {
   const calls = new Map();
   const results = [];

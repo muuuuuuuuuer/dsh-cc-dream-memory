@@ -1,28 +1,4 @@
-/**
- * Model-facing memory tools (v11: four tools only).
- *
- * The memory directory lives outside the workspace, so these tools are the
- * reliable cross-sandbox read/write path. The model gets exactly four tools:
- * `memory_save`, `memory_update`, `memory_read`, `memory_search` — their
- * descriptions + parameter schemas stay inside the 4200-character budget so
- * they never crowd the context.
- *
- * Human surfaces keep the full feature set: the `/memory` slash commands, the
- * Web UI and the HTTP API still expose status, dream, list, refresh, delete,
- * recall, import/export and so on. This module intentionally
- * does NOT register those as tools any more.
- *
- * Every tool validates its arguments, resolves the calling agent's project
- * through `MemoryRuntime`, returns a plain JSON value (never throws to the
- * host) and — after a write — invalidates the prompt cache so the next request
- * sees the new index.
- *
- * Tool definitions follow the Host `ToolDefinition` contract:
- * `{ name, description, parameters, output: { schema, render }, execute }`,
- * where `render(args, value)` returns model-visible content blocks.
- *
- * @module dsh-cc-dream-memory/tools
- */
+// Model-facing memory tools (v11: four tools only).
 
 import { warn } from './log.js';
 import { OUTPUT_SCHEMA, argsOf, sessionIdOf, renderValue } from './tool-common.js';
@@ -30,12 +6,6 @@ import { createSaveTool } from './tool-save.js';
 import { createUpdateTool } from './tool-update.js';
 import { createReadTool, createSearchTool } from './tool-read.js';
 
-/**
- * Register the four model-facing `memory_*` tools on the plugin context.
- * @param {import('@deepseek-ai/cordis').Context} ctx plugin context.
- * @param {object} runtime `MemoryRuntime` from `src/runtime.js`.
- * @returns {() => void} disposer removing every tool registration.
- */
 export function registerTools(ctx, runtime) {
   const foregroundReads = new Map();
   const readsFor = (exec) => exec?.memoryReadHashes ?? foregroundReads;
@@ -75,9 +45,7 @@ export function registerTools(ctx, runtime) {
     return () => {};
   }
 
-  /** @type {Array<() => void>} */
   const disposers = [];
-  /** Registered definitions, shared with auto-extract. */
   const definitions = new Map();
   if (runtime && typeof runtime === 'object') runtime.memoryTools = definitions;
   const register = (definition) => {

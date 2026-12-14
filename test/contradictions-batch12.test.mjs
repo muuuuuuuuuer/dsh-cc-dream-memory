@@ -14,7 +14,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 import { MemoryRuntime } from '../src/runtime.js';
-import { runAutoExtract } from '../src/auto-extract.js';
+
 import { currentBody, mergeObservedEvidence } from '../src/memory-body.js';
 import { resolveEffectiveTrust } from '../src/trust.js';
 import { PLUGIN_ROOT, makeTempDir, testConfig } from './helpers.mjs';
@@ -28,122 +28,9 @@ import { toolsEnv } from './v10-helpers.mjs';
 // Contradiction 2: Auto-extract pending-Dream guard & Dream safe auto-apply
 // ---------------------------------------------------------------------------
 
-test('C2: auto-extract applies a user correction to a project file currently queued in dreamPending', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, userMemory: 'project' });
-  const saved = await env.pctx.store.saveEntry({
-    name: 'deploy',
-    type: 'project',
-    description: 'deploy notes',
-    content: 'Use staging-a.',
-  });
-  // Place a pending Dream proposal touching the same file.
-  await env.pctx.state.enqueueDreamPending({
-    dir: path.join(env.tmp, 'fake-pending'),
-    createdAt: Date.now(),
-    runId: 'dream-run-1',
-    summary: 'pending deploy update',
-    files: [{ file: saved.file, action: 'changed' }],
-    groups: [{ id: 'dream-run-1~1', files: [saved.file], dependencies: [], fingerprint: 'fp1' }],
-    counts: { added: 0, changed: 1, removed: 0 },
-  });
-
-  env.host.services.sessionQuery = {
-    readSession: async () => ({
-      events: [
-        { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'Actually deploy uses staging-b now, remember this.' }] } },
-      ],
-    }),
-  };
-  let toolReply = null;
-  let calls = 0;
-  env.host.services.llm = {
-    async *stream({ messages }) {
-      calls += 1;
-      if (calls === 1) {
-        yield {
-          type: 'block-end',
-          block: {
-            type: 'tool-call',
-            id: 'tc-1',
-            name: 'memory_update',
-            arguments: JSON.stringify({
-              file: saved.file,
-              old_text: 'Use staging-a.',
-              content: 'Use staging-b.',
-              citations: [{ quote: 'deploy uses staging-b now' }],
-            }),
-          },
-        };
-        yield { type: 'finish', reason: { kind: 'tool-calls' } };
-        return;
-      }
-      toolReply = JSON.stringify(messages);
-      yield { type: 'text-delta', text: 'DONE' };
-      yield { type: 'finish', reason: { kind: 'stop' } };
-    },
-  };
-  env.host.services.agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'm' }) };
-
-  const res = await runAutoExtract({
-    ctx: env.host,
-    runtime: env.runtime,
-    pctx: env.pctx,
-    sessionId: 'sess-guard',
-    agent: { id: 'sess-guard' },
-  });
-  assert.doesNotMatch(toolReply ?? '', /PENDING_DREAM_TARGET/);
-  assert.equal(res.written, 1);
-  assert.notEqual(res.reason, 'pending-dream-target');
-  assert.match((await env.pctx.store.readEntry(saved.file)).body, /Use staging-b/, 'the correction applies; the pending group goes stale via its base hash');
-});
-
 // ---------------------------------------------------------------------------
 // Contradiction 4: Unified Trust + Bounded Observed Evidence rollover
 // ---------------------------------------------------------------------------
-
-test('C4: resolveEffectiveTrust enforces highest-risk-wins priority over trust marks', () => {
-  assert.equal(resolveEffectiveTrust({ current: false, verified: { date: '2026-12-01' } }), 'stale');
-  assert.equal(
-    resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, outcomes: { failed: 1, helped: 2 } }),
-    'disputed',
-  );
-  assert.equal(
-    resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, outcomes: { contradicted: 1 } }),
-    'disputed',
-  );
-  assert.equal(
-    resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, sourcesStatus: 'changed' }),
-    'source-drifted',
-  );
-  assert.equal(
-    resolveEffectiveTrust({ current: true, verified: null, verifiedOutdated: true }),
-    'changed',
-  );
-  assert.equal(
-    resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 2, verified: true } }),
-    'verified',
-  );
-  // Priority: stale > disputed > source-drifted > verified > confirmed > cited > changed > unverified.
-  const all = {
-    current: false,
-    outcomes: { failed: 1, verified: true },
-    sourcesStatus: 'broken',
-    verified: { source: 'user-explicit' },
-    verifiedOutdated: true,
-  };
-  assert.equal(resolveEffectiveTrust(all), 'stale');
-  assert.equal(resolveEffectiveTrust({ ...all, current: true }), 'disputed');
-  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true, pendingReview: true } }), 'disputed');
-  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true } }), 'source-drifted');
-  assert.equal(resolveEffectiveTrust({ ...all, current: true, outcomes: { verified: true }, sourcesStatus: 'checked' }), 'verified');
-  assert.equal(resolveEffectiveTrust({ current: true, verified: { source: 'user-explicit' }, verifiedOutdated: true }), 'confirmed');
-  assert.equal(resolveEffectiveTrust({ current: true, verified: { source: 'dream' }, verifiedOutdated: true }), 'cited');
-  // A checked citation alone is never "verified".
-  assert.equal(resolveEffectiveTrust({ current: true, verified: { date: '2026-12-01' }, outcomes: { helped: 1, verified: false } }), 'cited');
-  // One recovery is below the recall ranking bar, so it does not earn the badge.
-  assert.equal(resolveEffectiveTrust({ current: true, verified: null, outcomes: { helped: 1 } }), 'unverified');
-  assert.equal(resolveEffectiveTrust({ current: true }), 'unverified');
-});
 
 test('C4: mergeObservedEvidence bounds line and char budgets and rolls evicted lines into ## History', () => {
   const lines = Array.from({ length: 8 }, (_, idx) =>
@@ -169,7 +56,7 @@ test('C5: setOverrides prunes keys persisted via live configEditor + volatile ou
   let liveDream = false;
   const rawConfig = {
     memoryRoot: dir,
-    autoDreamEnabled: { get: () => liveDream },
+    autoMemoryEnabled: { get: () => liveDream },
   };
   const ctx = {
     fiber: { entry: { id: 'e1' } },
@@ -177,8 +64,8 @@ test('C5: setOverrides prunes keys persisted via live configEditor + volatile ou
       if (name === 'configEditor') {
         return {
           async edit(_entry, updater) {
-            const next = updater({ autoDreamEnabled: liveDream });
-            liveDream = next.autoDreamEnabled;
+            const next = updater({ autoMemoryEnabled: liveDream });
+            liveDream = next.autoMemoryEnabled;
             return next;
           },
         };
@@ -187,41 +74,13 @@ test('C5: setOverrides prunes keys persisted via live configEditor + volatile ou
     },
   };
   const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
-  await fs.writeFile(runtime.overrideFile, JSON.stringify({ autoDreamEnabled: true, autoExtract: false }));
-  assert.equal(runtime.config.autoDreamEnabled, false, 'a stale local override cannot shadow the host at startup');
-  await runtime.setOverrides({ autoDreamEnabled: true });
-  assert.equal(runtime.config.autoDreamEnabled, true);
+  await fs.writeFile(runtime.overrideFile, JSON.stringify({ autoMemoryEnabled: true, enabled: false }));
+  assert.equal(runtime.config.autoMemoryEnabled, false, 'a stale local override cannot shadow the host at startup');
+  await runtime.setOverrides({ autoMemoryEnabled: true });
+  assert.equal(runtime.config.autoMemoryEnabled, true);
   const disk = JSON.parse(await fs.readFile(runtime.overrideFile, 'utf8'));
-  assert.equal('autoDreamEnabled' in disk, false, 'key synced to live volatile configEditor must be pruned from .plugin-state.json');
-  assert.equal(disk.autoExtract, false);
-});
-
-test('C5: recall exposure feedback persists in state.json across runtime restarts', async (t) => {
-  const dir = await makeTempDir(t, 'c5-persist-feedback-');
-  const storeRoot = path.join(dir, 'store');
-  const r1 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
-  const p1 = await r1.storeFor(dir);
-  r1.rememberRecallFeedback('sess-restart', 'turn-1', { opening: [{ file: 'fix.md', revision: 'rev-1' }] }, p1);
-  await r1.drain();
-
-  // Brand-new runtime (simulating host restart / plugin reload)
-  const r2 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
-  const p2 = await r2.storeFor(dir);
-  const recovered = r2.recallFeedback('sess-restart', p2);
-  assert.equal(recovered.length, 1);
-  assert.equal(recovered[0].key, 'turn-1');
-  assert.equal(recovered[0].opening[0].file, 'fix.md');
-
-  // Write a second half without reading into the new runtime's memory first.
-  const r3 = new MemoryRuntime(null, testConfig({ memoryRoot: storeRoot }));
-  const p3 = await r3.storeFor(dir);
-  r3.rememberRecallFeedback('sess-restart', 'turn-1', { execution: [{ file: 'remedy.md', revision: 'rev-2' }] }, p3);
-  await r3.drain();
-  assert.deepEqual(p3.state.recallExposuresOf('sess-restart'), [{
-    key: 'turn-1',
-    opening: [{ file: 'fix.md', revision: 'rev-1' }],
-    execution: [{ file: 'remedy.md', revision: 'rev-2' }],
-  }]);
+  assert.equal('autoMemoryEnabled' in disk, false, 'key synced to live volatile configEditor must be pruned from .plugin-state.json');
+  assert.equal(disk.enabled, false);
 });
 
 test('C5: client chip-bus broadcasts across windows via BroadcastChannel', async () => {

@@ -1,4 +1,4 @@
-/** Backup browsing, import, export and restore requests. */
+// Backup browsing, import, export and restore requests.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,12 +10,6 @@ import { mapNoteFiles } from './async-io.js';
 import { isInside } from './paths.js';
 import { coded, requireStore, panelFile } from './status-common.js';
 
-/**
- * Validate one single path component (a backup/trash batch id or a file name).
- * @param {unknown} value
- * @param {string} label
- * @returns {string}
- */
 function safeComponent(value, label) {
   if (typeof value !== 'string') throw coded('invalid-id', `${label} is required`);
   const name = value.trim();
@@ -31,7 +25,6 @@ function safeComponent(value, label) {
   return name;
 }
 
-/** Parse a batch directory name (`YYYY-MM-DDTHH-MM-SS[-MMMZ]`) into a millisecond timestamp. */
 function timestampOf(name, fallback) {
   const iso = name.replace(
     /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3})Z)?/,
@@ -62,10 +55,7 @@ async function listDirFiles(dir, { notesOnly = false } = {}) {
   }
 }
 
-/**
- * Resolve one backup batch under `<projectDir>/.dreams/`: Dream switch batches store notes inside
- * `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`). Dream run directories are never backups.
- */
+// Resolve one backup batch under `<projectDir>/.dreams/`: Dream switch batches store notes inside `<stamp>/memory/` with `meta.json` (`kind: 'dream-switch'`).
 async function resolveBackupBatch(baseDir, id, dirInfo) {
   if (typeof baseDir !== 'string' || baseDir === '' || typeof id !== 'string' || id === '') {
     return null;
@@ -97,11 +87,7 @@ async function resolveBackupBatch(baseDir, id, dirInfo) {
   return null;
 }
 
-/**
- * List timestamped batches (dream backups or trash batches) newest first.
- * @param {string} baseDir
- * @returns {Promise<Array<{id:string, at:number, files:string[]}>>}
- */
+// List timestamped batches (dream backups or trash batches) newest first.
 export async function listBatches(baseDir) {
   if (typeof baseDir !== 'string' || baseDir === '') return [];
   let names;
@@ -127,7 +113,7 @@ export async function listBatches(baseDir) {
   return items;
 }
 
-/** List restorable Dream backups under `<projectDir>/.dreams/`, newest first. */
+// List restorable Dream backups under `<projectDir>/.dreams/`, newest first.
 async function listBackupBatches(baseDir) {
   if (typeof baseDir !== 'string' || baseDir === '') return [];
   let names;
@@ -148,25 +134,19 @@ async function listBackupBatches(baseDir) {
 }
 
 export function createBackupService(rt) {
-  /** Dream backups under `<projectDir>/.dreams/`, newest first. */
+  // Dream backups under `<projectDir>/.dreams/`, newest first.
   async function backups(pctx) {
     return { items: await listBackupBatches(pctx?.paths?.dreamsDir) };
   }
 
-  /** Trash batches under `<projectDir>/.trash/`, newest first. */
+  // Trash batches under `<projectDir>/.trash/`, newest first.
   async function trash(pctx) {
     const user = await rt.userContext?.(pctx);
     const [projectItems, userItems] = await Promise.all([listBatches(pctx?.paths?.trashRoot), listBatches(user?.paths.trashRoot)]);
     return { items: [...projectItems, ...userItems.map((item) => ({ ...item, id: `user/${item.id}` }))].sort((a, b) => b.at - a.at) };
   }
 
-  /**
-   * Restore one dream backup or trashed file back into the memory directory and
-   * repair the index. Writes a changelog audit line.
-   * @param {object} pctx
-   * @param {{kind?:'backup'|'trash',id?:string,file?:string}} [request]
-   * @returns {Promise<{restored:string[], reconciled:{missing:string[],dangling:string[]}}>}
-   */
+  // Restore one dream backup or trashed file back into the memory directory and repair the index.
   async function restore(pctx, request = {}) {
     const kind = String(request?.kind ?? '').toLowerCase();
     if (kind !== 'backup' && kind !== 'trash') {
@@ -235,11 +215,6 @@ export function createBackupService(rt) {
     return { restored: restored.map((file) => prefix + file), reconciled };
   }
 
-  /**
-   * Import a Claude Code memory directory or full plugin backup through `src/import-export.js`.
-   * @param {object} pctx
-   * @param {{sourceDir?:string,format?:'auto'|'claude'|'full',overwrite?:boolean}} [request]
-   */
   async function importMemory(pctx, request = {}) {
     const store = requireStore(pctx);
     const sourceDir = String(request?.sourceDir ?? '').trim();
@@ -302,12 +277,6 @@ export function createBackupService(rt) {
     };
   }
 
-  /**
-   * Export this project's memory into a Claude Code layout or full plugin backup through
-   * `src/import-export.js`.
-   * @param {object} pctx
-   * @param {{targetDir?:string,format?:'claude'|'full'}} [request]
-   */
   async function exportMemory(pctx, request = {}) {
     const store = requireStore(pctx);
     const targetDir = String(request?.targetDir ?? '').trim();

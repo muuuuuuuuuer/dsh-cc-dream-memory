@@ -11,18 +11,15 @@ export class BackgroundTasks {
     this._disposeController = new AbortController();
     this.#dreamEngine = new DreamEngine({ runtime });
     this.#dreamAgent = new DreamAgent({ ctx, runtime });
-    /** Background promises tracked so dispose() can drain them. */
     this.pending = new Set();
   }
 
-  /** Track one background promise so `drain()` can wait for it. */
   track(promise) {
     const pending = Promise.resolve(promise).catch(() => {}).finally(() => this.pending.delete(pending));
     this.pending.add(pending);
     return pending;
   }
 
-  /** Wait until every tracked background promise settled. */
   async drain() {
     while (this.pending.size > 0) {
       await Promise.allSettled([...this.pending]);
@@ -33,7 +30,7 @@ export class BackgroundTasks {
     return this._disposeController.signal;
   }
 
-  /** Abort in-flight Dream runs and auto-extract loops before unloading. */
+  // Abort in-flight manual Dream runs before unloading.
   async abortBackground(reason = new Error('plugin disposed')) {
     if (!this._disposeController.signal.aborted) {
       this._disposeController.abort(reason);
@@ -41,7 +38,7 @@ export class BackgroundTasks {
     await this.#dreamAgent.abortAll(reason);
   }
 
-  /** Start a fresh Dream or continue an identified checkpoint in the background. */
+  // Start a manual Dream without blocking the conversation.
   async startDream(pctx, options = {}) {
     const signal = options.signal
       ? AbortSignal.any([options.signal, this._disposeController.signal])
@@ -49,37 +46,19 @@ export class BackgroundTasks {
     return this.#dreamAgent.start({ pctx, ...options, signal });
   }
 
-  /** Run ids a Dream worker in this process is executing. */
   liveDreamRunIds() {
     return this.#dreamAgent.liveRunIds();
   }
 
-  /** Read one Dream run (or the newest) from disk. */
   async dreamRun(pctx, runId = '') {
     return this.#dreamAgent.status(pctx, runId);
   }
 
-  /** Ask a running Dream run to stop; its copy is thrown away. */
   async cancelDreamRun(pctx, runId = '') {
     return this.#dreamAgent.cancel(pctx, runId);
   }
 
-  /** Each conversation of this project and whether Dream has reviewed it. */
-  async dreamCoverage(pctx) {
-    return this.#dreamAgent.coverage(pctx);
-  }
-
-  async estimateDream(pctx, options = {}) {
-    return this.#dreamAgent.estimate({ pctx, ...options });
-  }
-
-  /**
-   * Start a dream and wait for its result. Same launcher as {@link startDream};
-   * the run never touches the live notes: it ends with a pending copy the human
-   * switches to or discards.
-   * @param {object} options
-   * @returns {Promise<object>}
-   */
+  // Start a dream and wait for its result.
   async dream({ agent, pctx, sessionId, ...options } = {}) {
     const projectContext = pctx ?? (agent ? await this.runtime.forAgent(agent) : await this.runtime.forSessionId(sessionId));
     if (!projectContext) {
@@ -89,11 +68,7 @@ export class BackgroundTasks {
     return started.done ? started.done : started;
   }
 
-  /**
-   * Apply the pending copy, except the files named in `reject`. The live
-   * memory is backed up first, so {@link undoLastDream} can put it back.
-   * @param {{agent?:object, pctx?:object, reject?:string[]}} [options]
-   */
+  // Apply the pending copy, except the files named in `reject`.
   async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
     const projectContext = pctx ?? (agent ? await this.runtime.forAgent(agent) : undefined);
     if (!projectContext) return { ok: false, error: 'no-project' };
@@ -107,10 +82,6 @@ export class BackgroundTasks {
     }
   }
 
-  /**
-   * Discard the pending copy. Live memory is untouched.
-   * @param {{agent?:object, pctx?:object}} [options]
-   */
   async discardDream({ agent, pctx, runId = '' } = {}) {
     const projectContext = pctx ?? (agent ? await this.runtime.forAgent(agent) : undefined);
     if (!projectContext) return { discarded: false, error: 'no-project' };
@@ -122,12 +93,7 @@ export class BackgroundTasks {
     }
   }
 
-  /**
-   * Undo the most recent applied dream batch (v10): restores the pre-apply
-   * backup, trashes files created after it, restores the index and reconciles.
-   * @param {object|string} projectContextOrAgent project context, or an agent.
-   * @param {{agent?:object}} [options]
-   */
+  // Undo the most recent applied dream batch (v10): restores the pre-apply backup, trashes files created after it, restores the index and reconciles.
   async undoLastDream(projectContextOrAgent, options = {}) {
     let projectContext = projectContextOrAgent;
     const agent = options.agent;

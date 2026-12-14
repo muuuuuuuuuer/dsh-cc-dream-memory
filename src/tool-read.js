@@ -1,12 +1,11 @@
+import { resolveEffectiveTrust } from './trust.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, procedureObservations, stripObservedEvidence } from './memory-body.js';
 import { recordRead } from './metrics.js';
 import { lookupToolEvidence } from './tool-evidence.js';
-import { evaluateRecallUse, outcomeTotals, visibleFeedback } from './recall-outcomes.js';
 import { wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
+import { evaluateApplicability, declaredEnvironments, isolatedProcedureScope, memoryUseRules } from './memory-applicability.js';
 import { brokenNote, parseSourceVersions } from './sources.js';
-import { declaredEnvironments, isolatedProcedureScope, memoryUseRules } from './memory-applicability.js';
-import { matchesRecord, readLedger } from './verification-ledger.js';
 import { memoryHash } from './memory-version.js';
 import { warn } from './log.js';
 import {
@@ -14,10 +13,8 @@ import {
   userLayer, sessionIsolated, locate,
 } from './tool-common.js';
 
-/** Notes older than this come with a reminder to check them. */
 const STALE_AFTER_DAYS = 30;
 
-/** How old a note is, so a reader can weigh it. */
 function ageOf(entry) {
   const modified = Date.parse(entry?.frontmatter?.modified ?? entry?.modified ?? '');
   if (!Number.isFinite(modified)) return {};
@@ -25,14 +22,6 @@ function ageOf(entry) {
   return ageDays >= STALE_AFTER_DAYS
     ? { ageDays, staleness: `Last updated ${ageDays} days ago. Recheck time-sensitive details.` }
     : { ageDays };
-}
-
-// The ledger covers the note text. A matching quote does not confirm every
-// claim, authorize the steps or establish that a past outcome still holds.
-function textEvidence(entry, record) {
-  if (!record) return undefined;
-  if (!matchesRecord(record, { ...entry.frontmatter, body: entry.body })) return 'edited-since-check';
-  return record.source === 'user-explicit' ? 'user-confirmed' : 'user-quote-found';
 }
 
 // The store also returns camelCase copies of the session IDs in frontmatter.
@@ -72,7 +61,7 @@ export function createReadTool(runtime, config, rememberVersion) {
       try {
         if (input.file.includes('#')) {
           const evidence = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
-            sessionId: sessionIdOf(exec), text: '', force: true, reference: input.file, nearby: input.nearby === true, maxChars: 6000,
+            sessionId: sessionIdOf(exec), text: '', reference: input.file, nearby: input.nearby === true, maxChars: 6000,
             readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
           if (!evidence) return { ok: false, error: 'EVIDENCE_UNAVAILABLE', hint: 'Search history and copy a returned file. Never guess event numbers.' };
           const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);
@@ -96,8 +85,7 @@ export function createReadTool(runtime, config, rememberVersion) {
         // `raw` is the whole file, History included; returning it would hand the
         // model the superseded values that `body` leaves out.
         const { raw, ...visible } = entry;
-        const snapshot = visibleFeedback(layer.state?.snapshot?.());
-        const corrections = snapshot.wikiCorrections;
+        const corrections = layer.state?.snapshot?.()?.wikiCorrections ?? {};
         const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
         const { files: check, wiki: held, needsReview, modifiedCited } = await layer.store.checkEntrySources(entry.frontmatter, {
           page: entry,
@@ -109,39 +97,31 @@ export function createReadTool(runtime, config, rememberVersion) {
         const sourcesCheck = check.items.map(item => item.status !== 'ok' ? item : {
           ...item, basis: item.fingerprint && versions[item.source] === item.fingerprint ? 'matches-recorded-version' : 'present-only',
         });
-        const record = (await readLedger(layer.store)).entries[entry.file];
-        const evidence = textEvidence(entry, record);
-        const citedNotes = wikiNoteSources(entry.frontmatter.cited);
-        const revisions = new Map();
-        const citedRules = new Map();
-        for (const file of citedNotes) {
-          const source = await layer.store.readEntry(file).catch(() => null);
-          if (!source || !isCurrentPage(source) || !await allowEntry(source)) continue;
-          revisions.set(file, source.revision);
-          citedRules.set(file, memoryUseRules(source.body, source.frontmatter));
-        }
         const observedEnvironment = declaredEnvironments(typeof input.context === 'string' ? input.context.slice(0, 4000) : '');
-        const applicability = evaluateRecallUse(memoryUseRules(entry.body, entry.frontmatter), {
+        const applicability = evaluateApplicability(memoryUseRules(entry.body, entry.frontmatter), {
           observedEnvironment, current: isCurrentPage(entry), sourceChanged: needsReview,
-        }, { scope: label, file: entry.file, revision: entry.revision, citedNotes }, snapshot, revisions, citedRules);
-        // A reference may contain both independent facts and a scoped example.
-        // Preserve the scope on commands. Never relax a known mismatch, a
-        // disputed claim, stale evidence, or a recorded confirmation.
+        });
         if (!observedEnvironment && entry.frontmatter.type === 'reference' && applicability.verdict === 'verify-first'
-          && !applicability.disputed && isolatedProcedureScope(entry) && !record) {
+          && isolatedProcedureScope(entry)) {
           applicability.verdict = 'reference-only';
           applicability.reason = `Use independently supported facts directly when applicable. The ${entry.frontmatter.env.join('/')} tag appears only in procedure metadata. Replaying that procedure requires a scope match. Treat past lookups as examples and follow the current task's steps and checks.`;
         }
-        const outcomes = label === 'project' ? outcomeTotals(snapshot.recallOutcomes?.[entry.file], entry.revision, { observedEnvironment }) : null;
+        const sourceConditions = [];
+        for (const file of wikiNoteSources(entry.frontmatter.cited)) {
+          const source = await layer.store.readEntry(file).catch(() => null);
+          if (!source || !await allowEntry(source)) continue;
+          const check = evaluateApplicability(memoryUseRules(source.body, source.frontmatter), { observedEnvironment });
+          if (check.verdict === 'scope-mismatch') sourceConditions.push(file + ' scope-mismatch: ' + check.reason + ' ' + (source.frontmatter.env ?? []).join('/'));
+        }
+        if (sourceConditions.length) Object.assign(applicability, { verdict: 'verify-first', sourceConditions });
         const pastObservations = procedureObservations(entry);
         const body = currentBody(entry.body);
         return {
           ok: true,
           ...visible,
           scope: label,
+          effectiveTrust: resolveEffectiveTrust({ current: isCurrentPage(entry), needsReview }),
           applicability,
-          ...(evidence ? { textEvidence: evidence } : {}),
-          ...(outcomes ? { outcomes } : {}),
           ...(sourcesCheck.length > 0 ? { sourcesCheck, ...(sourcesNote ? { sourcesNote } : {}) } : {}),
           hash: memoryHash(raw),
           // A read answers "what holds now". Old values stay in the file, the
@@ -203,7 +183,7 @@ export function createSearchTool(runtime, config) {
       if (input.history === true) {
         try {
           const found = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
-            sessionId: sessionIdOf(exec), text: input.query, maxChars: 3600, force: true, filters: { command, exitCode, failed, order },
+            sessionId: sessionIdOf(exec), text: input.query, maxChars: 3600, filters: { command, exitCode, failed, order },
             limit: Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 5,
             readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
           const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);

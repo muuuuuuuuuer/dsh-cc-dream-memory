@@ -10,9 +10,7 @@ Open a new chat in the same project. Your agent can find the fix, check the orig
 
 **`dsh-cc-dream-memory`** · Claude Code-style auto memory and Dream for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
 
-[<img src="https://raw.githubusercontent.com/muuuuuuuuuer/dsh-cc-dream-memory/main/assets/tideglass-q6.svg" width="920" alt="In one archive simulation, ordinary memory returned UNKNOWN for five fields. With reviewed Dream notes, the model matched R-217 to 134 plates and R-263 to 137 plates and proof P-96.">](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json)
-
-*One question from our [Tideglass replay](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md). The model received notes automatically. The default mode lets it choose what to read.*
+This checkout prioritizes original receipts and explicit notes. The published 0.36.0 package still contains the previous background features.
 
 ## Install
 
@@ -45,7 +43,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/ds
 
 </details>
 
-**What remembers a fix?** The chat model can use `memory_save` or `memory_update` after it verifies a new remedy. Background extraction records decisions and corrections from your own words. Dream is separate and off unless you start it or enable `autoDreamEnabled`.
+**What remembers a fix?** The agent can explicitly use `memory_save` or `memory_update`. Dream is separate and off unless you start it with `/memory dream run`. There is no end-of-turn model call.
 
 ## Try your first recall
 
@@ -73,18 +71,10 @@ Look for `queue.drain()` and `node --test ci-queue.test.mjs`. Compare the cited 
 | **Wiki** | A reusable procedure with conditions and exceptions | Which step applies here and how to verify it |
 | **Dream** | Proposed edits across sessions | The diff, supporting evidence and open questions before adoption |
 
-By default the main model sees your rules, pinned facts and a short directory. It can act on sufficient evidence, search when a missing detail matters, and return to the original record when sources disagree. The host checks access and versions. The model decides what to do next.
-
-### New in 0.36.0
+The default opening contains a short directory, pinned facts and your project rules.
 
 - **Pin a fact for the next chat.** Run `/memory pin <file.md>` using the filename returned by `/remember`. Each project can pin up to three one-line facts, each up to 180 characters. An edit invalidates the pin. Review the new version before pinning it again.
 - **Look past the summary.** Ask “Did we actually release the hold, or did the tool just tell us how?” The agent can search user messages and tool results, then read the surrounding events. Incomplete history leaves room for an unknown answer.
-- **Keep a procedure in context.** Guides and notes with conditions or file dependencies require a full read. Dream can retain conflicting observations and separate the command that ran from the check that passed.
-
-<details>
-<summary>How the four tools work</summary>
-
-The two directories for project and shared notes each fit up to 16 lines and 3,072 bytes. The agent can still search omitted entries. Chinese terms and identifiers are searchable. The default path needs no separate retrieval model or vector database.
 
 | Tool | Example use |
 |---|---|
@@ -95,7 +85,14 @@ The two directories for project and shared notes each fit up to 16 lines and 3,0
 
 Assistant replies near an event provide context. The host rechecks access to the underlying source. [Architecture and evidence handling](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/ARCHITECTURE.md)
 
-</details>
+In History, search by keyword and filter by command, exit code, failure and time order. The agent can use the same two tools.
+
+```text
+memory_search({query: "build", history: true, command: "npm", failed: true, order: "newest"})
+memory_read({file: "session-id#42", nearby: true})
+```
+
+Replace the example reference with a returned file. A mention proves what was said. A tool result records the execution.
 
 ## Review a Dream
 
@@ -106,6 +103,8 @@ After a few related chats, try a focused review.
 ```
 
 Open **Memory → Dream**, inspect the sources and accept or defer the proposed changes. Related files can form a single review group. Adopted guides appear in **Wiki**. Ordinary note saves can happen independently of Dream review.
+
+Use `/memory dream run --session <id>` for one conversation or `--memory-only` for notes alone.
 
 | Action | Command |
 |---|---|
@@ -120,61 +119,25 @@ Open **Memory → Dream**, inspect the sources and accept or defer the proposed 
 
 ## Test results
 
-We ran both experiments with DSH Desktop 0.2.2-rc.5 and DeepSeek `deepseek-flash` on December 12, 2026. The local build still reported 0.35.0 before the version bump. The model and host were real. The work orders and archive were synthetic.
+[Historical trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md) used 14 frozen synthetic cases, 3 repetitions each, on an earlier version. [Local search checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) can be rerun separately. Neither measures production task success.
 
-### Does the agent reuse knowledge? · Default on-demand mode
-
-One project, ten new chats, two reviewed Dream runs. All **10/10** orders passed on the first attempt. On five orders that omitted the parameters, **1/5** passed without opening the handbook. On three others the model had already read all three correct values and still checked the handbook.
-
-On day 10 it combined a permanent port change with an older rush-order exception and ignored yesterday’s one-off override. [Inspect the tool calls](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/press-tools-2026-12-12.json) · [Earlier 30-day simulation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/continuous/month-035/README.zh.md)
-
-### What did reviewed Dream notes add? · Auto-attach mode
-
-The same 12 archived sessions and 16 scripted business tool calls supplied the history. Each group answered the same 10 questions once, in fresh chats with learning and answer-time tools disabled.
-
-| Tideglass replay | No memory | Memory | Memory + Dream |
-|---|---:|---:|---:|
-| Fully correct answers | 0/10 | 0/10 | **10/10** |
-| Correct fields | 3/45 | 20/45 | **45/45** |
-| Known facts | 0/42 | 17/42 | **42/42** |
-| Correctly left unknown | 3/3 | 3/3 | 3/3 |
-| Answering tokens | 24,955 | 48,239 | 70,972 |
-
-Reviewed notes added **25 correct fields** at a cost of **22,733 additional answering tokens**. The replay reused earlier Dream work. The two memory groups received all six or seven notes respectively. Token counts include cache reads and exclude extraction and Dream. This one run measures what the model could answer with supplied notes. It does not measure default retrieval success.
-
-[Methods and limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12-12.md) · [All answers](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/tideglass-2026-12-12.json) · [Earlier 41-field on-demand comparison](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/RERUN-b273b7e.zh.md)
-
-<details>
-<summary>Other benchmarks</summary>
-
-[Search and retrieval checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) · [Earlier Dream QA with 14 frozen synthetic cases, 3 repetitions, and maintenance tasks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md) · [Reproduction guide](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)
-
-</details>
+Check source fidelity, pinned agreements, overhead and code size. See [acceptance criteria](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/INTERFACES.md).
 
 ## Settings
 
-**Memory → Settings → Memory retrieval** applies across workspaces. Choose **On demand** for agent-directed lookup, **Auto-attach** for automatic selection or **Index only** to keep the index and tools. Preview what a new chat will see.
-
-**Data and privacy.** Notes live in `$DSH_HOME/cc-memory/`, one Markdown file per note plus a `MEMORY.md` index. User notes are shared across local projects by default. Use `--type=project` for project decisions. DSH can send notes, messages and tool output to the configured model provider for chat, extraction and Dream. Background work can incur charges. [Security](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/SECURITY.md)
-
-<details>
-<summary>All 14 profile settings and defaults</summary>
+Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by default. Chat and manual Dream can send selected content to the configured model provider.
 
 | Setting | Default | Purpose |
 |---|---|---|
 | `enabled` | `true` | Enable the plugin’s memory features |
-| `autoMemoryEnabled` | `true` | Enable automatic memory. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
+| `autoMemoryEnabled` | `true` | Allow startup context, explicit writes and manual Dream. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
 | `memoryRoot` | `''` | Override the storage directory |
 | `projectId` | `''` | Override project discovery by marker, Git root or workspace |
 | `recallMode` | `agent` | On demand. Legacy model profiles use agent. Off keeps tools without injection. |
-| `autoExtract` | `false` | Extract lasting user statements in the background |
 | `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
 | `subagentMemory` | `off` | Choose `shared` for subagent read and write access to project notes |
-| `autoDreamEnabled` | `false` | Run Dream automatically and queue proposals for review |
 | `dreamAnalyzerProvider` | `''` | Dream provider, paired with `dreamAnalyzerModel` |
 | `dreamAnalyzerModel` | `''` | Dream model. Empty follows the conversation model |
-
-</details>
 
 ## Contribute a case
 

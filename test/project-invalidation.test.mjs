@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { prepareShadow } from '../src/dream-shadow.js';
 import { registerInjection } from '../src/inject.js';
-import { setOpeningPin } from '../src/verification-ledger.js';
+import { setOpeningPin } from '../src/opening-pins.js';
 import { memoryHash } from '../src/write-review.js';
 import { callHttp, commandEnv, httpEnv } from './v10-helpers.mjs';
 

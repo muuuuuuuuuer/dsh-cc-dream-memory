@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadModule, makeTempDir } from './helpers.mjs';
-import { dreamReadiness } from '../src/readiness.js';
 
 let stateModulePromise;
 
@@ -33,11 +32,7 @@ test('load() on a missing state file yields the default snapshot', async (t) => 
   const { state } = await newState(t);
   const snapshot = state.snapshot();
   assert.equal(snapshot.lastDreamAt, 0);
-  assert.equal(snapshot.lastDreamAttemptAt, 0);
-  assert.equal(snapshot.lastScanAt, 0);
-  assert.deepEqual(snapshot.sessionsSince, []);
-  assert.equal(typeof snapshot.counters, 'object');
-  assert.equal(snapshot.counters.dreams, 0);
+  assert.deepEqual(snapshot.dreamPending, []);
 });
 
 test('load() on a corrupt state file falls back to defaults instead of throwing', async (t) => {
@@ -48,7 +43,7 @@ test('load() on a corrupt state file falls back to defaults instead of throwing'
   await writeFile(stateFile, '{ this is not json ', 'utf8');
   const state = new ProjectState({ stateFile });
   await state.load();
-  assert.deepEqual(state.snapshot().sessionsSince, []);
+  assert.deepEqual(state.snapshot().dreamPending, []);
   assert.equal(state.snapshot().lastDreamAt, 0);
 });
 
@@ -77,74 +72,8 @@ test('a busy state lock rejects a competing mutation instead of losing a success
   assert.deepEqual(state.snapshot().correctedFiles, ['first.md', 'second.md']);
 });
 
-test('session opt-outs survive more than 200 settings and reload without counting learning-off sessions', async (t) => {
-  const { state, paths } = await newState(t);
-  const { ProjectState } = await stateModule();
-  await state.setSessionFlag('original', 'learn', false);
-  await state.ensureSession('original');
-  for (let index = 0; index < 200; index++) await state.setSessionFlag('session-' + index, 'learn', false);
-  const reopened = new ProjectState(paths);
-  await reopened.load();
-  assert.deepEqual(reopened.flagsOf('original'), { learn: false });
-  const config = { autoDreamEnabled: true, minSessions: 1 };
-  assert.equal(dreamReadiness({ state: reopened }, { config }).gates.minSessions.current, 0);
-  await reopened.setSessionFlag('original', 'learn', true);
-  assert.deepEqual(reopened.flagsOf('original'), { learn: true });
-  assert.equal(dreamReadiness({ state: reopened }, { config }).gates.minSessions.current, 1);
-});
-
-test('a long single session satisfies minSessions once cumulative turns reach the volume threshold', async (t) => {
-  const { state } = await newState(t);
-  const config = { autoDreamEnabled: true, minSessions: 5 };
-  for (let i = 0; i < 19; i += 1) await state.ensureSession('marathon', 1000 + i);
-  let r = dreamReadiness({ state }, { config });
-  assert.equal(r.gates.minSessions.current, 1);
-  assert.equal(r.gates.minSessions.turns, 19);
-  assert.equal(r.gates.minSessions.ok, false);
-
-  await state.ensureSession('marathon', 2000);
-  r = dreamReadiness({ state }, { config });
-  assert.equal(r.gates.minSessions.turns, 20);
-  assert.equal(r.gates.minSessions.ok, true);
-  assert.equal(r.eligible, true);
-});
-
-test('ensureSession de-duplicates session ids and persists them', async (t) => {
-  const { state, paths } = await newState(t);
-  await state.ensureSession('session-a', 1000);
-  await state.ensureSession('session-b', 2000);
-  await state.ensureSession('session-a', 3000);
-  const snapshot = state.snapshot();
-  assert.deepEqual(
-    snapshot.sessionsSince.map((entry) => entry.id),
-    ['session-a', 'session-b'],
-  );
-  assert.deepEqual(
-    snapshot.sessionsSince.map((entry) => entry.at),
-    [1000, 2000],
-    'a duplicate ensureSession must not update the timestamp',
-  );
-  const onDisk = JSON.parse(await readFile(paths.stateFile, 'utf8'));
-  assert.deepEqual(
-    onDisk.sessionsSince.map((entry) => entry.id),
-    ['session-a', 'session-b'],
-    'sessions must be persisted atomically to the state file',
-  );
-
-  // A fresh instance loading the same file sees the persisted sessions.
-  const { ProjectState } = await stateModule();
-  const reloaded = new ProjectState(paths);
-  await reloaded.load();
-  assert.deepEqual(
-    reloaded.snapshot().sessionsSince.map((entry) => entry.id),
-    ['session-a', 'session-b'],
-  );
-});
-
 test('dream lifecycle markers update the snapshot', async (t) => {
   const { state } = await newState(t);
-  await state.markDreamStart();
-  assert.ok(state.snapshot().lastDreamAttemptAt > 0);
 
   await state.markDreamDone({ sessions: 3, ops: 4, files: 2, summary: 'merged duplicates' });
   const done = state.snapshot();
@@ -153,51 +82,17 @@ test('dream lifecycle markers update the snapshot', async (t) => {
   assert.equal(done.lastDreamOps, 4);
   assert.match(done.lastDreamSummary, /merged duplicates/);
   assert.equal(done.lastError, '');
-  assert.equal(done.counters.dreams, 1);
 
   await state.markDreamFailed(new Error('llm exploded'));
   const failed = state.snapshot();
   assert.match(failed.lastError, /llm exploded/);
-  assert.equal(failed.counters.failures, 1);
-});
-
-test('extract lifecycle markers update the snapshot', async (t) => {
-  const { state } = await newState(t);
-  await state.markExtractResult({ ok: true, reason: 'direct' });
-  const done = state.snapshot();
-  assert.ok(done.lastExtractAt > 0);
-  assert.equal(done.lastExtractReason, 'direct');
-
-  await state.markExtractResult({ ok: false, reason: 'timeout' });
-  const failed = state.snapshot();
-  assert.equal(failed.lastExtractReason, 'timeout');
-});
-
-test('daily extraction counts distinguish capped runs with and without writes', async (t) => {
-  const { state } = await newState(t);
-  await state.markExtractResult({ ok: true, reason: 'direct', written: 1,
-    extraction: { stopped: 'max-turns', explicitRequests: 1, explicitOpen: 0 } });
-  await state.markExtractResult({ ok: false, reason: 'max-turns',
-    extraction: { stopped: 'max-turns', explicitRequests: 2, explicitOpen: 1 } });
-  await state.markExtractResult({ ok: false, reason: 'no-new-events' });
-  await state.read();
-  const counts = Object.values(state.snapshot().extractDaily).reduce((total, day) => ({
-    attempts: total.attempts + day.attempts,
-    maxTurns: total.maxTurns + day.maxTurns,
-    maxTurnsWithoutWrites: total.maxTurnsWithoutWrites + day.maxTurnsWithoutWrites,
-    explicitRequests: total.explicitRequests + day.explicitRequests,
-    explicitOpen: total.explicitOpen + day.explicitOpen,
-  }), { attempts: 0, maxTurns: 0, maxTurnsWithoutWrites: 0, explicitRequests: 0, explicitOpen: 0 });
-  assert.deepEqual(counts, { attempts: 2, maxTurns: 2, maxTurnsWithoutWrites: 1, explicitRequests: 3, explicitOpen: 1 });
 });
 
 test('snapshot() is a defensive copy', async (t) => {
   const { state } = await newState(t);
   const snapshot = state.snapshot();
-  snapshot.sessionsSince.push({ id: 'injected-by-test', at: 0 });
-  snapshot.counters.dreams = 999;
-  assert.deepEqual(state.snapshot().sessionsSince, []);
-  assert.equal(state.snapshot().counters.dreams, 0);
+  snapshot.dreamPending.push({ id: 'injected-by-test', at: 0 });
+  assert.deepEqual(state.snapshot().dreamPending, []);
 });
 
 test('a pending dream copy persists until the human settles it', async (t) => {

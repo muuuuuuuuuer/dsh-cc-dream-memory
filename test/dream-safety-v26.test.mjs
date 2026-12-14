@@ -183,5 +183,5 @@ test('/memory dream cancel discards the run and prevents resume', async (t) => {
   const result = await started.done;
   assert.equal(result.error, 'cancelled');
   const resumed = await env.invokeMemory('dream resume run-cancel');
-  assert.match(resumed.message ?? resumed.text ?? '', /not-resumable/u);
+  assert.match(resumed.message ?? resumed.text ?? '', /unknown dream subcommand "resume"/u);
 });

@@ -1,11 +1,4 @@
-/**
- * Project identity resolution for dsh-cc-dream-memory (v9).
- *
- * Priority: explicit config.projectId > workspace marker (searched upwards) >
- * git repository root > plain workspace directory. The identity decides which
- * memory directory a session reads and writes, so non-git workspaces can be
- * split with a marker instead of accidentally sharing one memory space.
- */
+// Project identity resolution for dsh-cc-dream-memory (v9).
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProjectRoot } from './paths.js';
@@ -25,11 +18,6 @@ function readMarker(dir) {
   return null;
 }
 
-/**
- * @param {{workspaceDir?: string, config?: object, projectRoot?: string}} input
- * @returns {{projectId:string, projectRoot:string, source:'config'|'marker'|'git'|'workspace', markerPath?:string}}
- */
-/** True for a normal checkout, a raw gitdir/bare repo, or a separate-git-dir root. */
 function looksLikeGitRoot(root) {
   try {
     if (fs.existsSync(path.join(root, '.git'))) return true;

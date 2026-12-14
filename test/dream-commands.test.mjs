@@ -31,29 +31,15 @@ test('dream run --memory-only reaches the runtime', async (t) => {
   const e = await commandEnv(t);
   const starts = [];
   e.runtime.startDream = async (pctx, options) => {
-    starts.push(options.noSessions);
+    starts.push([options.noSessions, options.sourceSession]);
     return { ok: true, started: true, runId: 'run-1', status: 'running' };
   };
   await e.invokeMemory('dream run --memory-only');
   await e.invokeMemory('dream run');
-  assert.deepEqual(starts, [true, false]);
+  await e.invokeMemory('dream run --session previous');
+  assert.deepEqual(starts, [[true, undefined], [false, undefined], [false, 'previous']]);
 });
 
-test('dream resume --wait continues the named run and reports its result', async (t) => {
-  const env = await commandEnv(t);
-  const runId = '2026-11-17T08-00-00-aaaaaa';
-  env.runtime.dreamRun = async () => ({ ok: true, status: 'paused', resumable: true, runId, checkpointed: 1 });
-  assert.match(messageOf(await env.invokeMemory(`dream status ${runId}`)), new RegExp(`dream resume ${runId}`));
-  env.runtime.startDream = async (_pctx, options) => {
-    assert.equal(options.runId, runId);
-    assert.equal(options.resume, true);
-    return { started: true, runId, done: Promise.resolve({ ran: true, runId, counts: { added: 2, changed: 1, removed: 0 }, usage: { totalTokens: 1234 } }) };
-  };
-  const finished = messageOf(await env.invokeMemory(`dream resume ${runId} --wait`));
-  assert.match(finished, new RegExp(`dream run ${runId}: finished`, 'u'));
-  assert.match(finished, /\+2 added, ~1 changed, -0 removed/u);
-  assert.match(finished, /tokens: 1234/u);
-});
 test('memory registers two commands and retires the old command surfaces', async (t) => {
   const env = await commandEnv(t);
   assert.deepEqual([...env.commandDefinitions.keys()].sort(), ['memory', 'remember']);
@@ -68,6 +54,6 @@ test('review and apply are not commands: estimate, diff, switch and discard are 
   for (const sub of ['estimate', 'diff a.md', 'switch', 'discard']) {
     const out = await e.invokeMemory(`dream ${sub}`);
     assert.equal(out.kind, 'error', sub);
-    assert.match(out.text, /unknown dream subcommand "[a-z]+"[\s\S]*run\|status\|resume\|cancel/u, sub);
+    assert.match(out.text, /unknown dream subcommand "[a-z]+"[\s\S]*run\|status\|cancel/u, sub);
   }
 });

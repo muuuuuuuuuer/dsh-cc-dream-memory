@@ -1,28 +1,15 @@
-/**
- * The shared user layer inside a Dream run.
- *
- * A run works on a copy of the project notes. With `userMemory: 'global'` that
- * copy also holds the user-layer notes, named `user-layer--<file>`, so Dream
- * can read and cite them. Dream never changes them: the user edits shared
- * notes by hand, and a correction Dream finds goes into a project note.
- */
+// The shared user layer inside a Dream run.
 
-/** File-name prefix of a user-layer note inside the shadow copy. */
 export const USER_LAYER_PREFIX = 'user-layer--';
 
 export function isUserLayerFile(file) {
   return typeof file === 'string' && file.startsWith(USER_LAYER_PREFIX);
 }
 
-/** The note's name in the user store. */
 export function userLayerNote(file) {
   return isUserLayerFile(file) ? file.slice(USER_LAYER_PREFIX.length) : file;
 }
 
-/**
- * The live project store, but a `user-layer--` name reads the user store.
- * Everything else, including writes, goes to the project store untouched.
- */
 export function withUserLayer(store, userStore) {
   if (!store || !userStore) return store;
   const readEntry = async (file, scope) => (isUserLayerFile(file)

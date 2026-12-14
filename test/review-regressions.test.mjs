@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
-import { runAutoExtract } from '../src/auto-extract.js';
 
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content) => env.pctx.store.saveEntry({ name, content, type: 'project' });
@@ -114,25 +113,6 @@ test('undo can retry after an added page has already been removed', async (t) =>
   await assert.rejects(env.pctx.store.readEntry('project_b.md'), { code: 'NOT_FOUND' });
 });
 
-for (const cutoff of ['max-tokens', 'max-turns']) {
-  test('extractor preserves unread work after ' + cutoff, async (t) => {
-    const env = await toolsEnv(t, { autoExtract: true });
-    env.host.services.sessionQuery.readSession = async () => ({ events: [
-      { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember that we run a release review every Thursday before noon.' }] } },
-      { seq: 2, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember that my reports always start with next steps.' }] } },
-    ] });
-    if (cutoff === 'max-tokens') {
-      env.host.services.llm.stream = () => streamOf([{ type: 'finish', reason: { kind: cutoff } }]);
-    } else {
-      model(env, [[['memory_save', { name: 'Release review', content: 'Review every Thursday before noon.', citations: [{ seq: 1, quote: 'release review every Thursday before noon' }] }]],
-        ...Array.from({ length: 6 }, () => [['memory_search', { query: 'reports' }]])]);
-    }
-    const result = await runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
-    assert.equal(result.reason, cutoff);
-    assert.equal(env.pctx.state.snapshot().extractSeqs.s1, undefined);
-  });
-}
-
 test('Dream source pages omit injected text and exclude it from citation checks', async (t) => {
   const env = await toolsEnv(t);
   const quote = 'Old injected memory says to always use French.';
@@ -231,20 +211,6 @@ test('manual merge detects a changed source and rolls back its other changes', a
   await assert.rejects(store.readEntry('project_merged.md'), { code: 'NOT_FOUND' });
 });
 
-test('Dream estimate loads no logs', async (t) => {
-  const env = await toolsEnv(t);
-  const events = [1, 20].map(seq => ({ seq, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Message ' + seq }] } }));
-  let loads = 0;
-  env.host.services.sessionQuery = {
-    filterSessions: async () => Array.from({ length: 24 }, (_, i) => ({ header: { id: 's' + i, createdAt: i, cwd: env.workspaceDir } })),
-    listEvents: async () => { loads++; return events; },
-    searchEvents: async () => ({ items: [{ seq: 20, snippet: 'Message 20' }] }),
-    readEvent: async () => ({ events: [events[1]] }),
-  };
-  await env.runtime.estimateDream(env.pctx);
-  assert.equal(loads, 0);
-});
-
 test('Dream cannot complete a session whose log could not be loaded', async (t) => {
   const env = await toolsEnv(t);
   env.host.services.sessionQuery = {
@@ -253,20 +219,7 @@ test('Dream cannot complete a session whose log could not be loaded', async (t) 
   };
   model(env, [[['work_done', { session_id: 's1', through_seq: 1, summary: 'Reviewed the session.' }]]]);
   await dream(env);
-  assert.ok(!env.pctx.state.snapshot().dreamProcessedSessions.some(x => x.id === 's1' && !x.partial));
-});
-
-test('a rejected extraction update keeps the input eligible for retry', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true });
-  const { file } = await save(env, 'Release', 'Release Thursday.');
-  env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember this correction: from now on the project releases only on Monday.' }] } },
-  ] });
-  model(env, [[['memory_update', { file, old_text: 'Release Sunday.', content: 'Release Monday.', citations: [{ seq: 1, quote: 'the project releases only on Monday' }] }]]]);
-  const run = () => runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
-  assert.equal((await run()).reason, 'write-incomplete');
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, undefined);
-  assert.equal(await body(env, file), 'Release Thursday.');
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 
 test('merge preserves active sections after a source with history', async (t) => {
@@ -316,29 +269,10 @@ test('deferring a sourced Dream keeps the reviewed session eligible without reje
   const first = await dream(env);
   assert.equal(first.ready, true);
   assert.equal(first.sessionsReviewed, 1);
-  assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
   await env.runtime.discardDream({ pctx: env.pctx, runId: first.runId });
-  assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
   const requests = model(env, [[]]);
   await dream(env);
   assert.match(requests[0].messages[0].content[0].text, /session_id=s1/);
-});
-
-test('automatic extraction resumes within a long event and reaches the final short tail', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, autoExtractMaxChars: 2000 });
-  const text = 'a'.repeat(3300) + ' Last clue: Friday.';
-  env.host.services.sessionQuery.readSession = async () => ({ events: [
-    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] } },
-  ] });
-  const requests = model(env, []);
-  const run = () => runAutoExtract({ runtime: env.runtime, pctx: env.pctx, ...exec });
-  await run();
-  assert.ok(env.pctx.state.snapshot().extractOffsets.s1.offset > 0);
-  env.runtime.extractCursors.clear();
-  for (let n = 0; n < 4 && !requests.some(r => r.messages[0].content[0].text.includes('Last clue')); n++) await run();
-  assert.ok(requests.some(r => r.messages[0].content[0].text.includes('Last clue')));
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1);
-  assert.equal(env.pctx.state.snapshot().extractOffsets.s1, undefined);
 });
 
 test('a cited rewrite reaches review with its evidence bound to the page revision', async (t) => {

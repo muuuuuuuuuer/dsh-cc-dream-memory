@@ -350,11 +350,11 @@ test('P0-4: repo and its subdirectory share one store/state instance; concurrent
   assert.deepEqual(audit.missing, []);
   assert.deepEqual(audit.dangling, []);
 
-  // State writes through both handles must not lose sessions.
-  await Promise.all([repoContext.state.ensureSession('s-1'), pkgContext.state.ensureSession('s-2')]);
+  // Writes through both handles must retain independent corrections.
+  await Promise.all([repoContext.state.noteCorrected('a.md'), pkgContext.state.noteCorrected('b.md')]);
   const disk = await readJson(repoContext.paths.stateFile);
-  const persisted = disk.sessionsSince.map((entry) => entry.id).sort();
-  assert.deepEqual(persisted, ['s-1', 's-2'], 'concurrent session writes into the shared state must both persist');
+  const persisted = Object.keys(disk.correctionVersions).sort();
+  assert.deepEqual(persisted, ['a.md', 'b.md']);
 });
 
 // ---------------------------------------------------------------------------

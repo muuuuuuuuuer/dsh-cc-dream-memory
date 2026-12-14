@@ -1,16 +1,4 @@
-/**
- * Wiki pages: the layer only Dream writes.
- *
- * A page is a flat `wiki_<slug>.md` file with `type: wiki` that synthesizes
- * several notes and sessions and links related pages and notes with
- * `[[file-name]]`. The host guards the hard boundaries here (links that
- * resolve, page size, and a total size only when one is configured) and reports
- * them back to the model; what a page should say is the model's call. It also
- * computes the signals a lint pass would: pages nothing links to, pages never
- * verified or not for a month, pages nobody reads. It does not judge content.
- *
- * @module dsh-cc-dream-memory/wiki
- */
+// Wiki pages: the layer only Dream writes.
 import { TUNING } from './config.js';
 import { currentFactsInContext, isCurrentPage } from './memory-body.js';
 import { wikiCorrectionSources, wikiLinks, wikiNoteSources } from './wiki-citations.js';
@@ -18,15 +6,13 @@ import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
 import { wikiCategoryGroups } from './store-index.js';
 
-/** Days after the last cited update before a page is marked `stale`. */
+// Days after the last cited update before a page is marked `stale`.
 export const WIKI_VERIFY_DAYS = 30;
-/** Suspect pages Dream's prompt lists. */
 export const WIKI_SUSPECT_PAGES = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export { wikiLinks };
 
-/** The file a link names: `[[feedback_x]]` and `[[feedback_x.md]]` are one file, `[[x]]` may be `wiki_x.md`. */
 export function resolveWikiLink(target, files) {
   const stem = String(target).trim().replace(/\.md$/iu, '');
   // The generated index is always there once a page exists, and a page may link it.
@@ -34,7 +20,6 @@ export function resolveWikiLink(target, files) {
   return [`${stem}.md`, `${WIKI_PREFIX}${stem}.md`].find((file) => files.has(file)) ?? '';
 }
 
-/** Limits from the config, with the defaults for a config that predates them. `total` 0 means no total limit. */
 export function wikiLimits(config) {
   return {
     page: Number(config?.wikiPageMaxChars) > 0 ? Number(config.wikiPageMaxChars) : TUNING.wikiPageMaxChars,
@@ -42,14 +27,6 @@ export function wikiLimits(config) {
   };
 }
 
-/**
- * What the wiki holds now: page count, characters of page bodies and of the
- * notes beside them (the model sees the ratio), and the page bodies (for link checks).
- * @param {import('./store.js').MemoryStore} store
- * @param {Iterable<string>} [files]
- * @param {Map<string,string|null>} [known] bodies the caller already read; a file in it is not read again
- * @returns {Promise<{pages:number, chars:number, notesChars:number, bodies:Map<string,string>, noteBodies:Map<string,string>}>}
- */
 export async function wikiUsage(store, files, known) {
   const names = [...(files ?? (await store.listEntries('project')).map(({ file }) => file))];
   const hidden = new Set();
@@ -65,7 +42,7 @@ export async function wikiUsage(store, files, known) {
   return { pages: pages.length, chars: chars(pages), notesChars: chars(notes), bodies: new Map(pages), noteBodies: new Map(notes), hidden };
 }
 
-/** Detect copies without guessing whether two differently worded guides mean the same thing. */
+// Detect copies without guessing whether two differently worded guides mean the same thing.
 export function duplicateWikiBody(body, { bodies, noteBodies, hidden }) {
   const facts = currentFactsInContext(body).join('\n');
   if (!facts) return '';
@@ -77,17 +54,13 @@ export function duplicateWikiBody(body, { bodies, noteBodies, hidden }) {
   return '';
 }
 
-/** One line the model sees with every submit and in the prompt. */
 export function wikiUsageLine(usage, config) {
   const { page, total } = wikiLimits(config);
   return `Wiki: ${usage.pages} page(s) hold ${usage.chars} chars; the notes hold ${usage.notesChars ?? 0} chars. One page holds at most ${page} chars${total > 0 ? `, and all pages together at most ${total}` : ''}. A page synthesizes and links; it does not copy notes or transcripts.`;
 }
 
-/** New guides earn their place by saving repeated work on a particular task. */
-export function wikiCreationGuidance({ automatic = false, wikiOnly = false } = {}) {
-  return 'Create a new Wiki guide only when answering a recurring task needs several sources joined. A few related notes can justify a guide when each contributes a decision, and a question one source answers gets no page. Name the task and the lookup saved in rationale.'
-    + (wikiOnly ? ' Skip isolated facts.' : ' Keep isolated facts, preferences, and one-off fixes in direct notes.')
-    + (automatic ? ' A new automatic guide needs a rationale and verified citations from at least two distinct sessions or notes.' : '');
+export function wikiCreationGuidance() {
+  return 'Create a new Wiki guide only when answering a recurring task needs several sources joined. A few related notes can justify a guide when each contributes a decision, and a question one source answers gets no page. Name the task and the lookup saved in rationale. Keep isolated facts, preferences, and one-off fixes in direct notes.';
 }
 
 export function affectsWikiLinks(files, changes) {
@@ -95,11 +68,7 @@ export function affectsWikiLinks(files, changes) {
     || (changes.some(({ op }) => op === 'delete') && [...files].some(isWikiFile));
 }
 
-/**
- * Size problems of one page write: the page cap, and the total budget when one
- * is configured and the write grows the wiki (a shrinking write is always allowed).
- * @returns {string} the reason, or '' when the write fits.
- */
+// Size problems of one page write: the page cap, and the total budget when one is configured and the write grows the wiki (a shrinking write is always allowed).
 export function wikiSizeProblem({ body, previousChars = 0, usage, config, sources = 0 }) {
   const { total } = wikiLimits(config);
   // A page that cites several notes, chapters or sessions directly may be longer: up to half a page more per extra source, at most double.
@@ -115,13 +84,7 @@ export function wikiSizeProblem({ body, previousChars = 0, usage, config, source
   return '';
 }
 
-/**
- * Problems of one submit call that no single write can see: links in new page
- * text must resolve once the whole call is applied, and a file the call
- * deletes must not leave a page with a dead link.
- * @param {{store:object, files:Set<string>, changes:Array<{file:string, op:string, body?:string}>}} input
- * @returns {Promise<string[]>} one line per problem.
- */
+// Problems of one submit call that no single write can see: links in new page text must resolve once the whole call is applied, and a file the call deletes must not leave a page with a dead link.
 export async function wikiBatchProblems({ store, files: before, changes }) {
   const files = new Set(before);
   const deleted = new Set(changes.filter(({ op }) => op === 'delete').map(({ file }) => file));
@@ -159,7 +122,7 @@ export async function wikiBatchProblems({ store, files: before, changes }) {
   return problems;
 }
 
-/** Check ordinary deletes while the caller holds the store write lock. */
+// Check ordinary deletes while the caller holds the store write lock.
 export async function assertWikiDeletes(store, names) {
   const entries = await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
@@ -177,15 +140,7 @@ export async function assertWikiDeletes(store, names) {
     .map((file) => caseInsensitiveNames?.get(file.toLowerCase()) ?? file).filter((file) => deleted.has(file)));
 }
 
-/**
- * Who links whom: one key per page and per file a page links, each with the
- * files it links (`out`, pages only) and the pages that link it (`in`). Links to
- * the generated index are left out: the index lists every page, so it says
- * nothing about how well a page is connected.
- * @param {Map<string,string>} bodies page file -> body
- * @param {Set<string>} files every note and page that exists
- * @returns {Record<string, {out:string[], in:string[]}>}
- */
+// Who links whom: one key per page and per file a page links, each with the files it links (`out`, pages only) and the pages that link it (`in`).
 export function wikiLinkGraph(bodies, files, broken = new Map()) {
   const graph = {};
   const node = (file) => (graph[file] ??= { out: [], in: [] });
@@ -210,12 +165,7 @@ export function wikiLinkGraph(bodies, files, broken = new Map()) {
   return graph;
 }
 
-/**
- * Lint signals of the pages, from what the host knows and nothing it would have
- * to judge: no inbound link, never verified, verified too long ago.
- * @param {{pages:Array<object>, links:object, now?:number}} input
- * @returns {Array<{file:string, kind:'orphan'|'unverified'|'stale'|'broken-link'|'needs-review', detail:string}>}
- */
+// Lint signals of the pages, from what the host knows and nothing it would have to judge: no inbound link, never verified, verified too long ago.
 export function wikiHealth({ pages, links, broken = new Map(), corrections, files, modifiedSources = new Map(), sourceReview = new Set(), now = Date.now() }) {
   const health = [];
   for (const page of [...pages].sort((a, b) => a.file.localeCompare(b.file))) {
@@ -240,11 +190,7 @@ export function wikiHealth({ pages, links, broken = new Map(), corrections, file
   return health;
 }
 
-/**
- * The pages Dream is told to re-check first: those nothing links to or whose
- * verification is missing or old, broken links first, then the oldest verification.
- * @returns {Array<{file:string, reasons:string[]}>}
- */
+// The pages Dream is told to re-check first: those nothing links to or whose verification is missing or old, broken links first, then the oldest verification.
 export function wikiSuspects(health, pages, limit = WIKI_SUSPECT_PAGES) {
   const verified = new Map(pages.map((page) => [page.file, page.wikiVerified ?? '']));
   const byFile = new Map();
@@ -261,15 +207,9 @@ export function wikiSuspects(health, pages, limit = WIKI_SUSPECT_PAGES) {
     .map(([file, items]) => ({ file, reasons: items.map(({ detail }) => detail) }));
 }
 
-/** The line of MEMORY.md that names a file, if any. */
 const LINKED_FILE_RE = /\]\(([^()\s]+\.md)\)/u;
 
-/**
- * Everything the status payload and Dream's prompt need to know about the wiki.
- * Retired pages (a status other than current) are not part of it, as in the index.
- * @param {{store:import('./store.js').MemoryStore, entries?:object[], config:object, now?:number}} input
- *   `entries` is the listing the caller already has; `bodies` (file -> body) the bodies it already read.
- */
+// Everything the status payload and Dream's prompt need to know about the wiki.
 export async function wikiOverview({ store, entries: known, bodies: readBodies, config, corrections, now = Date.now() }) {
   const entries = known ?? await store.listEntries('project');
   const files = new Set(entries.map(({ file }) => file));
@@ -311,7 +251,7 @@ export async function wikiOverview({ store, entries: known, bodies: readBodies, 
   };
 }
 
-/** The `wiki` object of a project with no pages (and of a wiki that could not be read). */
+// The `wiki` object of a project with no pages (and of a wiki that could not be read).
 export function emptyWikiSummary(config) {
   const { page, total } = wikiLimits(config);
   return {

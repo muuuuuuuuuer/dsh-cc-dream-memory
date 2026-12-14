@@ -1,4 +1,4 @@
-/** Per-project filesystem operations, caches, locking and transaction lifetime. */
+// Per-project filesystem operations, caches, locking and transaction lifetime.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -12,12 +12,6 @@ import { INDEX_NAME, CHANGELOG_NAME, CASE_INSENSITIVE_FS, memoryError, isMissing
 const writeTransaction = new AsyncLocalStorage();
 
 export class StorageBackend {
-  /**
-   * @param {{ paths: Record<string, string>, getConfig: () => Record<string, any> }} input
-   *   `paths` is the object returned by `src/paths.js`. The store reads every
-   *   setting through `getConfig` on demand, so runtime toggles take effect in
-   *   an already-created store without a reload.
-   */
   constructor({ paths, getConfig, writeRecovery } = {}) {
     if (!paths || typeof paths !== 'object') {
       throw new TypeError('MemoryStore requires a paths object');
@@ -39,12 +33,6 @@ export class StorageBackend {
     this.contentReads = 0;
   }
 
-  /**
-   * Normalize a paths object, deriving any optional field the caller omitted so
-   * the store still works with a minimal `{ memoryDir }`.
-   * @param {Record<string, string>} paths
-   * @returns {Record<string, string>}
-   */
   static resolvePaths(paths) {
     const memoryDir = path.resolve(String(paths.memoryDir));
     const projectDir = paths.projectDir ? path.resolve(String(paths.projectDir)) : path.dirname(memoryDir);
@@ -68,51 +56,44 @@ export class StorageBackend {
     };
   }
 
-  /** Resolved absolute paths used by this store. */
   get paths() {
     return this._paths;
   }
 
-  /** Live plugin config used by this store. */
   get config() {
     return this._getConfig();
   }
 
-  /** Maximum index lines accepted before the warning triggers. */
+  // Maximum index lines accepted before the warning triggers.
   get indexMaxLines() {
     const value = Number(this.config.indexMaxLines);
     return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 200;
   }
 
-  /** Maximum index bytes accepted before the warning triggers. */
+  // Maximum index bytes accepted before the warning triggers.
   get indexMaxBytes() {
     const value = Number(this.config.indexMaxBytes);
     return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 25 * 1024;
   }
 
-  /** Maximum bytes of one memory body. */
   get maxContentBytes() {
     const value = Number(this.config.maxContentBytes);
     return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 128 * 1024;
   }
 
-  /** Whether overwritten memory content is kept under `.history/` (v12). */
   get keepHistoryEnabled() {
     return this.config.keepHistory !== false;
   }
 
-  /** Maximum history snapshots kept per memory file (v12). */
   get historyMaxPerFile() {
     const value = Number(this.config.historyMaxPerFile);
     return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 20;
   }
 
-  /** Absolute history root: `<projectDir>/.history`. */
   get historyRoot() {
     return path.join(this._paths.projectDir, '.history');
   }
 
-  /** Absolute soft-delete root. */
   get trashRoot() {
     return path.resolve(this._paths.trashRoot);
   }
@@ -121,22 +102,18 @@ export class StorageBackend {
   // Scope and path helpers
   // ---------------------------------------------------------------------------
 
-  /** Directory that stores this project's memory files. */
   scopeDir() {
     return this._paths.memoryDir;
   }
 
-  /** Index file of this project's memory. */
   indexFile() {
     return this._paths.indexFile;
   }
 
-  /** Index file name. */
   indexName() {
     return path.basename(this.indexFile());
   }
 
-  /** Resolve one validated file name to its absolute target inside the scope. */
   entryTarget(file, scope) {
     const name = validateFileName(file);
     const dir = this.scopeDir(scope);
@@ -147,12 +124,12 @@ export class StorageBackend {
     return { name, target };
   }
 
-  /** Resolve aliases for preflight comparisons without exposing the target path. */
+  // Resolve aliases for preflight comparisons without exposing the target path.
   async canonicalNoteName(file) {
     return (await this.canonicalTarget(file, 'project')).name;
   }
 
-  /** Restore the exact reviewed bytes. The batch owner restores its index separately. */
+  // Restore the exact reviewed bytes.
   restoreNoteBytes(file, raw, { missingOnly = false } = {}) {
     return this.run(async () => {
       const { target } = await this.canonicalTarget(file, 'project');
@@ -161,7 +138,7 @@ export class StorageBackend {
     });
   }
 
-  /** On case-insensitive filesystems (Windows/macOS), resolve an existing regular file to its exact on-disk casing without following symlinks. */
+  // On case-insensitive filesystems (Windows/macOS), resolve an existing regular file to its exact on-disk casing without following symlinks.
   async canonicalTarget(file, scope) {
     const entry = this.entryTarget(file, scope);
     if (!CASE_INSENSITIVE_FS) return entry;
@@ -201,7 +178,7 @@ export class StorageBackend {
   unlink(...args) { return retryFile(() => fs.unlink(...args)); }
   writeFile(...args) { return fs.writeFile(...args); }
 
-  /** Serialize mutating operations so index read-modify-write cannot interleave. */
+  // Serialize mutating operations so index read-modify-write cannot interleave.
   run(operation) {
     const transaction = writeTransaction.getStore();
     if (transaction?.store === this && transaction.active) {
@@ -224,7 +201,7 @@ export class StorageBackend {
     return next;
   }
 
-  /** Run a batch and its awaited store mutations under the normal write lock. */
+  // Run a batch and its awaited store mutations under the normal write lock.
   withWriteTransaction(operation) {
     const current = writeTransaction.getStore();
     if (current?.store === this && current.active) return operation();
@@ -247,12 +224,7 @@ export class StorageBackend {
     if (await this.exists(this._writeRecovery.file)) await this.withWriteTransaction(() => {});
   }
 
-  /**
-   * Run one mutating operation under the cross-process write lock (v10).
-   * The wait is bounded. A busy lock must fail the write, since it may
-   * protect a Dream switch or undo.
-   * @param {() => Promise<any>} operation
-   */
+  // Run one mutating operation under the cross-process write lock (v10).
   async _withWriteLock(operation) {
     return withFileLock(this._paths.writeLockFile, async () => {
       if (this._writeRecovery && await this.exists(this._writeRecovery.file)) {
@@ -269,7 +241,7 @@ export class StorageBackend {
     });
   }
 
-  /** Read a text file, returning `undefined` when it does not exist. */
+  // Read a text file, returning `undefined` when it does not exist.
   async readText(file) {
     try {
       return await this.readFile(file, 'utf8');
@@ -279,7 +251,7 @@ export class StorageBackend {
     }
   }
 
-  /** Read a text file without following a final symbolic link; returns `undefined` when missing. */
+  // Read a text file without following a final symbolic link; returns `undefined` when missing.
   async readSafeText(file, label = path.basename(file)) {
     let info;
     try {
@@ -300,12 +272,7 @@ export class StorageBackend {
     }
   }
 
-  /**
-   * Read one file through the content cache so a single operation reads each
-   * topic file at most once. Refuses symbolic links.
-   * @param {string} file absolute path.
-   * @returns {Promise<string|undefined>} `undefined` when the file is gone.
-   */
+  // Read one file through the content cache so a single operation reads each topic file at most once.
   async readContent(file) {
     let info;
     try {
@@ -339,7 +306,7 @@ export class StorageBackend {
     return raw;
   }
 
-  /** Whether a path exists (without following a final symbolic link). */
+  // Whether a path exists (without following a final symbolic link).
   async exists(file) {
     try {
       await this.lstat(file);
@@ -350,10 +317,7 @@ export class StorageBackend {
     }
   }
 
-  /**
-   * Atomic write: temp file in the same directory, then rename.
-   * A final symbolic link is refused instead of followed.
-   */
+  // Atomic write: temp file in the same directory, then rename.
   async atomicWrite(target, data) {
     const dir = path.dirname(target);
     await this.mkdir(dir, { recursive: true });
@@ -389,7 +353,7 @@ export class StorageBackend {
     }
   }
 
-  /** Reject a symbolic link / non-file target before reading it. */
+  // Reject a symbolic link / non-file target before reading it.
   async assertReadableFile(target, file) {
     let info;
     try {

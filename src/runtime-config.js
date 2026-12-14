@@ -7,12 +7,10 @@ import { withFileLock } from './lock.js';
 import { warnLegacyMode, isAutoMemoryDisabledByEnv, RECALL_MODES, resolveConfig } from './config.js';
 import { warn } from './log.js';
 
-/** Boolean runtime overrides users may toggle without editing the profile. */
+// Boolean runtime overrides users may toggle without editing the profile.
 const OVERRIDE_KEYS = [
   'enabled',
   'autoMemoryEnabled',
-  'autoDreamEnabled',
-  'autoExtract',
 ];
 
 function runtimeOverrides(data) {
@@ -77,16 +75,10 @@ export class RuntimeConfig {
         ? this._volatileKeys : [],
     );
     this._volatileSupersedes = new Set();
-    /** Global runtime override file; toggles apply immediately, no reload. */
     this.overrideFile = path.join(resolveMemoryRoot(config.memoryRoot, homeDir), '.plugin-state.json');
     this._overrideCache = { at: 0, data: {} };
   }
 
-  /**
-   * Poll any Schemastery `.volatile()` getters attached to `rawConfig` so live
-   * host config edits take effect immediately without requiring a plugin reload
-   * and are not silently shadowed by older `.plugin-state.json` entries.
-   */
   _syncVolatileConfig() {
     if (this._volatileKeys.length === 0 || !this._rawConfig) return;
     const changedKeys = [];
@@ -116,11 +108,7 @@ export class RuntimeConfig {
     this.invalidate();
   }
 
-  /**
-   * Effective configuration: the resolved row config (including live Schemastery
-   * `.volatile()` updates) merged with runtime overrides written by `/memory`
-   * and the Web UI. Read `runtime.config` everywhere so toggles apply without reload.
-   */
+  // Effective configuration: the resolved row config (including live Schemastery `.volatile()` updates) merged with runtime overrides written by `/memory` and the Web UI.
   get config() {
     this._syncVolatileConfig();
     const local = Object.entries(this.overrides()).filter(([key]) =>
@@ -134,7 +122,7 @@ export class RuntimeConfig {
     return local.length === 0 ? this.baseConfig : Object.freeze(merged);
   }
 
-  /** Snapshot of the persistent runtime overrides (1s cache, external edits visible). */
+  // Snapshot of the persistent runtime overrides (1s cache, external edits visible).
   overrides() {
     const now = Date.now();
     if (this._overrideCache && now - this._overrideCache.at < 1000) return this._overrideCache.data;
@@ -178,7 +166,6 @@ export class RuntimeConfig {
     }, { strict: true, reclaimDeadOwner: true });
   }
 
-  /** Persist profile keys in the profile; keys outside the profile schema go to the local overrides file. */
   async setOverrides(patch) {
     const cleanPatch = runtimeOverrides(patch);
     const native = Object.keys(cleanPatch).filter((key) => this._nativeConfigKeys.has(key));

@@ -1,4 +1,4 @@
-import { checkCitations as checkCitationList, observedEvidenceLine, singleUseOnly } from './citation.js';
+import { checkCitation, checkCitations as checkCitationList, observedEvidenceLine, singleUseOnly } from './citation.js';
 import { memoryHash } from './memory-version.js';
 import { replacePassage } from './write-review.js';
 import {
@@ -6,7 +6,7 @@ import {
   normalizeLifecycle, statusHidingMessage, statusHidingPage, stripObservedEvidence,
 } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile } from './store-format.js';
-import { wikiSizeProblem, wikiUsage } from './wiki.js';
+import { duplicateWikiBody, wikiSizeProblem, wikiUsage } from './wiki.js';
 import { scanSecrets } from './secrets.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
@@ -28,13 +28,11 @@ export function textOf(value) {
   return typeof value === 'string' ? value : '';
 }
 
-/** Use the same stored file name for validation, drafts, and evidence. */
 export async function canonicalNoteName(store, file) {
   if (process.platform !== 'win32' && process.platform !== 'darwin') return file;
   return store.canonicalNoteName(file).catch(() => file);
 }
 
-/** The source a valid citation names, as a wiki page records it. */
 function citedSource(item, corrections) {
   if (!item.sessionId) {
     const file = textOf(item.memoryFile);
@@ -44,13 +42,7 @@ function citedSource(item, corrections) {
   return `session:${item.sessionId}${Number.isSafeInteger(item.seq) ? `#${item.seq}` : ''}`;
 }
 
-/**
- * The wiki frontmatter one Dream change sets. `category` and `hub` are the
- * model's choice when it sends them; `verified` is today (UTC) and `cited` is
- * the change's valid sources ahead of the page's earlier ones, so a page says
- * what it was last checked against. A change that carries no valid citation
- * never reaches here.
- */
+// The wiki frontmatter one Dream change sets.
 function wikiFieldsFor(args, previous, content, valid, corrections, files) {
   const cited = valid.map((item) => citedSource(item, corrections)).filter(Boolean);
   const refined = new Set(valid.filter(({ sessionId, seq }) => sessionId && Number.isSafeInteger(seq)).map(({ sessionId }) => `session:${sessionId}`));
@@ -91,7 +83,7 @@ function wikiFieldsFor(args, previous, content, valid, corrections, files) {
   return fields;
 }
 
-/** Return only a small page of redacted note metadata to the worker. */
+// Return only a small page of redacted note metadata to the worker.
 export async function listDreamNotes(store, files, args = {}) {
   if (files.size === 0) return JSON.stringify({ items: [], next_offset: null, empty_catalog: true });
   const query = textOf(args.query).slice(0, 240).trim();
@@ -135,17 +127,9 @@ export async function listDreamNotes(store, files, args = {}) {
   });
 }
 
-/**
- * The note edits a child may make in the shadow copy, and the check every
- * citation goes through. A citation holds when the quoted text exists where it
- * says: in an offered session's event that is not host-injected, in an event of
- * another allowed project session that the child read with dream_read_event, or
- * in a note.
- */
-/** Outcome record characters shown with a note in dream_read_note. */
-const OUTCOME_RECORD_CHARS = 1500;
+// The note edits a child may make in the shadow copy, and the check every citation goes through.
 
-export function workspaceFor({ config, shadowStore, liveStore, candidates, readEvents, wikiCorrections, allowNote, outcomeText, onMutate, onPageRead }) {
+export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiCorrections, allowNote, onMutate, onPageRead }) {
   const pageReads = new Map();
   // Every version read in full: reading an edited draft afterwards does not undo an earlier full read.
   const fullReads = new Set();
@@ -165,15 +149,6 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
     if (covered === length) fullReads.add(JSON.stringify([file, version]));
   }
 
-  /** The live note's outcome record, cut at a line so every line shown can be quoted. */
-  async function outcomeRecordFor(file) {
-    const live = await liveStore.readEntry(file).catch(() => null);
-    const text = live ? outcomeText?.(live.file, live.revision) ?? '' : '';
-    if (text.length <= OUTCOME_RECORD_CHARS) return text;
-    const cut = text.lastIndexOf('\n', OUTCOME_RECORD_CHARS);
-    return cut > 0 ? text.slice(0, cut) : '';
-  }
-
   async function readNote(args) {
     const file = textOf(args.file);
     if (file === '') return 'ERROR: file is required';
@@ -187,20 +162,15 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
       if (offset > 0 && args.version !== version) return 'ERROR: page version changed; start at offset 0';
       const description = entry.frontmatter.description.slice(0, 250);
       const cited = entry.frontmatter.cited?.filter((source) => !scanSecrets(source).matches.length);
-      // The first page shows the use fields (a submitted `use` replaces all of them) and the
-      // outcome record, whose lines a change may cite as {outcome, quote}.
       const use = offset === 0 ? useOf(entry.frontmatter) : {};
-      const outcomes = offset === 0 ? await outcomeRecordFor(entry.file) : '';
       const header = { file: entry.file, version, description: scanSecrets(description).matches.length ? '' : description,
         ...(offset === 0 && cited?.length ? { cited: cited.map((source) => source.slice(0, 120)) } : {}),
         ...(offset === 0 ? lifecycleOf(entry.frontmatter) : {}),
         ...(Object.keys(use).length ? { use } : {}) };
-      // Plain lines, not JSON, so a quote copied from them matches the record.
-      const record = outcomes ? `Outcome record (cite a line as {outcome: ${JSON.stringify(entry.file)}, quote}):\n${outcomes}\n---\n` : '';
-      const headerChars = JSON.stringify({ ...header, next: Number.MAX_SAFE_INTEGER }).length + 1 + record.length;
+      const headerChars = JSON.stringify({ ...header, next: Number.MAX_SAFE_INTEGER }).length + 1;
       const end = textPageEnd(entry.body, offset, PAGE_CHARS - headerChars);
       const next = end < entry.body.length ? end : null;
-      const text = JSON.stringify({ ...header, next }) + '\n' + record + entry.body.slice(offset, end);
+      const text = JSON.stringify({ ...header, next }) + '\n' + entry.body.slice(offset, end);
       pendingNotePages.set(notePageKey(args), { file: entry.file, offset, end, version, length: entry.body.length, hash: memoryHash(text) });
       return text;
     } catch (error) {
@@ -278,7 +248,10 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
       const content = observedLines.length > 0 ? mergeObservedEvidence(baseContent, observedLines) : baseContent;
       if (wiki) {
         if (!previous && !description) return `ERROR: ${file}: a wiki page needs a description; say when to open it in the index`;
-        const problem = wikiSizeProblem({ body: content, previousChars: previous?.body.length ?? 0, usage: await wikiUsage(shadowStore, files), config,
+        const usage = await wikiUsage(shadowStore, files);
+        const duplicate = duplicateWikiBody(content, usage);
+        if (duplicate && !previous) return 'ERROR: reuse ' + duplicate;
+        const problem = wikiSizeProblem({ body: content, previousChars: previous?.body.length ?? 0, usage, config,
           sources: new Set(valid.filter(({ verified }) => verified).map(({ memoryFile, sessionId }) => memoryFile || (sessionId && `session:${sessionId}`)).filter(Boolean)).size });
         if (problem) return `ERROR: ${file}: ${problem}`;
       }
@@ -308,6 +281,13 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
       for (const item of valid.filter(({ verified }) => verified)) {
         if (item.sessionId) evidenceSessions.push(item.sessionId);
         if (item.source === 'memory' && item.memoryFile) {
+          if (wiki && files.has(item.memoryFile)) {
+            const draft = await shadowStore.readEntry(item.memoryFile);
+            const check = await checkCitation({ memory_file: item.memoryFile, quote: item.quote },
+              { note: () => currentBody(draft.body) });
+            if (!check.evidence) return 'ERROR: cited passage changed during this review';
+            item.sourceBodyHash = wikiSourceVersion(draft.body, draft.frontmatter);
+          }
           const cited = await liveStore.readEntry(item.memoryFile).catch(() => null);
           evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
           if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
@@ -353,35 +333,12 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
 
   const applyChange = (change, files, valid) => (change.op === 'delete' ? deleteNote(change) : writeNote(change, files, valid));
 
-  /**
-   * The text a change would leave its page with, for the batch link check
-   * (`wikiBatchProblems`). `null` means the write itself will report the error,
-   * so the check keeps the page's current text and a delete it links stays
-   * blocked. Mirrors the transforms `writeNote` applies below.
-   */
-  async function plannedBody(change, body) {
-    if (change.op === 'write') return body;
-    const previous = await shadowStore.readEntry(change.file).catch((error) => {
-      if (error?.code !== 'NOT_FOUND') throw error;
-      return null;
-    });
-    if (!previous) return null;
-    if (change.op === 'add') {
-      const fact = body.trim();
-      return previous.body.trim() === fact ? previous.body : fact + '\n\n' + previous.body;
-    }
-    return replacePassage(previous.body, textOf(change.old_text), body).body ?? null;
-  }
-
-  /**
-   * Every citation of one change, through the check the main-session tools use
-   * (`src/citation.js`): sessions are the offered ones, notes are the live copies.
-   */
+  // Every citation of one change, through the check the main-session tools use (`src/citation.js`): sessions are the offered ones, notes are the live copies.
   const checkCitations = (raw) => checkCitationList(raw, {
     requireSeq: true,
     resolveNote: (file) => canonicalNoteName(liveStore, file),
-    requireToolOrigin: (id) => !candidates.some((item) => item.id === id && item.bounds),
-    session: (id) => candidates.find((item) => item.id === id)?.bounds?.all ?? readEvents.get(id),
+    requireToolOrigin: () => true,
+    session: id => readEvents.get(id),
     note: async (memoryFile) => {
       try {
         const entry = await liveStore.readEntry(memoryFile);
@@ -390,16 +347,7 @@ export function workspaceFor({ config, shadowStore, liveStore, candidates, readE
         return '';
       }
     },
-    outcome: async (requested) => {
-      try {
-        const file = await canonicalNoteName(liveStore, requested);
-        const entry = await liveStore.readEntry(file);
-        return await allowNote(entry) ? { file, text: outcomeText?.(file, entry.revision) ?? '' } : '';
-      } catch {
-        return '';
-      }
-    },
   });
 
-  return { applyChange, checkCitations, plannedBody, readNote, pageReads, fullReads, noteDelivered };
+  return { applyChange, checkCitations, readNote, pageReads, fullReads, noteDelivered };
 }

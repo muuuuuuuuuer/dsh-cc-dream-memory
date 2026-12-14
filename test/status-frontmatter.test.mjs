@@ -47,22 +47,3 @@ import { readFileSync } from 'node:fs';
 function readFileSyncOf(store, file) {
   return readFileSync(path.join(store.paths.memoryDir, file), 'utf8');
 }
-
-test('status measures: six counts from the data already kept', async () => {
-  const { statusMeasures } = await import('../src/status.js');
-  const measures = statusMeasures({
-    snapshot: {
-      counters: { blockDenied: 3, blockRerouted: 2, blockRecovered: 1, blockWrong: 1 },
-      recallOutcomes: { 'a.md': { contradicted: 2, helped: 1, followed: 2, followedAfterFailure: 1, recovered: 1, executed: 1, failed: 1 }, 'b.md': { contradicted: 1, followed: 1 } },
-    },
-    metrics: { entries: { 'a.md': { recalls: 5 }, 'b.md': { recalls: 2 } } },
-    dreamRuns: [{ status: 'done' }, { status: 'failed', errorDetail: { code: 'MALFORMED_RESPONSE' } }, { status: 'failed', error: 'checkpoint-unavailable' }, { status: 'running' }],
-    wiki: { pages: 2, chars: 500, notesChars: 1000, health: [{ kind: 'orphan' }, { kind: 'needs-review' }, { kind: 'stale' }] },
-  });
-  assert.equal(measures.repeatedCorrections, 1);
-  assert.deepEqual(measures.blocks, { denied: 3, rerouted: 2, recovered: 1, stillFailing: 0, wrong: 1, held: 0 });
-  assert.deepEqual(measures.positive, { followedAndPassed: 3, followedAfterEarlierFailure: 1, originalCheckRecovered: 1 });
-  assert.deepEqual(measures.funnel, { recalled: 7, acted: 6, passed: 4, failed: 1 });
-  assert.deepEqual(measures.dream, { runs: 3, succeeded: 1, errors: { MALFORMED_RESPONSE: 1, 'checkpoint-unavailable': 1 } });
-  assert.deepEqual(measures.wiki, { pages: 2, charsPerNoteChars: 0.5, invalidFacts: 2 });
-});

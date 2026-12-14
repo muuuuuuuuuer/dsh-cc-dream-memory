@@ -22,13 +22,7 @@ export class NoteRepository {
     this._metaCache = new Map();
   }
 
-  /**
-   * Metadata for one topic file, validated by stat. Applicability may occur anywhere in the body. Recall listings cache searchable facts for that revision.
-   * @param {string} name topic file name.
-   * @param {string} target absolute path.
-   * @param {boolean} currentOnly exclude empty or inactive pages.
-   * @returns {Promise<ReturnType<NoteRepository['_entryMeta']>|undefined>}
-   */
+  // Metadata for one topic file, validated by stat.
   async loadMeta(name, target, currentOnly) {
     let info;
     try {
@@ -90,13 +84,6 @@ export class NoteRepository {
     return wikiSourceVersion(body, data);
   }
 
-  /**
-   * Every topic file in one scope, sorted by file name.
-   * @param {'project'} [scope]
-   * @param {{currentOnly?:boolean}} [options] list active pages with recall facts and terms.
-   * @returns {Promise<Array<{file:string,name:string,description:string,type:string,
-   *   modified:string,bytes:number,lines:number}>>}
-   */
   async listEntries(scope = 'project', { currentOnly = false } = {}) {
     await this.backend.recoverBeforeRead();
     normalizeScope(scope);
@@ -121,11 +108,9 @@ export class NoteRepository {
     return mapNoteFiles(noteNames, name => this.loadMeta(name, path.join(dir, name), currentOnly));
   }
 
-  /** Build one `EntryMeta` from a parsed file. */
   _entryMeta(file, parsed, raw) {
     const data = parsed.data;
     const type = noteTypeOf(data.type, file);
-    // `wikiVerified`, not `verified`: the status payload already uses that name for the user-confirmed ledger.
     const wiki = type === WIKI_TYPE ? wikiFieldsOf(data) : undefined;
     const sourceVersions = sourceVersionsOf(data);
     return {
@@ -156,13 +141,6 @@ export class NoteRepository {
     };
   }
 
-  /**
-   * Read one memory file in full.
-   * @param {string} file topic file name.
-   * @param {'project'} [scope]
-   * @returns {Promise<{file:string,scope:string,frontmatter:{name:string,
-   *   description:string,type:string,modified:string},body:string,raw:string,bytes:number}>}
-   */
   async readEntry(file, scope = 'project') {
     await this.backend.recoverBeforeRead();
     const normalized = normalizeScope(scope);
@@ -211,7 +189,7 @@ export class NoteRepository {
     };
   }
 
-  /** Frontmatter fields normalized for safe reuse by update/write paths. */
+  // Frontmatter fields normalized for safe reuse by update/write paths.
   frontmatterOf(data, file, { fallbackName } = {}) {
     const type = noteTypeOf(data.type, file);
     const provenance = provenanceOf(data);
@@ -226,17 +204,7 @@ export class NoteRepository {
     };
   }
 
-  /**
-   * Compose one memory file's text, attributing the write when provenance is
-   * available.
-   *
-   * Provenance fields are only written when the caller supplies a `source` or
-   * the file already carries them. `created` is the first-write timestamp and
-   * survives every later update.
-   * @param {{name:string,description:string,type:string,modified:string,
-   *   body:string,existing?:Record<string,string>,source?:object}} input
-   * @returns {string} memory file text
-   */
+  // Compose one memory file's text, attributing the write when provenance is available.
   composeFrontmatter({ name, description, type, modified, created: explicitCreated, body, existing, source, sources, sourceVersions, use, lifecycle, wiki, originProject }) {
     const src = normalizeSource(source);
     const prior = existing && typeof existing === 'object' ? existing : {};
@@ -291,19 +259,7 @@ export class NoteRepository {
     return stringifyFrontmatter(fields, body);
   }
 
-  /**
-   * Scan text for credentials and enforce the v11 severity policy.
-   *
-   * - `secretScan:'off'` disables the scan entirely;
-   * - a deny-severity match (unambiguous credential format) always refuses the
-   *   write, even in the default `warn` mode;
-   * - warn-severity heuristics (generic assignments, high-entropy blobs) only
-   *   add warnings, except in the strict `deny` mode where they refuse too.
-   *
-   * @param {string} text
-   * @returns {{warnings:string[]}} secret warnings to surface on the result.
-   * @throws {Error} code `SECRET_DETECTED` when a match must block the write.
-   */
+  // Scan text for credentials and enforce the v11 severity policy.
   scanContent(text) {
     const mode = secretScanMode(this.backend.config);
     if (mode === 'off') return { warnings: [] };
@@ -326,15 +282,7 @@ export class NoteRepository {
   // Overwrite history (v12 design 1)
   // ---------------------------------------------------------------------------
 
-  /**
-   * Keep one copy of a memory file's previous content before it is overwritten:
-   * `<projectDir>/.history/<file>/<ts>-<hash8>.md`. Enabled by default
-   * (`config.keepHistory !== false`); only the newest `historyMaxPerFile`
-   * snapshots are retained. Strictly best-effort: a history failure must never
-   * block or fail the memory write itself.
-   * @param {string} file validated topic file name
-   * @param {string|undefined} raw the content that is about to be replaced
-   */
+  // Keep one copy of a memory file's previous content before it is overwritten: `<projectDir>/.history/<file>/<ts>-<hash8>.md`.
   async recordHistory(file, raw) {
     if (typeof raw !== 'string' || raw === '') return;
     if (!this.backend.keepHistoryEnabled || this.backend.historyMaxPerFile <= 0) return;
@@ -353,12 +301,7 @@ export class NoteRepository {
     }
   }
 
-  /**
-   * Delete the oldest snapshots of one history directory down to the configured
-   * maximum. Snapshot names start with a timestamp, so lexical order is age
-   * order. Best-effort.
-   * @param {string} dir history directory for one memory file
-   */
+  // Delete the oldest snapshots of one history directory down to the configured maximum.
   async _pruneHistory(dir) {
     const max = this.backend.historyMaxPerFile;
     let names;
@@ -378,11 +321,7 @@ export class NoteRepository {
     }
   }
 
-  /**
-   * Pick the topic file for one save, keeping colliding names apart.
-   * @returns {Promise<{file:string, created:boolean, existing:Record<string,string>|undefined}>}
-   */
-  async chooseSaveFile(scope, type, name) {
+  async chooseSaveFile(scope, type, name, separate = false) {
     const dir = this.backend.scopeDir(scope);
     // A name that already carries the type (`feedback_handover`) keeps a single prefix.
     const slug = slugify(name);
@@ -395,6 +334,7 @@ export class NoteRepository {
     for (const candidate of candidates) {
       const target = path.join(dir, candidate);
       if (!(await this.backend.exists(target))) return { file: candidate, created: true, existing: undefined };
+      if (separate) continue;
       const existing = await this.readEntryData(target);
       if (normalizeName(existing?.name) === name) return { file: candidate, created: false, existing };
     }
@@ -406,7 +346,7 @@ export class NoteRepository {
     return { file: `${base}-${fallback}.md`, created: true, existing: undefined };
   }
 
-  /** Parsed frontmatter of a topic file, or `undefined` when unreadable. */
+  // Parsed frontmatter of a topic file, or `undefined` when unreadable.
   async readEntryData(target) {
     try {
       const info = await this.backend.lstat(target);

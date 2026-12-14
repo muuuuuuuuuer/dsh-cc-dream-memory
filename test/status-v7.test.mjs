@@ -150,7 +150,7 @@ test('v7 status: service payload mirrors the HTTP status shape with provenance',
   assert.equal(status.state.lastDreamAt, 0);
   assert.equal('lastDreamDurationMs' in status.state, false);
   assert.equal(status.config.recallMode, 'agent');
-  assert.equal(status.config.autoExtract, false);
+  assert.equal('autoExtract' in status.config, false);
   assert.equal(status.config.subagentMemory, 'off');
   assert.equal('inbox' in status, false);
 });

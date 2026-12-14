@@ -1,10 +1,8 @@
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { readLedger } from './verification-ledger.js';
-import { openingPins } from './opening-pins.js';
+import { readPins, openingPins } from './opening-pins.js';
 import { readMetrics } from './metrics.js';
 import { warn } from './log.js';
 
-/** Neutralize closing/opening prompt-envelope tags embedded in untrusted note/rule text. */
 function escapePromptTags(text) {
   return String(text ?? '').replace(
     /<(\/?(?:system-reminder|rules|instructions|index|user-index|pinned-facts|memory-store|budget-notice|preloaded-notes|transcript)\b)/giu,
@@ -28,21 +26,7 @@ export function memoryInstructions(options = {}) {
 
 export const MEMORY_INSTRUCTIONS = memoryInstructions();
 
-/**
- * Build the stable injected text from already-read index data.
- *
- * Exported as a pure function so the `memory_status` tool can render the same
- * preview without touching the prompt cache.
- *
- * @param {{
- *   index?: {text?:string,lines?:number,bytes?:number,overflow?:boolean,
- *     maxLines?:number,maxBytes?:number,totalLines?:number,totalBytes?:number},
- *   userIndex?: {text?:string},
- *   rules?: string,
- *   rulesSource?: string,
- * }} input
- * @returns {string}
- */
+// Build the stable injected text from already-read index data.
 export function buildInjectionText(input = {}) {
   const index = input.index && typeof input.index === 'object' ? input.index : {};
   if (input.recallMode === 'off') return '';
@@ -66,7 +50,6 @@ export function buildInjectionText(input = {}) {
     '</system-reminder>'].filter(Boolean).join('\n');
 }
 
-/** Build the same filtered, ranked directories for prompt injection and its on-demand preview. */
 export async function openingDirectories(runtime, projectContext, recallMode) {
   const allowEntry = await memorySourcePolicy(runtime, projectContext).catch((error) => {
     warn('read source privacy settings', error);
@@ -77,11 +60,11 @@ export async function openingDirectories(runtime, projectContext, recallMode) {
   const user = await runtime.userContext?.(projectContext);
   // An edit may hide a pin until undo restores its exact revision. Track that subscription
   // separately from the verified facts that can appear in the prompt.
-  const savedPins = recallMode === 'agent' ? (await readLedger(projectContext.store)).pins ?? [] : [];
-  const pins = await openingPins(projectContext, user, allowEntry, savedPins);
+  const savedPins = recallMode === 'agent' ? await readPins(projectContext.store) : [];
+  const pins = (await openingPins(projectContext, user, allowEntry, savedPins)).map(({ file, text }) => ({ file, text }));
   const head = async ({ store, paths, state }, prefix = '') => {
     const { entries } = await readMetrics(paths);
-    const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads + (row.recalls ?? 0)]));
+    const usage = Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads]));
     return store.injectedIndex('project', {
       usage, allowEntry, sourceRoot, wikiCorrections: state?.snapshot?.().wikiCorrections ?? {},
       compact: recallMode === 'agent', prefix,

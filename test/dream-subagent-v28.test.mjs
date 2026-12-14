@@ -3,8 +3,7 @@ import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { eventData, mountDreamFixture, playDreamTasks, toolsEnv, waitFor } from './v10-helpers.mjs';
-import { readRunCheckpoint, readRunManifest, runDirOf } from '../src/dream-run.js';
-import { buildFocus } from '../src/dream-focus.js';
+import { readRunManifest, runDirOf } from '../src/dream-run.js';
 
 const message = (seq, role, text) => ({
   seq, type: role + '/message',
@@ -77,50 +76,19 @@ test('Dream runs a scoped standard-preset child and checks its proposed shadow d
   const pending = env.pctx.state.snapshot().dreamPending[0];
   assert.deepEqual(pending.files.map(({ file }) => file), ['project_release.md']);
   assert.ok(pending.evidence.some((item) => item.verified && item.quote === QUOTE));
-  assert.deepEqual(pending.reviewRecords.map(({ id, seq, complete }) => [id, seq, complete]), [['s1', 2, true]]);
+  assert.equal(pending.evidence[0].seq, 2);
   // The live store is untouched until the human switches.
   await assert.rejects(env.pctx.store.readEntry('project_release.md'));
 });
 
-test('dreamMaxSessions caps the sessions offered to the one child; the remainder waits for the next run', async (t) => {
+test('dreamMaxSessions selects the newest sessions for one child', async (t) => {
   const env = await setup(t, { dreamMaxSessions: 2 }, ['s1', 's2', 's3']);
   const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
   assert.equal(env.starts.length, 1);
   assert.equal(result.ready, true);
-  const records = env.pctx.state.snapshot().dreamPending[0].reviewRecords;
-  assert.deepEqual(records.map(({ id }) => id), ['s1', 's2']);
-  assert.deepEqual(offeredIn(env.starts[0]), ['s1', 's2']);
+  assert.deepEqual(offeredIn(env.starts[0]), ['s3', 's2']);
   assert.match(env.starts[0].prompt[0].text, /\bdream_read_session\b/u);
-  assert.doesNotMatch(env.starts[0].prompt[0].text, /^- s3 \|/mu);
-});
-
-test('a purely social session settles locally and later substantive activity is still reviewed', async (t) => {
-  const env = await setup(t);
-  env.events.splice(0, env.events.length, message(0, 'user', '你好！'), message(1, 'assistant', '您好。'));
-  const social = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(social.sessionsReviewed, 1);
-  assert.equal(social.sessionsRead, 0);
-  assert.equal(env.starts.length, 0);
-  assert.equal(env.pctx.state.snapshot().dreamProcessedSessions[0].seq, 1);
-  const repeated = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(repeated.sessionsOffered, 0);
-  assert.equal(env.starts.length, 0);
-  env.events.push(message(2, 'user', '谢谢，' + QUOTE));
-  await env.pctx.state.ensureSession('s1');
-  const next = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(next.ready, true);
-  assert.equal(env.starts.length, 1);
-  assert.match(env.prompts[0], /after seq 1/u);
-});
-
-test('a tool-only session with no model-visible result body settles without a child', async (t) => {
-  const env = await setup(t);
-  env.events.splice(0, env.events.length, { seq: 3, type: 'tool/result', data: { snippet: 'A raw tool result.' } });
-  const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(run.sessionsReviewed, 1);
-  assert.equal(run.sessionsRead, 0);
-  assert.equal(env.starts.length, 0);
-  assert.equal(env.pctx.state.snapshot().dreamProcessedSessions[0].seq, 3);
+  assert.doesNotMatch(env.starts[0].prompt[0].text, /^- s1 \|/mu);
 });
 
 test('Dream note lookup returns bounded candidates and can widen to note bodies or the catalog', async (t) => {
@@ -286,42 +254,6 @@ for (const invalid of ['ambiguous', 'stale']) {
   });
 }
 
-test('deferred work rotates behind unseen sessions and stays eligible without advancing its cursor', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 1 }, ['s1', 's2']);
-  const run = () => env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  for (const expected of ['s1', 's2', 's1']) {
-    assert.equal((await run()).ready, true);
-    assert.equal(offeredIn(env.starts.at(-1))[0], expected);
-    // "Discard this draft" is what defers a whole run; switchDream({ defer })
-    // now keeps the deferred change in the pending draft instead.
-    assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
-    await env.pctx.state.read();
-    assert.equal((await env.runtime.dreamCoverage(env.pctx)).counts.todo, 2);
-  }
-});
-
-test('auto Dream waits for new activity on a deferred session', async (t) => {
-  const env = await setup(t);
-  const run = (trigger) => env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger });
-  assert.equal((await run('manual')).ready, true);
-  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
-  await run('auto');
-  assert.equal(env.starts.length, 1);
-  assert.equal((await env.runtime.dreamCoverage(env.pctx)).counts.todo, 1);
-  env.events.push(message(3, 'user', 'The release rule still applies.'));
-  await env.pctx.state.ensureSession('s1');
-  assert.equal((await run('auto')).ready, true);
-  assert.equal(env.starts.length, 2);
-});
-
-test('the last unseen session does not share a batch with already deferred work', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 2 }, ['s1', 's2', 's3']);
-  await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
-  await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.deepEqual(env.prompts.map((text) => sessionOf({ prompt: [{ text }] })), ['s1', 's2', 's3']);
-});
-
 test('one short fact supplies the recall description without importing extra claims', async (t) => {
   const env = await setup(t);
   const quote = '我默认使用书面交接。';
@@ -351,19 +283,18 @@ test('a change without a valid citation comes back as an error and nothing is ap
   };
   const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
   assert.match(replies[0], /^ERROR: no change in this call was applied\.\n- project_release\.md: no valid citation/u);
-  assert.equal(run.skipReason, 'nothing-new');
-  assert.equal(run.sessionsReviewed, 1);
+  assert.equal(run.error, 'unfinished-writes');
   assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 
-test('a child that fails leaves no edit in the copy and pauses the run', async (t) => {
+test('a child failure discards the working copy', async (t) => {
   const env = await setup(t);
   env.setChild(async () => {
     return { stopReason: 'error', output: [] };
   });
   const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
-  assert.equal(result.status, 'paused');
-  assert.equal(result.resumable, true);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.error, 'subagent-error');
   assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
 
@@ -385,124 +316,8 @@ test('switch settles only the correction versions the original Dream observed', 
   assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [corrected]);
 });
 
-test('automatic note focus names the note as a suspect', async (t) => {
-  const env = await setup(t, { autoDreamEnabled: true });
-  await env.pctx.store.writeRawEntry('project_probe.md', { type: 'project', body: 'Use pnpm.' });
-  await env.pctx.state.noteCorrected('project_probe.md');
-  const focus = await buildFocus(env.pctx, env.runtime.config);
-  env.setChild(async () => ({ stopReason: 'completed', structured: { done: true, summary: 'Checked.', changes: [] } }));
-  const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', focus: focus.text });
-  assert.equal(result.sessionsReviewed, 1);
-  assert.match(env.starts[0].prompt[0].text, /Suspect notes[\s\S]*- project_probe\.md: the user corrected it since the last Dream/u);
-});
-
-test('automatic focus does not spend a session slot on an already reviewed conversation', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 2 }, ['s1']);
-  env.setChild(async () => ({ stopReason: 'completed', structured: { done: true, summary: 'Checked.', changes: [] } }));
-  assert.equal((await env.runtime.dream({ pctx: env.pctx, agent: env.parent })).sessionsReviewed, 1);
-  const query = env.host.services.sessionQuery;
-  const old = (await query.filterSessions())[0];
-  query.filterSessions = async () => [old, { header: { id: 's2', cwd: env.workspaceDir, createdAt: 2 } }];
-  const lookedUp = [];
-  const readSession = query.readSession;
-  query.readSession = (id) => {
-    if (id === 's1' || id === 's2') lookedUp.push(id);
-    return readSession(id);
-  };
-  await env.pctx.store.writeRawEntry('project_port.md', { type: 'project', body: 'Port 4000.' });
-  await env.pctx.state.noteCorrected('project_port.md');
-  const focus = await buildFocus(env.pctx, env.runtime.config);
-  const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', focus: focus.text });
-  assert.equal(result.sessionsReviewed, 1);
-  assert.match(env.prompts.at(-1), /session_id=s2,/u);
-  assert.deepEqual(lookedUp, ['s2']);
-});
-
-test('completed automatic no-op remembers only fully read notes and reopens changed inputs', async (t) => {
-  const env = await setup(t);
-  const checked = 'project_checked.md';
-  const unread = 'project_unread.md';
-  const source = path.join(env.workspaceDir, 'release.js');
-  await writeFile(source, 'export const replaced = true;');
-  await env.pctx.store.saveEntry({ name: 'checked', type: 'project', content: 'Old release convention.',
-    sources: ['release.js#oldName'] });
-  await env.pctx.store.writeRawEntry(unread, { type: 'project', body: 'An edited convention.\n'.repeat(450) });
-  await env.pctx.state.noteCorrected(unread);
-  const focus = await buildFocus(env.pctx, env.runtime.config);
-  env.setChild(async (_task, invoke) => {
-    const read = await invoke('dream_read_note', { file: checked });
-    assert.match(read, /Old release convention/u);
-    const partial = await invoke('dream_read_note', { file: unread });
-    assert.ok(partial.length <= 8_000, 'the response budget includes its header');
-    assert.ok(JSON.parse(partial.split('\n', 1)[0]).next > 0, 'the second note was only partly read');
-    return { stopReason: 'completed', structured: { done: true, summary: 'Checked.', changes: [] } };
-  });
-  const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', noSessions: true,
-    focus: focus.text, maintenance: focus.maintenance });
-  assert.equal(run.skipReason, 'nothing-new');
-
-  const state = new env.pctx.state.constructor(env.pctx.paths);
-  await state.load();
-  const refreshed = { ...env.pctx, state };
-  const targets = async () => (await buildFocus(refreshed, env.runtime.config)).files.map(({ file }) => file);
-  assert.deepEqual(await targets(), [unread]);
-  await state.noteCorrected(checked);
-  assert.ok((await targets()).includes(checked), 'a new explicit correction makes it eligible again');
-  await state._mutate((draft) => {
-    draft.correctedFiles = draft.correctedFiles.filter((file) => file !== checked);
-    delete draft.correctionVersions[checked];
-  });
-  assert.deepEqual(await targets(), [unread]);
-  await writeFile(source, 'export const changedAgain = true;');
-  assert.deepEqual(await targets(), [unread, checked], 'a cited source changing makes it eligible again');
-});
-
-test('a clipped note tool result does not settle an unchanged maintenance target', async (t) => {
-  const env = await setup(t);
-  const file = 'project_port.md';
-  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'Use port 4000 for development.' });
-  await env.pctx.state.noteCorrected(file);
-  const { text: focus, maintenance } = await buildFocus(env.pctx);
-  env.setChild(async (_task, invoke) => {
-    await invoke('dream_read_note', { file }, (content) => [{ ...content[0], text: content[0].text.slice(0, -10) }]);
-    return { stopReason: 'completed', structured: { done: true, summary: 'Checked.', changes: [] } };
-  });
-  const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', noSessions: true, focus, maintenance });
-  assert.equal(run.skipReason, 'nothing-new');
-  assert.deepEqual((await buildFocus(env.pctx)).files.map((item) => item.file), [file]);
-});
-
-test('adopting an automatic dialogue proposal does not drop corrections the child never reviewed', async (t) => {
-  const env = await setup(t);
-  const file = 'project_port.md';
-  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'Use port 4000 for development.' });
-  await env.pctx.state.noteCorrected(file);
-  const { text: focus, maintenance } = await buildFocus(env.pctx);
-  const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', focus, maintenance });
-  assert.equal(run.ready, true, run.error);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
-  assert.deepEqual((await buildFocus(env.pctx)).files.map((item) => item.file), [file]);
-});
-
-test('a completed review remembers an unchanged target even when it also proposes a dialogue edit', async (t) => {
-  const env = await setup(t);
-  const file = 'project_port.md';
-  await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'Use port 4000 for development.' });
-  await env.pctx.state.noteCorrected(file);
-  const { text: focus, maintenance } = await buildFocus(env.pctx);
-  env.setChild(async (spec, invoke) => {
-    await invoke('dream_read_note', { file });
-    return { stopReason: 'completed', structured: { done: true, summary: 'Reviewed port and release facts.',
-      changes: [{ ...NOTE, citations: [{ session_id: sessionOf(spec), seq: 2, quote: QUOTE }] }] } };
-  });
-  const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, trigger: 'auto', focus, maintenance });
-  assert.equal(run.ready, true, run.error);
-  assert.deepEqual((await buildFocus(env.pctx)).files, []);
-  assert.deepEqual(env.pctx.state.snapshot().correctedFiles, [file]);
-});
-
 test('a citation to a session that was not offered or a quote that is not there rejects the whole call', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 1 }, ['s1', 's2']);
+  const env = await setup(t, { dreamMaxSessions: 1 }, ['s2', 's1']);
   env.host.services.subagents.startActivation = async (spec) => {
     const invoke = mountDreamFixture(env.host, spec);
     const result = (async () => {
@@ -524,36 +339,6 @@ test('a citation to a session that was not offered or a quote that is not there 
   assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].origins, { 'project_release.md': ['s1'] });
 });
 
-test('resume publishes the last checkpoint without starting a notes-only child', async (t) => {
-  const env = await setup(t);
-  const start = env.host.services.subagents.startActivation;
-  env.host.services.subagents.startActivation = async (spec) => {
-    const activation = await start(spec);
-    return { ...activation, result: activation.result.then(() => ({ stopReason: 'error' })) };
-  };
-  const paused = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(paused.status, 'paused');
-  delete env.host.services.subagents;
-  const resumed = await env.runtime.dream({ pctx: env.pctx, resume: true, runId: paused.runId });
-  assert.equal(env.starts.length, 1);
-  assert.equal(resumed.ready, true, resumed.error);
-  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].reviewRecords.map(({ id }) => id), ['s1']);
-});
-
-test('lowering the next batch limit does not drop frozen tasks on resume', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 3 }, ['s1', 's2', 's3']);
-  env.setChild(async (spec) => sessionOf(spec) === 's1'
-    ? { stopReason: 'completed', structured: { done: true, summary: 'checked', changes: [] } }
-    : { stopReason: 'error' });
-  const paused = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal(paused.status, 'paused');
-  env.runtime.baseConfig = { ...env.config, dreamMaxSessions: 1 };
-  env.setChild(async () => ({ stopReason: 'completed', structured: { done: true, summary: 'checked', changes: [] } }));
-  const resumed = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, resume: true, runId: paused.runId });
-  assert.equal(resumed.sessionsReviewed, 3, resumed.error);
-  assert.equal(env.starts.length, 2);
-});
-
 test('without a live conversation to parent the children, Dream skips and says why', async (t) => {
   const env = await setup(t);
   env.pctx.agent = undefined;
@@ -567,18 +352,6 @@ test('without the host subagent service, Dream skips and says why', async (t) =>
   delete env.host.services.subagents;
   const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
   assert.equal(result.skipReason, 'subagent-unavailable');
-});
-
-test('dreamYieldToSubagents waits for the user subagents, then runs to the end', async (t) => {
-  const env = await setup(t, { dreamYieldToSubagents: true });
-  env.host.emit('subagent/start', { runId: 'u1', id: 'user-child' });
-  const run = await env.runtime.startDream(env.pctx, { agent: env.parent, force: true });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(env.starts.length, 0);
-  env.host.emit('subagent/end', { runId: 'u1', id: 'user-child' });
-  const result = await run.done;
-  assert.equal(env.starts.length, 1);
-  assert.equal(result.ready, true);
 });
 
 test('without the yield option Dream starts at once and retries when the host is at capacity', async (t) => {
@@ -632,69 +405,6 @@ test('session pages carry seq numbers and labels, omit credentials and leave no 
   assert.ok(!text.includes(secret));
   const runId = env.pctx.state.snapshot().dreamPending[0].runId;
   await assert.rejects(access(path.join(env.pctx.paths.dreamsDir, runId, 'tasks')), { code: 'ENOENT' });
-});
-
-test('the task list shows, per workspace, which conversations Dream reviewed and which not yet', async (t) => {
-  const env = await setup(t, { dreamMaxSessions: 1 }, ['s1', 's2', 's3']);
-  const before = await env.runtime.dreamCoverage(env.pctx);
-  assert.deepEqual(before.sessions.map(({ status }) => status), ['todo', 'todo', 'todo']);
-  await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
-  const pending = await env.runtime.dreamCoverage(env.pctx);
-  const reviewed = offeredIn(env.starts[0])[0];
-  assert.equal(pending.sessions.find(({ id }) => id === reviewed).status, 'review');
-  assert.equal(pending.counts.todo, 2);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
-  const after = await env.runtime.dreamCoverage(env.pctx);
-  assert.equal(after.sessions.find(({ id }) => id === reviewed).status, 'done');
-  assert.equal(after.counts.done, 1);
-  // A conversation of another workspace is not listed.
-  env.host.services.sessionQuery.filterSessions = async () => [
-    { header: { id: 's1', cwd: env.workspaceDir } },
-    { header: { id: 'elsewhere', cwd: path.join(env.tmp, 'other-workspace') } },
-  ];
-  assert.deepEqual((await env.runtime.dreamCoverage(env.pctx)).sessions.map(({ id }) => id), ['s1']);
-  const status = await env.mods.status.createStatusService(env.runtime).status(env.pctx);
-  assert.equal(status.dreamTasks.total, 1);
-});
-
-test('task rows carry the host session title when it has one', async (t) => {
-  const env = await setup(t, {}, ['s1', 's2']);
-  env.host.services.sessionQuery.readTitleSnapshots = async (ids) => ids.map((id) => (id === 's1'
-    ? { status: 'fulfilled', value: { session: { id }, title: { title: 'Release command question' } } }
-    : { status: 'fulfilled', value: { session: { id } } }));
-  const { sessions } = await env.runtime.dreamCoverage(env.pctx);
-  assert.equal(sessions.find(({ id }) => id === 's1').title, 'Release command question');
-  assert.equal(sessions.find(({ id }) => id === 's2').title, '');
-});
-
-test('a partial switch settles the session whose changes went live and holds the one deferred', async (t) => {
-  const env = await setup(t, {}, ['s1', 's2']);
-  env.setChild(async (spec) => {
-    const session = sessionOf(spec);
-    if (session === 's1') {
-      return { stopReason: 'completed', output: [], structured: { done: true, summary: 'release', changes: [
-        { ...NOTE, citations: [{ session_id: 's1', seq: 2, quote: QUOTE }] },
-      ] } };
-    }
-    const style = { op: 'write', file: 'feedback_style.md', name: 'Style', type: 'feedback', body: 'Answer directly.',
-      citations: [{ session_id: 's2', seq: 2, quote: QUOTE }] };
-    return { stopReason: 'completed', output: [], structured: { done: true, summary: 'style', changes: [style] } };
-  });
-  const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
-  assert.equal(result.ready, true);
-  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].origins, { 'project_release.md': ['s1'], 'feedback_style.md': ['s2'] });
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, defer: ['feedback_style.md'] })).ok, true);
-  assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id), ['s1']);
-  const { sessions } = await env.runtime.dreamCoverage(env.pctx);
-  // The deferred change stays in the pending draft, so its session is still
-  // under review rather than back in the queue.
-  assert.deepEqual(sessions.map(({ id, status }) => [id, status]).sort(), [['s1', 'done'], ['s2', 'review']]);
-  assert.deepEqual(env.pctx.state.snapshot().dreamPending[0].files.map(({ file }) => file), ['feedback_style.md']);
-  // Discarding the draft is what releases the session for another Dream.
-  assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
-  await env.pctx.state.read();
-  const after = await env.runtime.dreamCoverage(env.pctx);
-  assert.deepEqual(after.sessions.map(({ id, status }) => [id, status]).sort(), [['s1', 'done'], ['s2', 'todo']]);
 });
 
 for (const userMemory of ['global', 'project']) {
@@ -762,8 +472,8 @@ test('conversations started in a git-ignored folder of the project are not Dream
     { header: { id: 'docs', cwd: docs } },
     { header: { id: 'eval', cwd: scratch } },
   ];
-  const { sessions } = await env.runtime.dreamCoverage(env.pctx);
-  assert.deepEqual(sessions.map(({ id }) => id).sort(), ['docs', 'root']);
+  await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
+  assert.deepEqual(offeredIn(env.starts[0]).sort(), ['docs', 'root']);
 });
 
 test('a note named with its type prefix keeps one prefix', async (t) => {
@@ -781,33 +491,4 @@ test('a child that fails keeps its raw error in the run record and the status', 
   assert.equal(env.starts.length, 1, 'only MALFORMED_RESPONSE is tried again');
   const status = await env.runtime.dreamStatus?.({ pctx: env.pctx, runId: result.runId });
   if (status) assert.equal(status.errorDetail?.message, result.errorDetail.message);
-});
-
-test('MALFORMED_RESPONSE is tried once more with a one-note-per-call hint', async (t) => {
-  const env = await setup(t);
-  let calls = 0;
-  env.setChild(async (_, invoke) => {
-    calls += 1;
-    if (calls === 2) assert.match(await invoke('dream_submit', { changes: [NOTE, NOTE], done: false }), /Nothing was applied/u);
-    return calls === 1
-      ? { stopReason: 'error', output: [], diagnostic: 'MALFORMED_RESPONSE: DeepSeek Messages stream: tool input is invalid JSON' }
-      : { stopReason: 'completed', structured: { finished: true } };
-  });
-  const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
-  assert.equal(env.starts.length, 2);
-  assert.notEqual(result.status, 'paused', result.error);
-  assert.doesNotMatch(env.starts[0].prompt[0].text, /previous attempt of this run/u);
-  assert.match(env.starts[1].prompt[0].text, /previous attempt of this run stopped/u);
-  const manifest = await readRunManifest(runDirOf(env.pctx.paths, result.runId));
-  assert.equal(manifest.retryReason, 'MALFORMED_RESPONSE');
-  assert.equal(manifest.errorDetail, undefined);
-});
-
-test('a second MALFORMED_RESPONSE pauses the run instead of trying a third time', async (t) => {
-  const env = await setup(t);
-  env.setChild(async () => ({ stopReason: 'error', output: [], diagnostic: 'MALFORMED_RESPONSE: tool input is invalid JSON' }));
-  const result = await env.runtime.dream({ pctx: env.pctx, agent: env.parent, force: true });
-  assert.equal(env.starts.length, 2);
-  assert.equal(result.status, 'paused');
-  assert.equal(result.errorDetail.code, 'MALFORMED_RESPONSE');
 });

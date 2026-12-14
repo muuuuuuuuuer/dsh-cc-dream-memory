@@ -11,7 +11,7 @@ import { DEFAULTS, TUNING, resolveConfig } from '../src/config.js';
 import { PLUGIN_ROOT } from './helpers.mjs';
 
 const PUBLIC_KEYS = [
-  'autoDreamEnabled', 'autoExtract', 'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider',
+  'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider',
   'enabled', 'memoryRoot', 'projectId', 'recallMode',
   'subagentMemory', 'userMemory',
 ];
@@ -52,10 +52,8 @@ test('a profile cannot set internal tuning or removed keys', () => {
 
 test('tuning sets internal values, clamped like before', () => {
   const tuned = resolveConfig({}, { tuning: { minHours: 0, tools: false, indexMaxLines: 12.9, recallTimeoutMs: 1, autoRecallMaxFiles: 99, minSessions: 'x' } });
-  assert.equal(tuned.minHours, 0);
   assert.equal(tuned.tools, false);
   assert.equal(tuned.indexMaxLines, 12);
-  assert.equal(tuned.minSessions, TUNING.minSessions);
   assert.equal(resolveConfig({}, { tuning: { enabled: false } }).enabled, true, 'tuning does not set public keys');
 });
 

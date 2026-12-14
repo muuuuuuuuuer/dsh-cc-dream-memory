@@ -3,12 +3,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * Files that together decide what this install actually runs: the manifest, the
- * entry point, the panel bundle and the modules the panel's contract depends on.
- * A client can compare its own `uiApi` and this id with the Host's answer to see
- * whether the page and the backend came from the same package.
- */
 const BUILD_FILES = [
   'package.json',
   'index.js',
@@ -50,7 +44,6 @@ try {
   packageVersion = '';
 }
 
-/** Identity of the code this process loaded, plus the directory it came from. */
 export function buildIdentity() {
   return {
     id: buildId,

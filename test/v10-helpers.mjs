@@ -43,7 +43,7 @@ export function modules() {
       runtime: await loadModule('../src/runtime.js', { requireExports: ['MemoryRuntime'] }),
       meta: await loadModule('../src/meta.js', { requireExports: ['VERSION'] }),
       metrics: await loadModule('../src/metrics.js', {
-        requireExports: ['readMetrics', 'recordRead', 'recordRecall'],
+        requireExports: ['readMetrics', 'recordRead'],
       }),
       status: await loadModule('../src/status.js', { requireExports: ['createStatusService'] }),
       http: await loadModule('../src/http.js', { requireExports: ['createHttpHandler', 'API_PREFIX'] }),
@@ -51,7 +51,7 @@ export function modules() {
       commands: await loadModule('../src/commands.js', { requireExports: ['registerCommands'] }),
       inject: await loadModule('../src/inject.js', { requireExports: ['registerInjection'] }),
       policy: await loadModule('../src/policy.js', {
-        requireExports: ['POLICY_DEFAULTS', 'textSimilarity', 'entrySimilarity', 'detectConflict', 'evaluateWrite'],
+        requireExports: ['POLICY_DEFAULTS', 'textSimilarity', 'entrySimilarity', 'similarEntries'],
       }),
     }))();
   }
@@ -171,7 +171,9 @@ export async function playDreamTasks(host, spec, invoke, playTask) {
     const result = await playTask({ ...spec, prompt: [{ type: 'text', text }] }, invoke);
     if (result.stopReason !== 'completed' || !result.structured) return result;
     if (id && result.structured.done) await read(id, true);
-    host.dreamSubmitReply = await invoke('dream_submit', { changes: result.structured.changes, done: false });
+    for (const change of result.structured.changes) {
+      host.dreamSubmitReply = await invoke('dream_submit', { changes: [change], done: false });
+    }
   }
   host.dreamSubmitReply = await invoke('dream_submit', { changes: [], done: true });
   return { stopReason: 'completed', output: [], structured: { finished: true } };

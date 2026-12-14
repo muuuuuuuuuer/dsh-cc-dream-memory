@@ -55,13 +55,9 @@ test('P0: resolveConfig unwraps Schemastery .volatile() getter wrappers cleanly'
   const cfg = testConfig({
     enabled: volatile(false),
     autoMemoryEnabled: volatile(false),
-    autoDreamEnabled: volatile(true),
-    autoExtract: volatile(false),
   });
   assert.equal(cfg.enabled, false);
   assert.equal(cfg.autoMemoryEnabled, false);
-  assert.equal(cfg.autoDreamEnabled, true);
-  assert.equal(cfg.autoExtract, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -181,29 +177,23 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
       if (fail) throw new Error('read-only config');
       const next = updater({ enabled: true });
       edits.push(next);
-      dream = next.autoDreamEnabled;
+      dream = next.autoMemoryEnabled;
       mode = next.recallMode;
     },
   } : undefined };
-  const rawConfig = { memoryRoot: dir, autoDreamEnabled: { get: () => dream }, recallMode: { get: () => mode } };
+  const rawConfig = { memoryRoot: dir, autoMemoryEnabled: { get: () => dream }, recallMode: { get: () => mode } };
   const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
 
-  await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false, recallMode: 'model' });
-  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true, recallMode: 'agent' }]);
-  assert.equal(runtime.config.recallMode, 'agent');
+  await runtime.setOverrides({ autoMemoryEnabled: true, recallMode: 'off' });
+  assert.deepEqual(edits, [{ enabled: true, autoMemoryEnabled: true, recallMode: 'off' }]);
+  assert.equal(runtime.config.recallMode, 'off');
   assert.equal(runtime.overrides().recallMode, undefined);
-  assert.equal(runtime.config.autoDreamEnabled, true);
-  assert.equal(runtime.config.autoExtract, false);
-
-  // A legacy-only setting must not remount the host row through ConfigEditor.
-  await runtime.setOverrides({ autoExtract: true });
-  assert.equal(edits.length, 1);
-  assert.equal(runtime.config.autoExtract, true);
+  assert.equal(runtime.config.autoMemoryEnabled, true);
 
   fail = true;
-  await assert.rejects(runtime.setOverrides({ autoDreamEnabled: false }), /read-only config/);
-  assert.equal(runtime.config.autoDreamEnabled, true);
-  assert.equal(runtime.overrides().autoDreamEnabled, undefined);
+  await assert.rejects(runtime.setOverrides({ autoMemoryEnabled: false }), /read-only config/);
+  assert.equal(runtime.config.autoMemoryEnabled, true);
+  assert.equal(runtime.overrides().autoMemoryEnabled, undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -222,7 +212,7 @@ test('P2: GET /api/cc-memory/status?view=global works with 0 loaded projects and
   assert.equal(json.ok, true);
   assert.equal(json.projectCount, 0);
   assert.equal(json.config.enabled, false);
-  assert.equal(typeof json.config.autoExtract, 'boolean');
+  assert.equal('autoExtract' in json.config, false);
 });
 
 test('P2: client.js registers tool.call.toolview for all 4 memory tools, settings.plugins.tab, chip openView, and chip-bus', async () => {
@@ -423,24 +413,24 @@ test('Bug B regression: live Schemastery .volatile() updates take effect without
   const rawConfig = {
     memoryRoot: dir,
     enabled: { get: () => enabledFlag },
-    autoDreamEnabled: { get: () => dreamFlag },
+    autoMemoryEnabled: { get: () => dreamFlag },
   };
   const runtime = new MemoryRuntime(null, testConfig(rawConfig), { rawConfig });
-  assert.equal(runtime.config.autoDreamEnabled, false);
+  assert.equal(runtime.config.autoMemoryEnabled, false);
   assert.equal(runtime.config.enabled, true);
 
   // Persist an older override in .plugin-state.json.
-  await runtime.setOverrides({ autoDreamEnabled: false });
-  assert.equal(runtime.config.autoDreamEnabled, false);
+  await runtime.setOverrides({ autoMemoryEnabled: false });
+  assert.equal(runtime.config.autoMemoryEnabled, false);
 
   // Host mutates .volatile() externally without reloading the plugin.
   dreamFlag = true;
   enabledFlag = false;
-  assert.equal(runtime.config.autoDreamEnabled, true, 'live volatile edit must supersede older .plugin-state.json');
+  assert.equal(runtime.config.autoMemoryEnabled, true, 'live volatile edit must supersede older .plugin-state.json');
   assert.equal(runtime.config.enabled, false, 'live volatile edit must take effect without plugin reload');
 
   // A subsequent explicit Web UI toggle still overrides cleanly.
-  await runtime.setOverrides({ autoDreamEnabled: false, enabled: true });
-  assert.equal(runtime.config.autoDreamEnabled, false);
+  await runtime.setOverrides({ autoMemoryEnabled: false, enabled: true });
+  assert.equal(runtime.config.autoMemoryEnabled, false);
   assert.equal(runtime.config.enabled, true);
 });

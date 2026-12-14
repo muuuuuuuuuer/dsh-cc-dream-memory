@@ -1,5 +1,3 @@
-/** Owns directory and Wiki indexes, read paths, search and consistency checks. */
-
 import path from 'node:path';
 import { normalizeNewlines, parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, isCurrentPage, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
@@ -32,9 +30,6 @@ export class IndexCatalog {
   // Index helpers
   // ---------------------------------------------------------------------------
 
-  /**
-   * Measure index text against the configured index budget.
-   */
   _budget(text) {
     const lines = countLines(text);
     const bytes = byteLength(text);
@@ -61,29 +56,23 @@ export class IndexCatalog {
     return budget;
   }
 
-  /** Write one index file (caller already holds the write lock). */
+  // Write one index file (caller already holds the write lock).
   async _writeIndexLocked(scope, text) {
     const indexFile = this.backend.indexFile(scope);
     await this.backend.atomicWrite(indexFile, text);
     return this._budget(text, scope);
   }
 
-  /** Reads + recalls per file: the use that ranks wiki pages in MEMORY.md. Best effort. */
   async _usageByFile() {
     try {
       const { entries } = await readMetrics(this.backend.paths);
-      return Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, (row.reads ?? 0) + (row.recalls ?? 0)]));
+      return Object.fromEntries(Object.entries(entries).map(([file, row]) => [file, row.reads]));
     } catch {
       return {};
     }
   }
 
-  /**
-   * Regenerate `wiki_index.md` from the current pages on disk, or remove it when
-   * there are none, and return the MEMORY.md lines of the wiki: the listed pages,
-   * then the index line. The caller holds the write lock.
-   * @returns {Promise<string[]>}
-   */
+  // Regenerate `wiki_index.md` from the current pages on disk, or remove it when there are none, and return the MEMORY.md lines of the wiki: the listed pages, then the index line.
   async _syncWikiIndexFile() {
     const pages = [];
     for (const meta of (await this.notes.listEntries('project')).filter(({ file }) => isWikiFile(file))) {
@@ -111,7 +100,6 @@ export class IndexCatalog {
     return [...listed.map((meta) => indexLine(meta)), `- [Wiki index](${WIKI_INDEX_FILE}) — ${pages.length} pages by topic`];
   }
 
-  /** Rewrite `wiki_index.md` and the wiki lines of MEMORY.md; every other line stays where it is. */
   async _syncWiki(scope) {
     const wikiLines = await this._syncWikiIndexFile();
     const rest = splitLines((await this.backend.readText(this.backend.indexFile(scope))) ?? '')
@@ -120,15 +108,12 @@ export class IndexCatalog {
     return this._writeIndexLocked(scope, lines.length > 0 ? `${lines.join('\n')}\n` : '');
   }
 
-  /**
-   * Bring `wiki_index.md` in line with the pages on disk without touching MEMORY.md
-   * (a switch that rolled back restores MEMORY.md byte for byte).
-   */
+  // Bring `wiki_index.md` in line with the pages on disk without touching MEMORY.md (a switch that rolled back restores MEMORY.md byte for byte).
   syncWikiIndexFile() {
     return this.backend.run(async () => { await this._syncWikiIndexFile(); });
   }
 
-  /** Insert or replace the index line of one entry (caller holds the lock). */
+  // Insert or replace the index line of one entry (caller holds the lock).
   async upsertIndexLine(scope, meta) {
     // Wiki lines are host-managed: MEMORY.md lists a few pages, not every one.
     if (isWikiFile(meta.file)) return this._syncWiki(scope);
@@ -157,7 +142,7 @@ export class IndexCatalog {
     return this._writeIndexLocked(scope, text);
   }
 
-  /** Remove the index line of one entry (caller holds the lock). */
+  // Remove the index line of one entry (caller holds the lock).
   async removeIndexLine(scope, file) {
     if (isWikiFile(file)) return this._syncWiki(scope);
     const indexFile = this.backend.indexFile(scope);
@@ -171,11 +156,7 @@ export class IndexCatalog {
   // Lifecycle
   // ---------------------------------------------------------------------------
 
-  /**
-   * Create the memory directory and an empty `MEMORY.md` when needed.
-   * Idempotent; the runtime calls this whenever it resolves a project.
-   * @returns {Promise<void>}
-   */
+  // Create the memory directory and an empty `MEMORY.md` when needed.
   ensure() {
     if (this._ensured === null) {
       this._ensured = this.backend.run(async () => {
@@ -195,28 +176,14 @@ export class IndexCatalog {
   // Reads
   // ---------------------------------------------------------------------------
 
-  /**
-   * Raw index text of one scope (`''` when the file or scope is absent).
-   * @param {'project'} [scope]
-   * @returns {Promise<string>}
-   */
+  // Raw index text of one scope (`''` when the file or scope is absent).
   async indexText(scope = 'project') {
     await this.backend.recoverBeforeRead();
     normalizeScope(scope);
     return (await this.backend.readText(this.backend.indexFile())) ?? '';
   }
 
-  /**
-   * The index head that the prompt receives: the first `maxLines` lines and the
-   * first `maxBytes` bytes, whichever is smaller.
-   *
-   * The optional second argument overrides the index budget. `usage` (file name
-   * -> use count) keeps the most used entries first when the index overflows.
-   * @param {'project'} [scope]
-   * @param {{maxLines?:number, maxBytes?:number, compact?:boolean}} [budget]
-   * @returns {Promise<{text:string,lines:number,bytes:number,truncated:boolean,
-   *   overflow:boolean,maxLines:number,maxBytes:number}>}
-   */
+  // The index head that the prompt receives: the first `maxLines` lines and the first `maxBytes` bytes, whichever is smaller.
   async injectedIndex(scope = 'project', budget = {}) {
     const normalized = normalizeScope(scope);
     const limits = budget && typeof budget === 'object' && !Array.isArray(budget) ? budget : {};
@@ -280,10 +247,7 @@ export class IndexCatalog {
     return buildIndexHead(text, maxLines, maxBytes, limits.usage, modified);
   }
 
-  /**
-   * A changed source needs review unless the conditions still match and every
-   * quoted sentence remains in the current text. History does not count.
-   */
+  // A changed source needs review unless the conditions still match and every quoted sentence remains in the current text.
   async wikiModifiedSources(cited, citedVersions, knownHashes, citedQuotes, page) {
     const expected = Array.isArray(citedVersions) ? parseSourceVersions(citedVersions) : (citedVersions ?? {});
     const entries = Object.entries(expected);
@@ -321,7 +285,7 @@ export class IndexCatalog {
     return modified;
   }
 
-  /** How many of the page's quotes from `file` the note no longer contains; -1 when the page stores none for it. */
+  // How many of the page's quotes from `file` the note no longer contains; -1 when the page stores none for it.
   async wikiMissingQuotes(file, citedQuotes) {
     const quotes = (citedQuotes ?? []).flatMap((item) => {
       const eq = String(item).indexOf('=');
@@ -355,7 +319,6 @@ export class IndexCatalog {
     });
   }
 
-  /** `frontmatter` is a note's parsed frontmatter; use `sourceFieldsOf` for a list item. */
   async checkEntrySources(frontmatter, { sourceRoot = this.backend.paths.workspaceRoot || this.backend.paths.projectRoot, wikiCorrections, page } = {}) {
     const data = frontmatter;
     const files = await checkSources(sourceRoot, data.sources, { expectedVersions: data.source_versions });
@@ -366,13 +329,7 @@ export class IndexCatalog {
       && await this.wikiNeedsReview(data.cited, wikiCorrections, undefined, undefined, { sourceRoot }));
     return { files, wiki, modifiedCited, needsReview: wiki || sourcesNeedingReview(files).length > 0 };
   }
-  /**
-   * Replace one scope's index file with the supplied text.
-   * Over-budget text is still written; the returned budget carries the warning.
-   * @param {string} text
-   * @param {'project'} [scope]
-   * @returns {Promise<object>} IndexBudget
-   */
+  // Replace one scope's index file with the supplied text.
   writeIndex(text, scope = 'project') {
     return this.backend.run(async () => {
       const normalized = normalizeScope(scope);
@@ -386,20 +343,7 @@ export class IndexCatalog {
   // Index consistency (audit / reconcile)
   // ---------------------------------------------------------------------------
 
-  /**
-   * Compare the on-disk topic files with the index.
-   *
-   * - `missing`: topic files that exist but have no `](file)` index line;
-   * - `dangling`: index entries whose topic file no longer exists.
-   *
-   * Link targets that are not plain `.md` file names (headings, external URLs
-   * in a hand-written index) are ignored instead of being reported as dangling.
-   *
-   * @param {'project'} [scope]
-   * @param {{entries?:object[]}} [options] Entries already loaded for the same scope.
-   * @returns {Promise<{files:string[],missing:Array<{file:string,name:string,
-   *   description:string,type:string}>,dangling:string[]}>}
-   */
+  // Compare the on-disk topic files with the index.
   async auditIndex(scope = 'project', { entries } = {}) {
     const normalized = normalizeScope(scope);
     const listed = entries ?? await this.notes.listEntries(normalized);
@@ -435,13 +379,7 @@ export class IndexCatalog {
     return this.reconcileIndex(normalizeScope(scope));
   }
 
-  /**
-   * Repair the index: keep lines whose topic file still exists (in their
-   * current order), drop dangling entries and append a canonical index line for
-   * every missing topic file (ordered by the file `modified` timestamp).
-   * @param {'project'} [scope]
-   * @returns {Promise<{appended:string[],removed:string[]}>}
-   */
+  // Repair the index: keep lines whose topic file still exists (in their current order), drop dangling entries and append a canonical index line for every missing topic file (ordered by the file `modified` timestamp).
   reconcileIndex(scope = 'project') {
     return this.backend.run(async () => {
       const normalized = normalizeScope(scope);
@@ -571,21 +509,7 @@ export class IndexCatalog {
   // Search and status
   // ---------------------------------------------------------------------------
 
-  /**
-   * Ranked keyword search across one scope's memory files (v10).
-   *
-   * Score whole terms across the name, description, body and filename, with
-   * bonuses for query coverage, phrases and complete identifiers. Recency
-   * breaks close ties. Only the requested page needs body snippets.
-   *
-   * @param {string} query
-   * @param {{scope?:'project',limit?:number,offset?:number,type?:string,currentOnly?:boolean}} [options]
-   *   `currentOnly` scores and snippets only the current content, leaving
-   *   superseded values out (automatic recall); explicit search keeps them.
-   * @returns {Promise<Array<{file:string,name:string,description:string,type:string,
-   *   modified:string,score:number,recency:number,snippets:string[],
-   *   via:string,created:string}>>}
-   */
+  // Ranked keyword search across one scope's memory files (v10).
   async search(query, options = {}) {
     return (await this.searchPage(query, options)).items;
   }
@@ -649,11 +573,6 @@ export class IndexCatalog {
     return { items, total: hits.length };
   }
 
-  /**
-   * Full status of one scope, for the `memory_status` tool and `/memory json`.
-   * @param {'project'} [scope]
-   * @returns {Promise<{dir:string,indexFile:string,index:object,entries:object[]}>}
-   */
   async status(scope = 'project') {
     const normalized = normalizeScope(scope);
     const dir = this.backend.scopeDir(normalized);
@@ -670,10 +589,6 @@ export class IndexCatalog {
     };
   }
 
-  /**
-   * Number of soft-deleted memory files under `trashRoot`.
-   * @returns {Promise<number>}
-   */
   async countTrash() {
     const root = this.backend.trashRoot;
     let names;

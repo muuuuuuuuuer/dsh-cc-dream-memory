@@ -1,4 +1,4 @@
-/** Common response shaping, scope checks and errors for panel and command handlers. */
+// Common response shaping, scope checks and errors for panel and command handlers.
 
 export function coded(code, message) {
   const error = new Error(message);
@@ -23,7 +23,6 @@ export function pick(source, fields) {
   return out;
 }
 
-/** Convert any result into lossless JSON. */
 export function lossless(value) {
   try {
     const text = JSON.stringify(value ?? null);

@@ -158,11 +158,3 @@ test('agent with nothing to change leaves no pending shadow', async (t) => {
   assert.equal(result.skipReason, 'nothing-new');
   assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });
-
-test('estimate reports workload without an enforcement limit', async (t) => {
-  const env = await dreamEnv(t);
-  const estimate = await env.runtime.estimateDream(env.pctx);
-  assert.equal(estimate.rough, true);
-  assert.ok(Number.isFinite(estimate.estimatedTokens));
-  assert.equal(estimate.limit, undefined);
-});

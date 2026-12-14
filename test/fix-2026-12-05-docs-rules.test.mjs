@@ -6,25 +6,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { MEMORY_INSTRUCTIONS } from '../src/inject.js';
-import { MEMORY_SELECTION } from '../src/rules.js';
 
 const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-
-test('the main agent checks original fixes and receipts while the extractor stays scoped', () => {
-  assert.match(MEMORY_INSTRUCTIONS, /For past fixes/u);
-  assert.match(MEMORY_INSTRUCTIONS, /Report the command, exit and source/u);
-  assert.match(MEMORY_INSTRUCTIONS, /Say when proof is missing/u);
-  assert.match(MEMORY_INSTRUCTIONS, /A suggestion is not an execution/u);
-  // The extractor may cite only the user's words and leaves troubleshooting lessons to Dream.
-  assert.doesNotMatch(MEMORY_SELECTION, /After a fix is verified/u);
-  assert.doesNotMatch(read('src/auto-extract.js'), /VERIFIED_FIX_RULE/u);
-});
 
 test('README says what remembers the fix that worked and what needs Dream', () => {
   const readme = read('README.md');
   const answer = readme.slice(readme.indexOf('**What remembers'), readme.indexOf('## Try your first recall'));
   assert.match(answer, /`memory_save`/u);
-  assert.match(answer, /autoDreamEnabled/u);
+  assert.doesNotMatch(answer, /autoDreamEnabled/u);
   assert.match(answer, /Dream is separate and off unless you start it/u);
 });
 
@@ -44,11 +33,11 @@ test('ARCHITECTURE.md no longer states what the code contradicts', () => {
   assert.doesNotMatch(doc, /\| `ctx\.llm\.stream` \| 单元分析/u);
   assert.ok(doc.includes('`package.json` **' + JSON.parse(read('package.json')).version + '**'));
   assert.match(doc, /不再降级为无锁运行/u);
-  for (const topic of ['`.session-flags.json`', 'off 仅保留工具', '`recheckSources`', '`user-layer--<file>`', 'stateRecovery']) {
+  for (const topic of ['`.session-flags.json`', '`recallMode`', '`recheckSources`', '`user/<file>`', 'stateRecovery']) {
     assert.ok(doc.includes(topic), `documented: ${topic}`);
   }
   // The removed Knowledge Wiki is history; the doc says where Wiki lives now.
-  assert.match(doc, /Wiki 以另一种形态回到了插件里/u);
+  assert.match(doc, /wiki_index\.md/u);
   // The package version in the doc matches package.json.
   const { version } = JSON.parse(read('package.json'));
   assert.ok(doc.includes(`**${version}**`));

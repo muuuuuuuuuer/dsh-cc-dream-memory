@@ -331,7 +331,7 @@ test('client: refreshing a stale edit preserves its baseline until the user revi
 });
 
 /** Reach the real Dream tab through its registered view and injected backend. */
-async function dreamTabHarness({ estimate, localeActive = 'en', estimateError = false, pending = null, dreamRuns } = {}) {
+async function dreamTabHarness({ localeActive = 'en', pending = null, dreamRuns } = {}) {
   const actions = [];
   const bodies = [];
   const payload = makeStatusPayload({
@@ -351,11 +351,6 @@ async function dreamTabHarness({ estimate, localeActive = 'en', estimateError = 
       const body = JSON.parse(options.body);
       actions.push(body.action);
       bodies.push(body);
-      if (body.action === 'estimate') {
-        if (estimateError) return { ok: false, status: 503, json: async () => ({ ok: false, error: 'estimate-unavailable' }) };
-        const result = await estimate;
-        return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
-      }
       if (body.action === 'start') return { ok: true, status: 200, json: async () => ({ ok: true, result: { started: true, runId: 'run-1', status: 'running' } }) };
       if (body.action === 'switch') return { ok: true, status: 200, json: async () => ({ ok: true, result: { ok: true, backupDir: '/tmp/backup', counts: { added: 0, changed: 1, removed: 0 } } }) };
       return { ok: true, status: 200, json: async () => ({ ok: true, result: { ok: true } }) };
@@ -395,50 +390,13 @@ function internalsOrSkip(t, client) {
 
 const REQUIRED_INTERNALS = ['normalizeStatus', 'normalizeFile', 'createBackend', 'renderMarkdown', 'renderInline'];
 
-test('client: Dream estimates first, then starts the run the user saw', async () => {
-  let resolveEstimate;
-  const estimate = new Promise((resolve) => { resolveEstimate = resolve; });
-  const ui = await dreamTabHarness({ estimate });
-  const start = findNode(ui.render().tree, (node) => node.type === 'button' && collectText(node) === 'Estimate the run');
-  assert.ok(start, 'the dream tab offers a read-only estimate');
-  const pending = start.props.onClick();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(ui.actions, ['estimate'], 'the first action must be read-only estimation');
-  resolveEstimate({
-    estimatedTokens: 12345, inputChars: 48000, limit: 20000, rough: true,
-  });
-  await pending;
-  await new Promise((resolve) => setImmediate(resolve));
-  const { tree } = ui.render();
-  const text = collectText(tree);
-  assert.match(text, /12[,.]?345/);
-  assert.doesNotMatch(text, /20[,.]?000|token budget/i);
-  assert.match(text, /input/i);
-  const confirmation = findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Start the dream run');
-  assert.ok(confirmation, 'the estimate unlocks the paid action');
-  await confirmation.props.onClick();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(ui.actions, ['estimate', 'start'], 'showing the estimate must not run Dream on its own');
-  assert.equal(ui.bodies[1].inputId, undefined, 'the agent path takes no pinned range');
-  assert.equal(ui.bodies[1].inputRanges, undefined);
-  assert.equal(ui.actions.includes('preview'), false, 'a dream no longer produces a per-operation plan');
+test('client: manual Dream starts once on click', async () => {
+  const ui = await dreamTabHarness({});
+  const start = findNode(ui.render().tree, node => node.type === 'button' && node.props.onClick?.name === 'startDream');
+  assert.deepEqual(ui.actions, []);
+  await start.props.onClick();
+  assert.deepEqual(ui.actions, ['start']);
 });
-
-test('client: a failed or malformed estimate leaves Dream unstarted with a visible retry path', async (t) => {
-  for (const options of [{ estimateError: true }, { estimate: {} }]) {
-    await t.test(JSON.stringify(options), async () => {
-      const ui = await dreamTabHarness(options);
-      const start = findNode(ui.render().tree, (node) => node.type === 'button' && collectText(node) === 'Estimate the run');
-      await start.props.onClick();
-      const { tree, viewTree } = ui.render();
-      assert.deepEqual(ui.actions, ['estimate']);
-      assert.ok(findNode(viewTree, (node) => node.props?.role === 'status'), 'a failure is shown in the existing toast');
-      assert.equal(findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Start the dream run'), undefined);
-      assert.ok(findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Estimate the run'));
-    });
-  }
-});
-
 
 test('client: a running dream shows its progress and can be stopped or run again', async () => {
   const running = await dreamTabHarness({
@@ -463,38 +421,10 @@ test('client: a running dream shows its progress and can be stopped or run again
   assert.deepEqual(failed.actions, ['start'], 'run again starts a fresh run');
 });
 
-test('client: a paused Dream continues the saved run by ID', async () => {
-  const runId = '2026-11-17T09-00-00-abcdef';
-  const ui = await dreamTabHarness({ dreamRuns: [{ runId: 'newer-run', status: 'done' }, { runId, status: 'paused', resumable: true, checkpointed: 1 }] });
-  const tree = ui.render().tree;
-  assert.match(collectText(tree), /Sessions with saved analysis: 1/u);
-  const resume = findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Continue this run');
-  assert.ok(resume);
-  await resume.props.onClick();
-  assert.deepEqual(ui.bodies, [{ sessionId: 'cost-preview-session', action: 'resume', runId }]);
-});
-
-test('client: a checkpoint conflict explains why a new Dream is needed', async () => {
-  const ui = await dreamTabHarness({ dreamRuns: [{ runId: 'run-9', status: 'failed', error: 'checkpoint-conflict' }] });
-  const { tree } = ui.render();
-  assert.match(collectText(tree), /saved analysis.*out of date/i);
-  assert.ok(findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Run again'));
-  assert.equal(findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Continue this run'), undefined);
-});
-
-test('client: a damaged checkpoint explains how to start a fresh Dream', async () => {
-  const ui = await dreamTabHarness({ dreamRuns: [{ runId: 'run-10', status: 'failed', error: 'checkpoint-unavailable' }] });
-  const { tree } = ui.render();
-  assert.match(collectText(tree), /checkpoint is missing or damaged/i);
-  assert.ok(findNode(tree, (node) => node.type === 'button' && collectText(node) === 'Run again'));
-});
-
 test('client: a settled Dream displays its review decision', async () => {
   const ui = await dreamTabHarness({ dreamRuns: [{ runId: 'run-reviewed', status: 'done', decision: 'applied' }] });
   assert.match(collectText(ui.render().tree), /Applied/u);
 });
-
-
 
 // ---------------------------------------------------------------------------
 // Harness / factory contract
@@ -672,14 +602,12 @@ test('client: loads Dream model choices and saves the exact route', async () => 
   assert.equal((await backend.saveDreamModel({ provider: model.provider, model: model.model })).ok, true);
 });
 
-test('client: renders memories before requesting coverage and loads it on the Dream tab', async () => {
-  const coverage = Promise.withResolvers();
+test('client: browsing memories and opening Dream never requests legacy coverage', async () => {
   const client = await loadClient({
     apiBridge: { base: '/api/cc-memory', token: 'panel-token' },
     fetchImpl: async (url) => ({
       ok: true,
-      json: async () => String(url).includes('view=dream-coverage') ? coverage.promise
-        : makeStatusPayload(),
+      json: async () => makeStatusPayload(),
     }),
   });
   const { slotDefinitions } = await mountClient(client);
@@ -702,18 +630,9 @@ test('client: renders memories before requesting coverage and loads it on the Dr
   assert.ok(!client.fetchCalls.some(([url]) => String(url).includes('view=dream-coverage')));
   findNode(panel, (node) => node.props?.role === 'tab' && node.props.key === 'tidy').props.onClick();
 
-  const dreamTab = findNode(render.render(), (node) => node.type?.name === 'DreamTab');
-  effects.length = 0; // Only mount the newly selected tab's effects.
-  const renderDream = componentRenderer(client.react, dreamTab.type, dreamTab.props);
-  const tasksCard = (tree) => findNode(tree, (node) => node.type?.name === 'DreamTasksCard');
-  assert.equal(tasksCard(renderDream.render()).props.tasks, null);
+  assert.ok(findNode(render.render(), node => node.type?.name === 'DreamTab'));
   await commit();
-  assert.ok(client.fetchCalls.some(([url]) => url === '/api/cc-memory/status?sessionId=panel-session&view=dream-coverage'));
-  coverage.resolve({ ok: true, dreamTasks: { sessions: [{ id: 'test-session', title: 'Test conversation', status: 'done' }] } });
-  await commit();
-  const [item] = tasksCard(renderDream.render()).props.tasks.sessions;
-  assert.equal(item.title, 'Test conversation');
-  assert.equal(item.status, 'done');
+  assert.ok(!client.fetchCalls.some(([url]) => String(url).includes('view=dream-coverage')));
 });
 
 test('client: retry discovers a fresh bridge token after the host returns 401', async () => {
@@ -838,19 +757,16 @@ test('client: normalizeStatus fills safe defaults and filters malformed entries'
   assert.equal(Object.keys(empty.project).length, 0, 'missing project normalizes to an empty object');
   assert.equal(empty.config.enabled, true);
   assert.equal(empty.config.autoMemoryEnabled, true);
-  assert.equal(empty.config.autoDreamEnabled, false);
+  assert.equal('autoDreamEnabled' in empty.config, false);
   assert.equal(empty.config.recallMode, 'agent');
-  assert.equal(empty.config.autoExtractEveryTurns, 3);
   assert.equal(empty.entries.length, 0);
   assert.equal(empty.index.text, '');
   assert.equal(empty.state.lastDreamAt, 0);
-  assert.equal(empty.state.sessionsSince, 0);
   assert.equal(empty.rules.source, 'default');
 
   const filled = internals.normalizeStatus(makeStatusPayload());
   assert.equal(filled.entries.length, 1);
   assert.equal(filled.entries[0].file, 'a.md');
-  assert.equal(filled.state.sessionsSince, 2);
   assert.equal(filled.rules.source, 'project');
 });
 
@@ -1094,7 +1010,7 @@ test('client v4: every literal t() key used by client.js exists in both dictiona
   for (const type of ['user', 'feedback', 'project', 'reference']) keys.add('edit.typeHint.' + type);
 
   for (const source of ['default', 'project', 'global']) keys.add('rules.source.' + source);
-  for (const trust of ['all', 'verified', 'confirmed', 'cited', 'changed', 'disputed', 'source-drifted', 'unverified', 'stale']) keys.add('trust.' + trust);
+  for (const trust of ['all', 'active', 'needs-review', 'historical']) keys.add('trust.' + trust);
   for (const status of ['superseded', 'retired', 'historical']) keys.add('status.' + status);
   for (const note of ['appliesWhen', 'verify', 'exception', 'observed']) keys.add('notes.' + note);
 
@@ -1112,24 +1028,13 @@ test('client v5: the panel reads the server trust state and never recomputes it'
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
   assert.equal(internals.trustOf, undefined, 'the panel has no trust state machine of its own');
   const entries = [
-    { file: 'a.md', name: 'a', description: '', effectiveTrust: 'verified' },
-    { file: 'b.md', name: 'b', description: '', effectiveTrust: 'confirmed' },
-    { file: 'c.md', name: 'c', description: '', effectiveTrust: 'cited' },
-    { file: 'd.md', name: 'd', description: '', effectiveTrust: 'changed' },
-    { file: 'e.md', name: 'e', description: '', effectiveTrust: 'unverified' },
-    { file: 'f.md', name: 'f', description: '', effectiveTrust: 'stale' },
-    { file: 'g.md', name: 'g', description: '', effectiveTrust: 'disputed' },
-    { file: 'h.md', name: 'h', description: '', effectiveTrust: 'source-drifted' },
-    { file: 'i.md', name: 'i', description: '', verified: { date: 'x' } },
+    { file: 'a.md', effectiveTrust: 'active' },
+    { file: 'b.md', effectiveTrust: 'needs-review' },
+    { file: 'c.md', effectiveTrust: 'historical' },
   ];
-  assert.deepEqual({ ...internals.countByTrust(entries) }, { all: 9, hot: 0, verified: 1, unverified: 7, stale: 1 });
+  assert.deepEqual({ ...internals.countByTrust(entries) }, { all: 3, active: 1, 'needs-review': 1, historical: 1 });
   const files = (list) => Array.from(list, (entry) => entry.file).sort();
-  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'verified' })), ['a.md']);
-  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'stale' })), ['f.md']);
-  assert.deepEqual(files(internals.filterEntries(entries, { trust: 'unverified' })), ['b.md', 'c.md', 'd.md', 'e.md', 'g.md', 'h.md', 'i.md']);
-  const status = internals.normalizeStatus({ entries: [{ file: 'a.md', verified: { date: '2026-11-10', source: 'dream' } }] });
-  assert.equal(status.entries[0].verified.date, '2026-11-10');
-  assert.equal(status.entries[0].current, true);
+  for (const entry of entries) assert.deepEqual(files(internals.filterEntries(entries, { trust: entry.effectiveTrust })), [entry.file]);
 });
 
 test('client v5: splitBody separates conditions, conflicts and earlier values; status and stamp lines stay body text', async () => {
@@ -1161,9 +1066,9 @@ test('client v5: splitBody separates conditions, conflicts and earlier values; s
 test('client v5: the header says what a new conversation loads', async () => {
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
   const t = (key, params) => (params ? key + JSON.stringify(params) : key);
-  const agent = internals.normalizeStatus({ index: { overflow: true }, dreamRuns: [{ retryReason: 'MALFORMED_RESPONSE' }] });
+  const agent = internals.normalizeStatus({ index: { overflow: true }, dreamRuns: [{ status: 'done', sessionsReviewed: 2 }] });
   assert.equal(internals.loadSummary(agent, t).text, 'load.agent');
-  assert.equal(agent.dreamRuns[0].retryReason, 'MALFORMED_RESPONSE');
+  assert.equal(agent.dreamRuns[0].sessionsReviewed, 2);
   agent.session = { isolate: true };
   assert.equal(internals.loadSummary(agent, t).text, 'load.isolated');
   const index = internals.normalizeStatus({ config: { recallMode: 'off', indexMaxLines: 200 }, index: { lines: 12, bytes: 900 }, entries: [] });
@@ -1173,7 +1078,6 @@ test('client v5: the header says what a new conversation loads', async () => {
   const off = internals.normalizeStatus({ config: { autoMemoryEnabled: false } });
   assert.equal(internals.loadSummary(off, t).text, 'load.off');
 });
-
 
 test('client v5: citations render as chips and wiki links as buttons that know broken targets', async () => {
   const internals = (await loadClient()).windowObject.__CC_MEMORY_INTERNALS__;
@@ -1193,8 +1097,6 @@ test('client v5: citations render as chips and wiki links as buttons that know b
   const plain = internals.renderInline('see [[retries]]');
   assert.equal(findNode(plain, (node) => node.type === 'button'), undefined, 'without a handler links are plain text');
 });
-
-
 
 test('client v5: long host refusals become a headline and a list; a stale backend is named', async () => {
   const client = await loadClient();
@@ -1323,7 +1225,6 @@ test('client 0.28 wiki: normalizeWiki tolerates a missing or partial block and f
   const entry = status.entries.find((item) => item.file === 'wiki_ops.md');
   assert.equal(entry.hub, true);
   assert.equal(entry.wikiVerified, '2026-09-01');
-  assert.equal(entry.verified, null, 'the note-ledger field stays untouched');
   assert.deepEqual(Array.from(status.entries[0].cited), ['session:abc', 'project_freeze.md']);
   assert.deepEqual(Array.from(status.entries.find((item) => item.file === 'wiki_misc.md').cited), []);
 

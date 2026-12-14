@@ -1,3 +1,5 @@
+import { untilAborted } from './async-io.js';
+import { isDelegated } from './session-kind.js';
 import path from 'node:path';
 import { resolveIdentity } from './identity.js';
 import { resolveProjectRoot } from './paths.js';
@@ -49,4 +51,13 @@ export async function projectSessions({ ctx, pctx, config, signal, wanted = null
   const ignored = new Set();
   for (const [root, dirs] of byRoot) for (const dir of await ignoredDirs(root, dirs)) ignored.add(dir);
   return { scopeOf, sessions: ignored.size === 0 ? sessions : sessions.filter(({ header }) => !ignored.has(header.cwd)) };
+}
+
+export async function readSnapshot(query, id, signal, sameProject = () => true) {
+  const snapshot = await untilAborted(query.readSession(id), signal);
+  const header = snapshot?.session;
+  if (!Array.isArray(snapshot?.events) || isDelegated(header)
+    || (header?.id && header.id !== id) || (header?.cwd && !sameProject(header.cwd))) return null;
+  const inherited = Number.isSafeInteger(snapshot.inheritedEventCount) ? Math.max(0, snapshot.inheritedEventCount) : 0;
+  return snapshot.events.slice(inherited);
 }

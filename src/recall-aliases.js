@@ -1,13 +1,4 @@
-/**
- * Curated technical and bilingual (EN/ZH) synonym groups for recall candidate
- * ranking and excerpt matching.
- *
- * Kept intentionally small and domain-specific so older notes phrased with
- * close technical equivalents (e.g. "artifact digest" vs "binary fingerprint")
- * still reach the model selector's manifest budget without flooding candidates.
- *
- * @module dsh-cc-dream-memory/recall-aliases
- */
+// Curated technical and bilingual (EN/ZH) synonym groups for recall candidate ranking and excerpt matching.
 import { tokenize } from './policy.js';
 import { CJK_STOP_BIGRAMS, CJK_STOP_PHRASES, retrievalTokens, stemWord } from './retrieval-terms.js';
 
@@ -127,14 +118,6 @@ const PHRASE_TERMS = Object.freeze([...GROUP_INDEX.keys()].filter((term) => term
 const KNOWN_CJK_WORDS = Object.freeze([...new Set([...CJK_ALIAS_TERMS, ...CJK_STOP_BIGRAMS, ...CJK_STOP_PHRASES, '是'])]
   .sort((a, b) => b.length - a.length || a.localeCompare(b)));
 
-/**
- * Query bigram keys that straddle the edge of a known word, such as `c:上出` in
- * 线上出问题: a CJK query has no spaces, so every adjacent pair becomes a bigram,
- * and a pair spanning two words matches unrelated text (晚上出事). A pair that
- * also occurs inside a word elsewhere in the query is kept.
- * @param {string} text
- * @returns {Set<string>}
- */
 export function boundaryBigrams(text) {
   const junk = new Set();
   const inside = new Set();
@@ -158,7 +141,6 @@ export function boundaryBigrams(text) {
   return junk;
 }
 
-/** Candidate alias keys of a query, each mapped to the query word it came from. */
 function queryCandidates(query) {
   let text = String(query ?? '').toLowerCase();
   const found = new Map();
@@ -194,18 +176,7 @@ function queryCandidates(query) {
   return found;
 }
 
-/**
- * Expand query tokens with curated technical and bilingual synonyms.
- * Returns exact tokens separately from expanded alias tokens and per-concept
- * groups so exact hits always outrank alias matches and one concept group
- * cannot flood scores with multiple synonyms.
- *
- * @param {string} query
- * @param {{maxExpanded?:number, maxGroups?:number}} [options]
- * `units` holds one token set per concept the query names: the query word's
- * own tokens and its aliases, so a word and its synonym are one concept.
- * @returns {{exact:string[], expanded:string[], groups:string[][], matchedAliases:string[], units:Set<string>[]}}
- */
+// Expand query tokens with curated technical and bilingual synonyms.
 export function expandQueryTerms(query, { maxExpanded = 40, maxGroups = 12 } = {}) {
   const junk = boundaryBigrams(query);
   const exact = [...retrievalTokens(query)].filter((token) => !junk.has(token));
@@ -250,15 +221,7 @@ export function expandQueryTerms(query, { maxExpanded = 40, maxGroups = 12 } = {
   return { exact, expanded, groups, matchedAliases, units: [...units.values()] };
 }
 
-/**
- * Concept-grouped alias strings for explicit search.
- * One vote per concept, even when a note matches several synonyms in the same
- * group. Excludes words already present literally in the query so exact hits
- * and alias concepts do not double-count the same word. `cross` holds the
- * aliases written in the other script than the query word that named the
- * concept: the only way a Chinese question can match an English note.
- * @returns {Array<{aliases:Set<string>, cross:Set<string>}>}
- */
+// Concept-grouped alias strings for explicit search.
 export function aliasGroupsForQuery(query) {
   const words = queryCandidates(query);
   const stems = new Set([...words.values()].map(stemWord).filter(Boolean));

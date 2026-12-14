@@ -1,33 +1,14 @@
-/** Body composition shared by every memory write (corrections, hashes). */
 export { memoryHash } from './memory-version.js';
 import { currentBody, HISTORY_HEADING_RE, memoryBodyLines, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { normalizeNewlines, oneLine } from './frontmatter.js';
 
-/** Heading separating the current value from superseded values (v21). */
 export const HISTORY_HEADING = '## History';
-/** Engineering-note lines that stay with the current value across a correction. */
-/** Includes the `**Why:**` / `**How to apply:**` lines the save prompt asks for. */
 const NOTE_LINE_RE = /^\s*(?:[-*]\s+)?(?:\*\*)?(APPLIES WHEN|HOW TO VERIFY|HOW TO APPLY|VERIFY WITH|VERIFY|MEMORY KIND|OBSERVATION|OBSERVED|EXCEPTION|WHY|适用条件|核实方式|记忆类型|观察(?:与有效动作)?|原因|用法)\s*[:：](?:\*\*)?\s*(.+)$/iu;
-/** A superseded value is collapsed onto one history line and capped for size. */
 const MAX_SUPERSEDED_CHARS = 1000;
-/** Inline history is a short audit trail, not an append-only log. */
+// Inline history is a short audit trail, not an append-only log.
 const MAX_HISTORY_LINES = 20;
 const MAX_HISTORY_CHARS = 4000;
 
-/** Collapse arbitrary text to one trimmed line (for the history trace). */
-/**
- * Split a memory body into the pieces a correction must preserve:
- * - `value`: every other active line (blank lines included);
- * - `notes`: engineering-note lines (`APPLIES WHEN`, `HOW TO VERIFY`, `VERIFY`,
- *   `OBSERVED`, `EXCEPTION`, `**Why:**`, `**How to apply:**`), which describe how to apply/verify the value and
- *   are carried forward instead of being superseded;
- * - `history`: superseded values kept by earlier writes: inline
- *   `- Superseded: ...` bullets (Dream pipeline) and every line under an
- *   existing `## History` heading (explicit corrections).
- *
- * @param {unknown} body
- * @returns {{value:string, notes:string[], history:string[]}}
- */
 export function splitMemoryBody(body) {
   // Collect superseded values from both shapes the plugin writes:
   //  - the Dream pipeline keeps them as inline `- Superseded: ... (until ...)`
@@ -63,13 +44,11 @@ export function splitMemoryBody(body) {
   return { value: valueLines.join('\n').replace(/^\n+|\n+$/g, '').trim(), notes, history };
 }
 
-/** Label of one engineering-note line (`VERIFY`, `OBSERVED`, ...), uppercased. */
 function noteLabel(line) {
   const match = NOTE_LINE_RE.exec(line);
   return match === null ? '' : match[1].toUpperCase();
 }
 
-/** One source/session description used on a superseded history line. */
 function traceOf(source) {
   const value = source && typeof source === 'object' ? source : {};
   const via = typeof value.via === 'string' && value.via !== '' ? value.via : 'tool:memory_update';
@@ -77,22 +56,7 @@ function traceOf(source) {
   return sessionId === '' ? `source: ${via}` : `source: ${via}, session ${sessionId}`;
 }
 
-/**
- * Compose the body of an explicit user correction (v21).
- *
- * The new value becomes the active value; the previous
- * current value is kept as one `- Superseded: <old> (until <YYYY-MM-DD>)`
- * history line that also records the source/session. Engineering-note lines
- * from the previous body are carried forward unless the new content supplies
- * the same labels, and earlier `## History` lines are preserved. Audit
- * attribution is unchanged: the frontmatter of the file (`via`,
- * `source_session`, `created`) still records who wrote the current version.
- *
- * Nothing is written here; the caller passes `content` to the store.
- * @param {{existingBody:string, content:string, source?:object, date?:string, now?:Date}} input
- * @returns {{content:string, changed:boolean, superseded:string, until:string,
- *   source:string, notes:string[], history:string[]}}
- */
+// Compose the body of an explicit user correction (v21).
 export function composeCorrection({ existingBody, content, source = {}, date, now = new Date() } = {}) {
   const until = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
     ? date
@@ -150,16 +114,7 @@ export function composeCorrection({ existingBody, content, source = {}, date, no
   };
 }
 
-/**
- * Replace one unique passage of a note body, keeping the replaced text as a
- * `- Superseded:` line (history). A replacement that still contains the passage
- * only adds to it, so nothing is superseded. The passage edit shared by Dream's
- * `edit` op and `memory_update` with `old_text`.
- * @param {string} body current note body
- * @param {string} oldText exact passage to replace
- * @param {string} replacement
- * @returns {{body:string}|{unchanged:true}|{error:'not-found'|'ambiguous'}}
- */
+// Replace one unique passage of a note body, keeping the replaced text as a `- Superseded:` line (history).
 export function replacePassage(body, oldText, replacement) {
   const text = String(body ?? '');
   const active = currentBody(text);

@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { runAutoExtract } from '../src/auto-extract.js';
-import { buildFocus } from '../src/dream-focus.js';
+
 import { exportClaudeMemory, exportFullBackup, importClaudeMemory } from '../src/import-export.js';
 import { memorySourcePolicy } from '../src/memory-source-policy.js';
 
@@ -12,54 +11,6 @@ import { createStatusService } from '../src/status.js';
 import { callHttp, httpEnv, makeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
-
-test('extraction excludes withdrawn note titles and descriptions from both indexes', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, userMemory: 'global' });
-  const { runtime, pctx, host } = env;
-  const user = await runtime.userContext(pctx);
-  for (const [layer, label] of [[pctx, 'project'], [user, 'profile']]) {
-    await layer.store.writeRawEntry('visible.md', { name: `Visible ${label}`, body: 'Available note.' });
-    await layer.store.writeRawEntry('withdrawn.md', { name: `Withdrawn ${label}`, description: `Private ${label} description`,
-      body: 'Retained on disk.', source: { sessionId: 'withdrawn' } });
-  }
-  await runtime.sourceState().setSessionFlag('withdrawn', 'learn', false);
-  const events = [{ seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' },
-    content: [{ type: 'text', text: 'For future release notes, put the date on the first line.' }] } }];
-  host.services.sessionQuery = { readSession: async () => ({ events }) };
-  let prompt = '';
-  host.services.llm.stream = ({ messages }) => {
-    prompt = JSON.stringify(messages);
-    return streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
-  };
-  const result = await runAutoExtract({ runtime, ctx: host, pctx, sessionId: exec.sessionId });
-  assert.equal(result.reason, 'no-writes');
-  assert.match(prompt, /Visible project/u);
-  assert.match(prompt, /Visible profile/u);
-  assert.doesNotMatch(prompt, /Withdrawn (project|profile)|Private (project|profile) description|withdrawn[.]md/u);
-});
-
-test('learn off withdraws the session as a source and stops extraction; learn on restores it', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, userMemory: 'global' });
-  const { runtime, pctx, host } = env;
-  const service = createStatusService(runtime);
-  await pctx.store.writeRawEntry('from-w.md', { name: 'From w', body: 'Body.', source: { sessionId: 'w' } });
-  await service.setSessionFlag(pctx, { sessionId: 'w', key: 'learn', value: false });
-  assert.deepEqual(await runtime.sourceState().readSessionFlags(), { w: { learn: false } });
-  assert.equal((await runtime.readEvidenceFlags(pctx)).w.learn, false);
-  assert.equal(runtime.sessionFlags(pctx, 'w').learn, false);
-  const allow = await memorySourcePolicy(runtime, pctx);
-  assert.equal(await allow(await pctx.store.readEntry('from-w.md')), false);
-  assert.equal((await runAutoExtract({ runtime, ctx: host, pctx, sessionId: 'w' })).reason, 'learn-off');
-
-  await service.setSessionFlag(pctx, { sessionId: 'w', key: 'learn', value: true });
-  assert.deepEqual(await runtime.sourceState().readSessionFlags(), {});
-  assert.deepEqual(await pctx.state.readSessionFlags(), {});
-  assert.equal(runtime.sessionFlags(pctx, 'w').learn, true);
-  const allowAgain = await memorySourcePolicy(runtime, pctx);
-  assert.equal(await allowAgain(await pctx.store.readEntry('from-w.md')), true);
-  await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'revoke', value: true }), { code: 'invalid-name' });
-  await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'use', value: false }), { code: 'invalid-name' });
-});
 
 test('model search applies the withdrawal policy before taking the requested number of hits', async (t) => {
   const { pctx, runtime, definitions } = await toolsEnv(t, { userMemory: 'project' });

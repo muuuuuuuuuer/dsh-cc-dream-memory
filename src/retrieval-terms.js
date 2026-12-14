@@ -48,13 +48,7 @@ export function isStopTerm(term) {
   return false;
 }
 
-/**
- * Conservative English morphological stemmer for pure ASCII words (length >= 4).
- * Maps regular plurals and common verb inflections (snapshots -> snapshot,
- * retries/retried/retrying -> retri, deployed/deploying -> deploy) to a shared
- * `m:` stem key without colliding unrelated technical words (port vs transport,
- * java vs javascript, sum vs resume).
- */
+// Conservative English morphological stemmer for pure ASCII words (length >= 4).
 export function stemWord(word) {
   const lower = String(word ?? '').toLowerCase();
   if (lower.length < 4 || !/^[a-z]+$/u.test(lower)) return '';
@@ -168,11 +162,7 @@ export function hasRetrievalTerm(terms, key) {
   return false;
 }
 
-/**
- * Soft/secondary match check (decomposed sub-word or morphological stem).
- * Returns 1 for exact/identifier hit, 0.75 for decomposed identifier sub-word,
- * 0.55 for morphological stem match, or 0 for no match.
- */
+// Soft/secondary match check (decomposed sub-word or morphological stem).
 export function retrievalMatchStrength(terms, key) {
   if (!terms) return 0;
   if (terms.has(key) || (key.startsWith('i:') && terms.has('w:' + key.slice(2)))) return 1;
@@ -207,8 +197,7 @@ export function retrievalTermOffset(text, key) {
   return -1;
 }
 
-/** Only an entire, unambiguous lookup qualifies. Ordinary hyphenated words
- * such as "on-call" can also be written with spaces. */
+// Only an entire, unambiguous lookup qualifies.
 export function lookupIdentifier(query, terms) {
   const literal = String(query ?? '').trim().toLowerCase().replaceAll('\\', '/');
   for (const term of terms) {

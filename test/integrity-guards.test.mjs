@@ -11,7 +11,7 @@ import { untilAborted } from '../src/async-io.js';
 import { currentBody } from '../src/memory-body.js';
 import { normalizeUse } from '../src/memory-applicability.js';
 import { singleUseOnly } from '../src/citation.js';
-import { extractValueTokens } from '../src/claim-support.js';
+
 import { buildInjectionText } from '../src/opening.js';
 
 function busy(t, op, target, code) {
@@ -72,17 +72,6 @@ test('metadata finds trailing applicability beyond a multi-byte head', async t =
   const { pctx: { store } } = await toolsEnv(t);
   await store.writeRawEntry('project_large.md', { type: 'project', body: '茶'.repeat(3100) + '\nApplies when: staging' });
   assert.equal((await store.listEntries()).find(x => x.file === 'project_large.md').appliesWhen, 'staging');
-});
-
-test('bilingual history and scope retain unrelated statements and negations', () => {
-  for (const header of ['History','历史','历史记录']) assert.equal(currentBody('A\n## ' + header + '\nB'), 'A');
-  for (const sample of ['Just for this request, use indigo.', '仅限此次任务使用靛蓝。']) assert.equal(singleUseOnly(sample), true, sample);
-  for (const sample of ['Not just for this request, use it permanently.', '不只本单生效', '仅本单位执行', 'This is not only for this run.']) assert.equal(singleUseOnly(sample), false, sample);
-  assert.deepEqual(extractValueTokens('See section 2.4, count 17.'), ['17']);
-  assert.deepEqual(extractValueTokens('见第 4 节点，阈值 12。'), ['4','12']);
-  assert.throws(() => normalizeUse({ run: ['May read atlas'], lookup: ['Check atlas for missing entries'] }), /lookup/);
-  assert.throws(() => normalizeUse({ run: ['可查 atlas'], lookup: ['查 atlas 获取缺失项'] }), /lookup/);
-  assert.deepEqual(normalizeUse({ run: ['atlas send'], lookup: ['Check atlas for missing entries'] }).run, ['atlas send']);
 });
 
 test('explicit one-off writes cannot change durable notes, with or without a quote', async t => {

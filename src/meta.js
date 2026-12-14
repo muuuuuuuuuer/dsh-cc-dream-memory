@@ -1,16 +1,8 @@
-/**
- * Plugin identity and health for upgrade-safe operation.
- *
- * Version comes from the package manifest (single source of truth). Health is a
- * best-effort diagnostic assembled defensively: every probe is isolated so a
- * broken data file, a missing optional Host service, or a failed dream report
- * becomes a warning the UI/status tool can show instead of an exception that
- * propagates into the Harness.
- */
+// Plugin identity and health for upgrade-safe operation.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/** Data schema version written by `src/state.js`, reported in the health block. */
+// Data schema version written by `src/state.js`, reported in the health block.
 export const DATA_SCHEMA = 1;
 
 function readPackageVersion() {
@@ -23,21 +15,15 @@ function readPackageVersion() {
   }
 }
 
-/** Plugin version from `package.json`. */
 export const VERSION = readPackageVersion();
 
-/** How long a state-file recovery stays in the health warnings. */
+// How long a state-file recovery stays in the health warnings.
 const STATE_RECOVERY_SHOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
-/** Optional Host services whose absence degrades one capability only. */
+// Optional Host services whose absence degrades one capability only.
 const OPTIONAL_SERVICES = ['commands', 'agents', 'workingDirectory', 'webServer'];
 
-/**
- * Build the health block returned by the HTTP status endpoint and
- * `memory_status`. Never throws.
- * @param {{runtime?:object, projectContext?:object, rules?:object, entries?:object[]}} input
- * @returns {Promise<{ok:boolean, warnings:string[], version:string, dataSchema:number, services:Record<string,boolean>}>}
- */
+// Build the health block returned by the HTTP status endpoint and `memory_status`.
 export async function buildHealth({ runtime, projectContext, rules, entries } = {}) {
   const warnings = [];
   try {

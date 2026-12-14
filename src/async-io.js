@@ -1,4 +1,4 @@
-/** Cancel a pending wait or bound concurrent reads. No store or host dependency. */
+// Cancel a pending wait or bound concurrent reads.
 
 import { addAbortListener } from 'node:events';
 
@@ -21,7 +21,7 @@ export async function untilAborted(promise, signal) {
 
 const NOTE_READ_CONCURRENCY = 4;
 
-/** Overlap note I/O with a fixed number of workers and keep input order. */
+// Overlap note I/O with a fixed number of workers and keep input order.
 export async function mapNoteFiles(items, read) {
   const results = new Array(items.length);
   let next = 0;

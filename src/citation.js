@@ -1,14 +1,9 @@
-/**
- * The one provenance check: does a quoted text exist where a citation says?
- *
- * Dream's `dream_submit` and the main-session `memory_save` / `memory_update`
- * (and so auto-extract) all cite sources with a quote. The host verifies only
- * what it can know: the quote is in that session event (not host-injected
- * context) or in a note, and who said it. Whether a note follows from its
- * quote is the model's call.
- */
+// The one provenance check: does a quoted text exist where a citation says?
 import { normalizeForMatch } from './memory-body.js';
-import { splitEvidenceClauses } from './claim-support.js';
+function splitEvidenceClauses(text) {
+  return String(text ?? '').split(/[\r\n。！？；!?;]+|\.(?=\s|$)|[,，]\s*(?=(?:and\s+)?(?:staging|prod(?:uction)?|preprod|development|dev|qa)\b|预发布|生产环境|测试环境|开发环境)/iu)
+    .map((clause) => clause.trim()).filter(Boolean);
+}
 import { contentToText, editedPaths, isMemoryToolName, localDate, looksPasted, messageOf, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { oneLine } from './frontmatter.js';
 import { scanSecrets } from './secrets.js';
@@ -41,17 +36,16 @@ export function singleUseOnly(text, wanted) {
 
 const MAX_OBSERVED_OUTPUT = 320;
 const EXIT_LINE_RE = /^\[exit\s+code:\s*-?\d+\]$/iu;
-/** Shorter quotes match too easily to count as a check; CJK text is denser. */
 const MIN_QUOTE_CHARS = 8;
 const MIN_CJK_QUOTE_CHARS = 4;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_CITATIONS = 20;
-/** When no seq is given, the event with the strongest provenance wins. */
+// When no seq is given, the event with the strongest provenance wins.
 const ROLE_ORDER = ['user', 'user-pasted', 'tool-result', 'assistant', 'tool-call', 'tool'];
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
 
-/** Keep the surrounding clause when the selected words omit a qualifier. */
+// Keep the surrounding clause when the selected words omit a qualifier.
 function citationContext(text, wanted) {
   const matching = splitEvidenceClauses(text).filter((clause) => normalizeForMatch(clause).includes(wanted));
   if (matching.length !== 1) return {};
@@ -60,7 +54,7 @@ function citationContext(text, wanted) {
     ? { sourceContext: clause } : {};
 }
 
-/** True for plugin-injected prompt material, which is not independent evidence. */
+// True for plugin-injected prompt material, which is not independent evidence.
 export function isInjectedEvent(event) {
   if (event?.type === 'system/message') return true;
   const kind = messageOf(event).source?.kind;
@@ -78,10 +72,7 @@ export function eventText(event) {
   return text === '' && typeof data.snippet === 'string' ? data.snippet : text;
 }
 
-/**
- * Who said it: what the review panel shows beside a quoted event. A tool call is
- * the agent's own action (a claim); only a tool result is an observation.
- */
+// Who said it: what the review panel shows beside a quoted event.
 export function eventRole(event) {
   if (event?.type === 'user/message') return looksPasted(eventText(event)) ? 'user-pasted' : 'user';
   if (event?.type === 'assistant/message') return 'assistant';
@@ -100,7 +91,7 @@ function linkedToolCall(event, events) {
   return undefined;
 }
 
-/** Identify the producer of a tool event, including results that only name a call ID. */
+// Identify the producer of a tool event, including results that only name a call ID.
 function toolOrigin(event, events) {
   const data = event?.data ?? {};
   if (event?.type === 'tool/call') return textOf(data.name);
@@ -115,11 +106,7 @@ function commandOf(call) {
   return command.length <= 2048 && scanSecrets(command).matches.length === 0 ? command.trim().replace(/\s+/gu, ' ') : '';
 }
 
-/**
- * Compact, secret-free raw tool output for lossless kernel evidence attachment.
- * Keeps both head and tail when truncated so opening errors and closing status
- * markers both survive.
- */
+// Compact, secret-free raw tool output for lossless kernel evidence attachment.
 export function summarizeToolOutput(rawText, max = MAX_OBSERVED_OUTPUT) {
   const lines = String(rawText ?? '')
     .replace(/\r\n?/g, '\n')
@@ -136,10 +123,7 @@ export function summarizeToolOutput(rawText, max = MAX_OBSERVED_OUTPUT) {
   return scanSecrets(joined).matches.length === 0 ? joined : '';
 }
 
-/**
- * Deterministic single-line bullet for the host-managed `## Observed Evidence`
- * block on direct notes. Returns '' for non-tool-result or sensitive evidence.
- */
+// Deterministic single-line bullet for the host-managed `## Observed Evidence` block on direct notes.
 export function observedEvidenceLine(evidence) {
   if (!evidence || evidence.verified !== true || evidence.role !== 'tool-result') return '';
   const output = summarizeToolOutput(evidence.observedOutput || evidence.quote);
@@ -154,19 +138,8 @@ export function observedEvidenceLine(evidence) {
   return `- ${prefix ? `${prefix} ` : ''}${output}`;
 }
 
-/**
- * Check one citation `{quote, session_id, seq?}` or `{quote, memory_file}`.
- * Existence and role only.
- *
- * @param {object} citation
- * @param {{session:(id:string)=>Map<number,object>|undefined|Promise<Map<number,object>|undefined>,
- *   note?:(file:string)=>string|{text:string,bodyHash:string}|Promise<string|{text:string,bodyHash:string}>, resolveNote?:(file:string)=>string|Promise<string>,
- *   requireSeq?:boolean, requireToolOrigin?:(id:string)=>boolean}} source
- *   `session` returns the events of an allowed session by seq; `note` returns
- *   the text a note says now (omit it where notes are not citable).
- * @returns {Promise<{evidence?:object, problem?:string}>}
- */
-export async function checkCitation(citation, { session, note, outcome, resolveNote, requireSeq = false, requireToolOrigin }) {
+// Check one citation `{quote, session_id, seq?}` or `{quote, memory_file}`.
+export async function checkCitation(citation, { session, note, resolveNote, requireSeq = false, requireToolOrigin }) {
   const quote = oneLine(textOf(citation?.quote), MAX_QUOTE);
   const wanted = normalizeForMatch(quote);
   if (scanSecrets(quote).matches.length > 0) return { problem: 'the quote contains a sensitive passage' };
@@ -174,17 +147,6 @@ export async function checkCitation(citation, { session, note, outcome, resolveN
   const minNormalized = CJK.test(wanted) ? MIN_CJK_QUOTE_CHARS : 6;
   if (quote.length < minimum || wanted.length < minNormalized) {
     return { problem: `the quote is too short to identify anything (at least ${minimum} characters)` };
-  }
-  const outcomeFile = textOf(citation?.outcome);
-  if (outcomeFile !== '') {
-    // The host's own record of how a recalled note went: counts and exit codes it saw.
-    if (!outcome) return { problem: 'outcome records cannot be cited here' };
-    const record = await outcome(outcomeFile);
-    const file = typeof record === 'object' && record ? record.file : outcomeFile;
-    const text = typeof record === 'string' ? record : record?.text ?? '';
-    if (!text) return { problem: `${outcomeFile} has no outcome record` };
-    if (!normalizeForMatch(text).includes(wanted)) return { problem: `the outcome record of ${file} does not contain the quote` };
-    return { evidence: { outcomeFile: file, quote, source: 'outcome', verified: true, role: 'host-record', ...citationContext(text, wanted) } };
   }
   const requestedFile = textOf(citation?.memory_file);
   if (requestedFile !== '') {
@@ -203,7 +165,7 @@ export async function checkCitation(citation, { session, note, outcome, resolveN
   const given = citation?.seq !== undefined && citation?.seq !== null && citation?.seq !== '';
   const seq = typeof citation?.seq === 'string' && /^\d+$/u.test(citation.seq) ? Number(citation.seq) : citation?.seq;
   if (!sessionId || ((given || requireSeq) && (!Number.isSafeInteger(seq) || seq < 0))) {
-    return { problem: requireSeq ? 'a citation needs session_id and seq, memory_file, or outcome' : 'seq must be an integer when given' };
+    return { problem: requireSeq ? 'a citation needs session_id and seq, or memory_file' : 'seq must be an integer when given' };
   }
   const events = await session(sessionId);
   if (!events) return { problem: `session ${sessionId} was not offered` };
@@ -247,7 +209,7 @@ export async function checkCitation(citation, { session, note, outcome, resolveN
   return best ? hold(best) : { problem: `the quote is not in any event of session ${sessionId}` };
 }
 
-/** Every citation of one change: those that hold, and why the others do not. */
+// Every citation of one change: those that hold, and why the others do not.
 export async function checkCitations(raw, source) {
   const evidence = [];
   const problems = [];
@@ -259,12 +221,7 @@ export async function checkCitations(raw, source) {
   return { evidence, problems };
 }
 
-/**
- * Citations of a main-session write: the quote must be in the calling session.
- * The model supplies only `{quote, seq?}`; the session is never its choice.
- * @param {{ctx?:object, sessionId?:string, citations?:unknown}} input
- * @returns {Promise<{evidence:object[], problems:string[]}>}
- */
+// Citations of a main-session write: the quote must be in the calling session.
 export async function checkSessionCitations({ ctx, sessionId, citations }) {
   if (!Array.isArray(citations) || citations.length === 0) return { evidence: [], problems: [] };
   const own = (citation) => ({ quote: citation?.quote, seq: citation?.seq, session_id: sessionId });

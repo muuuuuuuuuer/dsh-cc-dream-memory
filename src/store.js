@@ -1,30 +1,7 @@
-/**
- * Durable memory store: a `MEMORY.md` index plus one Markdown topic file per
- * memory, each with a small YAML frontmatter (`name`, `description`, `type`,
- * `modified`).
- *
- * Layout is owned by `src/paths.js`; this module only ever uses the resolved
- * absolute `paths.*` fields, so the store serves the project scope
- * (`paths.memoryDir`) only — Claude Code keeps one memory per project.
- *
- * Invariants:
- * - every write is atomic (temp file + rename) and refuses to follow a
- *   symbolic link, so a memory file cannot be redirected outside the memory
- *   directory;
- * - the index is rebuilt/patched after each write, so `MEMORY.md` and the
- *   topic files never drift;
- * - the index budget (200 lines / 25 KB by default) never blocks a write: the
- *   write succeeds and the result carries a warning, matching Claude Code's
- *   behaviour;
- * - errors carry a stable `code` (`INVALID_NAME`, `INVALID_TYPE`, `NOT_FOUND`,
- *   `PATH_ESCAPE`, `SCOPE_DISABLED`, `CONTENT_TOO_LARGE`) so tools and commands
- *   can turn them into structured results.
- *
- * @module dsh-cc-dream-memory/store
- */
+// Durable memory store: a `MEMORY.md` index plus one Markdown topic file per memory, each with a small YAML frontmatter (`name`, `description`, `type`, `modified`).
 
 import path from 'node:path';
-import { bodyHashOf, memoryHash, ruleHashOf } from './memory-version.js';
+import { memoryHash } from './memory-version.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { lifecycleOf, normalizeLifecycle } from './memory-body.js';
 import { normalizeUse, useOf } from './memory-applicability.js';
@@ -33,9 +10,9 @@ import { wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
 import { warn } from './log.js';
 import {
   MAX_CHANGELOG_BYTES, isReservedName, assertExpectedHash, WIKI_TYPE, WIKI_PREFIX, WIKI_INDEX_FILE,
-  WIKI_CATEGORY_MAX, isWikiFile, isMemoryNoteFile, DEFAULT_TYPE, trashStamp, TRASH_KEEP_DAYS,
+  isWikiFile, isMemoryNoteFile, DEFAULT_TYPE, trashStamp, TRASH_KEEP_DAYS,
   trashBatchTime, memoryError, wikiReadonlyError, isMissing, byteLength, cleanInline, slugify,
-  normalizeDescription, normalizeName, normalizeBody, noteTypeOf, sourcesOf, useText,
+  normalizeDescription, normalizeName, normalizeBody, sourcesOf, useText,
   sourceVersionsOf, wikiFieldsOf, stripExtension, entryVersion, normalizeScope, normalizeType,
 } from './store-format.js';
 import { StorageBackend } from './store-files.js';
@@ -44,14 +21,6 @@ import { IndexCatalog } from './store-catalog.js';
 
 export { WIKI_INDEX_FILE, WIKI_INDEX_PAGES, isWikiFile, slugify } from './store-format.js';
 
-/**
- * One project's memory files and index.
- *
- * @example
- * const store = new MemoryStore({ paths, getConfig: () => config });
- * await store.ensure();
- * await store.saveEntry({ name: 'user_role', type: 'user', description: 'Backend engineer', content: '...' });
- */
 export class MemoryStore {
   constructor({ writeRecovery, ...options } = {}) {
     this.backend = new StorageBackend({ ...options, writeRecovery: writeRecovery && {
@@ -98,10 +67,7 @@ export class MemoryStore {
   status(...args) { return this.catalog.status(...args); }
   countTrash(...args) { return this.catalog.countTrash(...args); }
 
-  /**
-   * Put a note back to the newest snapshot in its history, when its bytes are still the ones `expectedHash`
-   * names (the result of the write being undone). Returns whether it was restored.
-   */
+  // Put a note back to the newest snapshot in its history, when its bytes are still the ones `expectedHash` names (the result of the write being undone).
   async restoreFromHistory(file, { scope = 'project', expectedHash } = {}) {
     const dir = path.join(this.backend.historyRoot, file);
     const names = (await this.backend.readdir(dir).catch(() => [])).filter((name) => name.endsWith('.md')).sort();
@@ -120,20 +86,7 @@ export class MemoryStore {
   // Writes
   // ---------------------------------------------------------------------------
 
-  /**
-   * Create or update one memory from a name/type/description/content.
-   *
-   * The base file name is `${type}_${slug(name)}.md`. When that file already
-   * belongs to a *different* memory name (two names normalizing to the same
-   * slug), a `-<sha1(name)[0..6]>` suffix is appended, then `-2`…`-5`; an
-   * existing file whose frontmatter name matches is updated in place. This is
-   * the P0-2 guarantee: two Chinese memory names must not collapse onto the
-   * same `user_memory.md`.
-   *
-   * @param {{scope?:'project',name:string,type?:string,description?:string,
-   *   content?:string}} input
-   * @returns {Promise<object>} SaveResult
-   */
+  // Create or update one memory from a name/type/description/content.
   saveEntry(input = {}) {
     return this.backend.run(async () => {
       const scope = normalizeScope(input.scope);
@@ -153,7 +106,7 @@ export class MemoryStore {
       const use = normalizeUse(input.use);
       const lifecycle = normalizeLifecycle(input.lifecycle);
       const scan = this.notes.scanContent(`${name}\n${description}\n${body}${useText(use)}`);
-      const { file: chosenFile, created, existing } = await this.notes.chooseSaveFile(scope, type, name);
+      const { file: chosenFile, created, existing } = await this.notes.chooseSaveFile(scope, type, name, input.separate === true);
       if (!created && input.createOnly === true) {
         const err = memoryError('ALREADY_EXISTS', `Read ${chosenFile} and use memory_update to change it.`);
         err.existingFile = chosenFile;
@@ -188,8 +141,6 @@ export class MemoryStore {
         type,
         created,
         description,
-        bodyHash: bodyHashOf(body),
-        rulesHash: ruleHashOf(parseFrontmatter(raw).data),
         version: entryVersion({ name, description, body }),
         index,
         ...(scan.warnings.length > 0 ? { warnings: scan.warnings } : {}),
@@ -198,12 +149,6 @@ export class MemoryStore {
     });
   }
 
-  /**
-   * Update the body and/or description of an existing memory in place.
-   * @param {string} file topic file name.
-   * @param {{scope?:'project',content?:string,description?:string}} [changes]
-   * @returns {Promise<object>} SaveResult
-   */
   updateEntry(file, changes = {}) {
     return this.backend.run(async () => {
       const scope = normalizeScope(changes.scope);
@@ -258,9 +203,7 @@ export class MemoryStore {
         type: existing.type,
         created: false,
         description,
-        bodyHash: bodyHashOf(body),
         hash: memoryHash(next),
-        rulesHash: ruleHashOf(parseFrontmatter(next).data),
         version: entryVersion({ name: existing.name, description, body }),
         index,
         ...(scan.warnings.length > 0 ? { warnings: scan.warnings } : {}),
@@ -269,13 +212,6 @@ export class MemoryStore {
     });
   }
 
-  /**
-   * Rename one memory: write a new slug file with the same body, trash the old
-   * file (recoverable) and move its index line. Used by memory_update's `name`.
-   * @param {string} file old topic file.
-   * @param {string} newName new human name; file slug is derived from it.
-   * @param {{scope?:'project',source?:string}} [options]
-   */
   renameEntry(file, newName, options = {}) {
     return this.backend.run(async () => {
       const scope = normalizeScope(options.scope);
@@ -382,9 +318,7 @@ export class MemoryStore {
         name: cleanName,
         type: existing.type,
         description,
-        bodyHash: bodyHashOf(body),
         hash: memoryHash(next),
-        rulesHash: ruleHashOf(parseFrontmatter(next).data),
         version: entryVersion({ name: cleanName, description, body }),
         renamed: true,
         index,
@@ -394,14 +328,7 @@ export class MemoryStore {
     });
   }
 
-  /**
-   * Rewrite links and Wiki citations to a note that changed its file name.
-   * Called while the store write lock is held; returns the changed file names.
-   * @param {'project'} scope
-   * @param {string} oldSlug file name without `.md`
-   * @param {string} newSlug file name without `.md`
-   * @returns {Promise<string[]>}
-   */
+  // Rewrite links and Wiki citations to a note that changed its file name.
   async _rewriteLinks(scope, oldSlug, newSlug) {
     if (oldSlug === '' || newSlug === '' || oldSlug === newSlug) return [];
     const dir = this.backend.scopeDir(scope);
@@ -463,16 +390,7 @@ export class MemoryStore {
     return changed;
   }
 
-  /**
-   * Write a memory file with explicit name/type/description/body.
-   * Used by the dream engine applying a whole-file plan; the canonical
-   * `MEMORY.md` index line is maintained like any other write.
-   * @param {string} file topic file name.
-   * @param {{scope?:'project',type?:string,name?:string,description?:string,
-   *   body?:string,content?:string,createOnly?:boolean}} [input]
-   * @param {{preview?:boolean,onMutate?:(raw:string)=>void|Promise<void>}} [options] The callback receives the final bytes before the first mutation.
-   * @returns {Promise<object>} SaveResult
-   */
+  // Write a memory file with explicit name/type/description/body.
   writeRawEntry(file, input = {}, { preview = false, onMutate } = {}) {
     return this.backend.run(async () => {
       const scope = normalizeScope(input.scope);
@@ -561,8 +479,6 @@ export class MemoryStore {
         type,
         created,
         description,
-        bodyHash: bodyHashOf(body),
-        rulesHash: ruleHashOf(parseFrontmatter(raw).data),
         version: entryVersion({ name, description, body }),
         index,
         ...(scan.warnings.length > 0 ? { warnings: scan.warnings } : {}),
@@ -571,13 +487,6 @@ export class MemoryStore {
     });
   }
 
-  /**
-   * Soft-delete one memory: move the file into `paths.trashRoot/<timestamp>/`
-   * and remove its index line. The file stays recoverable.
-   * @param {string} file topic file name.
-   * @param {{scope?:'project',reason?:string,onMutate?:()=>void}} [options]
-   * @returns {Promise<{trashed:true,file:string,trashPath:string,trashDir:string,reason:string}>}
-   */
   trashEntry(file, options = {}) {
     return this.backend.run(async () => {
       const normalized = normalizeScope(options.scope);
@@ -613,11 +522,7 @@ export class MemoryStore {
     });
   }
 
-  /**
-   * Delete trash batches older than `TRASH_KEEP_DAYS`, never the batch just
-   * written. Age comes from the batch name, or the folder's mtime when the name
-   * carries no time. Best-effort: a failure warns and the trash call still succeeds.
-   */
+  // Delete trash batches older than `TRASH_KEEP_DAYS`, never the batch just written.
   async _pruneTrash(keepDir) {
     try {
       const cutoff = Date.now() - TRASH_KEEP_DAYS * 24 * 60 * 60 * 1000;
@@ -634,7 +539,7 @@ export class MemoryStore {
     }
   }
 
-  /** First free path for one trashed file inside a trash batch directory. */
+  // First free path for one trashed file inside a trash batch directory.
   async _uniqueTrashPath(dir, file) {
     const stem = stripExtension(file);
     for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -648,11 +553,7 @@ export class MemoryStore {
   // Dream audit trail
   // ---------------------------------------------------------------------------
 
-  /**
-   * Append one section to the dream changelog (`paths.changelogFile`).
-   * @param {string} text
-   * @returns {Promise<void>}
-   */
+  // Append one section to the dream changelog (`paths.changelogFile`).
   writeChangelog(text) {
     return this.backend.run(async () => {
       const payload = typeof text === 'string' ? text : String(text ?? '');

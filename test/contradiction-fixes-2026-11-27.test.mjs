@@ -8,8 +8,7 @@ import { test } from 'node:test';
 import { buildInjectionText } from '../src/inject.js';
 import { importClaudeMemory } from '../src/import-export.js';
 import { saveRulesFile } from '../src/rules.js';
-import { registerScheduler } from '../src/scheduler.js';
-import { readLedger } from '../src/verification-ledger.js';
+
 import { replacePassage } from '../src/write-review.js';
 import { callHttp, commandEnv, httpEnv, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 
@@ -70,6 +69,7 @@ test('/remember routes type user notes to the global user store when userMemory 
 
   // Shadowing safety: explicit user/<file> reaches global user store even if project has same filename.
   const file = userEntries[0].file;
+  assert.ok(reply.text.includes('user/' + file), 'the receipt must identify the global note for /memory pin');
   await env.pctx.store.writeRawEntry(file, { name: 'shadow', type: 'user', description: 'local', body: 'LOCAL SHADOW' });
   const tools = await toolsEnv(t, { userMemory: 'global', memoryRoot: env.memoryRoot });
   const globalRead = await tools.definitions.get('memory_read').execute({ file: `user/${file}` }, exec);
@@ -78,74 +78,10 @@ test('/remember routes type user notes to the global user store when userMemory 
   assert.match(globalRead.body, /concise Chinese answers/u);
 });
 
-test('deleting a note clears both wikiCorrections and its verification ledger entry', async (t) => {
-  const env = await toolsEnv(t);
-  const saved = await env.definitions.get('memory_save').execute({
-    name: 'release',
-    type: 'project',
-    description: 'Release',
-    content: 'Use pnpm release.',
-  }, exec);
-  await env.pctx.state.noteCorrected(saved.file, { confirmed: true });
-  const { recordVerification } = await import('../src/verification-ledger.js');
-  await recordVerification({
-    store: env.pctx.store,
-    file: saved.file,
-    name: 'release',
-    description: 'Release',
-    body: 'Use pnpm release.',
-    source: 'user-citation',
-  });
-  assert.ok(env.pctx.state.snapshot().wikiCorrections[saved.file]);
-  assert.ok((await readLedger(env.pctx.store, 'project')).entries[saved.file]);
-
-  const del = await env.definitions.get('memory_update').execute({ file: saved.file, delete: true }, exec);
-  assert.equal(del.ok, true);
-  await env.pctx.state.read();
-  assert.equal(env.pctx.state.snapshot().wikiCorrections[saved.file], undefined);
-  assert.equal((await readLedger(env.pctx.store, 'project')).entries[saved.file], undefined);
-});
-
-test('auto-extract schedules a continuation after the write cap, even with Dream off', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1, autoExtractIdleMs: 50, autoExtractMaxItems: 1, autoDreamEnabled: false });
-  let calls = 0;
-  env.host.services.llm.stream = () => {
-    calls += 1;
-    if (calls === 1) {
-      return streamOf([
-        { type: 'block-end', block: { type: 'tool-call', id: 'c1', name: 'memory_save', arguments: { name: 'first', type: 'project', description: 'First', content: 'First durable fact.', citations: [{ seq: 5, quote: 'First durable fact.' }] } } },
-        { type: 'block-end', block: { type: 'tool-call', id: 'c2', name: 'memory_save', arguments: { name: 'second', type: 'project', description: 'Second', content: 'Second durable fact.', citations: [{ seq: 5, quote: 'Second durable fact.' }] } } },
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    if (calls === 2) {
-      return streamOf([
-        { type: 'block-end', block: { type: 'tool-call', id: 'c3', name: 'memory_save', arguments: { name: 'second', type: 'project', description: 'Second', content: 'Second durable fact.', citations: [{ seq: 5, quote: 'Second durable fact.' }] } } },
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    return streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
-  };
-  env.host.services.sessionQuery = {
-    filterSessions: async () => [],
-    readSession: async (id) => ({
-      session: { id, cwd: env.workspaceDir },
-      events: [{ seq: 5, type: 'user/message', time: Date.now(), data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'First durable fact. Second durable fact.' }] } }],
-    }),
-  };
-  const dispose = registerScheduler(env.host, env.runtime);
-  t.after(() => dispose?.());
-  env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
-  await waitFor(() => env.pctx.state.snapshot().extractSeqs.s1 === 5);
-  assert.equal(calls, 3);
-  assert.deepEqual((await env.pctx.store.listEntries()).map(({ name }) => name).sort(), ['first', 'second']);
-  assert.equal(env.pctx.state.snapshot().extractIncomplete.s1, undefined);
-});
-
 test('buildInjectionText adjusts user-memory scope wording and saveRulesFile honors rulesMaxChars', async (t) => {
   const projectOnly = buildInjectionText({ index: { text: '' }, userMemory: 'project' });
   assert.match(projectOnly, /All notes stay in this project\./u);
-  assert.doesNotMatch(projectOnly, /user notes are shared across projects/u);
+  assert.doesNotMatch(projectOnly, /user notes are shared across all projects on this machine/u);
 
   const env = await toolsEnv(t, { rulesMaxChars: 12_000 });
   const bigRule = 'x'.repeat(9_000);
@@ -172,29 +108,4 @@ test('importClaudeMemory skips wiki_*.md files instead of bypassing WIKI_READONL
   const res = await importClaudeMemory({ paths: env.pctx.paths, sourceDir: srcDir, store: env.pctx.store });
   assert.deepEqual(res.imported, ['project_ok.md']);
   assert.ok(res.skipped.some((item) => item.file === 'wiki_guide.md'));
-});
-
-test('scheduler resumes a paused automatic Dream checkpoint instead of deadlocking forever', async (t) => {
-  const env = await toolsEnv(t, { autoDreamEnabled: true, autoExtract: false, minHours: 0, minSessions: 1, scanThrottleMs: 1000 });
-  const runId = '2026-11-27T01-00-00-abc123';
-  const runDir = path.join(env.pctx.paths.dreamsDir, runId);
-  await mkdir(runDir, { recursive: true });
-  await writeFile(path.join(runDir, 'manifest.json'), JSON.stringify({
-    kind: 'dream', mode: 'v2', runId, trigger: 'auto', status: 'paused', error: 'subagent-error',
-  }), 'utf8');
-  await writeFile(path.join(runDir, 'checkpoint.json'), JSON.stringify({
-    version: 2, capturedAt: Date.now(), sessionIds: ['s1'], ranges: [{ id: 's1', lastSeq: 1, fingerprint: 'fp', readSeq: null }],
-    work: [], bases: [], draft: { index: '', pages: [] }, evidence: [],
-  }), 'utf8');
-  const calls = [];
-  env.runtime.startDream = async (_pctx, opts) => {
-    calls.push(opts);
-    return { ok: true, started: true, runId: opts.runId, done: Promise.resolve({ ok: true, ready: true }) };
-  };
-  const dispose = registerScheduler(env.host, env.runtime);
-  t.after(() => dispose?.());
-  env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
-  await waitFor(() => calls.length === 1);
-  assert.equal(calls[0].resume, true);
-  assert.equal(calls[0].runId, runId);
 });

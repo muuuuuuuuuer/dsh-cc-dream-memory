@@ -88,8 +88,6 @@ function GlobalSettingsTab(props) {
     ? [
         ['enabled', 'settings.enabled', 'settings.enabledHint', config.enabled, false],
         ['autoMemoryEnabled', 'settings.autoMemory', 'settings.autoMemoryHint', config.autoMemoryEnabled, !config.enabled],
-        ['autoDreamEnabled', 'settings.autoDream', 'settings.autoDreamHint', config.autoDreamEnabled, !config.enabled],
-        ['autoExtract', 'settings.autoExtract', 'settings.autoExtractHint', config.autoExtract, !config.enabled || !config.autoMemoryEnabled],
       ]
     : [];
 
@@ -155,7 +153,7 @@ function GlobalSettingsTab(props) {
                       'div',
                       { className: 'ccm-setting-text' },
                       h('div', { className: 'ccm-setting-name' }, t(name)),
-                      h('div', { className: 'ccm-setting-hint' }, t(hint, { n: config.autoExtractEveryTurns || 1 })),
+                      h('div', { className: 'ccm-setting-hint' }, t(hint)),
                     ),
                     h(Switch, {
                       checked: value,

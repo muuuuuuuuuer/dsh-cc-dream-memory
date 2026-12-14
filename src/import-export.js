@@ -1,14 +1,4 @@
-/**
- * Claude Code memory interoperability (v10).
- *
- * Import: read a Claude Code style memory directory (`memory/MEMORY.md` plus
- * topic `.md` files; a bare directory with `.md` files also works) and write
- * the entries into this project's memory store. Export: create the same layout
- * from this project's memory plus a `.claude/rules` copy of the rules file.
- *
- * Everything goes through the normal store write path, so provenance, secret
- * scanning, index maintenance and size limits still apply.
- */
+// Claude Code memory interoperability (v10).
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -22,7 +12,6 @@ import { renameWithRetry } from './atomic-file.js';
 import { isMemoryNoteFile, isWikiFile, noteTypeOf, sourceVersionsOf, WIKI_INDEX_FILE, wikiFieldsOf } from './store-format.js';
 import { saveRulesFile } from './rules.js';
 import { scanSecrets, secretScanDecision } from './secrets.js';
-import { matchesRecord, readLedger, restoreVerificationRecord } from './verification-ledger.js';
 
 export const BACKUP_MANIFEST = 'dsh-memory-backup.json';
 export const BACKUP_FORMAT = 'dsh-cc-dream-memory-backup';
@@ -98,10 +87,6 @@ async function sourceLayout(sourceDir) {
   return { memoryDir: sourceDir, indexFile: path.join(sourceDir, 'MEMORY.md') };
 }
 
-/**
- * @param {{paths:object, sourceDir:string, store:object}} input
- * @returns {Promise<{ok:boolean, imported:Array, skipped:Array, errors:Array}>}
- */
 export async function importClaudeMemory({ paths, sourceDir, store } = {}) {
   const dir = typeof sourceDir === 'string' ? expandHome(sourceDir.trim(), os.homedir()) : '';
   if (dir === '') return { ok: false, error: 'invalid-source', imported: [], skipped: [], errors: [] };
@@ -159,10 +144,6 @@ export async function importClaudeMemory({ paths, sourceDir, store } = {}) {
   return { ok: true, imported, skipped, errors, sourceDir: layout.memoryDir };
 }
 
-/**
- * @param {{paths:object, targetDir:string, store:object}} input
- * @returns {Promise<{ok:boolean, exported:Array, targetDir:string, rules:boolean}>}
- */
 export async function exportClaudeMemory({ paths, targetDir, store, allowEntry } = {}) {
   const dir = typeof targetDir === 'string' ? expandHome(targetDir.trim(), os.homedir()) : '';
   if (dir === '') return { ok: false, error: 'invalid-target', exported: [], targetDir: '', rules: false };
@@ -287,7 +268,6 @@ async function exportClaudeNotes(store, memoryDir, manifestFile, { allowEntry } 
   return { exported, conflicts };
 }
 
-/** Detect whether `sourceDir` holds a full plugin backup or a Claude Code layout. */
 export async function detectImportFormat(sourceDir) {
   const dir = typeof sourceDir === 'string' ? expandHome(sourceDir.trim(), os.homedir()) : '';
   if (dir === '') return 'claude';
@@ -300,7 +280,7 @@ export async function detectImportFormat(sourceDir) {
   return 'claude';
 }
 
-async function copyScopeToBackup(store, memoryOutDir, ledgerOutFile) {
+async function copyScopeToBackup(store, memoryOutDir) {
   await fs.mkdir(memoryOutDir, { recursive: true });
   const entries = await store.listEntries('project');
   const exported = [];
@@ -316,15 +296,9 @@ async function copyScopeToBackup(store, memoryOutDir, ledgerOutFile) {
   }
   const indexText = await store.indexText('project');
   await fs.writeFile(path.join(memoryOutDir, 'MEMORY.md'), String(indexText ?? ''), 'utf8');
-  const ledger = await readLedger(store, 'project');
-  await fs.writeFile(ledgerOutFile, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
   return { exported, wikiExported, sourceIds };
 }
 
-/**
- * Export complete plugin state (project notes with sources/source_versions,
- * Wiki pages, verification ledger, rules, and optional global user layer).
- */
 export async function exportFullBackup({ paths, targetDir, store, userStore, state } = {}) {
   const dir = typeof targetDir === 'string' ? expandHome(targetDir.trim(), os.homedir()) : '';
   if (dir === '') return { ok: false, error: 'invalid-target', exported: [], targetDir: '', rules: false };
@@ -335,7 +309,6 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
   const { exported, wikiExported, sourceIds } = await copyScopeToBackup(
     store,
     projectMemoryDir,
-    path.join(projectDir, '.verification.json'),
   );
   const snap = state?.snapshot?.();
   if (snap) {
@@ -363,7 +336,7 @@ export async function exportFullBackup({ paths, targetDir, store, userStore, sta
   let userExported = [];
   if (userStore) {
     const userDir = path.join(snapshotDir, 'user');
-    const copied = await copyScopeToBackup(userStore, path.join(userDir, 'memory'), path.join(userDir, '.verification.json'));
+    const copied = await copyScopeToBackup(userStore, path.join(userDir, 'memory'));
     userExported = copied.exported;
     for (const id of copied.sourceIds) sourceIds.add(id);
   }
@@ -426,7 +399,7 @@ async function importBackupScope(options) {
   return options.targetStore.withWriteTransaction(() => importBackupScopeLocked(options));
 }
 
-async function importBackupScopeLocked({ srcMemoryDir, ledgerFile, targetStore, files, overwrite = false, prefix = '' }) {
+async function importBackupScopeLocked({ srcMemoryDir, targetStore, files, overwrite = false, prefix = '' }) {
   const imported = [];
   const wikiImported = [];
   const skipped = [];
@@ -500,33 +473,10 @@ async function importBackupScopeLocked({ srcMemoryDir, ledgerFile, targetStore, 
     }
   }
   await targetStore.refreshIndex('project');
-  let ledger = null;
-  try {
-    ledger = JSON.parse(await fs.readFile(ledgerFile, 'utf8'));
-  } catch {
-    ledger = null;
-  }
-  if (ledger?.entries && typeof ledger.entries === 'object') {
-    for (const fullName of imported) {
-      const file = prefix ? fullName.slice(prefix.length) : fullName;
-      const record = ledger.entries[file];
-      if (!record) continue;
-      try {
-        const entry = await targetStore.readEntry(file, 'project');
-        if (matchesRecord(record, { name: entry.frontmatter.name, description: entry.frontmatter.description, body: entry.body })) {
-          await restoreVerificationRecord({ store: targetStore, scope: 'project', file, record });
-        }
-      } catch {
-        /* ignore unverifiable record */
-      }
-    }
-  }
   return { imported, wikiImported, skipped, errors };
 }
 
-/**
- * Restore a full plugin backup written by {@link exportFullBackup}.
- */
+// Restore a full plugin backup written by {@link exportFullBackup}.
 export async function importFullBackup({ paths, sourceDir, store, userStore, state, overwrite = false } = {}) {
   const dir = typeof sourceDir === 'string' ? expandHome(sourceDir.trim(), os.homedir()) : '';
   if (dir === '') return { ok: false, error: 'invalid-source', imported: [], skipped: [], errors: [] };
@@ -558,7 +508,6 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
   }
   const projectRes = await importBackupScope({
     srcMemoryDir: path.join(snapshotDir, 'project', 'memory'),
-    ledgerFile: path.join(snapshotDir, 'project', '.verification.json'),
     targetStore: store,
     files: files.project,
     overwrite,
@@ -569,7 +518,6 @@ export async function importFullBackup({ paths, sourceDir, store, userStore, sta
     if (files.user.length > 0) {
       userRes = await importBackupScope({
         srcMemoryDir: userMemDir,
-        ledgerFile: path.join(snapshotDir, 'user', '.verification.json'),
         targetStore: userStore,
         files: files.user,
         overwrite,

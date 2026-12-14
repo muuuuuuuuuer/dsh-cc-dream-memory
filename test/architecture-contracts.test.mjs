@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 import { createMemoryPlugin } from '../index.js';
 import { resolveConfig } from '../src/config.js';
-import { collectToolObservations, toolCoverageGaps } from '../src/dream-coverage.js';
+
 import { dreamSwitchJournalPath, prepareShadow } from '../src/dream-shadow.js';
 import { listSwitches } from '../src/dream.js';
 
@@ -126,24 +126,4 @@ test('a native volatile edit refreshes open agents and keeps the host value at r
   assert.match(text(), /<index>/);
   assert.equal(restricted, false);
   assert.equal(new MemoryRuntime(host, testConfig(rawConfig), { rawConfig }).config.enabled, true);
-});
-
-test('Dream evidence gaps distinguish exact tool events and environment-specific invocations', () => {
-  const call = (seq, callId, env) => ({ type: 'tool/call', seq, data: { name: 'shell', callId, arguments: { command: 'sync', env } } });
-  const result = (seq, toolCallId, code, output) => ({
-    type: 'tool/result', seq, data: { message: { toolCallId, content: [{ type: 'text', text: output + '\n[exit code: ' + code + ']' }] } },
-  });
-  const events = [
-    call(1, 'a', 'staging'), result(2, 'a', 7, 'lock held'),
-    call(3, 'b', 'staging'), result(4, 'b', 7, 'table too large'),
-    result(5, 'missing-a', 1, 'unrelated first failure'), result(6, 'missing-b', 1, 'unrelated second failure'),
-    call(7, 'c', 'staging'), result(8, 'c', 0, 'staging build 1'),
-    call(9, 'd', 'production'), result(10, 'd', 0, 'production build 7'),
-    call(11, 'e', 'staging'), result(12, 'e', 0, 'staging build 2'),
-  ];
-  const obs = collectToolObservations([{ id: 's', bounds: { all: new Map(events.map((event) => [event.seq, event])) } }]);
-  const citations = [2, 5, 8].map((seq) => ({ sessionId: 's', seq, verified: true, role: 'tool-result' }));
-  const gaps = toolCoverageGaps(obs, citations);
-  assert.deepEqual(gaps.uncitedNonzero.map(({ seq }) => seq), [4, 6]);
-  assert.deepEqual(gaps.newerSuccess.map(({ seq }) => seq), [12]);
 });

@@ -1,3 +1,4 @@
+import { HistoryTab } from './history-tab.js';
 import { Banner, EmptyState, icon } from './ui.js';
 import { CSS } from './styles.js';
 import { DreamTab } from './dream-tab.js';
@@ -12,7 +13,7 @@ import { formatError } from './format.js';
 import { notifyMemoryStatusChanged } from './chip-bus.js';
 import { resolveBackend, resolveT } from './slot-props.js';
 
-const TABS = ['memories', 'wiki', 'tidy', 'settings'];
+const TABS = ['memories', 'wiki', 'history', 'tidy', 'settings'];
 
 function readStoredTab() {
   try {
@@ -176,7 +177,7 @@ function MemoryView(props) {
   const summary = loadSummary(status, t);
   const tabs = [
     ['memories', t('tab.memories'), status ? h('span', { className: 'ccm-tab-n' }, String(status.entries.filter((entry) => entry.type !== 'wiki').length + (status.userMemory?.entries.length ?? 0))) : null],
-    hasWiki ? ['wiki', t('tab.wiki'), h('span', { className: 'ccm-tab-n' }, String(status.wiki.pages))] : null,
+    ['history', t('tab.history'), null],
     ['tidy', t('tab.tidy'), status && planWaiting(status) ? h('span', { className: 'ccm-badge-dot', title: t('tidy.reviewReady'), 'aria-label': t('tidy.reviewReady') }) : null],
     ['settings', t('tab.settings'), null],
   ].filter(Boolean);
@@ -304,7 +305,10 @@ function MemoryView(props) {
     });
   } else {
     const tabProps = { status, backend, t, busy, run, notify, readOnly, refresh, focus, openFile, goTab: selectTab };
-    if (activeTab === 'wiki') body = h(WikiTab, tabProps);
+    if (activeTab === 'history') body = h(HistoryTab, { ...tabProps, key: status.session?.id });
+    else if (activeTab === 'wiki') body = h(React.Fragment, null,
+      h('button', { type: 'button', className: 'ccm-btn', onClick: () => selectTab('memories') }, t('tab.memories')),
+      h(WikiTab, tabProps));
     else if (activeTab === 'tidy') body = h(DreamTab, tabProps);
     else if (activeTab === 'settings') body = h(SettingsTab, tabProps);
     else body = h(MemoriesTab, tabProps);

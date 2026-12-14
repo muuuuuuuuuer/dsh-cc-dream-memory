@@ -1,6 +1,3 @@
-/** Host argument handling, session isolation and project / user lookup shared by memory tools. */
-
-/** Permissive output schema: every result is a JSON object. */
 export const OUTPUT_SCHEMA = Object.freeze({
   type: 'object',
   properties: {
@@ -10,12 +7,10 @@ export const OUTPUT_SCHEMA = Object.freeze({
   required: ['ok'],
   additionalProperties: true,
 });
-/** Whether memory writes are enabled (absent fields keep the feature on). */
 export function autoMemoryOn(config) {
   return !(config && (config.enabled === false || config.autoMemoryEnabled === false));
 }
 
-/** Structured result for a write tool while memory is turned off. */
 export function autoMemoryDisabled(config) {
   if (config && config.enabled === false) {
     return {
@@ -31,12 +26,10 @@ export function autoMemoryDisabled(config) {
   };
 }
 
-/** Normalize the model-supplied arguments object. */
 export function argsOf(args) {
   return args !== null && typeof args === 'object' && !Array.isArray(args) ? args : {};
 }
 
-/** Turn any thrown value into a structured tool result. */
 export function toolError(error) {
   const rawCode = typeof error?.code === 'string' && error.code !== '' ? error.code : 'INTERNAL';
   const result = {
@@ -50,13 +43,12 @@ export function toolError(error) {
   return result;
 }
 
-/** Session id for one tool execution (falls back to the agent id). */
 export function sessionIdOf(exec) {
   if (typeof exec?.sessionId === 'string' && exec.sessionId !== '') return exec.sessionId;
   return typeof exec?.agent?.id === 'string' ? exec.agent.id : '';
 }
 
-/** Render a JSON tool value as one text content block. */
+// Render a JSON tool value as one text content block.
 export function renderValue(_args, value) {
   let text;
   if (typeof value === 'string') text = value;
@@ -70,7 +62,7 @@ export function renderValue(_args, value) {
   return [{ type: 'text', text: text ?? 'null' }];
 }
 
-/** Resolve the calling agent's project context, or a structured error. */
+// Resolve the calling agent's project context, or a structured error.
 export async function projectFor(runtime, exec) {
   const agent = exec?.agent;
   if (!agent || typeof agent.id !== 'string' || agent.id === '') {
@@ -94,7 +86,6 @@ export async function projectFor(runtime, exec) {
   return { agent, projectContext };
 }
 
-/** The user layer as a project-shaped context (its own store and paths), or undefined. */
 export async function userLayer(runtime, projectContext) {
   const user = await runtime.userContext?.(projectContext);
   return user ? { ...projectContext, ...user } : undefined;
@@ -121,10 +112,7 @@ export async function sessionIsolated(runtime, projectContext, exec) {
   return null;
 }
 
-/**
- * Find a note by file name: the project store first, then the user store.
- * @returns {Promise<{ctx:object, label:'project'|'user', entry:object}>}
- */
+// Find a note by file name: the project store first, then the user store.
 export async function locate(runtime, projectContext, file) {
   const user = await userLayer(runtime, projectContext);
   const raw = typeof file === 'string' ? file.trim() : '';

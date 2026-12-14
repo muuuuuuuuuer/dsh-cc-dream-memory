@@ -11,7 +11,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { commandEnv, toolsEnv, streamOf } from './v10-helpers.mjs';
 import { composeCorrection } from '../src/write-review.js';
-import { runToolLoop } from '../src/tool-loop.js';
 
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content, extra = {}) => env.pctx.store.saveEntry({ name, content, type: 'project', ...extra });
@@ -75,30 +74,6 @@ test('a Dream that ran and changed nothing is recorded as done with its usage', 
   assert.equal(status.usage.totalTokens, 110);
 });
 
-test('a session with no text to review is settled instead of offered to the agent', async (t) => {
-  const env = await toolsEnv(t);
-  await save(env, 'note', 'Something durable.');
-  const events = [{ seq: 1, type: 'system/message', data: {} }];
-  env.host.services.sessionQuery = {
-    filterSessions: async () => [{ header: { id: 'command-only', cwd: env.workspaceDir } }],
-    listEvents: async () => events,
-    readEvent: async () => ({ events }),
-  };
-  const requests = model(env, [[]]);
-  await dream(env);
-  assert.equal(requests.length, 0, 'an empty conversation is settled locally');
-  const processed = env.pctx.state.snapshot().dreamProcessedSessions;
-  assert.ok(processed.some((item) => item.id === 'command-only' && !item.partial), JSON.stringify(processed));
-});
-
-test('the Dream estimate counts one child task, each with its own preset prompt and source', async (t) => {
-  const env = await toolsEnv(t);
-  for (let index = 0; index < 4; index += 1) await save(env, 'note ' + index, 'Fact ' + index + '.');
-  const estimate = await env.runtime.estimateDream(env.pctx, { noSessions: true });
-  assert.equal(estimate.turns, 1);
-  assert.ok(estimate.estimatedTokens > 10_000, String(estimate.estimatedTokens));
-});
-
 test('a correction keeps the new Why/How lines and does not copy the old ones into History', () => {
   const result = composeCorrection({
     existingBody: 'Release on box-02.\n\n**Why:** ops said so.\n\n**How to apply:** use box-02.',
@@ -119,17 +94,19 @@ test('memory_read returns the current text only', async (t) => {
   assert.doesNotMatch(JSON.stringify(result), /box-02/);
 });
 
-test('/remember refuses a duplicate unless --force, and lists related notes', async (t) => {
+test('/remember reuses an identical note, honors --force and allows related changes', async (t) => {
   const env = await commandEnv(t);
   const remember = env.commandDefinitions.get('remember');
   const call = (rawInput) => remember.handler({ rawInput, agent: { id: 'sess-1' }, sessionId: 'sess-1' });
   assert.equal((await call('--type=project Deploys use make release from the ops box')).kind, 'success');
   const again = await call('--type=project Deploys use make release from the ops box');
-  assert.notEqual(again.kind, 'success');
+  assert.equal(again.kind, 'success');
+  assert.equal((await env.pctx.store.listEntries('project')).length, 1);
   assert.match(again.text, /already covers this/);
   assert.match(again.text, /--force/);
   const forced = await call('--force --type=project Deploys use make release from the ops box');
   assert.equal(forced.kind, 'success', forced.text);
+  assert.equal((await env.pctx.store.listEntries('project')).length, 2);
   const related = await call('--type=project make release runs on the ops box only on weekdays');
   assert.equal(related.kind, 'success', related.text);
   assert.match(related.text, /related: /);
@@ -145,47 +122,4 @@ test('/remember does not cut a Latin word in half when it names the note', async
   });
   assert.equal(result.kind, 'success', result.text);
   assert.doesNotMatch(result.text, /mak(\s|$|\.md)/);
-});
-
-test('a transport failure in one Dream turn is retried once', async () => {
-  let calls = 0;
-  const llm = {
-    stream: () => {
-      calls += 1;
-      if (calls === 1) {
-        return streamOf([{ type: 'finish', reason: { kind: 'error', failure: { message: 'DeepSeek Messages transport failed' } } }]);
-      }
-      return streamOf([{ type: 'text-delta', text: 'DONE' }, { type: 'finish', reason: { kind: 'stop' } }]);
-    },
-  };
-  const result = await runToolLoop({
-    ctx: { get: (name) => (name === 'llm' ? llm : undefined) },
-    model: { provider: 'p', model: 'm' },
-    prompt: 'go',
-    executeTool: async () => '',
-  });
-  assert.equal(calls, 2);
-  assert.equal(result.text, 'DONE');
-});
-
-test('a bounded answer can finish without tools after a successful read', async () => {
-  const requests = [];
-  const llm = { stream(request) {
-    requests.push({ tools: request.tools, messages: structuredClone(request.messages) });
-    if (request.tools?.length) return streamOf([
-      { type: 'block-end', block: { type: 'tool-call', id: 'read-1', name: 'memory_read', arguments: {} } },
-      { type: 'finish', reason: { kind: 'tool-calls' } },
-    ]);
-    return streamOf([{ type: 'text-delta', text: 'The answer is Pine.' }, { type: 'finish', reason: { kind: 'stop' } }]);
-  } };
-  const result = await runToolLoop({
-    ctx: { get: () => llm }, model: { provider: 'p', model: 'm' }, prompt: 'What is the target?',
-    tools: [{ name: 'memory_read' }], executeTool: async () => ({ body: 'The target is Pine.' }),
-    maxTurns: 2, finishWithoutTools: true,
-  });
-  assert.equal(result.text, 'The answer is Pine.');
-  assert.equal(result.stopped, 'stop');
-  assert.equal(result.toolCalls.length, 1);
-  assert.equal(requests[1].tools, undefined);
-  assert.match(JSON.stringify(requests[1].messages), /The target is Pine/u);
 });

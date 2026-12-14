@@ -1,7 +1,3 @@
-/**
- * Usage counters: src/metrics.js keeps `entries[file] = { reads, recalls, lastRecallAt }`
- * for ranking and nothing else. Every test uses os.tmpdir(); no LLM is invoked.
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -21,21 +17,18 @@ test('metrics: a corrupt file reads as empty without throwing', async (t) => {
   assert.deepEqual((await env.mods.metrics.readMetrics(env.paths)).entries, {});
 });
 
-test('metrics: reads and recalls accumulate and persist, and concurrent writes merge', async (t) => {
+test('metrics: concurrent reads persist without creating legacy recall fields', async (t) => {
   const env = await makeEnv(t);
-  const { readMetrics, recordRead, recordRecall } = env.mods.metrics;
+  const { readMetrics, recordRead } = env.mods.metrics;
   await Promise.all([
     recordRead(env.paths, 'user_a.md'),
     recordRead(env.paths, 'user_a.md'),
-    recordRecall(env.paths, ['user_a.md', 'user_b.md']),
-    recordRecall(env.paths, ['user_b.md']),
+    recordRead(env.paths, 'user_b.md'),
+    recordRead(env.paths, 'user_b.md'),
   ]);
   const metrics = await readMetrics(env.paths);
   assert.equal(metrics.entries['user_a.md'].reads, 2);
-  assert.equal(metrics.entries['user_a.md'].recalls, 1);
-  assert.equal(metrics.entries['user_b.md'].reads, 0);
-  assert.equal(metrics.entries['user_b.md'].recalls, 2);
-  assert.ok(metrics.entries['user_b.md'].lastRecallAt > 0);
+  assert.deepEqual(metrics.entries['user_b.md'], { reads: 2 });
   assert.deepEqual(JSON.parse(await readFile(env.paths.metricsFile, 'utf8')).entries, metrics.entries);
 
   await Promise.all(Array.from({ length: 20 }, () => recordRead(env.paths, 'user_a.md')));
@@ -57,13 +50,13 @@ test('metrics: fields older versions wrote are ignored on read and dropped on th
   }), 'utf8');
 
   const loaded = await readMetrics(env.paths);
-  assert.deepEqual(loaded.entries, { 'a.md': { reads: 2, recalls: 3, lastRecallAt: 10 } });
+  assert.deepEqual(loaded.entries, { 'a.md': { reads: 2 } });
   for (const key of ['since', 'updatedAt', 'injections', 'searches', 'recalls', 'dreams']) assert.equal(key in loaded, false, key);
 
   await recordRead(env.paths, 'a.md');
   const onDisk = JSON.parse(await readFile(env.paths.metricsFile, 'utf8'));
   assert.deepEqual(Object.keys(onDisk).sort(), ['entries', 'version']);
-  assert.deepEqual(onDisk.entries, { 'a.md': { reads: 3, recalls: 3, lastRecallAt: 10 } });
+  assert.deepEqual(onDisk.entries, { 'a.md': { reads: 3 } });
 });
 
 test('metrics: memory_read counts one read and memory_save, memory_search count nothing', async (t) => {
@@ -77,7 +70,7 @@ test('metrics: memory_read counts one read and memory_save, memory_search count 
   await env.definitions.get('memory_search').execute({ query: 'metrics' }, exec);
   await env.definitions.get('memory_read').execute({ file: saved.file }, exec);
   await waitFor(async () => (await env.mods.metrics.readMetrics(env.paths)).entries[saved.file]?.reads === 1);
-  assert.deepEqual(Object.keys(JSON.parse(await readFile(env.paths.metricsFile, 'utf8')).entries[saved.file]).sort(), ['lastRecallAt', 'reads', 'recalls']);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(env.paths.metricsFile, 'utf8')).entries[saved.file]).sort(), ['reads']);
 });
 
 test('metrics: the status payload carries no metrics block and GET /metrics is gone', async (t) => {

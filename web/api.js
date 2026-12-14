@@ -1,4 +1,4 @@
-import { asNumber, normalizeBackupList, normalizeDreamHistory, normalizeDreamTasks, normalizeFile, normalizeFileHistory, normalizeRules, normalizeSearch, normalizeStatus } from './normalize.js';
+import { asNumber, normalizeBackupList, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizeRules, normalizeSearch, normalizeStatus } from './normalize.js';
 import { formatError } from './format.js';
 import { planWaiting } from './model.js';
 
@@ -109,11 +109,6 @@ export function createBackend({ api, sessionId, connection }) {
     return normalizeStatus(await get('/status', { view }));
   }
 
-  async function dreamCoverage() {
-    const data = await get('/status', { view: 'dream-coverage' });
-    return normalizeDreamTasks(data.dreamTasks);
-  }
-
   async function chipStatus() {
     const data = await get('/status', { view: 'chip' });
     const status = normalizeStatus(data);
@@ -134,10 +129,6 @@ export function createBackend({ api, sessionId, connection }) {
     };
   }
 
-  /** The user marked a recalled note not relevant: recall stops attaching it in this conversation. */
-  async function dismissRecall(file, scope) {
-    return post('/recall-dismiss', { file, scope: scope === 'user' ? 'user' : 'project' });
-  }
 
   async function file(name) {
     return normalizeFile(await get('/file', { file: name }));
@@ -176,7 +167,7 @@ export function createBackend({ api, sessionId, connection }) {
     return post('/session-flags', { key, value: Boolean(value) });
   }
 
-  /** POST /dream: estimate, start, resume, status, cancel, switch, discard, undo. */
+  /** POST /dream: start, status, cancel, switch, discard, undo. */
   async function dream(action, options = {}) {
     const body = { action };
     const focus = typeof options.focus === 'string' ? options.focus.trim() : '';
@@ -258,11 +249,11 @@ export function createBackend({ api, sessionId, connection }) {
     get mode() { return (connection ? connection.current : api) ? 'api' : 'none'; },
     sessionId: sid,
     status,
-    dreamCoverage,
+    history: query => get('/history', query),
+    pin: (file, pin, expectedHash) => post('/pin', { file, pin, expectedHash }),
     chipStatus,
     openingPreview: async () => (await get('/status', { view: 'opening' })).opening,
     globalStatus,
-    dismissRecall,
     fileHistory,
     file,
     saveRules,

@@ -1,17 +1,8 @@
-/**
- * Which session directories a repository ignores. A conversation started in an
- * ignored folder of the project (eval runs, build output) is scratch work, not
- * a conversation about the project, so Dream leaves it out.
- */
+// Which session directories a repository ignores.
 
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-/**
- * @param {string} root repository root
- * @param {string[]} dirs absolute directories inside it
- * @returns {Promise<Set<string>>} the given directories git ignores; empty when git is unavailable
- */
 export function ignoredDirs(root, dirs) {
   const relative = [...new Set(dirs)]
     .map((dir) => [dir, path.relative(root, dir)])

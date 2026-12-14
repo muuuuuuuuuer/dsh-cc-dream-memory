@@ -123,59 +123,7 @@ test('Dream records session reads as complete when the last seq is reached', asy
 
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-read-1' });
   assert.equal(result.ready, true);
-  assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions, []);
-  const processed = env.pctx.state.snapshot().dreamPending[0].reviewRecords.find((item) => item.id === 's1');
-  assert.ok(processed, 'completed review waits for settlement');
-  assert.equal(processed.seq, 7);
-  assert.equal(processed.partial, undefined);
-});
-
-test('auto-extract never forwards a delete to memory_update', async (t) => {
-  const { runAutoExtract } = await loadModule('../src/auto-extract.js', { requireExports: ['runAutoExtract'] });
-  const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1 });
-  const calls = [];
-  env.runtime.memoryTools = new Map(
-    ['memory_read', 'memory_search', 'memory_save', 'memory_update'].map((name) => [
-      name,
-      {
-        name,
-        description: name,
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        execute: async (args) => {
-          calls.push({ name, args: { ...args } });
-          return { ok: true };
-        },
-      },
-    ]),
-  );
-  env.host.services.sessionQuery = {
-    readSession: async () => ({
-      session: { id: 's1' },
-      events: [{
-        seq: 1,
-        type: 'user/message',
-        data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember this durable fact about the release process please.' }] },
-      }],
-    }),
-  };
-  let call = 0;
-  env.host.services.llm.stream = () => {
-    call += 1;
-    if (call === 1) {
-      return streamOf([
-        toolCall('d1', 'memory_update', { file: 'project_x.md', delete: true, expectedHash: 'read-version', citations: [{ seq: 1, quote: 'Remember this durable fact about the release process please.' }] }),
-        { type: 'finish', reason: { kind: 'tool-calls' } },
-      ]);
-    }
-    return streamOf([{ type: 'text-delta', text: 'DONE' }, stop()]);
-  };
-
-  await runAutoExtract({ ctx: env.host, runtime: env.runtime, pctx: env.pctx, sessionId: 's1', agent: { id: 's1' } });
-  const update = calls.find((item) => item.name === 'memory_update');
-  assert.ok(update, 'memory_update should be executed');
-  assert.equal(update.args.delete, undefined);
-  assert.equal(update.args.expectedHash, undefined, 'the extractor binds edits to its actual memory_read version');
-  assert.equal(env.pctx.state.snapshot().extractSeqs.s1, 1, 'cursor should persist in project state');
+  assert.equal(env.pctx.state.snapshot().dreamPending[0].evidence[0].seq, 7);
 });
 
 test('Dream uses the model result when a request outlasts dreamTimeoutMs', async (t) => {
@@ -205,9 +153,8 @@ test('Dream uses the model result when a request outlasts dreamTimeoutMs', async
 
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-timeout-1' });
   assert.equal(result.ok, true);
-  assert.equal(result.skipReason, 'incomplete-review');
+  assert.equal(result.skipReason, 'nothing-new');
   assert.equal(await exists(path.join(env.pctx.paths.dreamsDir, 'shadow')), false);
-  assert.equal(env.pctx.state.snapshot().consecutiveFailures, 0);
 });
 
 test('Dream status reads the run manifest after the process forgets it', async (t) => {
@@ -280,8 +227,7 @@ test('a Dream run does not complete a session it never finished', async (t) => {
   ]);
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-partial-1' });
   assert.equal(result.ready, true);
-  const processed = env.pctx.state.snapshot().dreamProcessedSessions.find((item) => item.id === 's1');
-  assert.equal(processed, undefined, 'unread session must stay a candidate');
+  assert.equal(env.pctx.state.snapshot().dreamPending[0].evidence[0].seq, 2);
 });
 
 test('Dream reading MEMORY.md is not a conflict; a page created meanwhile still is', async (t) => {

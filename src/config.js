@@ -1,56 +1,32 @@
 export const RECALL_MODES = Object.freeze(['agent', 'off']);
 
-/**
- * The settings a profile can set. The schema in index.js and the settings
- * table in README.md list exactly these keys (test/config.test.mjs checks it).
- */
+// The settings a profile can set.
 export const DEFAULTS = Object.freeze({
   enabled: true,
   autoMemoryEnabled: true,
   memoryRoot: '',
   projectId: '',
   recallMode: 'agent',
-  autoExtract: false,
   // 'global' keeps type user notes in one directory shared by every project on this machine.
   userMemory: 'global',
   // Subagents: off (no injection, no writes) or shared (project store, read/write).
   subagentMemory: 'off',
-  autoDreamEnabled: false,
   dreamAnalyzerProvider: '',
   dreamAnalyzerModel: '',
 });
 
-/**
- * Internal tuning. A profile cannot set these; tests and evaluations pass
- * `tuning` to resolveConfig, or set `CC_MEMORY_EVAL` (see evalTuning).
- */
+// Internal tuning.
 export const TUNING = Object.freeze({
-  // End-of-turn extraction writes live notes directly through the memory_save
-  // gates (no review step, unlike Dream), so it runs every few turns, not
-  // after every one.
-  autoExtractEveryTurns: 3,
-  autoExtractIdleMs: 60_000,
-  autoExtractMaxItems: 5,
-  autoExtractMaxChars: 12_000,
-  autoExtractTimeoutMs: 60_000,
-  // true: skip a window whose tool calls reached outside the project (mcp__*, web search/fetch).
-  autoExtractSkipExternal: false,
   indexMaxLines: 200,
   indexMaxBytes: 25 * 1024,
-  minHours: 24,
-  minSessions: 5,
-  scanThrottleMs: 10 * 60 * 1000,
   lockTtlMs: 60 * 60 * 1000,
   // Empty: the model's own default.
   dreamReasoningEffort: '',
   dreamAllowDelete: true,
-  /** Most tasks one Dream worker processes per run; the rest wait for the next run. */
   dreamMaxSessions: 10,
-  /** Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit). */
+  // Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit).
   wikiPageMaxChars: 8_000,
   wikiTotalMaxChars: 0,
-  /** true: a subagent Dream waits until no user subagent is running, then runs to the end. */
-  dreamYieldToSubagents: false,
   tools: true,
   contextOrder: 850,
   maxContentBytes: 128 * 1024,
@@ -84,7 +60,6 @@ function text(value, fallback) {
   return typeof value === 'string' ? value : fallback;
 }
 
-/** Clamp one 0..1 fraction (similarity thresholds). */
 function fraction(value, fallback, { min = 0, max = 1 } = {}) {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
@@ -104,12 +79,6 @@ export function isAutoMemoryDisabledByEnv(env) {
   );
 }
 
-/**
- * `CC_MEMORY_EVAL` marks an evaluation run. `1` turns eval mode on; a JSON
- * object also gives internal tuning to a run the evaluation starts as a
- * separate host process. Unset, empty or `0`: null.
- * @returns {Record<string, unknown>|null}
- */
 export function evalTuning(env) {
   const value = String((env && typeof env === 'object' ? env.CC_MEMORY_EVAL : '') ?? '').trim();
   if (value === '' || value === '0' || value.toLowerCase() === 'false') return null;
@@ -122,12 +91,6 @@ export function evalTuning(env) {
   }
 }
 
-/**
- * Resolve a profile's settings into the complete runtime shape.
- * @param {unknown} raw row config from cordis.patch.yml (may be undefined). Keys outside DEFAULTS are ignored.
- * @param {{env?:Record<string, string|undefined>, tuning?:Record<string, unknown>}} [options]
- * @returns {Readonly<typeof DEFAULTS & typeof TUNING & {evalMode:boolean}>} frozen config.
- */
 export function resolveConfig(raw, { env, tuning } = {}) {
   const rawObj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const input = {};
@@ -150,30 +113,18 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     memoryRoot: text(input.memoryRoot, DEFAULTS.memoryRoot).trim(),
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
     recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, RECALL_MODES),
-    autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
     subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
-    autoDreamEnabled: bool(input.autoDreamEnabled, DEFAULTS.autoDreamEnabled),
     dreamAnalyzerProvider: model ? provider : '',
     dreamAnalyzerModel: provider ? model : '',
 
     evalMode: evalRun !== null || tune.evalMode === true,
-    autoExtractEveryTurns: integer(tune.autoExtractEveryTurns, TUNING.autoExtractEveryTurns, { min: 1, max: 1000 }),
-    autoExtractIdleMs: integer(tune.autoExtractIdleMs, TUNING.autoExtractIdleMs, { min: 0, max: 3_600_000 }),
-    autoExtractMaxItems: integer(tune.autoExtractMaxItems, TUNING.autoExtractMaxItems, { min: 1, max: 10 }),
-    autoExtractMaxChars: integer(tune.autoExtractMaxChars, TUNING.autoExtractMaxChars, { min: 1000, max: 200_000 }),
-    autoExtractTimeoutMs: integer(tune.autoExtractTimeoutMs, TUNING.autoExtractTimeoutMs, { min: 1000, max: 300_000 }),
-    autoExtractSkipExternal: bool(tune.autoExtractSkipExternal, TUNING.autoExtractSkipExternal),
     indexMaxLines: integer(tune.indexMaxLines, TUNING.indexMaxLines, { min: 1, max: 100_000 }),
     indexMaxBytes: integer(tune.indexMaxBytes, TUNING.indexMaxBytes, { min: 256, max: 10 * 1024 * 1024 }),
-    minHours: integer(tune.minHours, TUNING.minHours, { min: 0, max: 24 * 365 }),
-    minSessions: integer(tune.minSessions, TUNING.minSessions, { min: 1, max: 100_000 }),
-    scanThrottleMs: integer(tune.scanThrottleMs, TUNING.scanThrottleMs, { min: 1000, max: 24 * 60 * 60 * 1000 }),
     lockTtlMs: integer(tune.lockTtlMs, TUNING.lockTtlMs, { min: 60_000, max: 7 * 24 * 60 * 60 * 1000 }),
     dreamReasoningEffort: text(tune.dreamReasoningEffort, TUNING.dreamReasoningEffort).trim(),
     dreamAllowDelete: bool(tune.dreamAllowDelete, TUNING.dreamAllowDelete),
     dreamMaxSessions: integer(tune.dreamMaxSessions, TUNING.dreamMaxSessions, { min: 1, max: 20 }),
-    dreamYieldToSubagents: bool(tune.dreamYieldToSubagents, TUNING.dreamYieldToSubagents),
     wikiPageMaxChars: integer(tune.wikiPageMaxChars, TUNING.wikiPageMaxChars, { min: 500, max: 100_000 }),
     // 0 means no total limit; a limit below one useful page is raised to 500.
     wikiTotalMaxChars: wikiTotal(tune.wikiTotalMaxChars),

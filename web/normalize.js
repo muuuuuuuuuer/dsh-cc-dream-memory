@@ -15,13 +15,6 @@ function isEntryLike(entry) {
 
 function normalizeEntry(entry) {
   const meta = entry && typeof entry === 'object' ? entry : {};
-  const verified =
-    meta.verified && typeof meta.verified === 'object'
-      ? {
-          date: typeof meta.verified.date === 'string' ? meta.verified.date : '',
-          source: typeof meta.verified.source === 'string' ? meta.verified.source : '',
-        }
-      : null;
   return {
     ...meta,
     file: typeof meta.file === 'string' ? meta.file : '',
@@ -37,23 +30,8 @@ function normalizeEntry(entry) {
     created: typeof meta.created === 'string' ? meta.created : '',
     status: typeof meta.status === 'string' ? meta.status.toLowerCase() : '',
     current: meta.current !== false,
-    verified,
-    verifiedOutdated: meta.verifiedOutdated === true,
-    verificationKind: typeof meta.verificationKind === 'string'
-      ? meta.verificationKind
-      : (verified ? (verified.source === 'user-explicit' ? 'user-confirmed' : 'quote-found') : 'none'),
     sourcesStatus: typeof meta.sourcesStatus === 'string' ? meta.sourcesStatus : '',
     effectiveTrust: typeof meta.effectiveTrust === 'string' ? meta.effectiveTrust : '',
-    outcomes: meta.outcomes && typeof meta.outcomes === 'object'
-      ? {
-          helped: asNumber(meta.outcomes.helped, 0),
-          executed: asNumber(meta.outcomes.executed, 0),
-          failed: asNumber(meta.outcomes.failed, 0),
-          contradicted: asNumber(meta.outcomes.contradicted, 0),
-          verified: meta.outcomes.verified === true,
-          pendingReview: meta.outcomes.pendingReview === true,
-        }
-      : null,
     // Wiki pages (0.28): the backend sends `verified` as a date string there.
     category: typeof meta.category === 'string' ? meta.category : '',
     hub: meta.hub === true,
@@ -223,26 +201,6 @@ return 'backendStale';
   return '';
 }
 
-export function normalizeDreamTasks(raw) {
-  const sessions = (Array.isArray(raw?.sessions) ? raw.sessions : [])
-.filter((item) => item && typeof item.id === 'string')
-.map((item) => ({
-  id: item.id,
-  title: typeof item.title === 'string' ? item.title : '',
-  createdAt: asNumber(item.createdAt, 0),
-  dreamedAt: asNumber(item.dreamedAt, 0),
-  status: typeof item.status === 'string' ? item.status : 'todo',
-  scanned: item.scanned === true,
-  written: item.written === true,
-  reviewed: item.reviewed === true,
-}));
-  return {
-    total: sessions.length,
-    counts: raw?.counts && typeof raw.counts === 'object' ? raw.counts : null,
-    sessions,
-  };
-}
-
 export function normalizeStatus(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
   const config = record.config && typeof record.config === 'object' ? record.config : {};
@@ -250,11 +208,11 @@ export function normalizeStatus(raw) {
   const stateRecord = record.state && typeof record.state === 'object' ? record.state : {};
   const entries = Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [];
   return {
+    pins: Array.isArray(record.pins) ? record.pins : [],
     project: record.project && typeof record.project === 'object' ? record.project : {},
     config: {
       enabled: config.enabled !== false,
       autoMemoryEnabled: config.autoMemoryEnabled !== false,
-      autoDreamEnabled: Boolean(config.autoDreamEnabled),
       dreamModelSettings: typeof config.dreamAnalyzerModel === 'string',
       recallSettings: config.recallSettings === true,
       dreamAnalyzerProvider: typeof config.dreamAnalyzerProvider === 'string' ? config.dreamAnalyzerProvider : '',
@@ -265,9 +223,6 @@ export function normalizeStatus(raw) {
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
       recallMode,
-      autoExtract: config.autoExtract === true,
-      autoExtractEveryTurns: asNumber(config.autoExtractEveryTurns, 3),
-      autoExtractMaxItems: asNumber(config.autoExtractMaxItems, 5),
       subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
       userMemory: config.userMemory === 'project' ? 'project' : 'global',
     },
@@ -291,21 +246,14 @@ export function normalizeStatus(raw) {
             decision: typeof run.decision === 'string' ? run.decision : '',
             error: typeof run.error === 'string' ? run.error : '',
             skipReason: typeof run.skipReason === 'string' ? run.skipReason : '',
-            retryReason: run.retryReason === 'MALFORMED_RESPONSE' ? run.retryReason : '',
-            resumable: run.resumable === true,
-            checkpointed: asNumber(run.checkpointed, 0),
             sessionsReviewed: asNumber(run.sessionsReviewed, 0),
-            sessionsOffered: Array.isArray(run.input?.sessions) ? run.input.sessions.length : asNumber(run.sessionsOffered, 0),
             usage: run.usage && typeof run.usage === 'object' ? run.usage : {},
           }))
       : [],
-    // Conversations of this workspace and where Dream stands with each.
-    dreamTasks: record.dreamTasks == null ? null : normalizeDreamTasks(record.dreamTasks),
     injection: (() => {
       const injection = record.injection && typeof record.injection === 'object' ? record.injection : {};
       return {
         recallMode: ['off', 'agent'].includes(injection.recallMode) ? injection.recallMode : recallMode,
-        autoExtract: injection.autoExtract === undefined ? config.autoExtract === true : injection.autoExtract === true,
         subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
       };
     })(),
@@ -359,11 +307,6 @@ export function normalizeStatus(raw) {
         ? stateRecord.sessionsSince.length
         : asNumber(stateRecord.sessionsSince, 0),
       counters: stateRecord.counters && typeof stateRecord.counters === 'object' ? stateRecord.counters : {},
-      lastExtractAt: asNumber(stateRecord.lastExtractAt, 0),
-      lastExtractWritten: asNumber(stateRecord.lastExtractWritten, 0),
-      lastExtractIncomplete: stateRecord.lastExtractIncomplete === true,
-      lastExtractReason:
-        typeof stateRecord.lastExtractReason === 'string' ? stateRecord.lastExtractReason : '',
       settledCorrectionCount: asNumber(stateRecord.settledCorrectionCount, 0),
       openCorrectionCount: asNumber(stateRecord.openCorrectionCount, 0),
     },
@@ -422,12 +365,6 @@ export function normalizeFile(raw) {
   };
 }
 
-function normalizePreviewLines(value) {
-  return Array.isArray(value) ? value
-    .filter((item) => item && Number.isInteger(item.line) && item.line > 0 && typeof item.text === 'string')
-    .map((item) => ({ line: item.line, text: item.text })) : [];
-}
-
 /** One `/file-history` response → `{changes:[...], refs:[...]}`. */
 export function normalizeFileHistory(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
@@ -470,10 +407,4 @@ export function normalizeBackupList(raw) {
       at: asNumber(item.at, 0),
       files: Array.isArray(item.files) ? item.files.filter((file) => typeof file === 'string') : [],
     }));
-}
-
-/** Cap one diff pane for display; the dialog itself never loads giant text. */
-function truncatePreview(text) {
-  const value = String(text === undefined || text === null ? '' : text);
-  return value.length > 2000 ? value.slice(0, 2000) : value;
 }

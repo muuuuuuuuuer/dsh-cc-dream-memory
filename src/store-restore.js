@@ -11,7 +11,7 @@ export async function saveUndoMeta(store, meta, patch) {
   await store.backend.atomicWrite(file, `${JSON.stringify({ ...data, ...patch }, null, 2)}\n`);
 }
 
-/** Called inside the same transaction as ledger and session settlement. */
+/** Called inside the same transaction as the updated index and undo record. */
 export async function restoreSwitchFiles(store, meta) {
   const { paths } = store;
   const hashes = meta.hashes && typeof meta.hashes === 'object' ? meta.hashes : {};

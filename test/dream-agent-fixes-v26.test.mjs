@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf, exists } from './v10-helpers.mjs';
-import { runAutoExtract } from '../src/auto-extract.js';
 
 const now = Date.parse('2026-11-15T10:00:00Z');
 
@@ -62,27 +61,6 @@ async function dreamEnv(t, sessions = [{ id: 's1', lastSeq: 9 }]) {
 const styleFile = 'feedback_style.md';
 const cite = [{ session_id: 's1', seq: 1, quote: 'Keep answers short.' }];
 
-test('late extraction waits for Dream and rechecks learn flags after the wait', { timeout: 8000 }, async (t) => {
-  const env = await dreamEnv(t);
-  await env.runtime.setOverrides({ autoExtract: true });
-  let retry;
-  let completed = false;
-  script(env, [[{ name: 'memory_write', arguments: { file: styleFile, body: 'Keep answers short. No tables.',
-    citations: [{ session_id: 's1', seq: 1, quote: 'No tables.' }] } }]], {
-    before: async call => {
-      if (call !== 1) return;
-      retry = runAutoExtract({ runtime: env.runtime, pctx: env.pctx, sessionId: 'late', trigger: 'idle' })
-        .then(result => { completed = true; return result; });
-      await new Promise(resolve => setTimeout(resolve, 40));
-      assert.equal(completed, false);
-      await env.pctx.state.setSessionFlag('late', 'learn', false);
-    },
-  });
-  const result = await env.runtime.dream({ pctx: env.pctx, trigger: 'manual', force: true });
-  assert.equal(result.ready, true, JSON.stringify(result));
-  assert.equal((await retry).reason, 'learn-off');
-});
-
 test('a write without type or description keeps the page metadata', async (t) => {
   const env = await dreamEnv(t);
   assert.equal(await exists(path.join(env.pctx.paths.memoryDir, styleFile)), true);
@@ -101,9 +79,7 @@ test('a run with nothing to change does not mark unread sessions reviewed', asyn
   const env = await dreamEnv(t);
   script(env, [[]]);
   const first = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-review-1' });
-  assert.equal(first.skipReason, 'incomplete-review');
-  const mark = env.pctx.state.snapshot().dreamProcessedSessions.find((item) => item.id === 's1');
-  assert.equal(mark, undefined, 'without work_done the session stays unread');
+  assert.equal(first.skipReason, 'nothing-new');
 
   // Still a candidate on the next run.
   const prompts = script(env, [[]]);
@@ -118,25 +94,6 @@ test('a run cut short by the turn cap keeps unread sessions eligible', async (t)
   script(env, steps);
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-cap' });
   assert.equal(result.ready, true);
-  const mark = env.pctx.state.snapshot().dreamProcessedSessions.find((item) => item.id === 's1');
-  assert.equal(mark, undefined);
-});
-
-test('an explicitly rejected change is remembered and shown to the next Dream', async (t) => {
-  const env = await dreamEnv(t);
-  script(env, [[{ name: 'memory_write', arguments: { file: styleFile, description: 'Answer in long essays', body: 'Write long essays.', citations: cite } }]]);
-  const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-reject' });
-  assert.equal(result.ready, true);
-  const discarded = await env.runtime.switchDream({ pctx: env.pctx, reject: [styleFile] });
-  assert.equal(discarded.discarded, true);
-  const rejected = env.pctx.state.snapshot().dreamRejected;
-  assert.ok(rejected.some((item) => item.includes(styleFile) && item.includes('Answer in long essays')), JSON.stringify(rejected));
-
-  const prompts = script(env, [[]]);
-  env.sessions = [{ header: { id: 's2', cwd: env.workspaceDir, createdAt: now, lastSeq: 3 } }];
-  await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-after-reject' });
-  assert.match(prompts[0], /rejected/iu);
-  assert.ok(prompts[0].includes('Answer in long essays'));
 });
 
 test('a note created during the run neither fails the run nor gets removed by the switch', async (t) => {
@@ -184,8 +141,7 @@ test('a live edit to a page Dream rewrote still blocks the run', async (t) => {
     },
   });
   const result = await env.runtime.dream({ pctx: env.pctx, force: true, trigger: 'manual', runId: 'run-edit' });
-  // Every run keeps a checkpoint, so the conflict ends it as a checkpoint conflict.
-  assert.equal(result.error, 'checkpoint-conflict');
+  assert.equal(result.error, 'shadow-conflict');
 });
 
 test('shadow deletes and rewrites stay out of the live trash and history', async (t) => {

@@ -1,58 +1,16 @@
 import { ConfirmButton, EmptyState, Field, TRUST_ICONS, TrustBadge, TypeTag, icon, rowKeyDown } from './ui.js';
-import { MEMORY_TYPES, NOTE_TYPES, STATUS_NAMES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, typeStyle, viaLabel } from './model.js';
+import { MEMORY_TYPES, NOTE_TYPES, TRUST_FILTERS, ago, countByTrust, countByType, errorText, filterEntries, knownType, splitBody, timeOf, typeStyle, viaLabel } from './model.js';
 import { React, h } from './react.js';
-import { asNumber, dreamEvidenceRows } from './normalize.js';
+import { dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
 import { renderInline, renderMarkdown } from './markdown.js';
 import { isWikiPage, resolveWikiLink } from './wiki-model.js';
 
-/** The trust sentence under a note's title. */
-export function TrustLine(props) {
-  const { entry, t } = props;
-  const trust = TRUST_ICONS[entry.effectiveTrust] ? entry.effectiveTrust : 'unverified';
-  let text;
-  let iconName = TRUST_ICONS[trust];
-  const lines = [];
-  if (trust === 'stale') {
-    const name = STATUS_NAMES.includes(entry.status) ? t('status.' + entry.status) : t('trust.stale');
-    text = t('detail.stale', { status: name });
-  } else if (trust === 'verified') {
-    text = t('detail.verifiedByOutcome');
-  } else if (trust === 'confirmed') {
-    text = t('detail.userConfirmed', { date: entry.verified.date || '—' });
-  } else if (trust === 'cited') {
-    text = t('detail.cited', { date: entry.verified.date || '—' });
-  } else if (trust === 'disputed') {
-    text = t('detail.changedByOutcome');
-  } else if (trust === 'source-drifted') {
-    text = t('detail.sourcesChanged');
-  } else if (trust === 'changed') {
-    text = t('detail.changed');
-  } else {
-    iconName = 'info';
-    text = t('detail.unverifiedIndex');
-  }
-  if (entry.sourcesStatus === 'checked') lines.push(t('detail.sourcesChecked'));
-  else if (trust !== 'source-drifted' && (entry.sourcesStatus === 'changed' || entry.sourcesStatus === 'broken')) lines.push(t('detail.sourcesChanged'));
-  if (entry.outcomes) {
-    const parts = [];
-    if (entry.outcomes.helped > 0) parts.push(t('detail.outcomeHelped', { n: entry.outcomes.helped }));
-    if (entry.outcomes.failed > 0) parts.push(t('detail.outcomeFailed', { n: entry.outcomes.failed }));
-    if (entry.outcomes.contradicted > 0) parts.push(t('detail.outcomeContradicted', { n: entry.outcomes.contradicted }));
-    if (parts.length > 0) lines.push(t('detail.outcomesLine', { summary: parts.join(' · ') }));
-    else if (entry.outcomes.pendingReview) lines.push(t('detail.outcomePending'));
-  }
-  return h(
-    'div',
-    { className: 'ccm-trustline', 'data-trust': trust },
-    icon(iconName, 14),
-    h(
-      'div',
-      { className: 'ccm-trustline-text' },
-      h('span', null, text),
-      lines.map((line) => h('span', { key: line, className: 'ccm-muted' }, line)),
-    ),
-  );
+export function TrustLine({ entry, t }) {
+  const trust = entry.effectiveTrust;
+  return h('div', { className: 'ccm-trustline', 'data-trust': trust },
+    icon(TRUST_ICONS[trust], 14), t('trust.' + trust),
+    entry.sourcesStatus === 'checked' ? t('detail.sourcesChecked') : null);
 }
 
 function NoteBody(props) {
@@ -192,12 +150,12 @@ export function MemoriesTab(props) {
   };
   const startNew = () => {
     setSelected('');
-    setEditor({ mode: 'new', file: '', name: '', type: type || 'user', description: '', content: '', error: '', trusted: false });
+    setEditor({ mode: 'new', file: '', name: '', type: type || 'user', description: '', content: '', error: '' });
   };
+  const pinned = status.pins?.some(pin => pin.file === selected && pin.hash === doc.file?.expectedHash);
   const startEdit = () => {
     if (!doc.file) return;
     const front = doc.file.frontmatter || {};
-    const trusted = selectedEntry ? ['verified', 'confirmed', 'cited'].includes(selectedEntry.effectiveTrust) : false;
     setEditor({
       mode: 'edit',
       file: selected,
@@ -207,7 +165,6 @@ export function MemoriesTab(props) {
         typeof front.description === 'string' ? front.description : selectedEntry ? selectedEntry.description : '',
       content: doc.file.body,
       error: '',
-      trusted,
       sources: Array.isArray(front.sources) ? front.sources : [],
       recheckSources: false,
       // The version this draft started from; saving it back lets the store
@@ -377,7 +334,7 @@ export function MemoriesTab(props) {
                 'aria-pressed': trust === value ? 'true' : 'false',
                 onClick: () => setTrust(value),
               },
-              value ? icon(TRUST_ICONS[value === 'unverified' ? 'unverified' : value], 11) : null,
+              value ? icon(TRUST_ICONS[value], 11) : null,
               t(value ? 'trust.' + value : 'trust.all'),
               value ? h('span', { className: 'ccm-seg-n' }, String(trustCounts[value])) : null,
             ),
@@ -473,7 +430,6 @@ export function MemoriesTab(props) {
             saveEditor();
           },
         },
-        editor.trusted ? h('div', { className: 'ccm-hint-box' }, t('edit.reverifyHint')) : null,
         editor.sources?.length > 0 ? h(
           'div', { className: 'ccm-field' },
           h('div', { className: 'ccm-help' }, editor.sources.join(' · ')),
@@ -665,6 +621,10 @@ export function MemoriesTab(props) {
           t('btn.back'),
         ),
         h('span', { className: 'ccm-spacer' }),
+        !readOnly && backend.pin && doc.phase === 'ready' && selectedEntry?.type !== 'wiki' &&
+          h('button', { className: 'ccm-btn ccm-btn-sm', type: 'button', disabled: !idle,
+            onClick: () => run('pin', () => backend.pin(selected, !pinned, doc.file.expectedHash)) },
+          t(pinned ? 'btn.unpin' : 'btn.pin')),
         readOnly || (selectedEntry && selectedEntry.type === 'wiki')
           ? null
           : h(

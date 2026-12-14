@@ -1,4 +1,3 @@
-/** Source locations stored in a Wiki page's existing cited list. */
 export function parseWikiCitation(item) {
   const value = String(item ?? '').trim();
   const session = /^session:(.+?)(?:#(\d+))?$/u.exec(value);

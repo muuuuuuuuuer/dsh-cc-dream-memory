@@ -262,7 +262,6 @@ export const CSS = `
   animation:ccm-slide 1.3s ease-in-out infinite}
 .ccm-big{font-size:26px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .ccm-plan-summary{margin:-2px 16px 12px;font-size:13px;line-height:1.6;color:var(--ccm-fg2)}
-.ccm-coverage{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 16px 12px}
 .ccm-op{border-top:1px solid var(--ccm-line)}
 .ccm-op-row{display:flex;align-items:center;gap:10px;padding:9px 12px 9px 16px}
 .ccm-op.is-muted .ccm-op-row{opacity:.55}

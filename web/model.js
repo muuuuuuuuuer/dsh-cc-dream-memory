@@ -5,7 +5,7 @@ import { formatError } from './format.js';
 export const NOTE_TYPES = ['user', 'feedback', 'project', 'reference'];
 export const MEMORY_TYPES = [...NOTE_TYPES, 'wiki'];
 
-export const TRUST_FILTERS = ['verified', 'unverified', 'stale'];
+export const TRUST_FILTERS = ['active', 'needs-review', 'historical'];
 
 export const STATUS_NAMES = ['superseded', 'retired', 'historical'];
 
@@ -75,17 +75,14 @@ export function countByType(entries) {
   return counts;
 }
 
-/** Trust filter on the server's `effectiveTrust`: `unverified` is every state except verified and stale. */
 export function matchesTrust(entry, filter) {
   if (!TRUST_FILTERS.includes(filter)) return true;
   const trust = entry && entry.effectiveTrust;
-  if (filter === 'unverified') return trust !== 'verified' && trust !== 'stale';
   return trust === filter;
 }
 
-/** `{all, hot, verified, unverified, stale}` counts for the trust filter. */
 export function countByTrust(entries) {
-  const counts = { all: 0, hot: 0, verified: 0, unverified: 0, stale: 0 };
+  const counts = { all: 0, active: 0, 'needs-review': 0, historical: 0 };
   for (const entry of Array.isArray(entries) ? entries : []) {
     counts.all += 1;
     for (const filter of TRUST_FILTERS) if (matchesTrust(entry, filter)) counts[filter] += 1;

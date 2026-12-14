@@ -4,5 +4,4 @@
 - insert:
     - id: cc-dream-memory
       name: dsh-cc-dream-memory
-      config:
-        autoDreamEnabled: false
+      config: {}

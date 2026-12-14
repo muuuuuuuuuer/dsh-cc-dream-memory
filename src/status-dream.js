@@ -1,10 +1,22 @@
-/** Dream review actions and their display data. */
-
 import { listSwitches } from './dream-run.js';
-import { bodyLineChanges } from './claim-support.js';
+function bodyLineChanges(before, after) {
+  const lines = value => String(value ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  const unmatched = (source, target) => {
+    const remaining = new Map();
+    for (const text of target) remaining.set(text, (remaining.get(text) ?? 0) + 1);
+    return source.flatMap((text, index) => {
+      const count = remaining.get(text) ?? 0;
+      if (count > 0) { remaining.set(text, count - 1); return []; }
+      return text.trim() ? [{ line: index + 1, text }] : [];
+    });
+  };
+  return { addedLines: unmatched(newLines, oldLines), removedLines: unmatched(oldLines, newLines) };
+}
+import { pendingDreamTarget } from './dream-run.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { mergeIndexText } from './store-publication.js';
-import { pendingDreamTarget } from './dream-proposals.js';
 import { MemoryStore } from './store.js';
 import { memoryHash } from './memory-version.js';
 import { coded, evidenceForFile, lossless, requireStore } from './status-common.js';
@@ -30,11 +42,11 @@ export function createDreamService(rt) {
         if (error?.code !== 'NOT_FOUND') throw error;
         return '';
       }), change.action === 'removed' ? '' : raw(copy)]);
-    const after = file === 'MEMORY.md' && pending.groups?.length
+    const after = file === 'MEMORY.md' && (pending.groups?.length || pending.analysisFiles)
       ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file)))
       : draft;
     const proof = (pending.proofs ?? []).find((item) => item.file === file);
-    if (pending.groups?.length && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
+    if (proof && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
       throw coded('stale-dream', 'The reviewed draft changed. Refresh the Memory page.');
     }
     await pctx.state.read?.();
@@ -55,11 +67,7 @@ export function createDreamService(rt) {
     };
   }
 
-  /**
-   * Dream switches (newest first). Only the newest one not undone yet can be
-   * undone, because undo always reverts that one.
-   * @param {object} pctx
-   */
+  // Dream switches (newest first).
   async function dreamHistory(pctx) {
     const switches = await listSwitches(pctx.paths);
     const target = switches.find((meta) => meta.undone !== true);
@@ -78,14 +86,6 @@ export function createDreamService(rt) {
     return { ok: true, items };
   }
 
-  /**
-   * Dispatch one dream action. `start` launches a background run and returns
-   * its id; `run` launches the same way and waits for the result.
-   * @param {object} pctx
-   * @param {{agent?:object,sessionId?:string,action?:string,runId?:string,
-   *   trigger?:string,reason?:string,focus?:string,noSessions?:boolean,
-   *   reject?:string[]}} [options]
-   */
   async function dream(pctx, options = {}) {
     const action = String(options.action ?? 'start').toLowerCase();
     const agent = options.agent ?? pctx?.agent;
@@ -94,25 +94,17 @@ export function createDreamService(rt) {
       agent,
       sessionId: options.sessionId,
       force: true,
-      trigger: options.trigger || 'manual',
+      sourceSession: options.sourceSession,
       reason: options.reason || '',
       focus: typeof options.focus === 'string' ? options.focus : '',
       noSessions: options.noSessions === true,
     };
-    /** A started run's `done` promise stays in-process. */
     const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
     switch (action) {
-      case 'estimate':
-        return { ok: true, result: lossless(await rt.estimateDream(pctx, { noSessions: launch.noSessions })) };
       case 'start':
       case 'run': {
         const started = await rt.startDream(pctx, launch);
         if (action === 'run' && started.done) return { ok: true, result: lossless(await started.done) };
-        return launched(started);
-      }
-      case 'resume': {
-        const started = await rt.startDream(pctx, { agent, runId, resume: true, force: true });
-        if (options.wait === true && started.done) return { ok: true, result: lossless(await started.done) };
         return launched(started);
       }
       case 'status':

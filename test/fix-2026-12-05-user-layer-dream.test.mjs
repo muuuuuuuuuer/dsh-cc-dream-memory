@@ -55,23 +55,6 @@ const edit = (over = {}) => ({
 });
 const propose = (changes) => (invoke) => invoke('dream_submit', { changes, done: true });
 
-test('Dream is shown the shared user notes under a prefix and may read them', async (t) => {
-  const env = await setup(t);
-  let read = '';
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    read = await invoke('dream_read_note', { file: SHADOW_NAME });
-    await invoke('dream_submit', { changes: [], done: true });
-  });
-  const result = await env.run();
-  assert.equal(result.ok, true, result.error);
-  const prompt = env.starts[0].prompt[0].text;
-  assert.ok(prompt.includes(SHADOW_NAME), 'the user note is listed with its prefix');
-  assert.match(prompt, /Shared user-layer--<file> notes are read-only/u);
-  assert.match(prompt, /only ordinary project notes may cite them/u);
-  assert.match(read, /Rust engineer/u);
-});
-
 test('without the shared layer Dream sees no user-layer notes', async (t) => {
   const env = await setup(t, { userMemory: 'project' });
   env.child(async (invoke) => {

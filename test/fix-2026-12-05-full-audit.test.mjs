@@ -9,11 +9,10 @@ import { composeCorrection } from '../src/write-review.js';
 import { expandQueryTerms } from '../src/recall-aliases.js';
 import { searchTokens } from '../src/store-search.js';
 import { sourceFingerprint } from '../src/sources.js';
-import { normalizeForMatch } from '../src/dream-evidence.js';
+
 import { checkCitation } from '../src/citation.js';
 import { buildInjectionText } from '../src/inject.js';
 
-import { createDreamSearch } from '../src/dream-search.js';
 import { exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { createStatusService } from '../src/status.js';
 import { createHttpHandler } from '../src/http.js';
@@ -30,20 +29,6 @@ test('security: markdown renderer strips unsafe link protocols and allows https/
   assert.equal(collectLinks(unsafe).length, 0);
   const safe = renderInline('[docs](https://example.com/a) [mail](mailto:a@b.com) [rel](/local)');
   assert.equal(collectLinks(safe).length, 3);
-});
-
-test('security: citation enforces normalized minimum length and preserves numeric minus signs', async () => {
-  assert.notEqual(normalizeForMatch('exit code -1'), normalizeForMatch('exit code 1'));
-  assert.equal(normalizeForMatch('exit code -1'), 'exitcode-1');
-
-  const events = new Map([
-    [1, { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'a simple message with letter a' }] } }],
-  ]);
-  const padded = await checkCitation(
-    { session_id: 's1', seq: 1, quote: '``` a ```' },
-    { session: () => events, requireSeq: true },
-  );
-  assert.match(padded.problem ?? '', /too short/u);
 });
 
 test('security: HTTP rejects Origin: null, cross-port localhost, and cross-site bridge requests', async (t) => {
@@ -69,21 +54,6 @@ test('security: HTTP rejects Origin: null, cross-port localhost, and cross-site 
   });
   assert.equal(crossBridge.statusCode, 403);
   assert.equal(crossBridge.json().error, 'bad-origin');
-});
-
-test('dream-search excludes memory_* tool calls/results from search hits', async () => {
-  const events = [
-    { seq: 1, type: 'tool/result', data: { name: 'memory_read', content: [{ type: 'text', text: 'stale token xyz' }] } },
-    { seq: 2, type: 'user/message', data: { source: { kind: 'user' }, role: 'user', content: [{ type: 'text', text: 'real user message xyz' }] } },
-  ];
-  const sessionQuery = {
-    readEvent: async ({ seq }) => ({ target: events.find((e) => e.seq === seq), events }),
-    searchEvents: async () => ({ items: events.map((e) => ({ seq: e.seq, type: e.type, time: 1, snippet: 'xyz' })) }),
-    searchSessions: async () => ({ items: [] }),
-  };
-  const search = createDreamSearch({ sessionQuery, allowed: async () => new Set(['s1']) });
-  const res = JSON.parse(await search.searchEvents({ session_id: 's1', query: 'xyz' }));
-  assert.deepEqual(res.items.map((i) => i.seq), [2]);
 });
 
 test('storage: rejects Windows reserved device names, caps CJK slug UTF-8 bytes, and preserves created on backup restore', async (t) => {

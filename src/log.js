@@ -1,4 +1,4 @@
-/** The one place the plugin writes a warning. Logging never breaks the caller. */
+// The one place the plugin writes a warning.
 export function warn(scope, error) {
   try {
     // eslint-disable-next-line no-console

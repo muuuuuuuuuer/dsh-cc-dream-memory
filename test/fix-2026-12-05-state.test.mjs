@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildHealth } from '../src/meta.js';
-import { registerScheduler } from '../src/scheduler.js';
+
 import { ProjectState } from '../src/state.js';
 import { createStatusService } from '../src/status.js';
 import { commandEnv, toolsEnv } from './v10-helpers.mjs';
@@ -29,12 +29,12 @@ test('a zero-length state file is replaced, backed up by content, and reported i
   const warn = console.warn;
   console.warn = (...args) => warnings.push(args.join(' '));
   t.after(() => { console.warn = warn; });
-  await state.ensureSession('s1');
-  await state.ensureSession('s2');
+  await state.markDreamDone({summary:'s1'});
+  await state.markDreamDone({summary:'s2'});
   console.warn = warn;
   assert.equal(warnings.length, 1, 'one console warning per unreadable file');
   const saved = state.snapshot();
-  assert.deepEqual(saved.sessionsSince.map(({ id }) => id), ['s1', 's2']);
+  assert.deepEqual(saved.lastDreamSummary, 's2');
   assert.ok(saved.stateRecovery.backup.includes('.state.json.corrupt-'));
   assert.equal(await fs.readFile(saved.stateRecovery.backup, 'utf8'), '');
   const health = await buildHealth({ projectContext: { state } });
@@ -51,7 +51,7 @@ test('a transient read error still throws and writes nothing', async (t) => {
     return readFile(file, ...rest);
   };
   t.after(() => { fs.readFile = readFile; });
-  await assert.rejects(state.ensureSession('s1'), { code: 'EBUSY' });
+  await assert.rejects(state.markDreamDone({summary:'s1'}), { code: 'EBUSY' });
   fs.readFile = readFile;
   assert.equal(JSON.parse(await fs.readFile(stateFile, 'utf8')).lastDreamSummary, 'keep');
 });
@@ -69,16 +69,16 @@ test('the state file is synced before it replaces the old one', async (t) => {
     return handle;
   };
   t.after(() => { fs.open = open; });
-  await state.ensureSession('s1');
+  await state.markDreamDone({summary:'s1'});
   fs.open = open;
   assert.deepEqual(events, ['sync']);
-  assert.equal(JSON.parse(await fs.readFile(stateFile, 'utf8')).sessionsSince[0].id, 's1');
+  assert.equal(JSON.parse(await fs.readFile(stateFile, 'utf8')).lastDreamSummary, 's1');
 });
 
 test('a state refresh keeps isolation active while reading the separate flags file', async (t) => {
   const { stateFile } = await tmpState(t);
   const state = new ProjectState({ stateFile });
-  await state.ensureSession('isolated');
+  await state.markDreamDone({summary:'isolated'});
   await state.setSessionFlag('isolated', 'isolate', true);
 
   const started = Promise.withResolvers();
@@ -113,7 +113,7 @@ test('a bookkeeping write cannot replace privacy flags saved during that write',
     return writeState(...args);
   });
 
-  const bookkeeping = state.ensureSession('isolated');
+  const bookkeeping = state.markDreamDone({summary:'isolated'});
   await started.promise;
   try {
     await state.setSessionFlag('isolated', 'isolate', true);
@@ -136,7 +136,7 @@ test('session flags survive a reset of the state file', async (t) => {
   assert.equal(fresh.flagsOf('s2').isolate, true);
   assert.equal(fresh.snapshot().sessionFlags.s2.isolate, true, 'the snapshot shape is unchanged');
   assert.deepEqual(Object.keys(await fresh.readSessionFlags()).sort(), ['s1', 's2']);
-  await fresh.ensureSession('s3');
+  await fresh.markDreamDone({summary:'s3'});
   assert.equal(JSON.parse(await fs.readFile(flagsFile, 'utf8')).sessionFlags.s1.learn, false);
   assert.equal('sessionFlags' in JSON.parse(await fs.readFile(stateFile, 'utf8')), false);
 });
@@ -212,49 +212,6 @@ test('a failing noteCorrected does not fail a saved note edit', async (t) => {
   assert.equal(result.ok, true);
   assert.match((await env.pctx.store.readEntry(saved.file)).body, /pnpm release/u);
   assert.ok(warned.some((line) => /noteCorrected after save/u.test(line)));
-});
-
-test('a failed extraction is retried once when its backoff ends, without another turn', async (t) => {
-  const env = await toolsEnv(t, { autoExtract: true, autoExtractEveryTurns: 1, autoDreamEnabled: false });
-  let calls = 0;
-  env.host.services.llm.stream = () => { calls += 1; throw new Error('boom'); };
-  env.host.services.agentDefaultModel = { currentSelection: () => ({ provider: 'p', model: 'm' }) };
-  const now = Date.parse('2026-12-04T10:00:00Z');
-  const events = [
-    { type: 'user/message', seq: 1, time: now - 1_000, data: { role: 'user', source: { kind: 'user' },
-      content: [{ type: 'text', text: 'We deploy with make release. Remember that I prefer pnpm for this repo.' }] } },
-    { type: 'assistant/message', seq: 2, time: now, data: { message: { role: 'assistant',
-      content: [{ type: 'text', text: 'Understood.' }] } } },
-  ];
-  env.host.services.sessionQuery = {
-    filterSessions: async () => [],
-    readSession: async (id) => ({ session: { id, cwd: env.workspaceDir }, events }),
-  };
-  const timers = [];
-  const setTimeoutReal = globalThis.setTimeout;
-  globalThis.setTimeout = (fn, ms, ...rest) => {
-    const timer = setTimeoutReal(fn, ms, ...rest);
-    if (ms >= 59_000) timers.push({ fn, ms, timer });
-    return timer;
-  };
-  const dispose = registerScheduler(env.host, env.runtime);
-  t.after(() => { globalThis.setTimeout = setTimeoutReal; dispose?.(); });
-  env.host.emit('session/event', { id: 's1', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
-  await env.runtime.drain();
-  assert.equal(calls, 1);
-  // Backoff is 60 s; the retry fires 50 ms after it ends (another 60 s timer is an unrelated abort).
-  const retry = timers.find(({ ms }) => ms > 60_000 && ms <= 60_100);
-  assert.ok(retry, 'one timer is armed at the end of the backoff');
-  // Fire it at (past) the backoff end: the real clock has not moved, so move the entry's end back.
-  const realNow = Date.now;
-  Date.now = () => realNow() + 61_000;
-  t.after(() => { Date.now = realNow; });
-  retry.fn();
-  await env.runtime.drain();
-  assert.equal(calls, 2, 'the same window ran again without a new turn');
-  // Disposing clears timers: nothing further runs.
-  dispose();
-  Date.now = realNow;
 });
 
 test('a well-formed JSON document with a mistyped consent flag recovers or fails closed', async (t) => {

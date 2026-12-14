@@ -7,8 +7,6 @@ import { test } from 'node:test';
 import { captureShadowDraft, restoreShadowDraft, shadowPathsOf } from '../src/dream-shadow.js';
 import { MemoryStore } from '../src/store.js';
 import { eventData, mountDreamFixture, toolsEnv } from './v10-helpers.mjs';
-import { buildFocus } from '../src/dream-focus.js';
-import { pendingCounterexamples } from '../src/recall-outcomes.js';
 
 const event = (seq, type, text) => ({
   seq,
@@ -70,61 +68,6 @@ test('dream_list_notes hides revoked-session notes from both list and include_bo
   assert.equal(searchPayload.items.length, 0);
 });
 
-test('a Wiki guide cannot cite a note whose recalled step failed until Dream reviews that failure', async (t) => {
-  const env = await setupDream(t);
-  const file = 'project_heron.md';
-  const quote = 'HERON-503: Run `heron rebuild --env staging`.';
-  await env.pctx.store.writeRawEntry(file, { type: 'project', name: 'Heron', description: 'HERON-503 recovery', body: quote });
-  const { revision } = await env.pctx.store.readEntry(file);
-  await env.pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, { revision, receipt: 'staging-run', environment: 'staging',
-    evidence: { sessionId: 'staging-run', seq: 6 } });
-  let reply = '';
-  let offered = 's1';
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: offered });
-    reply = await invoke('dream_submit', { done: true, changes: [{
-      file: 'wiki_heron.md', op: 'write', type: 'wiki', description: 'Recovering HERON-503',
-      body: 'Run `heron rebuild --env staging`.', citations: [{ memory_file: file, quote }],
-    }] });
-  });
-  await env.run();
-  assert.match(reply, /project_heron\.md failed when its recalled step was run, and that failure is not reviewed yet/u);
-
-  await env.pctx.state.markRecallOutcomesReviewed([{ file, recall: { revision, observations: [{ kind: 'failed', sessionId: 'staging-run', seq: 6 }] } }]);
-  reply = '';
-  offered = 's2';
-  env.sessions.s2 = [event(0, 'user/message', 'Write the HERON-503 guide.')];
-  await env.run();
-  assert.match(reply, /^WROTE wiki_heron\.md/u);
-});
-
-test('Dream that edits a failed note and reads its draft again still settles the failure', async (t) => {
-  const env = await setupDream(t);
-  const file = 'project_heron.md';
-  await env.pctx.store.writeRawEntry(file, { type: 'project', name: 'Heron', description: 'HERON-503 recovery',
-    body: 'On HERON-503 run `heron rebuild --env staging`.' });
-  const { revision } = await env.pctx.store.readEntry(file);
-  await env.pctx.state.recordRecallOutcomeSignal([file], 'failed', 1000, { revision, receipt: 'staging-run', environment: 'staging',
-    evidence: { sessionId: 'staging-run', seq: 6 } });
-  const quote = 'If the rebuild ends with HERON-619, stop and collect the report.';
-  env.sessions.s1 = [event(0, 'user/message', quote)];
-  const focus = await buildFocus(env.pctx, { onUse: true });
-  assert.deepEqual(focus.files, [{ file, reason: 'execution-feedback' }]);
-  let reply = '';
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    const { version } = JSON.parse((await invoke('dream_read_note', { file })).split('\n')[0]);
-    reply = await invoke('dream_submit', { changes: [{ file, op: 'edit', version, old_text: 'staging`.',
-      body: 'staging`. ' + quote, citations: [{ session_id: 's1', seq: 0, quote }] }] });
-    await invoke('dream_read_note', { file });
-    await invoke('dream_submit', { done: true });
-  });
-  await env.run({ trigger: 'auto', reason: 'targeted-maintenance', focus: focus.text, maintenance: focus.maintenance, reviewSessionIds: ['s1'] });
-  assert.match(reply, /^WROTE project_heron\.md/u);
-  await env.pctx.state.read();
-  assert.deepEqual(pendingCounterexamples(env.pctx.state.snapshot().recallOutcomes[file], revision), []);
-});
-
 test('wiki rejects user-layer--* links and citations in dream_submit; restoreShadowDraft syncs wiki_index.md', async (t) => {
   const env = await setupDream(t);
   const user = await env.runtime.userContext(env.pctx);
@@ -169,8 +112,8 @@ test('wiki rejects user-layer--* links and citations in dream_submit; restoreSha
   assert.match(idx.body, /wiki_alpha\.md/u);
 });
 
-test('dream abortAll (plugin disposal) does not trigger 24h auto-Dream cancel cooldown', async (t) => {
-  const env = await setupDream(t, { autoDreamEnabled: true, minHours: 24 });
+test('disposing a plugin cancels its manual Dream without publishing', async (t) => {
+  const env = await setupDream(t);
   env.host.services.subagents = {
     async startActivation(spec) {
       const result = new Promise((resolve) => {
@@ -179,38 +122,9 @@ test('dream abortAll (plugin disposal) does not trigger 24h auto-Dream cancel co
       return { childId: spec.childId, name: spec.name, result, dispose: async () => {} };
     },
   };
-  const started = await env.runtime.startDream(env.pctx, { trigger: 'auto', reason: 'scheduled' });
+  const started = await env.runtime.startDream(env.pctx, { agent: env.parent });
   assert.equal(started.started, true);
-  await env.runtime.abortAllDreamRuns?.();
-  await started.done;
-  assert.equal(env.pctx.state.snapshot().lastAutoCancelAt, 0);
-});
-
-test('service: deferring one proposal group and rejecting another settle each as decided, not applied', async (t) => {
-  const env = await setupDream(t);
-  await env.pctx.store.saveEntry({ name: 'note a', type: 'project', description: 'A', content: 'Old A' });
-  await env.pctx.store.saveEntry({ name: 'note b', type: 'project', description: 'B', content: 'Old B' });
-  env.sessions.s1 = [event(0, 'user/message', 'Update A to New A and update B to New B.')];
-  env.child(async (invoke) => {
-    await invoke('dream_read_session', { session_id: 's1' });
-    await invoke('dream_submit', {
-      changes: [
-        { file: 'project_note_a.md', op: 'write', body: 'New A', citations: [{ session_id: 's1', seq: 0, quote: 'Update A to New A' }] },
-        { file: 'project_note_b.md', op: 'write', body: 'New B', citations: [{ session_id: 's1', seq: 0, quote: 'update B to New B' }] },
-      ],
-      done: true,
-    });
-  });
-  const { pendingProposalViews } = await import('../src/dream-proposals.js');
-  const res = await env.run();
-  assert.equal(res.ready, true, res.error);
-  const views = pendingProposalViews(env.pctx.state.snapshot());
-  assert.equal(views.length, 2);
-
-  const deferred = await env.runtime.discardDream({ pctx: env.pctx, runId: views[0].runId });
-  assert.equal(deferred.decision, 'deferred');
-
-  const rejected = await env.runtime.switchDream({ pctx: env.pctx, runId: views[1].runId, reject: [views[1].files[0].file] });
-  assert.equal(rejected.decision, 'rejected');
-  assert.equal(rejected.counts, undefined, 'a fully rejected group applies nothing');
+  await env.runtime.abortBackground();
+  assert.equal((await started.done).status, 'cancelled');
+  assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
 });

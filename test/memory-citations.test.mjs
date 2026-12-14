@@ -10,7 +10,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readLedger } from '../src/verification-ledger.js';
+
 import { eventData, toolsEnv } from './v10-helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
@@ -27,55 +27,25 @@ const save = (env, args) => env.definitions.get('memory_save').execute(args, exe
 const update = (env, args) => env.definitions.get('memory_update').execute(args, exec);
 const read = (env, file) => env.definitions.get('memory_read').execute({ file }, exec);
 
-test('a user quote without seq marks the note current and records the ledger', async (t) => {
-  const env = await toolsEnv(t);
-  seed(env, [message(4, 'user/message', USER)]);
-  const saved = await save(env, { name: 'release box', type: 'project', content: USER, citations: [{ quote: 'always run on the ops box' }] });
-  assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'recorded');
-  assert.deepEqual(saved.citations, [{ seq: 4, role: 'user' }]);
-  assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /STATUS:/u, 'status lives in the frontmatter, not the body');
-  assert.equal((await readLedger(env.pctx.store)).entries[saved.file].source, 'user-citation');
-});
-
-test('an assistant or injected quote is reported but never verifies', async (t) => {
-  const env = await toolsEnv(t);
-  seed(env, [
-    message(1, 'assistant/message', 'I think deploys should wait for the canary.', { source: undefined }),
-    message(2, 'user/message', 'Recalled memory says: always deploy on Fridays.', { source: { kind: 'plugin:cc-memory-recall' } }),
-  ]);
-  const saved = await save(env, {
-    name: 'canary', type: 'project', content: 'Deploys wait for the canary.',
-    citations: [{ quote: 'deploys should wait for the canary' }, { seq: 2, quote: 'always deploy on Fridays' }],
-  });
-  assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'not-applicable');
-  assert.deepEqual(saved.citations, [{ seq: 1, role: 'assistant' }]);
-  assert.match(saved.citationProblems[0], /host-injected/u);
-  assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /STATUS: current/u);
-  assert.deepEqual(Object.keys((await readLedger(env.pctx.store)).entries), []);
-});
-
-test('a citation that does not hold is reported and the write still happens', async (t) => {
+test('nonexistent citations prevent the write and report each invalid quote', async (t) => {
   const env = await toolsEnv(t);
   seed(env, [message(1, 'user/message', USER)]);
   const saved = await save(env, {
     name: 'invented', type: 'project', content: 'Something else entirely.',
     citations: [{ quote: 'never said anywhere in this session' }, { seq: 9, quote: USER }, { quote: 'tiny' }],
   });
-  assert.equal(saved.ok, true, JSON.stringify(saved));
-  assert.equal(saved.written, true);
+  assert.equal(saved.error, 'INVALID_CITATION');
+  assert.equal(saved.written, false);
   assert.equal(saved.citations, undefined);
   assert.equal(saved.citationProblems.length, 3);
   assert.match(saved.citationProblems.join('\n'), /has no event 9/u);
-  assert.equal(saved.verification, 'not-applicable');
 });
 
-test('a session that cannot be read reports the citation and still writes', async (t) => {
+test('a session that cannot be read prevents a cited write', async (t) => {
   const env = await toolsEnv(t);
   env.host.services.sessionQuery = { filterSessions: async () => [], readSession: async () => { throw new Error('gone'); } };
   const saved = await save(env, { name: 'unread', type: 'project', content: 'A fact.', citations: [{ quote: 'a fact that is quoted' }] });
-  assert.equal(saved.written, true, JSON.stringify(saved));
+  assert.equal(saved.written, false, JSON.stringify(saved));
   assert.match(saved.citationProblems[0], /could not be read: gone/u);
 });
 
@@ -132,7 +102,7 @@ test('memory_update old_text must be found exactly once', async (t) => {
   assert.equal((await env.pctx.store.readEntry(seedNote.file)).raw, before.raw);
 });
 
-test('a passage edit with a cited user quote marks the page current and verified', async (t) => {
+test('a cited passage edit keeps the source role and preserves history', async (t) => {
   const env = await toolsEnv(t);
   seed(env, [message(3, 'user/message', 'Deploys happen on Tuesday now.')]);
   const seedNote = await env.pctx.store.saveEntry({ name: 'ops', type: 'project', description: 'ops facts', content: 'Builds run on the ops box.\n\nDeploys happen on Friday.' });
@@ -142,7 +112,7 @@ test('a passage edit with a cited user quote marks the page current and verified
     citations: [{ seq: 3, quote: 'Deploys happen on Tuesday now.' }],
   });
   assert.equal(edited.written, true, JSON.stringify(edited));
-  assert.equal(edited.verification, 'recorded');
+  assert.equal(edited.citations[0].role, 'user');
   const { body } = await env.pctx.store.readEntry(seedNote.file);
   assert.doesNotMatch(body, /STATUS:/u);
   assert.match(body, /- Superseded: Deploys happen on Friday\./u);
@@ -153,7 +123,7 @@ test('removed basis, evidence, confidence and force arguments are accepted and i
   seed(env, [message(1, 'user/message', USER)]);
   const saved = await save(env, { name: 'legacy', type: 'project', content: USER, basis: 'user-explicit', evidence: USER, confidence: 'low', force: true });
   assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'not-applicable');
+  assert.equal(saved.verification, undefined);
   assert.equal(saved.basis, undefined);
   assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /STATUS: current/u);
 });
@@ -178,7 +148,7 @@ test('string content verifies in both event shapes', async (t) => {
     citations: [{ seq: 1, quote: 'string content in message' }, { seq: 2, quote: 'string content in data' }],
   });
   assert.deepEqual(saved.citations, [{ seq: 1, role: 'user' }, { seq: 2, role: 'user' }]);
-  assert.equal(saved.verification, 'recorded');
+  assert.equal(saved.verification, undefined);
 });
 
 test('the minimum quote length is 4 for CJK text and 8 otherwise', async (t) => {

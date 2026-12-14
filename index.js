@@ -18,8 +18,6 @@ import { MemoryRuntime } from './src/runtime.js';
 import { registerInjection } from './src/inject.js';
 import { registerTools } from './src/tools.js';
 import { registerCommands } from './src/commands.js';
-import { registerScheduler } from './src/scheduler.js';
-import { registerActionChecks } from './src/action-checks.js';
 import { registerHttpApi } from './src/http.js';
 import { VERSION } from './src/meta.js';
 
@@ -33,11 +31,9 @@ export const Config = Schema.object({
   memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
   projectId: Schema.string().default(DEFAULTS.projectId).description('Optional explicit project identity; empty uses the workspace marker or git root.'),
   recallMode: Schema.union(['agent', 'off', Schema.const('model').hidden()]).default(DEFAULTS.recallMode).description('On-demand memory or tools only.').volatile(),
-  autoExtract: Schema.boolean().default(DEFAULTS.autoExtract).description('Enable background turn-end memory extraction.').volatile(),
   userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
   // `own` was removed in 0.35; an old profile that still says it loads as off.
   subagentMemory: Schema.union(['off', 'shared', Schema.const('own').hidden()]).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
-  autoDreamEnabled: Schema.boolean().default(DEFAULTS.autoDreamEnabled).description('Enable automatic background Dream consolidation and recovery triggers.').volatile(),
   dreamAnalyzerProvider: Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.').volatile(),
   dreamAnalyzerModel: Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.').volatile(),
 });
@@ -85,8 +81,6 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
       }
     }
     mount('slash commands', () => registerCommands(ctx, runtime));
-    mount('dream scheduler', () => registerScheduler(ctx, runtime));
-    mount('action checks', () => registerActionChecks(ctx, runtime));
     mount('web api', () => registerHttpApi(ctx, runtime));
     try {
       const dispose = runtime.subagents.attach(ctx);
@@ -105,7 +99,7 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
   return {
     runtime,
     async dispose() {
-      // 1. Abort active Dream runs and auto-extract loops FIRST while Dream
+      // 1. Abort active manual Dream runs first while Dream
       //    subagents remain confined by `tools.restrict({ allow: [] })` and
       //    memory tools are still mounted.
       if (runtime) {

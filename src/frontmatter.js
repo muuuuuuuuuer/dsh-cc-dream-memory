@@ -1,34 +1,6 @@
-/**
- * Minimal, dependency-free YAML frontmatter for memory topic files.
- *
- * Memory files use the Claude Code shape:
- *
- *     ---
- *     name: user_role
- *     description: Who the user is
- *     type: user
- *     modified: 2026-11-06T23:10:00.000Z
- *     ---
- *
- *     Markdown body...
- *
- * Only the tiny `key: value` subset that this plugin writes and reads is
- * supported: no third-party YAML parser exists in a local bundle, and a full
- * YAML implementation is not needed. Parsing and serialization are deliberately
- * stable (canonical field order, normalized newlines, trimmed body) so a
- * read -> write round trip is idempotent.
- *
- * @module dsh-cc-dream-memory/frontmatter
- */
+// Minimal, dependency-free YAML frontmatter for memory topic files.
 
-/**
- * Frontmatter fields in canonical serialization order.
- *
- * The first four fields are the v0 format every memory file has; `created`,
- * `source_session` and `via` are the optional v7 provenance fields (written
- * only when the caller supplies provenance, so older files and plain writes
- * keep the four-field shape).
- */
+// Frontmatter fields in canonical serialization order.
 export const FRONTMATTER_FIELDS = Object.freeze([
   'name',
   'description',
@@ -52,43 +24,26 @@ export const FRONTMATTER_FIELDS = Object.freeze([
 
 const BODY = /^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))/;
 const KEY_VALUE = /^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/;
-/** Scalars that would need quoting to stay one plain YAML scalar. */
 const NEEDS_QUOTE = /^[-?:,\[\]{}#&*!|>'"%@`]/;
-/** A colon followed by whitespace or end-of-line would start a nested mapping in YAML. */
 const COLON_SPACE = /:(?:[ \t]|$)/;
 const HASH_SPACE = /[ \t]#/;
 
-/**
- * Remove a UTF-8 byte-order mark.
- * @param {string} text
- * @returns {string}
- */
+// Remove a UTF-8 byte-order mark.
 function stripBom(text) {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-/**
- * Normalize line endings to `\n` so parsed and serialized text is stable.
- * @param {string} text
- * @returns {string}
- */
 export function normalizeNewlines(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n');
 }
 
-/** Collapse whitespace to single spaces; cut to `max` characters with an ellipsis when `max` is given. */
+// Collapse whitespace to single spaces; cut to `max` characters with an ellipsis when `max` is given.
 export function oneLine(value, max) {
   const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/**
- * Decode one plain or quoted frontmatter scalar.
- * Double-quoted values are JSON strings (escapes work); single-quoted values
- * follow YAML's `''` escape. Everything else is returned verbatim.
- * @param {string} raw
- * @returns {string}
- */
+// Decode one plain or quoted frontmatter scalar.
 function decodeScalar(raw) {
   const value = raw.trim();
   if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
@@ -105,11 +60,9 @@ function decodeScalar(raw) {
   return value;
 }
 
-/** List-valued fields: repo-relative anchors, their recorded fingerprints, wiki citations, and how a note is used. */
 const LIST_FIELDS = new Set(['sources', 'source_versions', 'cited', 'cited_versions', 'cited_quotes', 'evidence_sessions',
   'env', 'not_env', 'run', 'lookup', 'verify', 'edit', 'avoid']);
 
-/** Decode `[a, "b"]`: a JSON array, or a flow list of plain scalars. */
 function decodeList(raw) {
   const value = raw.trim();
   if (!value.startsWith('[') || !value.endsWith(']')) return decodeScalar(value) === '' ? [] : [decodeScalar(value)];
@@ -122,16 +75,8 @@ function decodeList(raw) {
   return value.slice(1, -1).split(',').map(decodeScalar).filter((item) => item !== '');
 }
 
-/**
- * Parse the `key: value` lines of a frontmatter block.
- * `sources` and `cited` may be a flow list or a block list of `- item` lines. Other
- * unsupported lines (nested mappings, lists, block scalars, comments) are
- * ignored on purpose: this plugin never writes them.
- * @param {string} block frontmatter text without the `---` fences.
- * @returns {Record<string, string|string[]>}
- */
+// Parse the `key: value` lines of a frontmatter block.
 function parseFields(block) {
-  /** @type {Record<string, string>} */
   const data = {};
   let list = null;
   for (const line of block.split('\n')) {
@@ -155,22 +100,7 @@ function parseFields(block) {
   return data;
 }
 
-/**
- * Parse a memory file into its frontmatter fields and body.
- *
- * The body is returned without the leading separator line that follows the
- * closing fence and without trailing newlines, so `stringify(parse(text))`
- * round-trips even when the source formatting drifts.
- *
- * @param {string|Buffer|undefined|null} input file text.
- * @returns {{
- *   data: Record<string, string>,
- *   frontmatter: Record<string, string>,
- *   body: string,
- *   hasFrontmatter: boolean,
- *   raw: string,
- * }}
- */
+// Parse a memory file into its frontmatter fields and body.
 export function parseFrontmatter(input) {
   const raw = Buffer.isBuffer(input)
     ? input.toString('utf8')
@@ -194,11 +124,6 @@ export function parseFrontmatter(input) {
   return { data, frontmatter: data, body, hasFrontmatter: true, raw };
 }
 
-/**
- * Serialize one plain YAML scalar.
- * @param {unknown} value
- * @returns {string}
- */
 function encodeScalar(value) {
   let text = String(value ?? '');
   text = normalizeNewlines(text).replace(/\n+/g, ' ').trim();
@@ -212,13 +137,7 @@ function encodeScalar(value) {
   return needsQuote ? JSON.stringify(text) : text;
 }
 
-/**
- * Build canonical, stable frontmatter + body text.
- *
- * @param {Record<string, unknown>} data
- * @param {string} [body]
- * @returns {string} UTF-8 memory file text ending in a single newline.
- */
+// Build canonical, stable frontmatter + body text.
 export function stringifyFrontmatter(data, body) {
   const fields = [];
   const seen = new Set();

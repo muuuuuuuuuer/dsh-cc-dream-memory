@@ -1,16 +1,10 @@
-/**
- * Dream as a host subagent.
- *
- * One standard-preset child runs the batch. Its scoped tools let it read the
- * offered sessions and notes and submit cited changes; the plugin checks and
- * checkpoints each submission.
- */
+// Dream as a host subagent.
 
 import { USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { randomUUID } from 'node:crypto';
 import { untilAborted } from './async-io.js';
 
-/** Fallback preset when the host does not mount the lighter `minimal` preset. */
+// Fallback preset when the host does not mount the lighter `minimal` preset.
 export const DREAM_CHILD_PRESET = 'standard';
 export const DREAM_PREFERRED_PRESET = 'minimal';
 const RETRY_WAIT_MS = 30_000;
@@ -31,9 +25,7 @@ export async function resolveDreamPreset(ctx) {
     return DREAM_CHILD_PRESET;
   }
 }
-/** How long a child's result may lag behind the end of its turn. */
 const RESULT_GRACE_MS = 15_000;
-/** How long a cancelled run waits for the host to tear a child down. */
 const DISPOSE_WAIT_MS = 5_000;
 
 const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms).unref?.());
@@ -41,9 +33,8 @@ const citation = {
   type: 'object',
   properties: {
     session_id: { type: 'string', description: 'The session of a cited event. Use with seq.' },
-    seq: { type: 'integer', description: 'The seq shown in dream_read_session or dream_read_event for the cited event.' },
+    seq: { type: 'integer', description: 'The seq shown in dream_read_session for the cited event.' },
     memory_file: { type: 'string', description: 'A note filename (never a wiki page), to cite a note instead of a session event.' },
-    outcome: { type: 'string', description: 'A note filename, to cite a line of its outcome record (the host\'s record of how the recalled note went) instead of a session event.' },
     quote: { type: 'string', description: 'Text copied verbatim from that event or note. The host checks that it is there and records who said it.' },
   },
   required: ['quote'],
@@ -54,10 +45,9 @@ const submitSchema = {
   type: 'object',
   properties: {
     done: { type: 'boolean', description: 'Request completion after changes. Follow the reply and resubmit done if asked.' },
-    skipped_sessions: { type: 'array', items: { type: 'string' }, description: 'Offered sessions you screened with nothing reusable, or preloaded session digests you finished reviewing (even when cited). They count as reviewed without calling dream_read_session.' },
     changes: {
       type: 'array',
-      description: 'Every change needs at least one citation that checks out; citations that do not are dropped and named in the reply. If no citation of some change checks out, no change in the call is applied and the reply says why. A memory_file citation refers to a note as it was before this run.',
+      description: 'One or more related changes per call. Quote the exact original session event or live note.',
       items: {
         type: 'object',
         properties: {
@@ -125,64 +115,11 @@ function sessionArgs(args) {
   return { ...args, from_seq: integer(args.from_seq), limit: integer(args.limit), mode };
 }
 
-/** Tools for looking across this project's other sessions; mounted only when the host can search. */
-function searchTools({ searchSessions, searchEvents, readEvent, eventDelivered }) {
-  return [
-    {
-      name: 'dream_search_sessions',
-      description: 'Search all sessions of this project (not only the offered ones) for a topic, command, error or phrase. Returns the sessions that match best, each with its best matching event. Use it to find out whether something recurs across sessions before calling it a one-off. Read what you find with dream_read_event.',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', maxLength: 240 },
-          since: { type: 'string', description: 'Only sessions created on or after this date (YYYY-MM-DD or ISO timestamp).' },
-          until: { type: 'string', description: 'Only sessions created on or before this date (YYYY-MM-DD covers that whole day).' },
-        },
-        required: ['query'],
-        additionalProperties: false,
-      },
-      execute: searchSessions,
-    },
-    {
-      name: 'dream_search_events',
-      description: 'Search the events of one session of this project for a phrase. Returns matching events with their seq. Read them with dream_read_event.',
-      parameters: {
-        type: 'object',
-        properties: { session_id: { type: 'string' }, query: { type: 'string', maxLength: 240 } },
-        required: ['session_id', 'query'],
-        additionalProperties: false,
-      },
-      execute: searchEvents,
-    },
-    {
-      name: 'dream_read_event',
-      description: 'Read one event of any session of this project with the events around it, shown like dream_read_session. A quote from an event shown here can be cited. Reading it does not review that session: only the offered sessions count as reviewed.',
-      parameters: {
-        type: 'object',
-        properties: {
-          session_id: { type: 'string' },
-          seq: { type: 'integer', minimum: 0 },
-          before: { type: 'integer', minimum: 0, maximum: 20, description: 'Events before it to show. Default 2.' },
-          after: { type: 'integer', minimum: 0, maximum: 20, description: 'Events after it to show. Default 4.' },
-        },
-        required: ['session_id', 'seq'],
-        additionalProperties: false,
-      },
-      execute: readEvent,
-      finalizeContent({ arguments: args }, result) {
-        const [block] = result.content;
-        eventDelivered(args, !result.isError && result.content.length === 1 && block.type === 'text' ? block.text : null);
-      },
-    },
-  ];
-}
-
-export function dreamWorkerTools({ readSession, sessionDelivered, readNote, noteDelivered, listNotes, submit, search, retry = false, scope, allowDelete = true }) {
+export function dreamWorkerTools({ readSession, readNote, noteDelivered, listNotes, submit, scope, allowDelete = true }) {
   // Match the advertised operations to this run without mutating other workers.
   const parameters = structuredClone(submitSchema);
   const changes = parameters.properties.changes;
   const fields = changes.items.properties;
-  if (retry) changes.maxItems = 1;
   if (scope === 'notes') {
     fields.type = { type: 'string', enum: fields.type.enum.filter(type => type !== 'wiki') };
     delete fields.category;
@@ -199,22 +136,19 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
   return [
     {
       name: 'dream_read_session',
-      description: 'Read one offered session in order with seq numbers. mode "digest" keeps all user messages, failed tool calls/errors, real work tool calls/results, and final assistant replies while collapsing repetitive successful read-only/memory calls (preferred for long sessions); mode "work" (default) shows every tool call and assistant step uncollapsed; mode "dialogue" shows only conversation + failed calls. Without from_seq it starts at the first unreviewed event. If next_from_seq is not null, call again with it to read on.',
+      description: 'Read user statements and actual tool results by sequence. Pass next_from_seq as from_seq to continue.',
       parameters: {
         type: 'object',
         properties: {
           session_id: { type: 'string' },
           from_seq: { type: 'integer', minimum: 0 },
           limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Most messages in one reply. Default 40.' },
-          mode: { type: 'string', enum: ['digest', 'work', 'dialogue'], description: 'digest for turning-point work view; work (default) for every raw step; dialogue for conversation + errors only.' },
         },
         required: ['session_id'],
         additionalProperties: false,
       },
       execute: async (args) => readSession(sessionArgs(args)),
-      finalizeContent({ arguments: args }, result) {
-        if (!result.isError && result.content.length === 1) sessionDelivered(sessionArgs(args), result.content[0].text);
-      },
+
     },
     {
       name: 'dream_list_notes',
@@ -243,35 +177,26 @@ export function dreamWorkerTools({ readSession, sessionDelivered, readNote, note
     },
     {
       name: 'dream_submit',
-      description: 'Propose one cited change per call. Request completion with done: true. Wait for confirmation before structured_output.',
-      parameters,
-      execute: retry ? (args, exec) => args?.changes?.length > 1
-        ? 'ERROR: send one change per call. Nothing was applied.' : submit(args, exec) : submit,
+      description: 'Submit related cited edits together. Each call succeeds or rolls back as a unit. Finish with structured_output.',
+      parameters, execute: submit,
     },
-    ...(search ? searchTools(search) : []),
   ].map((tool) => ({ ...tool, output: textOutput }));
 }
 
-/**
- * Live subagent runs, from the host lifecycle events. Dream's own children are
- * kept apart: they never count as the user's work, and their sessions are
- * confined to the shadow copy as soon as the host creates them.
- */
+// Live subagent runs, from the host lifecycle events.
 export class SubagentTracker {
   constructor() {
-    /** runId -> child session id, for runs Dream did not start. */
+    // runId -> child session id, for runs Dream did not start.
     this.active = new Map();
-    /** Child session ids Dream started. */
     this.own = new Set();
     this.workers = new Map();
     this.waiters = new Set();
-    /** Child session id -> resolvers waiting for its turn to end. */
     this.turnWaiters = new Map();
-    /** Child session id -> the error its last turn ended with ({code, message}). */
+    // Child session id -> the error its last turn ended with ({code, message}).
     this.failures = new Map();
   }
 
-  /** Resolve when this child's turn ends (normally, or paused or interrupted from the host). */
+  // Resolve when this child's turn ends (normally, or paused or interrupted from the host).
   turnEnded(id) {
     return new Promise((resolve) => {
       this.turnWaiters.set(id, [...(this.turnWaiters.get(id) ?? []), resolve]);
@@ -286,7 +211,6 @@ export class SubagentTracker {
     this.turnWaiters.delete(session.id);
   }
 
-  /** Register the host listeners; returns the disposer. */
   attach(ctx) {
     if (typeof ctx?.on !== 'function') return () => {};
     const offs = [
@@ -342,7 +266,6 @@ export class SubagentTracker {
     return typeof id === 'string' && this.own.has(id);
   }
 
-  /** Whether a subagent the user started is running. */
   busy() {
     return this.active.size > 0;
   }
@@ -351,7 +274,7 @@ export class SubagentTracker {
     for (const resolve of [...this.waiters]) resolve();
   }
 
-  /** Resolve on the next subagent end, after `ms`, or when `signal` aborts. */
+  // Resolve on the next subagent end, after `ms`, or when `signal` aborts.
   next(signal, ms = RETRY_WAIT_MS) {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
@@ -374,20 +297,12 @@ export class SubagentTracker {
     });
   }
 
-  /** Wait until no user subagent is running. */
   async idle(signal) {
     while (this.busy()) await this.next(signal);
   }
 }
 
-/**
- * The raw error a failed child ended with: the host's turn/end error, or the
- * result's own diagnostic when no turn error was seen. `undefined` for a child
- * that did not fail.
- * @param {{stopReason?:string, diagnostic?:string}} result
- * @param {{code:string, message:string}} [seen]
- * @returns {{code:string, message:string}|undefined}
- */
+// The raw error a failed child ended with: the host's turn/end error, or the result's own diagnostic when no turn error was seen.
 function failureOf(result, seen) {
   if (seen) return seen;
   if (result?.stopReason !== 'error') return undefined;
@@ -395,11 +310,7 @@ function failureOf(result, seen) {
   return { code: /\bMALFORMED_RESPONSE\b/u.exec(message)?.[0] ?? '', message };
 }
 
-/**
- * Start one child and wait for its result. At the host's activation limit it
- * waits for a running subagent to end and tries again; admission never queues.
- * `failure` is the raw error code and message of a child that failed.
- */
+// Start one child and wait for its result.
 export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, graceMs = RESULT_GRACE_MS }) {
   const childId = randomUUID();
   const worker = tools && { tools, disposers: [] };

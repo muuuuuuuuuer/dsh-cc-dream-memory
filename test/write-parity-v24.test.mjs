@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildInjectionText } from '../src/inject.js';
-import { readLedger } from '../src/verification-ledger.js';
+
 import { seedUserMessages, toolsEnv } from './v10-helpers.mjs';
 
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
@@ -35,7 +35,7 @@ test('v24 write: a model save writes at once and reports its version', async (t)
   const entry = await env.pctx.store.readEntry(saved.file);
   assert.match(entry.body, /Deploys go to Cloud Run\./);
   assert.doesNotMatch(entry.body, /^STATUS: /, 'no citation means no status marker');
-  assert.equal(saved.verification, 'not-applicable');
+  assert.equal(saved.verification, undefined);
 });
 
 test('v24 write: a near-duplicate is advisory, not blocking', async (t) => {
@@ -73,31 +73,9 @@ test('v24 write: removed basis, evidence, confidence and force arguments are ign
     exec,
   );
   assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'not-applicable', 'only a citation verifies');
+  assert.equal(saved.verification, undefined);
   assert.equal(saved.basis, undefined);
   assert.doesNotMatch((await env.pctx.store.readEntry(saved.file)).body, /^STATUS: /);
-});
-
-test('v24 write: a cited user statement is marked current and recorded', async (t) => {
-  const env = await toolsEnv(t);
-  seedUserMessages(env, 'API 路由都用 kebab-case。');
-  const saved = await env.definitions.get('memory_save').execute(
-    {
-      name: 'route naming',
-      type: 'project',
-      description: 'API route naming',
-      content: 'API 路由都用 kebab-case。',
-      citations: [{ quote: 'API 路由都用 kebab-case。' }],
-    },
-    exec,
-  );
-  assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'recorded');
-  assert.deepEqual(saved.citations, [{ seq: 1, role: 'user' }]);
-  const entry = await env.pctx.store.readEntry(saved.file);
-  assert.doesNotMatch(entry.body, /STATUS:/);
-  const ledger = await readLedger(env.pctx.store);
-  assert.equal(ledger.entries[saved.file].source, 'user-citation');
 });
 
 test('a quote omitting the single-order limit cannot establish a current rule', async t => {
@@ -108,7 +86,7 @@ test('a quote omitting the single-order limit cannot establish a current rule', 
     name: 'Special delivery', type: 'project', description: quote, content: quote, citations: [{ quote }],
   }, exec);
   assert.equal(saved.written, true, JSON.stringify(saved));
-  assert.equal(saved.verification, 'not-applicable');
+  assert.equal(saved.verification, undefined);
   assert.equal((await env.pctx.store.readEntry(saved.file)).frontmatter.status, 'historical');
   assert.doesNotMatch((await navigationIndex(env)).text, /guest-red/);
 });

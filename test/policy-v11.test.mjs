@@ -99,27 +99,17 @@ test('v11 policy: a removed confidence:"low" argument is ignored', async (t) => 
   assert.equal(typeof result.file, 'string');
 });
 
-test('v11 policy: evaluateWrite reports advisory payloads directly', async (t) => {
+test('v11 policy: similarEntries reports advisory payloads directly', async (t) => {
   const env = await makeEnv(t);
-  const { evaluateWrite } = env.mods.policy;
+  const { similarEntries } = env.mods.policy;
   const entries = [
     { file: 'user_a.md', name: 'language', description: 'reply language', body: '用户喜欢中文回复。', type: 'user' },
   ];
-  const short = evaluateWrite({
+  const short = similarEntries({
     candidate: { name: 'brevity', type: 'user', description: 'reply style', content: '用户要求回答简短。' },
     entries,
     config: env.config,
   });
   assert.equal(short.action, 'allow', JSON.stringify(short));
 
-  const conflict = evaluateWrite({
-    candidate: { name: 'reply preference', type: 'user', description: 'Chinese replies', content: '用户讨厌中文回复。' },
-    entries,
-    config: env.config,
-  });
-  assert.equal(conflict.action, 'conflict');
-  assert.equal(conflict.advisory, true);
-  assert.ok(Array.isArray(conflict.conflicts) && conflict.conflicts.length >= 1, JSON.stringify(conflict));
-  assert.equal(conflict.conflicts[0].file, 'user_a.md');
-  assert.equal(typeof conflict.conflicts[0].reason, 'string');
 });

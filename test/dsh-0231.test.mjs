@@ -14,47 +14,6 @@ async function makeTempDir(t) {
   return tmp;
 }
 
-test('Dream admits history from the project root, subdirectories and linked worktrees in either open order', async (t) => {
-  // git records worktree paths in long form; a Windows 8.3 temp dir
-  // (C:\Users\RUNNER~1 on CI) would otherwise name the repo two ways.
-  const tmp = await realpath(await makeTempDir(t));
-  const repo = path.join(tmp, 'repo');
-  const subdir = path.join(repo, 'pkg');
-  const worktree = path.join(tmp, 'worktree');
-  const other = path.join(tmp, 'other');
-  await mkdir(subdir, { recursive: true });
-  await mkdir(other);
-  const git = (...args) => execFileSync('git', ['-C', repo, ...args]);
-  git('init', '-q');
-  git('-c', 'user.name=DSH Test', '-c', 'user.email=test@example.invalid',
-    '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture');
-  git('worktree', 'add', '-q', '--detach', worktree);
-  const records = [
-    { id: 'other', cwd: other },
-    { id: 'root', cwd: repo },
-    { id: 'subdir', cwd: subdir },
-    { id: 'branch', cwd: worktree },
-    { id: 'delegated', cwd: repo, parentSession: 'root' },
-  ].map((header, createdAt) => ({ header: { ...header, createdAt } }));
-  const sessionQuery = {
-    filterSessions: async (filters) => records.filter(({ header }) =>
-      filters.every(({ kind, values }) => values.includes(header[kind]))),
-  };
-  for (const first of [repo, worktree]) {
-    // A profile-level storage override must not import transcripts from an unrelated repository.
-    for (const projectId of ['', 'same-bucket']) {
-      const runtime = new MemoryRuntime({ get: () => sessionQuery }, testConfig({
-        memoryRoot: path.join(tmp, 'memory'), sessionLookback: 4, projectId,
-      }));
-      const fromFirst = await runtime.storeFor(first);
-      const fromSubdir = await runtime.storeFor(subdir);
-      assert.equal(fromFirst, fromSubdir);
-      const estimate = await runtime.estimateDream(fromSubdir);
-      assert.equal(estimate.sessions, 3);
-    }
-  }
-});
-
 test('independent runtime toggles retain both updates on disk and on the next edit', async (t) => {
   const config = testConfig({ memoryRoot: await makeTempDir(t) });
   const first = new MemoryRuntime({}, config);
@@ -62,13 +21,13 @@ test('independent runtime toggles retain both updates on disk and on the next ed
   first.overrides();
   second.overrides();
   await Promise.all([
-    first.setOverrides({ autoDreamEnabled: false }),
+    first.setOverrides({ recallMode: 'off' }),
     second.setOverrides({ autoMemoryEnabled: false }),
   ]);
   const disk = async () => JSON.parse(await readFile(first.overrideFile, 'utf8'));
-  assert.deepEqual(await disk(), { autoDreamEnabled: false, autoMemoryEnabled: false });
+  assert.deepEqual(await disk(), { recallMode: 'off', autoMemoryEnabled: false });
   await first.setOverrides({ enabled: false });
-  assert.deepEqual(await disk(), { enabled: false, autoDreamEnabled: false, autoMemoryEnabled: false });
+  assert.deepEqual(await disk(), { enabled: false, recallMode: 'off', autoMemoryEnabled: false });
 });
 
 test('retrieval mode persists, changes both opening directories and respects withdrawal and isolation', async (t) => {
@@ -89,7 +48,6 @@ test('retrieval mode persists, changes both opening directories and respects wit
   assert.match(opening.userIndex.text, /Language/i);
   assert.doesNotMatch(JSON.stringify(opening), /Private note body/);
   assert.equal((await get('global')).config.recallSettings, true);
-  assert.equal((await toggle({ recallMode: 'model' })).ok, false);
   for (const recallMode of ['off', 'agent']) {
     assert.equal((await toggle({ recallMode })).config.recallMode, recallMode);
     assert.equal((await get('chip')).config.recallMode, recallMode);
