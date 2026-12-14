@@ -2,7 +2,7 @@ import { h } from './react.js';
 import { normalizeWiki } from './wiki-model.js';
 
 /** Data contract this page expects from the backend (`/status.uiApi`). */
-export const UI_API = 5;
+export const UI_API = 6;
 
 export function asNumber(value, fallback = 0) {
   const number = Number(value);

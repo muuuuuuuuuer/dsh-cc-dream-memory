@@ -22,5 +22,7 @@ test('status names the build this Host mounted', async (t) => {
   assert.equal(status.ok, true);
   assert.match(status.build.id, /^[0-9a-f]{12}$/u);
   assert.equal(status.build.packageVersion, buildIdentity().packageVersion);
-  assert.equal(status.uiApi, 5);
+  assert.equal(status.uiApi, 6);
+  const { UI_API } = await import('../web/normalize.js');
+  assert.equal(status.uiApi, UI_API);
 });

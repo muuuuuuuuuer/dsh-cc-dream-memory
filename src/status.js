@@ -20,7 +20,7 @@ import { createBackupService } from './status-backups.js';
 import { createDreamService } from './status-dream.js';
 
 // Version of the data contract between this backend and client.js.
-export const UI_API = 5;
+export const UI_API = 6;
 
 // Changelog tail length used by the UI.
 export const DEFAULT_LOG_LINES = 40;
