@@ -1,5 +1,5 @@
 /**
- * src/config.js: a profile sets the 14 keys in DEFAULTS; everything else is
+ * src/config.js: a profile sets the keys in DEFAULTS; everything else is
  * internal tuning that only code (`tuning`) or an evaluation (`CC_MEMORY_EVAL`) sets.
  */
 import { test } from 'node:test';
@@ -12,11 +12,11 @@ import { PLUGIN_ROOT } from './helpers.mjs';
 
 const PUBLIC_KEYS = [
   'autoDreamEnabled', 'autoExtract', 'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider',
-  'enabled', 'memoryRoot', 'projectId', 'recallMode', 'recallModel', 'recallProvider', 'recallWaitMs',
+  'enabled', 'memoryRoot', 'projectId', 'recallMode',
   'subagentMemory', 'userMemory',
 ];
 
-test('DEFAULTS, the settings schema and the README table list the same 14 keys', async () => {
+test('DEFAULTS, the settings schema and the README table list the same keys', async () => {
   assert.deepEqual(Object.keys(DEFAULTS).sort(), PUBLIC_KEYS);
   assert.deepEqual(Object.keys(Config.dict).sort(), PUBLIC_KEYS);
   const readme = await fs.readFile(path.join(PLUGIN_ROOT, 'README.md'), 'utf8');
@@ -55,8 +55,6 @@ test('tuning sets internal values, clamped like before', () => {
   assert.equal(tuned.minHours, 0);
   assert.equal(tuned.tools, false);
   assert.equal(tuned.indexMaxLines, 12);
-  assert.equal(tuned.recallTimeoutMs, 100);
-  assert.equal(tuned.autoRecallMaxFiles, 5);
   assert.equal(tuned.minSessions, TUNING.minSessions);
   assert.equal(resolveConfig({}, { tuning: { enabled: false } }).enabled, true, 'tuning does not set public keys');
 });
@@ -64,11 +62,9 @@ test('tuning sets internal values, clamped like before', () => {
 test('CC_MEMORY_EVAL turns on eval mode and can carry tuning for a separate host', () => {
   const on = resolveConfig({}, { env: { CC_MEMORY_EVAL: '1' } });
   assert.equal(on.evalMode, true);
-  assert.equal(on.recallTimeoutMs, 30_000, 'an evaluation waits longer for the selector');
   const json = resolveConfig({}, { env: { CC_MEMORY_EVAL: '{"tools":false,"recallTimeoutMs":8000}' } });
   assert.equal(json.evalMode, true);
   assert.equal(json.tools, false);
-  assert.equal(json.recallTimeoutMs, 8000);
   assert.equal(resolveConfig({}, { env: { CC_MEMORY_EVAL: '{"tools":false}' }, tuning: { tools: true } }).tools, true, 'code tuning wins');
   for (const value of ['', '0', 'false']) assert.equal(resolveConfig({}, { env: { CC_MEMORY_EVAL: value } }).evalMode, false);
 });
@@ -79,15 +75,19 @@ test('public settings: invalid values fall back, numbers are clamped, strings tr
     recallMode: 'lexical', userMemory: 'team', subagentMemory: 'sometimes', recallWaitMs: 'soon',
   });
   assert.deepEqual(config, resolveConfig());
-  assert.equal(resolveConfig({ recallWaitMs: -5 }).recallWaitMs, 0);
-  assert.equal(resolveConfig({ recallWaitMs: 999_999 }).recallWaitMs, 120_000);
   assert.equal(resolveConfig({ memoryRoot: '  ~/mem  ' }).memoryRoot, '~/mem');
   assert.equal(resolveConfig({ projectId: ` ${'x'.repeat(300)} ` }).projectId.length, 200);
 });
 
+test('old model profiles load without a selector or its tuning', () => {
+  const old = Config({ recallMode: 'model', recallModel: 'old', recallWaitMs: 1 });
+  const config = resolveConfig(old);
+  assert.equal(config.recallMode, 'agent');
+  for (const key of ['recallProvider','recallWaitMs','recallModel','recallTimeoutMs','autoRecallMaxFiles']) assert.ok(!(key in config));
+  assert.equal(resolveConfig({ recallMode: 'off' }).recallMode, 'off');
+});
+
 test('model choices take effect only as a provider and model pair', () => {
-  assert.equal(resolveConfig({ recallProvider: 'p' }).recallProvider, '');
-  assert.deepEqual([resolveConfig({ recallProvider: ' p ', recallModel: ' m ' })].map(({ recallProvider, recallModel }) => [recallProvider, recallModel]), [['p', 'm']]);
   const providerOnly = resolveConfig({ dreamAnalyzerProvider: 'local', dreamAnalyzerModel: '' });
   assert.equal(providerOnly.dreamAnalyzerProvider, '');
   const pair = resolveConfig({ dreamAnalyzerProvider: '  local  ', dreamAnalyzerModel: '  small  ' });

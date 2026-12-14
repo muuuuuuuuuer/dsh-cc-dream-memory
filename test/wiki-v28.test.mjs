@@ -9,7 +9,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseCited, wikiHealthCounts } from '../web/wiki-model.js';
 import { checkCitation } from '../src/citation.js';
-import { attachRecall } from '../src/recall.js';
+
 import { buildFocus } from '../src/dream-focus.js';
 import { recordRead } from '../src/metrics.js';
 import { WIKI_INDEX_FILE, WIKI_INDEX_PAGES, isWikiFile } from '../src/store.js';
@@ -645,81 +645,6 @@ test('a Wiki page and the update to its cited note share one proposal', async (t
 test('the Wiki reader understands old and new session citations', () => {
   assert.deepEqual(parseCited('session:s1#0'), { kind: 'session', id: 's1', seq: 0, value: 'session:s1#0' });
   assert.deepEqual(parseCited('session:s1'), { kind: 'session', id: 's1', value: 'session:s1' });
-});
-
-test('a confirmed note correction holds its Wiki until a cited revision is adopted', async (t) => {
-  const env = await dreamSetup(t, { recallMode: 'model', autoRecallWholeStore: false });
-  const store = env.pctx.store;
-  const service = env.mods.status.createStatusService(env.runtime);
-  await writePage(store, 'release', {
-    body: 'The release command is make release for production.',
-    cited: ['project_release.md'],
-  });
-  await store.writeRawEntry('project_release.md', { type: 'project', body: 'Production currently uses make release.' });
-  // The only transcript has already been reviewed. The correction must create its own maintenance work.
-  await env.pctx.state.completeDreamRun({ runId: 'covered' }, [{ id: 's1', seq: 0, complete: true }]);
-  const correct = async (content) => service.writeFile(env.pctx, {
-    file: 'project_release.md', content,
-    expectedHash: (await service.file(env.pctx, 'project_release.md', 'project')).expectedHash,
-  });
-  await correct(USER);
-  assert.ok((await buildFocus(env.pctx)).files.some(({ file }) => file === 'wiki_release.md'));
-  assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: env.pctx.state.snapshot().wikiCorrections })).text, /wiki_release[.]md/u);
-  assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind }) => file === 'wiki_release.md' && kind === 'needs-review'));
-
-  const selectors = [];
-  env.host.services.llm = {
-    stream(options) {
-      selectors.push(options.messages.flatMap(({ content }) => content).map(({ text }) => text).join('\n'));
-      return streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: ['wiki_release.md'] }) },
-        { type: 'finish', reason: { kind: 'stop' } }]);
-    },
-  };
-  let onStep;
-  const agentCtx = { on(_event, handler) { onStep = handler; return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  attachRecall({ agent: { id: 's' }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const ask = async (id) => {
-    const messages = [{ role: 'user', id, content: [{ type: 'text', text: 'What is the production release command?' }], source: { kind: 'user' } }];
-    return onStep({ messages }, async () => ({ kind: 'enter', messages }));
-  };
-  const firstRecall = await ask('q1');
-  assert.equal(firstRecall.messages.length, 2);
-  assert.match(firstRecall.messages[1].content[0].text, /Check memory sources: wiki_release[.]md/u);
-  assert.doesNotMatch(firstRecall.messages[1].content[0].text, /make release/u);
-  assert.match(selectors.at(-1), /wiki_release[.]md/u);
-
-  let reply;
-  let updatedText = USER;
-  env.child(async (invoke) => {
-    const { version, cited } = JSON.parse((await invoke('dream_read_note', { file: 'wiki_release.md' })).split('\n')[0]);
-    assert.ok(cited.some((source) => source.startsWith('project_release.md')));
-    await invoke('dream_read_note', { file: 'project_release.md' });
-    reply = await submit(invoke, [page({ op: 'edit', version, old_text: 'The release command is make release for production.',
-      body: updatedText, citations: [noteCite('project_release.md', updatedText)] })]);
-  });
-  const focus = await buildFocus(env.pctx);
-  const first = await env.run({ trigger: 'auto', noSessions: true, focus: focus.text, maintenance: focus.maintenance });
-  assert.equal(first.ready, true, first.error ?? reply);
-  assert.match(env.prompts.at(-1), /wiki_release[.]md:.*project_release[.]md/u);
-  assert.match(reply, /^WROTE wiki_release[.]md/u);
-  // A second confirmed correction after preview invalidates the old approval.
-  updatedText = 'The release command is npm run ship for production.';
-  await correct(updatedText);
-  const stale = await env.runtime.switchDream({ pctx: env.pctx, runId: first.runId, confirm: ['wiki_release.md'] });
-  assert.equal(stale.error, 'conflict');
-  await env.runtime.discardDream({ pctx: env.pctx, runId: first.runId });
-
-  const next = await env.run();
-  assert.equal(next.ready, true, next.error ?? reply);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: next.runId, confirm: ['wiki_release.md'] })).ok, true);
-  const recalled = (await ask('q2')).messages[1].content[0].text;
-  assert.match(recalled, /npm run ship/u);
-  assert.doesNotMatch(recalled, /make release/u);
-  assert.equal((await service.status(env.pctx)).wiki.health.some(({ kind }) => kind === 'needs-review'), false);
-  assert.match((await store.injectedIndex('project', { wikiCorrections: env.pctx.state.snapshot().wikiCorrections })).text, /wiki_release[.]md/u);
-  assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
-  assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind }) => file === 'wiki_release.md' && kind === 'needs-review'));
 });
 
 test('memory_search offers a Wiki-only filter and excludes a page until its source correction is reviewed', async (t) => {

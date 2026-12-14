@@ -189,8 +189,8 @@ test('P1: settings use the native editor only for volatile fields', async (t) =>
   const runtime = new MemoryRuntime(ctx, testConfig(rawConfig), { rawConfig });
 
   await runtime.setOverrides({ autoDreamEnabled: true, autoExtract: false, recallMode: 'model' });
-  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true, recallMode: 'model' }]);
-  assert.equal(runtime.config.recallMode, 'model');
+  assert.deepEqual(edits, [{ enabled: true, autoDreamEnabled: true, recallMode: 'agent' }]);
+  assert.equal(runtime.config.recallMode, 'agent');
   assert.equal(runtime.overrides().recallMode, undefined);
   assert.equal(runtime.config.autoDreamEnabled, true);
   assert.equal(runtime.config.autoExtract, false);

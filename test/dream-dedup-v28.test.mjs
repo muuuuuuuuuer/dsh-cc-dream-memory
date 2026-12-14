@@ -8,7 +8,7 @@ import { dreamWorkerTools } from '../src/dream-subagent.js';
 import { buildFocus, buildSuspects } from '../src/dream-focus.js';
 import { buildSessionTranscript, isReadOnlyExplorationTool, renderTranscriptPage, messageOf } from '../src/dream-session-text.js';
 import { MEMORY_SELECTION } from '../src/rules.js';
-import { attachRecall } from '../src/recall.js';
+
 import { dreamTopicSignals, selectDreamTopic } from '../src/dream-topics.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { eventData, mountDreamFixture, playDreamTasks, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
@@ -265,92 +265,6 @@ test('a scheduled recurring-topic Dream only offers its selected source sessions
   assert.equal(result.sessionsReviewed, 2);
   assert.doesNotMatch(env.prompts[0], /^- unrelated \|/mu);
   assert.deepEqual(env.pctx.state.snapshot().dreamProcessedSessions.map(({ id }) => id).sort(), ['a', 'b']);
-});
-
-test('automatic Dream compares prior failure and new verification, then recalls the adopted procedure', async (t) => {
-  const command = 'node scripts/check-release.js --env staging';
-  const env = await dreamEnv(t, { recallMode: 'model', autoDreamEnabled: true, autoExtract: false, minSessions: 5, minHours: 0 }, {
-    failed: { events: [
-      msg(0, 'user', 'Check the staging release. The cached manifest may be stale.'),
-      toolCall(1, 'x', 'bash', { command }),
-      toolResult(2, 'x', 'Stale manifest detected.\n[exit code: 17]'),
-    ] },
-    verified: { events: [
-      msg(3, 'user', 'For staging, regenerate the manifest before the release check.'),
-      toolCall(4, 'y', 'bash', { command }),
-      toolResult(5, 'y', 'Staging manifest verified.\n[exit code: 0]'),
-    ] },
-    unrelated: { events: [msg(0, 'user', 'Investigate server port 2000.')] },
-  });
-  const live = { id: 'verified', session: { header: { id: 'verified', cwd: env.workspaceDir } } };
-  env.host.services.agents = { get: (id) => id === live.id ? live : undefined, list: () => [live] };
-  await env.pctx.state.completeDreamRun({ runId: 'earlier', status: 'done' }, [{ id: 'failed', seq: 2, complete: true }]);
-  const earlierDraft = 'project_port_check.md';
-  const earlierQuote = 'Investigate server port 2000.';
-  env.setChild(async () => ({ stopReason: 'completed', output: [], structured: { done: true, changes: [{
-    file: earlierDraft, op: 'write', type: 'project', name: 'Port check', body: earlierQuote,
-    citations: [{ session_id: 'unrelated', seq: 0, quote: earlierQuote }],
-  }] } }));
-  const awaiting = await env.run({ agent: live, force: true, reviewSessionIds: ['unrelated'] });
-  assert.equal(awaiting.ready, true, JSON.stringify(awaiting));
-  const promptStart = env.prompts.length;
-  const file = 'project_staging_release_check.md';
-  let evidence;
-  env.setChild(async (_task, invoke) => {
-    const prior = await invoke('dream_read_session', { session_id: 'failed', mode: 'work' });
-    const current = await invoke('dream_read_session', { session_id: 'verified', mode: 'work' });
-    const first = !evidence;
-    evidence = [prior, current];
-    if (first) {
-      const blank = await invoke('dream_submit', { done: false, changes: [{
-        file, op: 'write', type: 'project', name: 'Staging release check',
-        body: `Staging only. A stale manifest causes the release check to fail.\nFor staging, regenerate the manifest before the release check.\nRun \`${command}\`. Successful verification reports “Staging manifest verified.”`,
-        citations: [{ session_id: 'verified', seq: 3, quote: 'For staging, regenerate the manifest before the release check.' }],
-      }] });
-      // A short single fact is its own index line; a longer new note needs a description.
-      assert.match(blank, /a new note needs a description/u);
-    }
-    const reply = await invoke('dream_submit', { done: false, changes: [{
-      file, op: 'write', type: 'project', name: 'Staging release check', description: 'Staging release check fails on a stale manifest',
-      body: `Staging only. A stale manifest causes the release check to fail.\nFor staging, regenerate the manifest before the release check.\nRun \`${command}\`. Successful verification reports “Staging manifest verified.”`,
-      citations: [
-        { session_id: 'failed', seq: 2, quote: 'Stale manifest detected.' },
-        { session_id: 'verified', seq: 3, quote: 'For staging, regenerate the manifest before the release check.' },
-        { session_id: 'verified', seq: 4, quote: command },
-        { session_id: 'verified', seq: 5, quote: 'Staging manifest verified.' },
-      ],
-    }] });
-    assert.match(reply, /^WROTE/u);
-    return { stopReason: 'completed', output: [], structured: { done: true, changes: [] } };
-  });
-  const scheduler = registerScheduler(env.host, env.runtime);
-  t.after(scheduler);
-  env.host.emit('session/event', { id: 'verified', header: { cwd: env.workspaceDir } }, { type: 'turn/end', time: Date.now() });
-  await env.runtime.drain();
-  const queued = env.pctx.state.snapshot().dreamPending;
-  const pending = queued.find(({ runId }) => runId !== awaiting.runId);
-  assert.ok(pending, JSON.stringify({ run: await env.runtime.dreamRun(env.pctx), prompts: env.prompts.map((prompt) => prompt.slice(-1000)),
-    error: env.pctx.state.snapshot().lastError, skip: env.pctx.state.snapshot().lastDreamSkipReason }));
-  assert.match(env.prompts[promptStart], /later successful check.*staging.*pitfall/u);
-  assert.doesNotMatch(env.prompts[promptStart], /^- unrelated \|/mu);
-  assert.match(env.prompts[promptStart], /Pending human review[\s\S]*project_port_check\.md/u);
-  assert.match(evidence[0], /exit code: 17/u);
-  assert.match(evidence[1], /exit code: 0/u);
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: pending.runId, confirm: [file] })).ok, true);
-  assert.deepEqual(env.pctx.state.snapshot().dreamPending.map(({ runId }) => runId), [awaiting.runId]);
-
-  let onRecall;
-  const agentCtx = { on: (_event, callback) => { onRecall = callback; return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  env.host.services.llm.stream = () => streamOf([
-    { type: 'text-delta', text: JSON.stringify({ selected_memories: [file] }) },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ]);
-  attachRecall({ agent: { id: 'new-chat' }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'next', content: [{ type: 'text', text: 'How do I verify the staging release manifest?' }], source: { kind: 'user' } }];
-  const next = await onRecall({ messages }, async () => ({ kind: 'enter', messages }));
-  assert.match(next.messages.at(-1).content[0].text, /project\/project_staging_release_check[.]md/u);
-  assert.match(next.messages.at(-1).content[0].text, /Staging manifest verified/u);
 });
 
 test('verified workflow selection keeps environment and chronology and ignores assistant assertions', () => {

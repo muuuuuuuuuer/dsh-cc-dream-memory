@@ -13,7 +13,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { wikiCreationGuidance } from '../src/wiki.js';
-import { attachRecall, buildRecallText } from '../src/recall.js';
+
 import { observedEvidenceSection } from '../src/memory-body.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import * as dreamCoverage from '../src/dream-coverage.js';
@@ -32,75 +32,6 @@ test('C3: new Wiki guidance depends on a recurring task with several sources', (
   assert.match(advice, /A few related notes can justify a guide/u);
   assert.match(advice, /Keep isolated facts, preferences, and one-off fixes in direct notes/u);
   assert.match(wikiCreationGuidance({ automatic: true }), /at least two distinct sessions or notes/u);
-});
-
-test('C3: when a Wiki covers a cited note prose, recall compacts the source note to Observed Evidence only', async (t) => {
-  const dir = await makeTempDir(t, 'c3-wiki-compact-');
-  const hostCtx = {
-    get(name) {
-      if (name === 'workingDirectory') return { ensure: async () => dir };
-      return undefined;
-    },
-  };
-  const runtime = new MemoryRuntime(
-    hostCtx,
-    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
-  );
-  const pctx = await runtime.storeFor(dir);
-
-  const noteBody = [
-    'When staging deployment returns cache stale error, purge the edge cache before redeploying.',
-    'Always verify staging health after purging edge cache.',
-    '',
-    '## Observed Evidence',
-    '- 2026-12-03 [exit 0] `heron cache purge --scope edge` -> PURGE_OK build=9914',
-  ].join('\n');
-  assert.match(observedEvidenceSection(noteBody), /PURGE_OK build=9914/);
-
-  const savedNote = await pctx.store.saveEntry({
-    name: 'edge-cache',
-    type: 'project',
-    description: 'Staging cache purge procedure',
-    content: noteBody,
-  });
-  await pctx.store.writeRawEntry('wiki_deploy-handbook.md', {
-    name: 'deploy-handbook',
-    type: 'wiki',
-    allowWiki: true,
-    description: 'Staging deployment handbook',
-    wiki: { cited: [savedNote.file] },
-    body: [
-      'When staging deployment returns cache stale error, purge the edge cache before redeploying.',
-      `Always verify staging health after purging edge cache. See [[${savedNote.file.replace(/\.md$/u, '')}]].`,
-    ].join('\n'),
-  });
-
-  let preStep;
-  const shown = new Set();
-  const agent = { id: 'sess-wiki-compact', session: { id: 'sess-wiki-compact', header: { cwd: dir }, on() { return () => {}; } } };
-  const agentCtx = {
-    on(event, fn) {
-      if (event === 'agent/pre-step') preStep = fn;
-      return () => {};
-    },
-  };
-  const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config, shown });
-  const decision = { kind: 'enter', messages: [{ id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How to fix staging cache error?' }] }] };
-  const next = await preStep({ messages: decision.messages }, () => decision);
-  assert.equal(next.messages.length, 2);
-  const recallText = next.messages[1].content[0].text;
-  assert.match(recallText, /wiki_deploy-handbook\.md/);
-  assert.match(recallText, /PURGE_OK build=9914/, 'verbatim Observed Evidence command/output must still be delivered');
-  // The repeated prose sentence should appear ONCE (in the Wiki), not twice!
-  const proseMatches = recallText.match(/Always verify staging health after purging edge cache/gu) ?? [];
-  assert.equal(proseMatches.length, 1, 'source note prose must not be duplicated alongside covering Wiki');
-  assert.ok(runtime.getLastRecall(agent.id).delivery.some(({ mode }) => mode === 'evidence'));
-  await pctx.state.dismissRecall(agent.id, 'project/wiki_deploy-handbook.md');
-  const again = { ...decision, messages: [{ ...decision.messages[0], id: 'm2' }] };
-  const delivered = await preStep({ messages: again.messages }, () => again);
-  assert.match(delivered.messages[1].content[0].text, /Always verify staging health/);
-  stop();
-  await runtime.drain();
 });
 
 test('C3: client.js includes the one-click Wiki Revise with Dream action and i18n keys', async () => {
@@ -134,82 +65,6 @@ test('C6: extracted modules dream-coverage.js and store-search.js preserve expor
   });
   assert.ok(scored && scored.score > 5);
   assert.deepEqual(buildSearchSnippets('foo\nRun heron rollback --env staging\nbar', ['staging'], 'staging'), ['Run heron rollback --env staging']);
-});
-
-test('C6: 20 KB+ large-store regression cleanly crosses the 12 KB whole-store boundary without bloat', async (t) => {
-  const dir = await makeTempDir(t, 'c6-large-20kb-');
-  let selectorInvoked = 0;
-  const hostCtx = {
-    get(name) {
-      if (name === 'workingDirectory') return { ensure: async () => dir };
-      if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'p', model: 'm' }) };
-      if (name === 'llm') {
-        return {
-          async *stream() {
-            selectorInvoked += 1;
-            yield { type: 'text-delta', text: JSON.stringify({ selected_memories: ['project_needle-kestrel-902.md'] }) };
-            yield { type: 'finish', reason: { kind: 'stop' } };
-          },
-        };
-      }
-      return undefined;
-    },
-  };
-  const runtime = new MemoryRuntime(
-    hostCtx,
-    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true, autoRecallMaxChars: 12_000 }),
-  );
-  const pctx = await runtime.storeFor(dir);
-
-  // Create 24 distractor notes (~24 KB total) + 1 target note to cross the 12 KB cliff cleanly.
-  for (let i = 0; i < 24; i += 1) {
-    await pctx.store.saveEntry({
-      name: `service-module-${i}`,
-      type: 'project',
-      description: `Operational notes for internal service module ${i}`,
-      content: `Module ${i} operational checklist: ${'details '.repeat(120)}`,
-    });
-  }
-  await pctx.store.saveEntry({
-    name: 'needle-kestrel-902',
-    type: 'project',
-    description: 'Fix for ERROR KST-902 gateway timeout',
-    content: 'When encountering ERROR KST-902, run `kestrel gateway reset --pool alpha` and confirm `GATEWAY_OK`.',
-  });
-
-  let preStep;
-  const shown = new Set();
-  const agent = { id: 'sess-20kb', session: { id: 'sess-20kb', header: { cwd: dir }, on() { return () => {}; } } };
-  const agentCtx = {
-    on(event, fn) {
-      if (event === 'agent/pre-step') preStep = fn;
-      return () => {};
-    },
-  };
-  const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config, shown });
-
-  const decision = {
-    kind: 'enter',
-    messages: [{ id: 'm1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Hit ERROR KST-902 in gateway, what command fixes it?' }] }],
-  };
-  const next = await preStep({ messages: decision.messages }, () => decision);
-  assert.equal(selectorInvoked, 1, 'store > 12 KB must seamlessly hand off from whole-store to model selector');
-  assert.equal(next.messages.length, 2);
-  const attached = next.messages[1].content[0].text;
-  assert.ok(attached.length <= 12_000, `attached recall (${attached.length}) must stay within 12,000-char budget`);
-  assert.match(attached, /kestrel gateway reset --pool alpha/);
-  assert.match(attached, /GATEWAY_OK/);
-  assert.equal(runtime.getLastRecall('sess-20kb')?.selectorReason !== 'small-store', true);
-
-  // Keep the architecture guide in sync with the package.
-  const arch = await fs.readFile(path.join(PLUGIN_ROOT, 'docs', 'ARCHITECTURE.md'), 'utf8');
-  const pkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
-  assert.ok(arch.includes('**' + pkg.version + '**'));
-  assert.match(arch, /store-search\.js/);
-  assert.match(arch, /dream-coverage\.js/);
-  assert.match(arch, /src\/trust\.js/);
-
-  stop();
 });
 
 test('a page that cites several sources directly gets room for them in the page limit', async () => {

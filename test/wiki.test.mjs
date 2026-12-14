@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attachRecall, buildRecallText, recallManifest } from '../src/recall.js';
+
 import { statusHidingPage } from '../src/memory-body.js';
 import { wikiLinks, resolveWikiLink } from '../src/wiki.js';
 import { eventData, mountDreamFixture, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
@@ -460,68 +460,9 @@ test('the correction rule is always available but Wiki navigation requires a Wik
   assert.match(plain, /For Wiki corrections update the source note/u);
   assert.doesNotMatch(plain, /Entries named wiki_|wiki_index\.md|project handbook/iu);
   const withWiki = buildInjectionText({ index: { text: '- [W](wiki_w.md) — w\n- [A](project_a.md) — a\n' } });
-  assert.match(withWiki, /Entries named wiki_\* lead the index/u);
-  assert.match(withWiki, /wiki_index\.md lists all guides/u);
+  assert.match(withWiki, /wiki_w\.md/u);
+  assert.match(withWiki, /For Wiki corrections update the source note/u);
   assert.ok(env);
-});
-
-test('recall can select a wiki page and attaches its whole body within autoRecallMaxChars', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
-  const body = `Release rule: run pnpm release. ${'Trap: check the ops box first.\n\n'.repeat(120)}`;
-  await env.pctx.store.writeRawEntry('wiki_release.md', { description: 'How releases are cut', body });
-  await env.pctx.store.writeRawEntry('project_other.md', { type: 'project', description: 'Other', body: 'Something else.' });
-  const prompts = [];
-  const systems = [];
-  env.host.services.llm = {
-    stream(options) {
-      systems.push(JSON.stringify(options));
-      prompts.push(options.messages.flatMap((message) => message.content).map((block) => block.text).join('\n'));
-      return streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: ['wiki_release.md'] }) }, { type: 'finish', reason: { kind: 'stop' } }]);
-    },
-  };
-  const handlers = [];
-  const agentCtx = { on: (_event, handler) => { handlers.push(handler); return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  attachRecall({ agent: { id: 's', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'How do I cut a release?' }], source: { kind: 'user' } }];
-  const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  assert.match(prompts[0], /- \[wiki\] wiki_release\.md \(updated [^)]*\): How releases are cut/u);
-  assert.match(systems[0], /A \[wiki\] page is a project handbook entry/u);
-  const text = decision.messages[1].content[0].text;
-  assert.match(text, /## project\/wiki_release\.md|## wiki_release\.md/u);
-  assert.match(text, /Release rule: run pnpm release\./u);
-  assert.equal(text.match(/Trap: check the ops box first\./gu)?.length, 120, 'the page is attached whole');
-  assert.ok(text.length <= env.runtime.config.autoRecallMaxChars, `attached ${text.length} chars`);
-  // The pure pieces agree.
-  const entries = await env.pctx.store.listEntries('project', { currentOnly: true });
-  assert.match(recallManifest(entries).text, /\[wiki\] wiki_release\.md/u);
-  assert.ok(buildRecallText([{ file: 'wiki_release.md', body }], { maxChars: 1500 }).length <= 1500);
-});
-
-test('guide recall keeps the use condition in the manifest, a pointer and a clipped failure attachment', () => {
-  const description = 'Use this during Cedar CI triage when a failed stream suite leaves retained sockets at the normal worker count.';
-  const relevant = 'Check retained sockets after the stream suite.';
-  const entry = {
-    file: 'wiki_cedar_ci.md', type: 'wiki', description,
-    facts: [{ line: 0, paragraphStart: 0, text: relevant }], bodyTerms: new Set(['w:retained', 'w:sockets']),
-  };
-  const manifest = recallManifest([entry], { query: 'retained sockets' });
-  assert.ok(manifest.text.includes(description));
-  assert.ok(manifest.text.includes(relevant));
-  const body = relevant + '\nException: a single-worker run does not verify CI.\n\n' + 'More context. '.repeat(150);
-  const item = { file: entry.file, applicability: description, body, match: manifest.files.get(entry.file) };
-  // An opening recall never slices: a page that does not fit is its use condition and a pointer.
-  const opening = buildRecallText([item], { maxChars: 650 });
-  assert.ok(opening.includes(description));
-  assert.ok(!opening.includes(relevant));
-  assert.match(opening, /use memory_read for the rest/u);
-  assert.ok(opening.length <= 650);
-  const text = buildRecallText([item], { maxChars: 650, failure: true });
-  assert.ok(text.includes(description));
-  assert.ok(text.includes(relevant));
-  assert.match(text, /single-worker run does not verify CI/u);
-  assert.match(text, /use memory_read for the rest/u);
-  assert.ok(text.length <= 650);
 });
 
 test('link helpers: file names with or without .md, and a bare slug for a wiki page', () => {

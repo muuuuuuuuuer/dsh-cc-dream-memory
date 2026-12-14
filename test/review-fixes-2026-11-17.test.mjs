@@ -6,7 +6,6 @@ import path from 'node:path';
 import { mountDreamFixture, toolsEnv, streamOf } from './v10-helpers.mjs';
 import { ProjectState } from '../src/state.js';
 import { listSwitches } from '../src/dream.js';
-import { attachRecall } from '../src/recall.js';
 
 const finish = (kind) => ({ type: 'finish', reason: { kind } });
 const groundedDescription = 'Keep blue deployment.';
@@ -234,34 +233,4 @@ test('cleanup rechecks a missing directory after acquiring the state lock', asyn
   } finally {
     state._readForMutation = readForMutation;
   }
-});
-
-test('retired memories cannot consume the selector candidate budget', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', autoRecallWholeStore: false, recallMaxCandidates: 1 });
-  const retired = await env.pctx.store.saveEntry({
-    name: 'Rollback deployment', type: 'project', description: 'Rollback deployment method',
-    content: 'Old approach.',
-    lifecycle: { status: 'superseded' },
-  });
-  const current = await env.pctx.store.saveEntry({
-    name: 'Recovery method', type: 'project', description: 'How to recover',
-    content: 'Use the stable backup to roll back.',
-  });
-  let hook;
-  let offered = '';
-  env.host.services.llm.stream = (options) => {
-    offered = options.messages[0].content[0].text;
-    const file = offered.includes(current.file) ? current.file : retired.file;
-    return streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [file] }) }, finish('stop')]);
-  };
-  attachRecall({
-    agent: {}, agentCtx: { on: (_event, callback) => { hook = callback; } },
-    runtime: { ctx: env.host, forAgent: () => env.pctx }, config: () => env.config,
-  });
-  const messages = [{ role: 'user', source: { kind: 'user' }, id: 'message-1', content: [{ type: 'text', text: 'Rollback deployment' }] }];
-  const result = await hook({ messages }, async () => ({ kind: 'enter', messages }));
-  assert.ok(!offered.includes(retired.file));
-  assert.ok(offered.includes(current.file));
-  assert.equal(result.messages.length, 2);
-  assert.ok(result.messages[1].content[0].text.includes('Use the stable backup to roll back.'));
 });

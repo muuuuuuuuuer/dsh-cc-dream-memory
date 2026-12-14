@@ -3,7 +3,6 @@ import { MEMORY_TOOL_KEYS, MemoryToolRowReady, summarizeMemoryToolCall } from '.
 import { MemoryStatusChipReady } from './status-chip.js';
 import { MemoryViewReady } from './view.js';
 import { NS, makeFallbackTranslate, registerDictionaries } from './i18n.js';
-import { RECALL_DEFINITION, RECALL_KIND, RecallRowReady, parseRecall } from './recall-row.js';
 import { apiRequest, createBackend, discoverBridge, sessionIdOf } from './api.js';
 import { attentionCount, countByTrust, countByType, errorInfo, filterEntries, loadSummary, matchesTrust, opKind, projectLabel, reasonText, splitBody, viaLabel } from './model.js';
 import { errorKey, normalizeDreamHistory, normalizeFile, normalizeFileHistory, normalizePendingSwitch, normalizeSearch, normalizeStatus } from './normalize.js';
@@ -164,31 +163,6 @@ async function apply(ctx) {
     console.warn('[cc-memory] global settings tab registration failed:', formatError(error));
   }
 
-  // 5. Recall row in the chat flow. The Chat target is optional: without
-  // the conversation service the attachment keeps its generic injected-context row.
-  try {
-    if (typeof ctx.inject === 'function') {
-      ctx.inject(['uiConversation'], (conversation) => {
-        conversation.effect(
-          () => conversation.uiConversation.events.register(RECALL_DEFINITION),
-          'cc-memory: recall event',
-        );
-        conversation.slots.inject('conversation.chat.node', () =>
-          conversation.slots.register(
-            {
-              name: 'conversation.chat.node',
-              key: RECALL_KIND,
-              inject: (owner) => ({ memBackend: backendFor(sessionIdOf(owner)), memT: fallbackT }),
-            },
-            RecallRowReady,
-          ),
-        );
-      });
-    }
-  } catch (error) {
-    // eslint-disable-next-line no-console
-    console.warn('[cc-memory] recall row registration failed:', formatError(error));
-  }
 }
 
 window.__ModuleLoader__.load({
@@ -222,7 +196,6 @@ window.__ModuleLoader__.load({
           projectLabel,
           attentionCount,
           viaLabel,
-          parseRecall,
           normalizeWiki,
           groupWikiPages,
           isListedInIndex,
@@ -233,7 +206,6 @@ window.__ModuleLoader__.load({
           wikiHealthCounts,
           resolveWikiLink,
           parseCited,
-          RECALL_DEFINITION,
           MEMORY_TOOL_KEYS,
           summarizeMemoryToolCall,
           notifyMemoryStatusChanged,

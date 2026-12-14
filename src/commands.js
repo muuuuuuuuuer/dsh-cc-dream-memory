@@ -228,10 +228,6 @@ export function registerCommands(ctx, runtime) {
     ];
     if (session) {
       lines.push(`this conversation: learn ${session.learn ? 'ON' : 'OFF'}${session.isolate ? ', isolate ON (tools blocked)' : ''}`);
-      if (session.lastRecall) {
-        const { status: recallStatus, reason } = session.lastRecall;
-        lines.push(`last recall: ${recallStatus}${reason ? ` (${reason})` : ''}`);
-      }
     }
     if (status.measures) lines.push(...measureLines(status.measures));
     if (state.dreamPending?.length) lines.push('Dream is ready to review in the Dream tab.');

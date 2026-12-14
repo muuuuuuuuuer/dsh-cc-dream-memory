@@ -221,7 +221,7 @@ export function loadSummary(status, t) {
   if (!config.enabled || !config.autoMemoryEnabled) return { tone: 'warn', icon: 'alert', text: t('load.off') };
   if (status.session?.isolate) return { tone: 'warn', icon: 'alert', text: t('load.isolated') };
   if (config.recallMode === 'agent') return { tone: 'index', icon: 'search', text: t('load.agent') };
-  return { tone: 'index', icon: 'book', text: t(config.recallMode === 'model' ? 'load.recall' : 'load.index') };
+  return { tone: 'index', icon: 'book', text: t('settings.off') };
 }
 
 /** Friendly provenance: who wrote this memory. */

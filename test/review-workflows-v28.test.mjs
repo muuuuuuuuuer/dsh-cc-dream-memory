@@ -2,38 +2,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { attachRecall } from '../src/recall.js';
+
 import { runAutoExtract } from '../src/auto-extract.js';
 import { callHttp, httpEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
-
-test('deleting a corrected source holds its Wiki contents and warns when recall selects it', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model' });
-  const { store, state } = env.pctx;
-  const service = env.mods.status.createStatusService(env.runtime);
-  await store.writeRawEntry('project_ship.md', { type: 'project', body: 'Run make ship.' });
-  await store.writeRawEntry('wiki_ship.md', { description: 'Shipping guide', body: 'Run make ship.', wiki: { cited: ['project_ship.md'] } });
-  const { expectedHash } = await service.file(env.pctx, 'project_ship.md');
-  await service.writeFile(env.pctx, { file: 'project_ship.md', expectedHash, content: 'Run npm run ship.' });
-  await service.deleteFile(env.pctx, 'project_ship.md');
-  assert.doesNotMatch((await store.injectedIndex('project', { wikiCorrections: state.snapshot().wikiCorrections })).text, /wiki_ship\.md/u);
-  let onStep;
-  env.runtime.forAgent = async () => env.pctx;
-  env.host.services.llm.stream = () => streamOf([
-    { type: 'text-delta', text: '{"selected_memories":["wiki_ship.md"]}' },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ]);
-  attachRecall({ agent: { id: 'probe' }, agentCtx: { on(_event, handler) { onStep = handler; } },
-    runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ id: 'q', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How do we ship?' }] }];
-  const decision = await onStep({ messages }, async () => ({ kind: 'enter', messages }));
-  assert.equal(decision.messages.length, 2);
-  assert.match(decision.messages[1].content[0].text, /Check memory sources: wiki_ship[.]md/u);
-  assert.doesNotMatch(decision.messages[1].content[0].text, /Run make ship/u);
-  assert.ok((await service.status(env.pctx)).wiki.health.some(({ file, kind, detail }) =>
-    file === 'wiki_ship.md' && kind === 'needs-review' && /missing/u.test(detail)));
-  await store.writeRawEntry('project_ship.md', { type: 'project', body: 'Use a different command.' });
-  assert.equal(await store.wikiNeedsReview(['project_ship.md'], state.snapshot().wikiCorrections), true);
-});
 
 test('a capped extract retries the last window across reload without rewriting its saved note', async (t) => {
   const env = await toolsEnv(t, { autoExtract: true, autoExtractMaxItems: 1 });

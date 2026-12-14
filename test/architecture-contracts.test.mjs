@@ -11,7 +11,7 @@ import { resolveConfig } from '../src/config.js';
 import { collectToolObservations, toolCoverageGaps } from '../src/dream-coverage.js';
 import { dreamSwitchJournalPath, prepareShadow } from '../src/dream-shadow.js';
 import { listSwitches } from '../src/dream.js';
-import { attachRecall } from '../src/recall.js';
+
 import { MemoryRuntime } from '../src/runtime.js';
 import { makeTempDir, testConfig } from './helpers.mjs';
 import { toolsEnv } from './v10-helpers.mjs';
@@ -126,25 +126,6 @@ test('a native volatile edit refreshes open agents and keeps the host value at r
   assert.match(text(), /<index>/);
   assert.equal(restricted, false);
   assert.equal(new MemoryRuntime(host, testConfig(rawConfig), { rawConfig }).config.enabled, true);
-});
-
-test('explicit Markdown applicability filters automatic recall', async (t) => {
-  const { runtime, pctx, workspaceDir, definitions } = await toolsEnv(t, { userMemory: 'project' });
-  const { file } = await pctx.store.saveEntry({
-    name: 'deployment', type: 'project', description: 'Deploy port',
-    content: 'Use port 4173.', use: { kind: 'procedure', env: ['staging'] },
-  });
-  const question = 'How should I deploy in production?';
-  const agent = { id: 'scope-test', session: { header: { cwd: workspaceDir } } };
-  const explicit = await definitions.get('memory_read').execute({ file, context: question }, { agent });
-  assert.equal(explicit.applicability.verdict, 'scope-mismatch');
-  let preStep;
-  const agentCtx = { on(event, fn) { if (event === 'agent/pre-step') preStep = fn; return () => {}; } };
-  const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config });
-  const decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: question }] }] };
-  assert.strictEqual(await preStep({ messages: decision.messages }, () => decision), decision);
-  stop();
-  await runtime.drain();
 });
 
 test('Dream evidence gaps distinguish exact tool events and environment-specific invocations', () => {

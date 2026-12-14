@@ -59,7 +59,7 @@ test('v12 prompt: injected text does not leak absolute memory paths', async (t) 
   assert.doesNotMatch(text, /[A-Za-z]:\\\\|[A-Za-z]:\//, 'no windows drive-letter memory path');
 });
 
-test('v12 prompt: budget notice avoids the removed dream-run command and names the human path', async (t) => {
+test('a partial directory uses complete rows and directs lookups to search', async (t) => {
   const env = await makeEnv(t);
   const mods = await injectModule();
   const overflowIndex = {
@@ -75,7 +75,8 @@ test('v12 prompt: budget notice avoids the removed dream-run command and names t
     index: overflowIndex,
     rules: '',
   });
-  assert.match(text, /budget|over budget|truncat/i, 'the overflow notice is present');
+  assert.match(text, /MEMORY.md is partial/);
+  assert.doesNotMatch(text, /user_n119/);
   assert.doesNotMatch(text, /\/memory dream run/, 'the old command hint is gone');
-  assert.match(text, /trim it now with memory_update/i, 'the notice tells the model what it can do itself without rewriting MEMORY.md');
+  assert.match(text, /memory_search/);
 });

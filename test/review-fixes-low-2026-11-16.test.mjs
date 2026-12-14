@@ -12,7 +12,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { makeEnv, commandEnv } from './v10-helpers.mjs';
-import { buildRecallText } from '../src/recall.js';
 
 const CLIPPED = '(use memory_read for the rest)';
 
@@ -71,27 +70,6 @@ test('a description that links another page does not own that page\'s line', asy
   await store.trashEntry(beta.file, { scope: 'project', reason: 'test' });
   assert.ok((await targets()).includes('reference_alpha.md'), 'trashing beta leaves alpha\'s line');
   assert.equal((await targets()).includes(beta.file), false);
-});
-
-test('a clipped body always carries the read-more pointer', () => {
-  const body = `# One\n\n${'x'.repeat(200)}`;
-  // Only failure recall clips a body; an opening recall attaches it whole or as a pointer.
-  assert.doesNotMatch(buildRecallText([{ file: 'a.md', body }], { maxChars: 340 }), /x{10}/u);
-  const text = buildRecallText([{ file: 'a.md', body }], { maxChars: 340, failure: true });
-  assert.match(text, /a\.md/);
-  const shown = text.split('\n').filter((line) => line.startsWith('x'));
-  assert.equal(shown.length, 1);
-  assert.ok(shown[0].endsWith(CLIPPED), `a clipped body must say it was clipped: ${shown[0]}`);
-
-  // Eight notes in the same budget leave no room for the pointer.
-  const many = Array.from({ length: 8 }, (_, index) => ({ file: `note_${index}.md`, body }));
-  const tight = buildRecallText(many, { maxChars: 300, failure: true });
-  for (const line of tight.split('\n').filter((item) => item.startsWith('x'))) {
-    assert.ok(
-      line.endsWith(CLIPPED) || line === 'x'.repeat(200),
-      `a fragment without the pointer reads as the whole page: ${line}`
-    );
-  }
 });
 
 test('a pending record whose copy is gone stops blocking runs', async (t) => {

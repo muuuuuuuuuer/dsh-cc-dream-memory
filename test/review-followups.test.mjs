@@ -9,7 +9,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
 import { runAutoExtract } from '../src/auto-extract.js';
-import { rankForQuery, recallManifest } from '../src/recall.js';
 
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content) => env.pctx.store.saveEntry({ name, content, type: 'project' });
@@ -48,20 +47,6 @@ test('deferring a change keeps the page and records no rejection', async (t) => 
   assert.equal((await env.runtime.discardDream({ pctx: env.pctx })).ok, true);
   assert.equal(env.pctx.state.snapshot().dreamPending.length, 0);
   assert.deepEqual(env.pctx.state.snapshot().dreamRejected, []);
-});
-
-test('a relevant old page reaches the capped recall manifest ahead of newer ones', () => {
-  const entries = Array.from({ length: 200 }, (_, index) => ({
-    file: `project_note_${index}.md`, name: `note ${index}`, description: `routine update ${index}`,
-    type: 'project', modified: `2026-11-${String(10 + (index % 5)).padStart(2, '0')}T00:00:00Z`,
-  }));
-  entries.push({
-    file: 'project_database_choice.md', name: 'database choice', description: 'We chose Postgres over MySQL for billing',
-    type: 'project', modified: '2025-01-01T00:00:00Z',
-  });
-  rankForQuery(entries, 'Which database do we use for billing?');
-  assert.equal(entries[0].file, 'project_database_choice.md');
-  assert.match(recallManifest(entries, { maxCandidates: 200 }).text, /project_database_choice\.md/);
 });
 
 test('a rejection records the exact change and is shown with the next proposal on that page', async (t) => {

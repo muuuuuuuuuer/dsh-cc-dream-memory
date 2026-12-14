@@ -10,11 +10,11 @@ import { MEMORY_SELECTION } from '../src/rules.js';
 
 const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
-test('the main agent is asked for a procedure note after a verified fix; the extractor is not', () => {
-  assert.match(MEMORY_INSTRUCTIONS, /After a fix is verified/u);
-  assert.match(MEMORY_INSTRUCTIONS, /failure signature/u);
-  assert.match(MEMORY_INSTRUCTIONS, /how it was verified/u);
-  assert.match(MEMORY_INSTRUCTIONS, /only attempted or only claimed is not a procedure/u);
+test('the main agent checks original fixes and receipts while the extractor stays scoped', () => {
+  assert.match(MEMORY_INSTRUCTIONS, /For past fixes/u);
+  assert.match(MEMORY_INSTRUCTIONS, /Report the command, exit and source/u);
+  assert.match(MEMORY_INSTRUCTIONS, /Say when proof is missing/u);
+  assert.match(MEMORY_INSTRUCTIONS, /A suggestion is not an execution/u);
   // The extractor may cite only the user's words and leaves troubleshooting lessons to Dream.
   assert.doesNotMatch(MEMORY_SELECTION, /After a fix is verified/u);
   assert.doesNotMatch(read('src/auto-extract.js'), /VERIFIED_FIX_RULE/u);
@@ -44,7 +44,7 @@ test('ARCHITECTURE.md no longer states what the code contradicts', () => {
   assert.doesNotMatch(doc, /\| `ctx\.llm\.stream` \| 单元分析/u);
   assert.ok(doc.includes('`package.json` **' + JSON.parse(read('package.json')).version + '**'));
   assert.match(doc, /不再降级为无锁运行/u);
-  for (const topic of ['`.session-flags.json`', '`recallWaitMs`', '`recheckSources`', '`user-layer--<file>`', 'stateRecovery']) {
+  for (const topic of ['`.session-flags.json`', 'off 仅保留工具', '`recheckSources`', '`user-layer--<file>`', 'stateRecovery']) {
     assert.ok(doc.includes(topic), `documented: ${topic}`);
   }
   // The removed Knowledge Wiki is history; the doc says where Wiki lives now.

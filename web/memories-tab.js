@@ -735,49 +735,12 @@ export function MemoriesTab(props) {
     );
   }
 
-  const recallNotice = (() => {
-    if (status.config?.recallMode !== 'model' || status.session?.isolate) return null;
-    const lr = status.session?.lastRecall;
-    if (!lr) return null;
-    const evidenceStatus = lr.evidenceLookup?.status;
-    if (['timeout', 'error', 'partial', 'unavailable', 'no-match'].includes(evidenceStatus)) {
-      return h('div', { className: 'ccm-banner' }, icon('info', 15),
-        h('span', { className: 'ccm-banner-text' }, t('recall.evidence.' + evidenceStatus)));
-    }
-    if (['timeout', 'invalid-reply', 'incomplete-reply', 'no-model', 'error'].includes(lr.status)) {
-      return h('div', { className: 'ccm-banner ccm-banner-error' },
-        icon('alert', 15),
-        h('span', { className: 'ccm-banner-text' }, t('recall.diagFailed', {
-          status: lr.status,
-          offered: asNumber(lr.offered, 0),
-          total: asNumber(lr.totalCandidates, 0),
-        })));
-    }
-    if (Array.isArray(lr.filteredSources) && lr.filteredSources.length > 0) {
-      return h('div', { className: 'ccm-banner' },
-        icon('alert', 15),
-        h('span', { className: 'ccm-banner-text' }, t('recall.diagFilteredSources', { files: lr.filteredSources.join(', ') })));
-    }
-    if (lr.status === 'attached') return null;
-    if (asNumber(lr.omittedByBudget, 0) > 0) {
-      return h('div', { className: 'ccm-banner' },
-        icon('info', 15),
-        h('span', { className: 'ccm-banner-text' }, t('recall.diagBudget', {
-          offered: asNumber(lr.offered, 0),
-          total: asNumber(lr.totalCandidates, 0),
-          omitted: asNumber(lr.omittedByBudget, 0),
-        })));
-    }
-    return null;
-  })();
-
   return h(
     'div',
     { className: 'ccm-split' + (detail ? ' has-detail' : ''), onKeyDown },
     h(
       'div',
       { className: 'ccm-listpane' },
-      recallNotice,
       toolbar,
       typeFilters,
       trustFilter ? h('div', { className: 'ccm-filters' }, trustFilter) : null,

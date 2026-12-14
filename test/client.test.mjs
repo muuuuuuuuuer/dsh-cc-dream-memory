@@ -1167,9 +1167,9 @@ test('client v5: the header says what a new conversation loads', async () => {
   agent.session = { isolate: true };
   assert.equal(internals.loadSummary(agent, t).text, 'load.isolated');
   const index = internals.normalizeStatus({ config: { recallMode: 'off', indexMaxLines: 200 }, index: { lines: 12, bytes: 900 }, entries: [] });
-  assert.equal(internals.loadSummary(index, t).text, 'load.index');
+  assert.equal(internals.loadSummary(index, t).text, 'settings.off');
   const model = internals.normalizeStatus({ config: { recallMode: 'model' } });
-  assert.equal(internals.loadSummary(model, t).text, 'load.recall');
+  assert.equal(internals.loadSummary(model, t).text, 'load.agent');
   const off = internals.normalizeStatus({ config: { autoMemoryEnabled: false } });
   assert.equal(internals.loadSummary(off, t).text, 'load.off');
 });

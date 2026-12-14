@@ -40,10 +40,7 @@ export const CONFIG_FIELDS = Object.freeze([
   'dreamAnalyzerModel',
   'indexMaxLines',
   'indexMaxBytes',
-  'autoRecallMaxFiles',
-  'autoRecallMaxChars',
   'recallMode',
-  'recallModel',
   'autoExtract',
   'autoExtractEveryTurns',
   'autoExtractIdleMs',
@@ -326,8 +323,7 @@ export function createStatusService(rt) {
         entries: userEntries,
       },
       ...(sessionId === '' ? {} : (() => {
-        const lastRecall = rt.getLastRecall?.(sessionId);
-        return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId), ...(lastRecall ? { lastRecall } : {}) } };
+        return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId) } };
       })()),
       state: stateView,
       measures: statusMeasures({ snapshot, metrics: await readMetrics(pctx?.paths).catch(() => ({ entries: {} })), dreamRuns, wiki }),
@@ -345,7 +341,7 @@ export function createStatusService(rt) {
 
   async function openingPreview(pctx, sessionId) {
     const config = rt.config;
-    if (!config.enabled || !config.autoMemoryEnabled) return null;
+    if (!config.enabled || !config.autoMemoryEnabled || config.recallMode === 'off') return null;
     await pctx.state?.read?.();
     if (pctx.state?.flagsUnavailable || (sessionId && rt.sessionFlags(pctx, sessionId).isolate)) return null;
     return openingDirectories(rt, pctx, config.recallMode);

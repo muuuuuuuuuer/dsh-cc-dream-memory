@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { citationProofs } from '../src/dream-evidence.js';
 import { buildFocus } from '../src/dream-focus.js';
-import { attachRecall } from '../src/recall.js';
+
 import { checkSources, encodeSourceVersions } from '../src/sources.js';
 import { createStatusService } from '../src/status.js';
 import { readLedger } from '../src/verification-ledger.js';
@@ -182,86 +182,6 @@ test('Dream citationProofs flags Cherry -> Pine substitution as unsupported and 
   assert.ok(normalized.highImpact.includes(beforeNote.file));
   assert.ok(normalized.claimReviews[beforeNote.file].length > 0);
   assert.ok(normalized.claimReviews[beforeNote.file].some((row) => row.supported === false));
-});
-
-test('source content drift survives a normal edit, blocks stale recall and triggers Dream maintenance', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', userMemory: 'project' });
-  await fs.mkdir(path.join(env.workspaceDir, 'src'), { recursive: true });
-  const deployFile = path.join(env.workspaceDir, 'src', 'deploy.js');
-  await fs.writeFile(deployFile, "export const DEPLOY_REGION = 'west';\n", 'utf8');
-
-  const initial = await checkSources(env.workspaceDir, ['src/deploy.js#DEPLOY_REGION']);
-  assert.equal(initial.items[0].status, 'ok');
-  const sourceVersions = encodeSourceVersions(initial.items);
-  assert.equal(sourceVersions.length, 1);
-
-  const note = await env.pctx.store.saveEntry({
-    name: 'deploy-region',
-    type: 'project',
-    description: 'Default deployment region is west',
-    content: 'Default DEPLOY_REGION is west.',
-    sources: ['src/deploy.js#DEPLOY_REGION'],
-    sourceVersions,
-  });
-  assert.match(await env.pctx.store.indexText('project'), /Default deployment region is west/u);
-  const injected = (await env.pctx.store.injectedIndex('project')).text;
-  assert.ok(injected.includes(`](${note.file})`));
-  // Reading the linked note checks its stored file fingerprint.
-  assert.match(injected, /Default deployment region is west \(source-linked: memory_read checks for changes\)/u);
-
-  // Mutate the value while keeping exact filename and symbol name.
-  await fs.writeFile(deployFile, "export const DEPLOY_REGION = 'central';\n", 'utf8');
-
-  const exec = { agent: { id: 'sess-edit' }, sessionId: 'sess-edit' };
-  const read = await env.definitions.get('memory_read').execute({ file: note.file }, exec);
-  const update = await env.definitions.get('memory_update').execute({ file: note.file,
-    expectedHash: read.hash, old_text: 'Default DEPLOY_REGION is west.',
-    content: 'Default DEPLOY_REGION is west. See the runbook.', sources: ['src/deploy.js#DEPLOY_REGION'] }, exec);
-  assert.equal(update.written, true);
-
-  const afterCheck = await checkSources(env.workspaceDir, ['src/deploy.js#DEPLOY_REGION'], {
-    expectedVersions: (await env.pctx.store.readEntry(note.file)).frontmatter.source_versions,
-  });
-  assert.equal(afterCheck.items[0].status, 'changed');
-  assert.equal(afterCheck.broken.length, 1);
-  assert.equal((await buildFocus(env.pctx, { onUse: true })).bypassMinSessions, false);
-
-  env.host.services.llm = {
-    stream: () => streamOf([
-      { type: 'text-delta', text: JSON.stringify({ selected_memories: [note.file] }) },
-      { type: 'finish', reason: { kind: 'stop' } },
-    ]),
-  };
-  const handlers = [];
-  const agentCtx = { on: (_event, handler) => { handlers.push(handler); return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  attachRecall({ agent: { id: 'sess-drift', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'What is DEPLOY_REGION?' }], source: { kind: 'user' } }];
-  const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  assert.equal(decision.messages.length, 2, 'the current turn receives a warning about the drifted note');
-  assert.ok(decision.messages[1].content[0].text.includes(`Check memory sources: ${note.file}`));
-  assert.doesNotMatch(decision.messages[1].content[0].text, /DEPLOY_REGION is west/u);
-  const lastRecall = env.runtime.getLastRecall('sess-drift');
-  assert.equal(lastRecall.status, 'filtered-out');
-  assert.deepEqual(lastRecall.filteredSources, [note.file]);
-
-  const focus = await buildFocus(env.pctx, { onUse: true });
-  assert.equal(focus.bypassMinSessions, true);
-  assert.match(focus.text, /src\/deploy\.js#DEPLOY_REGION" reported changed/u);
-
-  const service = createStatusService(env.runtime);
-  const expectedHash = (await service.file(env.pctx, note.file, 'project')).expectedHash;
-  await service.writeFile(env.pctx, { file: note.file, expectedHash, recheckSources: true,
-    content: 'Default DEPLOY_REGION is central.' });
-  const rechecked = await env.pctx.store.readEntry(note.file);
-  assert.match(rechecked.body, /DEPLOY_REGION is central/u);
-  assert.deepEqual(rechecked.frontmatter.source_versions, encodeSourceVersions(afterCheck.items));
-  const check = await checkSources(env.workspaceDir, rechecked.frontmatter.sources, {
-    expectedVersions: rechecked.frontmatter.source_versions,
-  });
-  assert.equal(check.items[0].status, 'ok');
-  assert.equal((await service.status(env.pctx)).entries.find(({ file }) => file === note.file).sourcesStatus, 'checked');
-  assert.equal((await buildFocus(env.pctx, { onUse: true })).bypassMinSessions, false);
 });
 
 test('direct disk edit of a cited Markdown note flags Wiki page for review in wikiHealth and buildFocus', async (t) => {

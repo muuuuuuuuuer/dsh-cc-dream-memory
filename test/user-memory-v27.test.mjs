@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { buildInjectionText, MEMORY_INSTRUCTIONS } from '../src/inject.js';
-import { attachRecall } from '../src/recall.js';
+
 import { runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
 
@@ -71,37 +71,10 @@ test('memory_read, memory_update and memory_search look in the project store, th
 test('the injected snapshot carries a separate user index and the privacy line', () => {
   const text = buildInjectionText({ index: { text: '- [Deploy](project_deploy.md) — x\n' }, userIndex: { text: '- [Role](user_role.md) — who I am\n' } });
   assert.match(text, /<index>\n- \[Deploy\]/);
-  assert.match(text, /<user-index scope="all projects on this machine">\n- \[Role\]\(user_role\.md\)/);
+  assert.match(text, /<user-index>\n- \[Role\]\(user_role\.md\)/);
   assert.doesNotMatch(buildInjectionText({ index: { text: '' }, userIndex: { text: '' } }), /user-index/);
-  assert.match(MEMORY_INSTRUCTIONS, /user notes are shared across all projects on this machine/);
+  assert.match(MEMORY_INSTRUCTIONS, /user notes are shared across projects/);
   assert.doesNotMatch(MEMORY_INSTRUCTIONS, /Private to this project\.$/m);
-});
-
-test('recall offers user notes as scope user and reads them from the user store', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallWholeStore: false });
-  // Reference notes: feedback and user notes are always attached beyond the budget, so they would never reach the selector.
-  const { store } = await env.runtime.userContext(env.pctx);
-  // The same file name exists in both layers: the selector must be able to tell them apart.
-  const person = await store.saveEntry({ name: 'role', type: 'reference', description: 'who I am', content: 'User is a Rust engineer.' });
-  await env.pctx.store.saveEntry({ name: 'role', type: 'reference', description: 'project-local role', content: 'Project-local role note.' });
-  const prompts = [];
-  env.host.services.llm = {
-    stream(options) {
-      prompts.push(options.messages.flatMap((message) => message.content).map((block) => block.text).join('\n'));
-      return streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [`user/${person.file}`] }) }, { type: 'finish', reason: { kind: 'stop' } }]);
-    },
-  };
-  const handlers = [];
-  const agentCtx = { on: (_event, handler) => { handlers.push(handler); return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  attachRecall({ agent: { id: 's1', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'what do I do for a living' }], source: { kind: 'user' } }];
-  const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  assert.match(prompts[0], new RegExp(`user/${person.file.replace('.', '\\.')}`));
-  const text = decision.messages.at(-1).content[0].text;
-  assert.match(text, /## user\/reference_role\.md/);
-  assert.match(text, /Rust engineer/);
-  assert.doesNotMatch(text, /Project-local role note/);
 });
 
 test('the status payload lists the user layer', async (t) => {

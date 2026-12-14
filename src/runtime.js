@@ -66,8 +66,6 @@ export class MemoryRuntime {
     this.turnState = new Map();
     /** Last event seq each session has already offered to auto-extract. */
     this.extractCursors = new Map();
-    /** Last recall outcome per session for miss/timeout diagnostics. */
-    this._lastRecalls = new Map();
     this._recallFeedback = new Map();
     /** @type {Promise<{paths:object, store:MemoryStore}>|null} the one shared user-memory store */
     this._userContext = null;
@@ -147,25 +145,8 @@ export class MemoryRuntime {
     this.agentPromises.delete(sessionId);
     this.turnState.delete(sessionId);
     this.extractCursors.delete(sessionId);
-    this._lastRecalls.delete(sessionId);
     this._recallFeedback.delete(sessionId);
     return this.bySession.delete(sessionId);
-  }
-
-  setLastRecall(sessionId, info) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !info || typeof info !== 'object') return;
-    this._lastRecalls.delete(sessionId);
-    this._lastRecalls.set(sessionId, info);
-    while (this._lastRecalls.size > this.maxSessionCache) {
-      const oldest = this._lastRecalls.keys().next().value;
-      if (oldest === undefined) break;
-      this._lastRecalls.delete(oldest);
-    }
-  }
-
-  getLastRecall(sessionId) {
-    if (typeof sessionId !== 'string' || sessionId === '') return null;
-    return this._lastRecalls.get(sessionId) ?? null;
   }
 
   rememberRecallFeedback(sessionId, key, patch, projectContext) {

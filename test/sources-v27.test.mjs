@@ -8,7 +8,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { checkSources, normalizeSources } from '../src/sources.js';
-import { attachRecall } from '../src/recall.js';
+
 import { makeTempDir } from './helpers.mjs';
 import { runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
 
@@ -100,23 +100,4 @@ test('memory_save refuses a source outside the project root', async (t) => {
   assert.equal(result.ok, false);
   assert.equal(result.error, 'INVALID_SOURCES');
   assert.deepEqual(await env.pctx.store.listEntries(), []);
-});
-
-test('recall does not attach a note whose sources are broken', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model', userMemory: 'project' });
-  await writeFile(path.join(env.workspaceDir, 'live.js'), 'export const live = 1;\n');
-  const good = await env.pctx.store.saveEntry({ name: 'anchored', type: 'project', description: 'anchored note', content: 'Anchored fact.', sources: ['live.js#live'] });
-  const bad = await env.pctx.store.saveEntry({ name: 'drifted', type: 'project', description: 'drifted note', content: 'Drifted fact.', sources: ['live.js#removed'] });
-  env.host.services.llm = {
-    stream: () => streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [good.file, bad.file] }) }, { type: 'finish', reason: { kind: 'stop' } }]),
-  };
-  const handlers = [];
-  const agentCtx = { on: (_event, handler) => { handlers.push(handler); return () => {}; } };
-  env.runtime.forAgent = async () => env.pctx;
-  attachRecall({ agent: { id: 's1', ctx: agentCtx }, agentCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'anything about the facts' }], source: { kind: 'user' } }];
-  const decision = await handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  const text = decision.messages.at(-1).content[0].text;
-  assert.match(text, /Anchored fact/);
-  assert.doesNotMatch(text, /Drifted fact/);
 });

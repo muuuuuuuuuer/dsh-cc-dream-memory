@@ -1,4 +1,4 @@
-export const RECALL_MODES = Object.freeze(['agent', 'model', 'off']);
+export const RECALL_MODES = Object.freeze(['agent', 'off']);
 
 /**
  * The settings a profile can set. The schema in index.js and the settings
@@ -9,16 +9,7 @@ export const DEFAULTS = Object.freeze({
   autoMemoryEnabled: true,
   memoryRoot: '',
   projectId: '',
-  // agent: compact navigation and on-demand reads. model: legacy automatic
-  // selection. off: keep the original index and manual tools without selection.
   recallMode: 'agent',
-  // How long a new user message waits for the selector before the step goes on
-  // without it; a result that finishes later is attached at the next step of
-  // the same host turn. 0 waits for the whole selection.
-  recallWaitMs: 2_500,
-  // The selector model; extraction uses the same pair. Empty = the host default.
-  recallProvider: '',
-  recallModel: '',
   autoExtract: false,
   // 'global' keeps type user notes in one directory shared by every project on this machine.
   userMemory: 'global',
@@ -34,15 +25,6 @@ export const DEFAULTS = Object.freeze({
  * `tuning` to resolveConfig, or set `CC_MEMORY_EVAL` (see evalTuning).
  */
 export const TUNING = Object.freeze({
-  recallTimeoutMs: 6_000,
-  recallAfterToolFailure: true,
-  recallToolEvidence: true,
-  recallMaxCandidates: 200,
-  autoRecallMaxFiles: 3,
-  // Whole notes, not slices. With autoRecallWholeStore, a memory that fits the
-  // budget is attached in full and the selector is skipped.
-  autoRecallMaxChars: 12_000,
-  autoRecallWholeStore: true,
   // End-of-turn extraction writes live notes directly through the memory_save
   // gates (no review step, unlike Dream), so it runs every few turns, not
   // after every one.
@@ -79,9 +61,6 @@ export const TUNING = Object.freeze({
   keepHistory: true,
   historyMaxPerFile: 20,
 });
-
-/** An evaluation run waits longer for the selector unless its tuning says otherwise. */
-const EVAL_RECALL_TIMEOUT_MS = 30_000;
 
 function bool(value, fallback) {
   return typeof value === 'boolean' ? value : fallback;
@@ -155,6 +134,7 @@ export function resolveConfig(raw, { env, tuning } = {}) {
   for (const [key, value] of Object.entries(rawObj)) {
     input[key] = value && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value;
   }
+  if (input.recallMode === 'model') warnLegacyMode();
   const evalRun = evalTuning(env);
   const tune = { ...(evalRun ?? {}), ...(tuning && typeof tuning === 'object' ? tuning : {}) };
   // Claude Code parity: this environment variable turns auto memory off for
@@ -163,9 +143,6 @@ export function resolveConfig(raw, { env, tuning } = {}) {
   // The runtime sees one complete analyzer selection, or uses the host default.
   const provider = text(input.dreamAnalyzerProvider, '').trim();
   const model = text(input.dreamAnalyzerModel, '').trim();
-  const recallProvider = text(input.recallProvider, DEFAULTS.recallProvider).trim();
-  const recallModel = text(input.recallModel, DEFAULTS.recallModel).trim();
-  const recallPair = recallProvider !== '' && recallModel !== '';
 
   const config = {
     enabled: bool(input.enabled, DEFAULTS.enabled),
@@ -173,9 +150,6 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     memoryRoot: text(input.memoryRoot, DEFAULTS.memoryRoot).trim(),
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
     recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, RECALL_MODES),
-    recallWaitMs: integer(input.recallWaitMs, DEFAULTS.recallWaitMs, { min: 0, max: 120_000 }),
-    recallProvider: recallPair ? recallProvider : '',
-    recallModel: recallPair ? recallModel : '',
     autoExtract: bool(input.autoExtract, DEFAULTS.autoExtract),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
     subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
@@ -184,13 +158,6 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     dreamAnalyzerModel: provider ? model : '',
 
     evalMode: evalRun !== null || tune.evalMode === true,
-    recallTimeoutMs: integer(tune.recallTimeoutMs, evalRun ? EVAL_RECALL_TIMEOUT_MS : TUNING.recallTimeoutMs, { min: 100, max: 120_000 }),
-    recallAfterToolFailure: bool(tune.recallAfterToolFailure, TUNING.recallAfterToolFailure),
-    recallToolEvidence: bool(tune.recallToolEvidence, TUNING.recallToolEvidence),
-    recallMaxCandidates: integer(tune.recallMaxCandidates, TUNING.recallMaxCandidates, { min: 1, max: 2_000 }),
-    autoRecallMaxFiles: integer(tune.autoRecallMaxFiles, TUNING.autoRecallMaxFiles, { min: 1, max: 5 }),
-    autoRecallMaxChars: integer(tune.autoRecallMaxChars, TUNING.autoRecallMaxChars, { min: 200, max: 20_000 }),
-    autoRecallWholeStore: bool(tune.autoRecallWholeStore, TUNING.autoRecallWholeStore),
     autoExtractEveryTurns: integer(tune.autoExtractEveryTurns, TUNING.autoExtractEveryTurns, { min: 1, max: 1000 }),
     autoExtractIdleMs: integer(tune.autoExtractIdleMs, TUNING.autoExtractIdleMs, { min: 0, max: 3_600_000 }),
     autoExtractMaxItems: integer(tune.autoExtractMaxItems, TUNING.autoExtractMaxItems, { min: 1, max: 10 }),
@@ -221,4 +188,10 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     historyMaxPerFile: integer(tune.historyMaxPerFile, TUNING.historyMaxPerFile, { min: 0, max: 200 }),
   };
   return Object.freeze(config);
+}
+
+let warned = false;
+export function warnLegacyMode() {
+  if (!warned) console.warn('[cc-memory] recallMode "model" retired. Using "agent" for on-demand reads.');
+  warned = true;
 }

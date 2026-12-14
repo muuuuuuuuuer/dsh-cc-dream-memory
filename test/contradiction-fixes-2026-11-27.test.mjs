@@ -144,8 +144,8 @@ test('auto-extract schedules a continuation after the write cap, even with Dream
 
 test('buildInjectionText adjusts user-memory scope wording and saveRulesFile honors rulesMaxChars', async (t) => {
   const projectOnly = buildInjectionText({ index: { text: '' }, userMemory: 'project' });
-  assert.match(projectOnly, /Stored with this project\./u);
-  assert.doesNotMatch(projectOnly, /user notes are shared across all projects on this machine/u);
+  assert.match(projectOnly, /All notes stay in this project\./u);
+  assert.doesNotMatch(projectOnly, /user notes are shared across projects/u);
 
   const env = await toolsEnv(t, { rulesMaxChars: 12_000 });
   const bigRule = 'x'.repeat(9_000);

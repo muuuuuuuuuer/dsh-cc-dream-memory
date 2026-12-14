@@ -3,7 +3,6 @@ import { formatBytes } from './format.js';
 
 const modes = [
   ['agent', 'settings.agent', 'settings.recallAgent'],
-  ['model', 'settings.model', 'settings.recallModel'],
   ['off', 'settings.off', 'settings.recallNone'],
 ];
 
@@ -73,7 +72,7 @@ export function RecallSettings({ config, status, backend, t, run, idle, readOnly
       ),
       h('div', { className: 'ccm-recall-hint', 'aria-live': 'polite' }, t(!enabled ? 'load.off' : selected[2])),
       isolated ? h('div', { className: 'ccm-card-sub' }, t('load.isolated')) : null,
-      status && enabled && !isolated && config.recallSettings && backend?.openingPreview
+      status && mode === 'agent' && enabled && !isolated && config.recallSettings && backend?.openingPreview
         ? h(OpeningPreview, { key: JSON.stringify([status.project.projectId, status.session?.id, mode]), backend, mode, t })
         : null,
       status ? h('div', { className: 'ccm-directory-head' },

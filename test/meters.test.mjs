@@ -9,7 +9,7 @@ import { citationProofs } from '../src/dream-evidence.js';
 import { checkCitations } from '../src/citation.js';
 import { runToolLoop } from '../src/tool-loop.js';
 import { annotateTrust } from '../src/status.js';
-import { isFailureRecall, parseRecall } from '../web/recall-row.js';
+
 import { normalizeStatus } from '../web/normalize.js';
 import { toolsEnv } from './v10-helpers.mjs';
 import { testConfig } from './helpers.mjs';
@@ -79,29 +79,6 @@ test('memory_read and automatic recall expose objective outcome meters for the c
   assert.deepEqual(annotated[0].outcomes, panel);
   const normalized = normalizeStatus({ entries: annotated });
   assert.deepEqual(normalized.entries[0].outcomes, panel);
-});
-
-test('web RecallRow parser handles outcome meters and detects tool-failure recalls', () => {
-  const failureRecall = [
-    '<system-reminder>',
-    'Recent tool failure. Use this prior evidence only when its conditions fit the current task.',
-    '## project/project_heron_503.md (updated 2026-12-03) [outcomes: helped=2, failed=0]',
-    'HERON-503: run `heron rebuild`.',
-    '</system-reminder>',
-  ].join('\n');
-  assert.equal(isFailureRecall(failureRecall), true);
-  const parsed = parseRecall(failureRecall);
-  assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].scope, 'project');
-  assert.equal(parsed[0].file, 'project_heron_503.md');
-  assert.equal(parsed[0].outcomes, 'helped=2, failed=0');
-  assert.match(parsed[0].body, /heron rebuild/u);
-
-  const regularRecall = '<system-reminder>\n## project/project_guide.md (updated 2026-12-03)\nNormal body.\n</system-reminder>';
-  assert.equal(isFailureRecall(regularRecall), false);
-  const regularParsed = parseRecall(regularRecall);
-  assert.equal(regularParsed.length, 1);
-  assert.equal(regularParsed[0].outcomes, undefined);
 });
 
 test('cited tool-result evidence preserves toolName so claim support accepts naming the cited tool', async (t) => {

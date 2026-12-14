@@ -6,7 +6,7 @@ import { runAutoExtract } from '../src/auto-extract.js';
 import { buildFocus } from '../src/dream-focus.js';
 import { exportClaudeMemory, exportFullBackup, importClaudeMemory } from '../src/import-export.js';
 import { memorySourcePolicy } from '../src/memory-source-policy.js';
-import { attachRecall } from '../src/recall.js';
+
 import { captureSourceVersions, checkSources, sourceFingerprint } from '../src/sources.js';
 import { createStatusService } from '../src/status.js';
 import { callHttp, httpEnv, makeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
@@ -59,37 +59,6 @@ test('learn off withdraws the session as a source and stops extraction; learn on
   assert.equal(await allowAgain(await pctx.store.readEntry('from-w.md')), true);
   await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'revoke', value: true }), { code: 'invalid-name' });
   await assert.rejects(service.setSessionFlag(pctx, { sessionId: 'w', key: 'use', value: false }), { code: 'invalid-name' });
-});
-
-test('a cited file change withholds the Wiki in recall and the old steps in model search', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', userMemory: 'project' });
-  const { pctx, runtime, definitions } = env;
-  const configFile = path.join(env.workspaceDir, 'queue.conf');
-  await writeFile(configFile, 'queue=alpha\n');
-  await pctx.store.writeRawEntry('queue.md', { name: 'queue config', description: 'Queue is alpha',
-    body: 'Use queue alpha.', sources: ['queue.conf'], sourceVersions: await captureSourceVersions(env.workspaceDir, ['queue.conf']) });
-  await pctx.store.writeRawEntry('wiki_queue.md', { name: 'queue guide', body: 'Deploy using queue alpha.', wiki: { cited: ['queue.md'] } });
-  const read = (file) => definitions.get('memory_read').execute({ file }, exec);
-  assert.equal((await read('wiki_queue.md')).applicability.verdict, 'usable');
-  await writeFile(configFile, 'queue=beta\n');
-  assert.equal((await read('queue.md')).applicability.verdict, 'stale');
-  assert.equal((await read('wiki_queue.md')).applicability.verdict, 'stale');
-  const search = await definitions.get('memory_search').execute({ query: 'queue' }, exec);
-  assert.deepEqual(search.items.map(({ file }) => file), ['queue.md']);
-  assert.deepEqual(search.items[0].snippets, []);
-  assert.equal(search.items[0].description, '');
-  assert.match(search.items[0].sourcesNote, /queue[.]conf \(changed\)/u);
-  const status = await createStatusService(runtime).status(pctx);
-  assert.ok(status.wiki.health.some(({ file, kind }) => file === 'wiki_queue.md' && kind === 'needs-review'));
-  assert.match((await buildFocus(pctx)).text, /wiki_queue[.]md: repository anchors need review for queue[.]md/u);
-  let onStep;
-  runtime.forAgent = async () => pctx;
-  t.after(attachRecall({ agent: exec.agent, agentCtx: { on(_event, handler) { onStep = handler; } }, runtime, config: () => runtime.config }));
-  const messages = [{ id: 'q', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'How do we deploy with the queue?' }] }];
-  const result = await onStep({ messages }, async () => ({ kind: 'enter', messages }));
-  const injected = JSON.stringify(result.messages.slice(1));
-  assert.match(injected, /Check memory sources:.*wiki_queue[.]md/u);
-  assert.doesNotMatch(injected, /using queue alpha/u);
 });
 
 test('model search applies the withdrawal policy before taking the requested number of hits', async (t) => {

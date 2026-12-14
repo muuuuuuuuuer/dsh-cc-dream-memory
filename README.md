@@ -166,10 +166,7 @@ Reviewed notes added **25 correct fields** at a cost of **22,733 additional answ
 | `autoMemoryEnabled` | `true` | Enable automatic memory. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
 | `memoryRoot` | `''` | Override the storage directory |
 | `projectId` | `''` | Override project discovery by marker, Git root or workspace |
-| `recallMode` | `agent` | On demand (`agent`), auto-attach (`model`) or index only (`off`) |
-| `recallWaitMs` | `2500` | Wait for automatic selection in milliseconds. Zero waits until completion |
-| `recallProvider` | `''` | Provider for automatic selection and extraction, paired with `recallModel` |
-| `recallModel` | `''` | Use the conversation model when empty |
+| `recallMode` | `agent` | On demand. Legacy model profiles use agent. Off keeps tools without injection. |
 | `autoExtract` | `false` | Extract lasting user statements in the background |
 | `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
 | `subagentMemory` | `off` | Choose `shared` for subagent read and write access to project notes |

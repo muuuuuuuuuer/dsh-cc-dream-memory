@@ -29,7 +29,7 @@ web/entry.js → 面板、状态条、工具行 → 本地 HTTP 服务
 
 1. **项目选错或跨项目串读**。跟踪 `forAgent` 或 `forSessionId` → `identityFor` → `storeFor`。先核实会话的工作目录和项目身份，再看项目目录对应的实例。相同项目的并发打开复用在途请求。共享用户层按配置单独打开，Dream 以只读别名 `user-layer--<file>` 引用。
 2. **开场未刷新**。先确认写入已生效，再看 `invalidateMemory(project, reason, scope)`。项目事件按存储实例匹配，用户层广播到全部会话。注入器保留已完成且没有置顶的普通快照，正在构建、带置顶、配置或授权改变等情况按刷新规则重建。Dream 采纳和撤销从运行时发通知，纯暂缓、全部拒绝或无内容可撤销不应误刷。
-3. **召回缺失**。默认 `agent` 从目录、置顶提示和四个工具按需查阅。`off` 保留原索引。仅 `model` 在进入有效轮次时创建兼容流水线，依次查候选池、选择器、交付和回执。超过 `recallWaitMs` 的结果只能在原轮次补交。退出该模式时释放订阅，丢弃未交付的选择。
+3. **按需查阅**。agent 从置顶和短目录进入四个工具。off 仅保留工具。
 4. **自动抽取卡住**。从 `session/event` 跟踪到项目串行队列、会话游标和模型调用。只保存用户明确提供的事实、偏好和逐项可引用的步骤。合成流程和 Wiki 由 Dream 处理。调用前检查待审会话，写入前在锁内复查。遇到 `dream-pending` 只定时检查队列，审结后恢复。旧窗口退避过期后，新窗口重新计算失败次数。单次指令不成为长期事实。
 5. **Dream 漏读或来源存疑**。按运行 ID 查看输入快照、摘要展示记录、已实际交付的会话页、提交和审阅结果。只有读取过原文或完整展示过摘要的条目可登记跳过。未展示的会话仍待处理。部分分页进度与完整覆盖分开维护。核对 `sessionsRead`、`sessionsScreened` 和 `sessionsReviewed`，避免把登记量当阅读量。
 6. **Wiki 过期**。Wiki 以另一种形态回到了插件里。同目录的 `wiki_*.md` 由 Dream 维护，`wiki_index.md` 提供导航。读工具、注入、搜索和草稿预审共用来源检查。优先比较 `cited_versions`，条件未变且引文仍在当前正文时可继续使用。缺版本的旧 Dream 页按显式目标和页面修改时间保守判断，删除、失效或更新的来源进入复核。时间戳相同或被外部工具保留时，旧页无法证明内容未变。新页保留全部笔记依赖，限制会话指针数量。源码来源核实后才使用 `recheckSources` 刷新基线。
@@ -82,9 +82,6 @@ web/entry.js → 面板、状态条、工具行 → 本地 HTTP 服务
 | 模块 | 职责 |
 |---|---|
 | [`src/inject.js`](../src/inject.js)、[`src/opening.js`](../src/opening.js)、[`src/opening-pins.js`](../src/opening-pins.js) | 维护会话快照，构造开场文本和目录，核验置顶版本。 |
-| [`src/recall.js`](../src/recall.js)、[`src/recall-model.js`](../src/recall-model.js) | 按实时配置分派。兼容分支拥有轮次、失败触发和迟到结果。 |
-| [`src/recall-pool.js`](../src/recall-pool.js)、[`src/recall-selector.js`](../src/recall-selector.js)、[`src/recall-delivery.js`](../src/recall-delivery.js) | 收集可见候选、按预算选择、交付和去重。 |
-| [`src/recall-candidates.js`](../src/recall-candidates.js)、[`src/recall-text.js`](../src/recall-text.js) | 排序与诊断候选，按长度预算呈现。 |
 | [`src/retrieval-terms.js`](../src/retrieval-terms.js)、[`src/recall-aliases.js`](../src/recall-aliases.js) | 切分检索词，展开别名及词边界。 |
 | [`src/recall-events.js`](../src/recall-events.js)、[`src/recall-ledger.js`](../src/recall-ledger.js)、[`src/recall-outcomes.js`](../src/recall-outcomes.js) | 把执行事件转成反馈，合并曝光记录并评估复用结果。 |
 

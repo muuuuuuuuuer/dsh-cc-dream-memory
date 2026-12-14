@@ -246,7 +246,7 @@ export function normalizeDreamTasks(raw) {
 export function normalizeStatus(raw) {
   const record = raw && typeof raw === 'object' ? raw : {};
   const config = record.config && typeof record.config === 'object' ? record.config : {};
-  const recallMode = ['off', 'model', 'agent'].includes(config.recallMode) ? config.recallMode : 'agent';
+  const recallMode = ['off', 'agent'].includes(config.recallMode) ? config.recallMode : 'agent';
   const stateRecord = record.state && typeof record.state === 'object' ? record.state : {};
   const entries = Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [];
   return {
@@ -304,7 +304,7 @@ export function normalizeStatus(raw) {
     injection: (() => {
       const injection = record.injection && typeof record.injection === 'object' ? record.injection : {};
       return {
-        recallMode: ['off', 'model', 'agent'].includes(injection.recallMode) ? injection.recallMode : recallMode,
+        recallMode: ['off', 'agent'].includes(injection.recallMode) ? injection.recallMode : recallMode,
         autoExtract: injection.autoExtract === undefined ? config.autoExtract === true : injection.autoExtract === true,
         subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
       };
@@ -341,9 +341,6 @@ export function normalizeStatus(raw) {
         id: record.session.id,
         learn: record.session.learn !== false,
         isolate: record.session.isolate === true,
-        lastRecall: record.session.lastRecall && typeof record.session.lastRecall === 'object'
-          ? record.session.lastRecall
-          : null,
       },
     } : {}),
     wiki: normalizeWiki(record.wiki, entries),

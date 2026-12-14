@@ -146,7 +146,7 @@ test('session mode freezes the first snapshot; memory writes do not change it', 
 
   const frozen = agentText(agent);
   assert.match(frozen, /<system-reminder>/, 'the first snapshot is injected');
-  assert.match(frozen, /Auto memory is enabled for this project/);
+  assert.match(frozen, /pinned rules and project agreements/);
   assert.doesNotMatch(frozen, /beta/, 'beta must not be present before it is saved');
 
   // Simulate a memory_save + runtime.invalidateInjection(sessionId) write flow.
@@ -242,7 +242,7 @@ test('a delegated session gets no auto recall when subagentMemory is off', async
   const main = await addReadyAgent(h.host, hooked('main-agent'));
   const child = h.host.addAgent(hooked('child-agent', { parentSession: 'main-agent' }));
   await sleep(350);
-  assert.ok(main.hooks.includes('agent/pre-step'), 'the mainline session is hooked');
+  assert.deepEqual(main.hooks, [], 'no automatic recall hooks');
   assert.deepEqual(child.hooks, [], 'the delegated session is not');
 });
 
@@ -250,38 +250,12 @@ test('a delegated session gets no auto recall when subagentMemory is off', async
 // 5. default budget: 200 lines / 25KB with a budget notice
 // ---------------------------------------------------------------------------
 
-test('default budget injects at most 200 lines / 25KB and adds a budget-notice', async (t) => {
-  const h = await harness(t);
-  const lines = Array.from({ length: 201 }, (_, index) => `- [memory ${index}](memory_${index}.md) — note ${index}`);
-  await h.pctx.store.writeIndex(`${lines.join('\n')}\n`);
-
-  const index = await h.pctx.store.injectedIndex();
-  assert.equal(index.maxLines, 200, 'default indexMaxLines is 200');
-  assert.equal(index.maxBytes, 25 * 1024, 'default indexMaxBytes is 25600');
-  assert.equal(index.truncated, true, 'a 201-line index must be truncated for injection');
-  assert.equal(index.overflow, true);
-  assert.ok(index.lines <= 200, `injected lines (${index.lines}) must be within budget`);
-
-  const agent = await addReadyAgent(h.host, makeAgent('budget-agent'));
-  await waitFor(() => /<budget-notice>/.test(agentText(agent)));
-  const text = agentText(agent);
-  assert.match(text, /<budget-notice>/, 'the injected prompt must warn about the over-budget index');
-  assert.match(text, /MEMORY\.md is over its read limit \(201 lines \//, 'budget notice must show the real index size');
-  assert.match(text, /<index>/, 'the index block is still injected (truncated)');
-  assert.doesNotMatch(text, /memory_200\.md/, 'content past the read limit is not injected');
-  assert.match(text, /memory_0\.md/, 'the head of the index stays visible');
-  assert.match(text, /index truncated at the read limit/, 'the truncation marker is injected');
-  assert.match(text, /memory_0\.md/, 'the oldest head line stays visible');
-});
-
-
 test('the first turn states that memory exists', async (t) => {
   const h = await harness(t);
   const agent = await addReadyAgent(h.host, makeAgent('instructions-agent'));
-  await waitFor(() => /<instructions>/.test(agentText(agent)));
+  await waitFor(() => /<system-reminder>/.test(agentText(agent)));
   const text = agentText(agent);
-  assert.match(text, /You have a persistent memory directory for this project\./, 'the model is told memory exists');
-  assert.match(text, /Skip secrets and one-off overrides/, 'the save/skip rule travels with it');
-  assert.match(text, /update that note now with memory_update/, 'corrections target the existing note');
+  assert.match(text, /MEMORY.md is partial/);
+  assert.match(text, /memory_save for durable facts/);
+  assert.match(text, /memory_update for corrections/);
 });
-

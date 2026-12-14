@@ -12,7 +12,7 @@ import { withFileLock } from '../src/lock.js';
 import { recordVerifiedEntry } from '../src/verification-ledger.js';
 import { exportClaudeMemory, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
-import { attachRecall, RECALL_SOURCE_KIND } from '../src/recall.js';
+
 import { registerInjection } from '../src/inject.js';
 import { registerTools } from '../src/tools.js';
 import { runAutoExtract } from '../src/auto-extract.js';
@@ -140,41 +140,6 @@ test('applicability is set operations on the use fields; prose is not read for e
   // Words in the body no longer decide anything: neither negations nor environments.
   assert.equal(verdict({ kind: 'procedure' }, 'deploy to production', 'Applies when: staging only, not production'), 'usable');
   assert.equal(verdict({ kind: 'procedure', env: ['staging'] }, 'staging', 'Applies when: exit code is non-zero'), 'usable');
-});
-
-
-test('recall: literal fallback does not duplicate pinned note, and 生产除外 fastRecall blocks prod / allows staging', async (t) => {
-  const env = await runtimeEnv(t, { recallMode: 'model', autoRecallMaxChars: 500, autoRecallWholeStore: true });
-  const { store } = env.pctx;
-  // Create pinned feedback note with unique code + filler project note to exceed small-store 500 chars
-  await store.saveEntry({ name: 'pinned fix', type: 'feedback', description: 'Fix ERR_UNIQUE_99', content: 'Always run reset_99 for ERR_UNIQUE_99.' });
-  await store.saveEntry({ name: 'large note', type: 'project', description: 'Big', content: '' + 'x'.repeat(600) });
-  await store.saveEntry({ name: 'non-prod note', type: 'project', description: 'Non prod', content: 'Applies when: 生产除外\nUse mock auth.' });
-
-  const handlers = [];
-  const agentCtx = {
-    on(event, fn) { if (event === 'agent/pre-step') handlers.push(fn); return () => {}; },
-  };
-  env.host.services.llm = {
-    async *stream() {
-      yield { type: 'text-delta', text: '{"selected_memories":[]}' };
-      yield { type: 'finish', reason: { kind: 'stop' } };
-    },
-  };
-  const dispose = attachRecall({
-    agent: { id: 'sess-recall', ctx: agentCtx, session: { header: { id: 'sess-recall', cwd: env.workspaceDir } } },
-    agentCtx,
-    runtime: env.runtime,
-    config: () => env.runtime.config,
-  });
-  t.after(() => dispose?.());
-
-  const msg = { role: 'user', id: 'u1', content: [{ type: 'text', text: 'How do I fix ERR_UNIQUE_99?' }], source: { kind: 'user' } };
-  const decision = await handlers[0]({ messages: [msg], signal: new AbortController().signal, turn: 1, step: 0 }, async () => ({ kind: 'enter', messages: [msg] }));
-  const recallMsgs = decision.messages.filter((m) => m.source?.kind === RECALL_SOURCE_KIND);
-  assert.equal(recallMsgs.length, 1);
-  const headers = recallMsgs[0].content[0].text.match(/## project\/feedback_pinned_fix\.md/gu) ?? [];
-  assert.equal(headers.length, 1, 'pinned note must not be attached twice when literal fallback runs');
 });
 
 test('tools & runtime: cross-process isolate refresh, enabled:false blocks read/search, env override beats .plugin-state.json, corrupt state self-heals', async (t) => {

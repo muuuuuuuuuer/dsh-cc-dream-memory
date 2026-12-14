@@ -13,41 +13,19 @@ const file = (id) => (id.endsWith('.md') ? id : 'project_' + id + '.md');
 
 async function variant(source, paths, config) {
   const load = (name) => import(pathToFileURL(path.resolve(source, 'src', name + '.js')).href);
-  const [{ MemoryStore }, recall] = await Promise.all([load('store'), load('recall')]);
+  const { MemoryStore } = await load('store');
   const store = new MemoryStore({ paths, getConfig: () => config });
-  const entries = await store.listEntries('project', { currentOnly: true });
-  return { store, paths, config, entries, recall };
+  return { store };
 }
 
-async function attach(v, query, ctx) {
-  let hook, decision;
-  const background = [];
-  v.recall.attachRecall({
-    agent: { id: 'retrieval-eval' },
-    agentCtx: { on(name, fn) { if (name === 'agent/pre-step') hook = fn; } },
-    runtime: { ctx, forAgent: async () => v, setLastRecall: (_, info) => { decision = info; }, track: (p) => background.push(p) },
-    config: () => ({ ...v.config, recallMode: 'model', recallMaxCandidates: 3, autoRecallWholeStore: false,
-      recallToolEvidence: false, recallTimeoutMs: 10000, recallWaitMs: 0 }),
-  });
-  const messages = [{ id: 'question', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: query }] }];
-  const result = await hook({ messages }, async () => ({ kind: 'enter', messages }));
-  await Promise.all(background);
-  if (decision?.selectorStatus !== 'ok') throw new Error(query + ': ' + JSON.stringify(decision));
-  const text = result.messages.find((msg) => msg.source?.kind === v.recall.RECALL_SOURCE_KIND)?.content[0].text ?? '';
-  return [...text.matchAll(/^## project\/(\S+\.md)(?: \(updated [^)]+\))?$/gmu)].map((match) => match[1]);
-}
-
-async function measure(v, item, ctx) {
-  const { store, entries, recall } = v;
+async function measure(v, item) {
+  const { store } = v;
   const { query, expected, accepted = [], snippet } = item;
   const wanted = expected.map(file);
   const search = await store.search(query, { currentOnly: true, limit: 3 });
-  const ranked = recall.rankForQuery([...entries], query);
-  const manifest = recall.recallManifest(ranked, { query, maxCandidates: 3 });
   const row = { query, wanted, ...(accepted.length ? { accepted: accepted.map(file) } : {}),
-    search: search.map((hit) => hit.file), offered: [...manifest.files.keys()] };
+    search: search.map(hit => hit.file) };
   if (snippet) row.snippet = search.some((hit) => wanted.includes(hit.file) && hit.snippets.some((line) => line.includes(snippet)));
-  if (ctx) row.attached = await attach(v, query, ctx);
   return row;
 }
 
@@ -61,11 +39,8 @@ function metrics(rows, field) {
     top1: positives.filter((row) => relevant(row, row[field][0])).length,
     positives: positives.length,
     meanRecallAt3: positives.reduce((sum, row) => sum + found(row) / row.wanted.length, 0) / positives.length,
-    // The manifest always offers candidates. Only search and selection can abstain.
-    ...(field === 'offered' ? {} : {
       falsePositiveQueries: negatives.filter((row) => row[field].length).length, negatives: negatives.length,
       irrelevantReturned: rows.reduce((sum, row) => sum + row[field].filter((id) => !relevant(row, id)).length, 0),
-    }),
   };
 }
 
@@ -90,16 +65,10 @@ async function historyCorpora() {
   }));
 }
 
-export async function evaluate({ reference, live = false, history = false, wiki = false, heldOut = false, repeats = 1 } = {}) {
+export async function evaluate({ reference, history = false, wiki = false, heldOut = false, repeats = 1 } = {}) {
   if (!Number.isInteger(repeats) || repeats < 1 || repeats > 20) throw new Error('repeats must be an integer from 1 to 20');
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-retrieval-'));
   try {
-    let ctx;
-    if (live) {
-      if (!process.env.DEEPSEEK_API_KEY) throw new Error('DEEPSEEK_API_KEY is required for --live');
-      const { makeHost } = await import('../longmemeval/lme-lib.mjs');
-      ctx = makeHost({ workspaceDir: tmp, sessions: [] });
-    }
     const results = { current: [], ...(reference ? { reference: [] } : {}) };
     const corpora = history ? await historyCorpora()
       : [wiki ? { corpus: wikiCases.notes, cases: heldOut ? wikiCases.heldOut : wikiCases.queries } : { corpus: notes, cases: queries }];
@@ -111,13 +80,13 @@ export async function evaluate({ reference, live = false, history = false, wiki 
         for (const [i, item] of dataset.cases.entries()) {
           const order = Object.entries(variants);
           if ((i + n + repeat) % 2 === 0) order.reverse();
-          for (const [key, v] of order) results[key].push({ repeat, ...await measure(v, item, ctx) });
+          for (const [key, v] of order) results[key].push({ repeat, ...await measure(v, item) });
         }
       }
     }
     return Object.fromEntries(Object.entries(results).map(([key, rows]) => [key, {
-      search: metrics(rows, 'search'), offered: metrics(rows, 'offered'),
-      ...(live ? { attached: metrics(rows, 'attached') } : {}), rows,
+      search: metrics(rows, 'search'), rows,
+
     }]));
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
@@ -126,7 +95,7 @@ export async function evaluate({ reference, live = false, history = false, wiki 
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { parseArgs } = await import('node:util');
-  const { values } = parseArgs({ options: { reference: { type: 'string' }, live: { type: 'boolean' },
+  const { values } = parseArgs({ options: { reference: { type: 'string' },
     history: { type: 'boolean' }, wiki: { type: 'boolean' }, 'held-out': { type: 'boolean' }, repeats: { type: 'string', default: '1' }, details: { type: 'boolean' } } });
   const result = await evaluate({ ...values, heldOut: values['held-out'], repeats: Number(values.repeats) });
   console.log(JSON.stringify(result, (key, value) => key === 'rows' && !values.details ? undefined : value, 2));

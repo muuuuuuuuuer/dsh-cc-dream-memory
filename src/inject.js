@@ -21,7 +21,6 @@
  */
 import { buildInjectionText, openingDirectories } from './opening.js';
 export { buildInjectionText, openingDirectories, memoryInstructions, MEMORY_INSTRUCTIONS } from './opening.js';
-import { attachRecall } from './recall.js';
 import { warn } from './log.js';
 
 export const CONTEXT_NAME = 'cc-memory';
@@ -47,7 +46,7 @@ export function registerInjection(ctx, runtime) {
 
   /** @type {Map<string, string>} sessionId -> injected text */
   const cache = new Map();
-  /** @type {Map<string, {agent:object, dispose:(()=>void)|null, disposeRecall:(()=>void)|null, recallShown:Set<string>, building:Promise<void>|null, again:boolean}>} */
+  /** @type {Map<string, {agent:object, dispose:(()=>void)|null, building:Promise<void>|null, again:boolean}>} */
   const records = new Map();
   /** @type {Array<() => void>} */
   const cleanups = [];
@@ -67,7 +66,7 @@ export function registerInjection(ctx, runtime) {
     await projectContext.state?.read?.();
     const flags = runtime.sessionFlags?.(projectContext, agent.id, agent);
     const allowTools = flags?.isolate !== true;
-    if (effective.autoMemoryEnabled === false || !allowTools) return { text: '', allowTools };
+    if (effective.autoMemoryEnabled === false || effective.recallMode === 'off' || !allowTools) return { text: '', allowTools };
     const opening = await openingDirectories(runtime, projectContext, effective.recallMode);
     if (!opening) return { text: '', allowTools: false };
     const rules = runtime.rulesFor(projectContext);
@@ -160,8 +159,8 @@ export function registerInjection(ctx, runtime) {
     }
     if (!runtime.canWriteMemory(agent)) {
       const restricted = {
-        agent, dispose: null, disposeRecall: null, disposeRestrict: null,
-        restrictedOnly: true, recallShown: new Set(), building: null, again: false,
+        agent, dispose: null, disposeRestrict: null,
+        restrictedOnly: true, building: null, again: false,
       };
       records.set(sessionId, restricted);
       syncToolRestriction(restricted, false);
@@ -174,8 +173,8 @@ export function registerInjection(ctx, runtime) {
       return Promise.resolve();
     }
     const record = {
-      agent, dispose: null, disposeRecall: null, disposeRestrict: null,
-      restrictedOnly: false, recallShown: new Set(), building: null, again: false,
+      agent, dispose: null, disposeRestrict: null,
+      restrictedOnly: false, building: null, again: false,
     };
     try {
       const dispose = agentCtx.effect(
@@ -188,13 +187,6 @@ export function registerInjection(ctx, runtime) {
       return Promise.resolve();
     }
     records.set(sessionId, record);
-    try {
-      record.disposeRecall = attachRecall({
-        agent, agentCtx, runtime, config: configNow, shown: record.recallShown,
-      });
-    } catch (error) {
-      warn('attach recall', error);
-    }
     return build(record);
   };
 
@@ -203,7 +195,7 @@ export function registerInjection(ctx, runtime) {
     const record = records.get(sessionId);
     if (record) {
       records.delete(sessionId);
-      for (const dispose of [record.disposeRestrict, record.disposeRecall, record.dispose]) {
+      for (const dispose of [record.disposeRestrict, record.dispose]) {
         try {
           dispose?.();
         } catch (error) {
@@ -240,11 +232,10 @@ export function registerInjection(ctx, runtime) {
   }));
 
   // Compaction invalidates the request prefix anyway: rebuild the snapshot so
-  // the re-injected context reflects current memory, and allow recall again.
+  // the re-injected context reflects current memory.
   cleanups.push(ctx.on('session/event', (session, event) => {
     const type = typeof event?.type === 'string' ? event.type : '';
     if (!type.startsWith('compaction/') || typeof session?.id !== 'string') return;
-    records.get(session.id)?.recallShown.clear();
     rebuild(session.id);
   }));
 

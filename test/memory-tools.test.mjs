@@ -88,6 +88,6 @@ test('injected guidance names the tools and carries one instruction block', asyn
   const text = buildInjectionText({ index: { text: '' }, rules: '' });
   assert.match(text, /memory_save/);
   assert.match(text, /memory_read/);
-  assert.equal(text.split('<instructions>').length - 1, 1, 'exactly one instruction block');
+  assert.equal(text.split('<system-reminder>').length - 1, 1, 'exactly one instruction block');
   assert.doesNotMatch(text, /<rules>/, 'no rules block without a rules file');
 });

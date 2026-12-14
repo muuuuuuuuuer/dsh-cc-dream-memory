@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { attachRecall } from '../src/recall.js';
+
 import { registerScheduler } from '../src/scheduler.js';
 import { indexToolEvidence, lastRecoveryFor, lookupToolEvidence, readToolEvidenceIndex } from '../src/tool-evidence.js';
 import { history, questions, observationFields } from '../eval/host-auto/fixture-kestrel.mjs';
@@ -147,56 +147,6 @@ test('explicit history supports one keyword and scoped, revocable evidence reads
   assert.equal((await read('origin#2')).error, 'session-isolated');
 });
 
-test('recall can recover Kestrel tool fields before Dream or note adoption', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', autoExtract: false, autoDreamEnabled: false, userMemory: 'project' });
-  const { runtime, pctx, workspaceDir, host } = env;
-  const sessions = history.map(([id, prompt, outputs], index) => {
-    const session = fixtureSession(id, workspaceDir, Object.entries(outputs ?? {}), 1000 + index * 100);
-    session.events.unshift({ type: 'user/message', seq: 0, time: session.header.createdAt,
-      data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] } });
-    return session;
-  });
-  hostSessions(env, sessions);
-  t.after(registerScheduler(host, runtime));
-  for (const session of sessions) emitSession(env, session);
-  await runtime.drain();
-  assert.equal((await readToolEvidenceIndex(pctx, 'job-pause')).rows.length, 2);
-  assert.equal((await readToolEvidenceIndex(pctx, 'prod-online')).rows.length, 2);
-  assert.deepEqual(await pctx.store.listEntries('project'), []);
-
-  const agent = { id: 'reader', session: { header: { cwd: workspaceDir } } };
-  const listeners = new Map();
-  const agentCtx = { on(event, listener) { listeners.set(event, listener); return () => {}; } };
-  t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
-  const ask = async (text, n) => {
-    const messages = [{ id: String(n), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }];
-    return (await listeners.get('agent/pre-step')({ messages, turn: n, step: 0 }, () => ({ kind: 'enter', messages })))
-      .messages.slice(1).flatMap(({ content }) => content).map(({ text }) => text).join('\n');
-  };
-  for (const [n, question] of questions.entries()) {
-    const fields = observationFields[question.id];
-    if (!fields) continue;
-    const answer = await ask(question.prompt, n);
-    const recall = runtime.getLastRecall(agent.id);
-    for (const [field, sources] of Object.entries(fields)) {
-      for (const [sessionId, fragment] of sources) {
-        const exact = sessions.find(({ header }) => header.id === sessionId).events
-          .find(({ type, data }) => type === 'tool/result' && data.message.content[0].text.includes(fragment));
-        assert.ok(answer.includes(fragment) && recall.observations.some((row) => row.sessionId === sessionId && row.seq === exact.seq),
-          question.id + ' ' + field + ' missing ' + fragment + ' from ' + sessionId + '\n' + answer);
-      }
-    }
-    assert.equal(recall.status, 'attached');
-    if (question.id === '08') assert.doesNotMatch(answer, /r-5521/u);
-  }
-  const priorDecision = await ask(questions.find(({ id }) => id === '07').prompt, 19);
-  assert.match(priorDecision, /quoted user statement/u);
-  assert.match(priorDecision, /还没决定，也没在 production 试过/u);
-  assert.doesNotMatch(priorDecision, /只回复收到/u);
-  await pctx.state.setSessionFlag(agent.id, 'isolate', true);
-  assert.equal(await ask(questions.find(({ id }) => id === '08').prompt, 20), '');
-});
-
 test('index is derived metadata and evidence is revalidated against scope, opt-out and retained events', async (t) => {
   const env = await toolsEnv(t, { autoExtract: false, autoDreamEnabled: false });
   const { pctx, host, runtime, workspaceDir } = env;
@@ -239,7 +189,6 @@ test('index is derived metadata and evidence is revalidated against scope, opt-o
   assert.equal(await lookupToolEvidence({ ctx: host, pctx, config: runtime.config, sessionId: 'reader',
     text: 'Run orbit sync now.', maxChars: 3200 }), null);
 });
-
 
 test('an unresponsive session query does not hold opening recall past cancellation', async (t) => {
   const { pctx, host, runtime } = await toolsEnv(t, { autoExtract: false });
@@ -322,34 +271,4 @@ test('the index keeps each command, its error line and the way a failure was fix
   assert.match(found.history, /npm run build/u);
   assert.match(found.history, /fixedBy.*src\/x\.js/u);
   assert.doesNotMatch(found.history, /system-reminder/u);
-});
-
-test('a failed command brings its last recorded recovery even when no note is left to attach', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model', autoExtract: false, autoDreamEnabled: false, recallAfterToolFailure: true });
-  const { runtime, pctx, workspaceDir, host } = env;
-  const call = (seq, id, name, args) => ({ type: 'tool/call', seq, time: 1000 + seq, data: { callId: id, name, arguments: JSON.stringify(args) } });
-  const result = (seq, id, text) => ({ type: 'tool/result', seq, time: 1000 + seq, data: { message: { toolCallId: id, content: [{ type: 'text', text }] } } });
-  const session = { header: { id: 'fixer', cwd: workspaceDir, createdAt: 1000 }, events: [
-    call(1, 'a', 'bash', { command: 'npm run build' }), result(2, 'a', 'TypeError: x is not a function\n[exit code: 2]'),
-    call(3, 'b', 'edit', { file_path: 'C:/repo/src/x.js', old_string: 'a', new_string: 'b' }), result(4, 'b', 'edited'),
-    call(5, 'c', 'bash', { command: 'npm run build' }), result(6, 'c', 'built ok'),
-    { type: 'turn/end', seq: 7, time: 1007, data: {} },
-  ] };
-  hostSessions(env, [session]);
-  await indexToolEvidence({ ctx: host, pctx, sessionId: 'fixer' });
-  env.runtime.forAgent = async () => pctx;
-  const agent = { id: 'now', session: { header: { cwd: workspaceDir } } };
-  const listeners = new Map();
-  const agentCtx = { on(event, listener) { listeners.set(event, listener); return () => {}; } };
-  t.after(attachRecall({ agent, agentCtx, runtime, config: () => runtime.config }));
-  const step = async (turn, stepNo, text) => {
-    const messages = text ? [{ id: 'u' + turn, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }] : [];
-    return (await listeners.get('agent/pre-step')({ messages, turn, step: stepNo }, () => ({ kind: 'enter', messages })))
-      .messages.flatMap(({ content }) => content).map(({ text: body }) => body).join('\n');
-  };
-  await step(1, 1, 'Build the project.');
-  const emit = (event) => listeners.get('session/event')(agent, { ...event, data: { turn: 1, ...event.data } });
-  emit(call(10, 'x', 'bash', { command: 'npm run build' }));
-  emit(result(11, 'x', 'TypeError: x is not a function\n[exit code: 2]'));
-  assert.match(await step(1, 2, ''), /Last recorded recovery \(session fixer.*edited C:\/repo\/src\/x\.js/u);
 });

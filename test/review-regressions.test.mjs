@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { toolsEnv, streamOf } from './v10-helpers.mjs';
 import { runAutoExtract } from '../src/auto-extract.js';
-import { attachRecall } from '../src/recall.js';
 
 const exec = { agent: { id: 's1' }, sessionId: 's1' };
 const save = (env, name, content) => env.pctx.store.saveEntry({ name, content, type: 'project' });
@@ -43,7 +42,6 @@ function cite(env, ...quotes) {
   };
   return events.map((entry) => [{ session_id: 'fixture-source', seq: entry.seq, quote: entry.data.content[0].text }]);
 }
-
 
 function model(env, steps) {
   const requests = [];
@@ -114,26 +112,6 @@ test('undo can retry after an added page has already been removed', async (t) =>
   assert.equal((await env.runtime.undoLastDream(env.pctx)).ok, true);
   assert.equal(await body(env, a.file), oldA);
   await assert.rejects(env.pctx.store.readEntry('project_b.md'), { code: 'NOT_FOUND' });
-});
-
-test('a corrected memory can be recalled again in the same session', async (t) => {
-  const env = await toolsEnv(t, { recallMode: 'model' });
-  const { file } = await save(env, 'Release', 'Release Friday.');
-  let hook;
-  env.runtime.forAgent = async () => env.pctx;
-  env.host.services.llm.stream = () => streamOf([
-    { type: 'text-delta', text: JSON.stringify({ selected_memories: [file] }) },
-    { type: 'finish', reason: { kind: 'stop' } },
-  ]);
-  attachRecall({ agent: exec.agent, agentCtx: { on: (_, fn) => { hook = fn; } },
-    runtime: env.runtime, config: () => env.runtime.config });
-  const step = async (id) => {
-    const messages = [{ id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'When to release?' }] }];
-    return (await hook({ messages }, async () => ({ kind: 'enter', messages }))).messages;
-  };
-  assert.match((await step('one')).at(-1).content[0].text, /Friday/);
-  await env.pctx.store.updateEntry(file, { content: 'Release Monday.' });
-  assert.match((await step('two')).at(-1).content[0].text, /Monday/);
 });
 
 for (const cutoff of ['max-tokens', 'max-turns']) {

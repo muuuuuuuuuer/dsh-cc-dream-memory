@@ -89,11 +89,13 @@ test('retrieval mode persists, changes both opening directories and respects wit
   assert.match(opening.userIndex.text, /Language/i);
   assert.doesNotMatch(JSON.stringify(opening), /Private note body/);
   assert.equal((await get('global')).config.recallSettings, true);
-  for (const recallMode of ['model', 'off', 'agent']) {
+  assert.equal((await toggle({ recallMode: 'model' })).ok, false);
+  for (const recallMode of ['off', 'agent']) {
     assert.equal((await toggle({ recallMode })).config.recallMode, recallMode);
     assert.equal((await get('chip')).config.recallMode, recallMode);
     assert.equal(JSON.parse(await readFile(env.runtime.overrideFile, 'utf8')).recallMode, recallMode);
     const next = (await get('opening')).opening;
+    if (recallMode === 'off') { assert.equal(next, null); continue; }
     assert.equal(next.recallMode, recallMode);
     assert.equal(next.index.truncated, recallMode === 'agent');
     assert.doesNotMatch(next.index.text, /Withdrawn/i);

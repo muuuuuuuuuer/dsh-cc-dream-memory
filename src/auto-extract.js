@@ -21,7 +21,6 @@ import { detectExplicitCorrections, isDirectMemoryEvent } from './dream-topics.j
 import { currentBody, isCurrentPage, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
 import { oneLine } from './frontmatter.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { rankForQuery, recallManifest } from './recall-candidates.js';
 import { scanSecrets } from './secrets.js';
 import { warn } from './log.js';
 
@@ -138,13 +137,10 @@ async function executeTool(runtime, sessionId, agent, call, memoryReadHashes, ex
 async function preloadCorrectionNotes({ pctx, runtime, sessionId, agent, requests, memoryReadHashes }) {
   if (requests.length === 0) return '';
   try {
-    const entries = (await pctx.store.listEntries('project', { currentOnly: true })).filter(({ type }) => type !== 'wiki');
     const candidates = new Set();
-    // Take each request's best candidates in turn so two corrections can
-    // prefetch different notes even when the first request has several hits.
-    const lists = requests.slice(-5).reverse().map((query) =>
-      [...recallManifest(rankForQuery([...entries], query), { query, maxCandidates: 6 }).files]
-        .filter(([, passage]) => passage).map(([file]) => file));
+    const lists = await Promise.all(requests.slice(-5).reverse().map(async query =>
+      (await pctx.store.search(query, { currentOnly: true, limit: 6 }))
+        .filter(hit => hit.type !== 'wiki').map(hit => hit.file)));
     for (let index = 0; index < 3; index++) {
       for (const list of lists) if (list[index]) candidates.add(list[index]);
     }
@@ -286,10 +282,7 @@ async function extractWindow({ ctx, runtime, pctx, sessionId, agent, trigger = '
   // The model can propose either a save or an update. Defer this session
   // before paying for inference, then recheck under the write lock below.
   if (await pctx?.state?.hasPendingDreamEdit?.(sessionId)) return { ok: false, reason: 'dream-pending' };
-  const model = resolveModel(hostCtx, {
-    provider: config.recallProvider,
-    model: config.recallModel,
-  });
+  const model = resolveModel(hostCtx);
   if (!model) return { ok: false, reason: 'no-model' };
   // Never inherit the main conversation's reasoningEffort (a DeepSeek default of 'high' included).
   delete model.reasoningEffort;

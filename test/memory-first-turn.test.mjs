@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { buildInjectionText } from '../src/inject.js';
-import { buildRecallText } from '../src/recall.js';
+
 import { matchesRecord, readLedger, recordVerification, recordVerifiedEntry, verifiedPage } from '../src/verification-ledger.js';
 import { commandEnv, seedUserMessages, toolsEnv } from './v10-helpers.mjs';
 
@@ -165,18 +165,6 @@ test('v23 first turn: a project of 11 notes keeps every note findable with its s
   const lines = nav.text.trimEnd().split('\n');
   assert.equal(lines.length, 11, 'every note is still listed');
   for (const line of lines) assert.match(line, /^- \[旧笔记 \d+\]\(project_[^)]+\.md\) — 第 \d+ 条的简介$/);
-});
-
-test('v23 continuation: recall names the rest and search caps at 100', async (t) => {
-  const clipped = buildRecallText(
-    [{ file: 'long.md', body: `${'事实。'.repeat(400)}` }],
-    { maxChars: 1200 },
-  );
-  assert.match(clipped, /use memory_read for the rest/);
-
-  const env = await toolsEnv(t);
-  const search = env.definitions.get('memory_search');
-  assert.equal(search.parameters.properties.limit.maximum, 100, 'the model cannot ask for an unbounded list');
 });
 
 test('v23 first turn: an explicit summary change or rename keeps a verified note verified', async (t) => {

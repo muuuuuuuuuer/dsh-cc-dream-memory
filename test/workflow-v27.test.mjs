@@ -13,7 +13,7 @@ import { MEMORY_INSTRUCTIONS } from '../src/inject.js';
 import { readMetrics, recordRead, recordRecall } from '../src/metrics.js';
 import { registerScheduler } from '../src/scheduler.js';
 import { buildFocus } from '../src/dream-focus.js';
-import { attachRecall } from '../src/recall.js';
+
 import { registerInjection } from '../src/inject.js';
 import { callHttp, commandEnv, httpEnv, streamOf, toolsEnv, waitFor } from './v10-helpers.mjs';
 import { PLUGIN_ROOT, testConfig } from './helpers.mjs';
@@ -25,8 +25,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // ---------------------------------------------------------------- corrections
 
 test('the instructions and the extractor both put corrections first', async () => {
-  assert.match(MEMORY_INSTRUCTIONS, /When the user corrects something a note says, update that note now with memory_update/);
-  assert.match(MEMORY_INSTRUCTIONS, /change only the wrong passage and keep the conditions that still hold/);
+  assert.match(MEMORY_INSTRUCTIONS, /memory_update for corrections/);
+  assert.match(MEMORY_INSTRUCTIONS, /Current instructions and corrections win/);
   assert.match(await readFile(path.join(PLUGIN_ROOT, 'src', 'auto-extract.js'), 'utf8'), /Corrections first:.*memory_update.*smallest unique text.*old_text/u);
 });
 
@@ -302,35 +302,6 @@ test('autoExtractSkipExternal skips a window with mcp or web tool calls and move
   await waitFor(async () => (await plain.pctx.store.listEntries()).length === 1);
 });
 
-test('/memory session isolate on empties the injected snapshot and recall attaches nothing', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'project', recallMode: 'model' });
-  await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'Deploys use make release.' });
-  const { invokeMemory } = await commandEnvOn(t, env);
-  const agentCtx = { systemPrompt: null, handlers: [], on(_event, handler) { this.handlers.push(handler); return () => {}; } };
-  let contextText = () => '';
-  const systemPrompt = { context: ({ text }) => { contextText = text; return () => {}; } };
-  const agent = { id: 's1', ctx: { get: () => systemPrompt, effect: (factory) => factory(), on: agentCtx.on.bind(agentCtx) } };
-  env.host.services.agents = { list: () => [agent], get: () => agent };
-  env.host.on = (event, handler) => { if (event === 'agent/created') env.created = handler; return () => {}; };
-  const dispose = registerInjection(env.host, env.runtime);
-  t.after(dispose);
-  await waitFor(() => contextText().includes('how we deploy'));
-
-  assert.equal((await invokeMemory('session isolate on', agent)).kind, 'success');
-  await waitFor(() => contextText() === '');
-  env.runtime.forAgent = async () => env.pctx;
-  env.host.services.llm.stream = () => { throw new Error('recall must not call the selector'); };
-  const messages = [{ role: 'user', id: 'u1', content: [{ type: 'text', text: 'how do we deploy' }], source: { kind: 'user' } }];
-  const recallCtx = { handlers: [], on(_event, handler) { this.handlers.push(handler); return () => {}; } };
-  attachRecall({ agent, agentCtx: recallCtx, runtime: env.runtime, config: () => env.runtime.config });
-  const decision = await recallCtx.handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }));
-  assert.equal(decision.messages.length, 1);
-
-  assert.equal((await invokeMemory('session isolate off', agent)).kind, 'success');
-  await waitFor(() => contextText().includes('how we deploy'));
-  assert.equal((await invokeMemory('session bogus', agent)).kind, 'error');
-});
-
 test('Dream leaves a learn-off conversation out of its candidate sessions', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project' });
   env.host.services.sessionQuery = {
@@ -375,28 +346,6 @@ test('"not relevant": the route marks the file dismissed for that session', asyn
   assert.equal((await callHttp(env, { method: 'POST', path: '/recall-dismiss', token: 'wrong', body: { sessionId: 's1', file: 'a.md' } })).statusCode, 401);
 });
 
-test('a dismissed note stays hidden after reopening the conversation, while another session still gets it', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'project', recallMode: 'model' });
-  const saved = await env.pctx.store.saveEntry({ name: 'deploy', type: 'project', description: 'how we deploy', content: 'Deploys use make release.' });
-  env.host.services.llm.stream = () => streamOf([{ type: 'text-delta', text: JSON.stringify({ selected_memories: [saved.file] }) }, { type: 'finish', reason: { kind: 'stop' } }]);
-  const reopened = new env.mods.runtime.MemoryRuntime(env.host, env.config);
-  const attach = (id) => {
-    const ctx = { handlers: [], on(_event, handler) { this.handlers.push(handler); return () => {}; } };
-    attachRecall({ agent: { id, ctx }, agentCtx: ctx, runtime: reopened, config: () => reopened.config });
-    return async (n) => {
-      const messages = [{ role: 'user', id: `u${n}`, content: [{ type: 'text', text: `question ${n}` }], source: { kind: 'user' } }];
-      return (await ctx.handlers[0]({ messages, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [...messages] }))).messages.length;
-    };
-  };
-  const first = attach('s1');
-  const second = attach('s2');
-  const { createStatusService } = await import('../src/status.js');
-  await createStatusService(env.runtime).dismissRecall(env.pctx, { sessionId: 's1', file: saved.file });
-  assert.equal(await first(1), 1, 'nothing attached after "not relevant"');
-  assert.equal(await second(1), 2, 'another conversation is unaffected');
-  await reopened.drain();
-});
-
 test('status.dismissRecall rejects invalid input and retired /memory recall errors cleanly', async (t) => {
   const env = await commandEnv(t, {});
   const { createStatusService } = await import('../src/status.js');
@@ -428,30 +377,6 @@ async function loadClient() {
   return { plugin, internals: window.__CC_MEMORY_INTERNALS__ };
 }
 
-test('the recall message is claimed by a chat definition and its text parsed back into files', async () => {
-  const { internals } = await loadClient();
-  const { RECALL_DEFINITION: definition, parseRecall } = internals;
-  const event = (extra = {}) => ({ type: 'user/message', surfaceOp: 'append', seq: 7, time: 1, data: { id: 'm1', source: { kind: 'plugin:cc-memory-recall' }, content: [{ type: 'text', text: 'x' }] }, ...extra });
-  const plain = (value) => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(definition.match(event())), { id: 'm1', role: 'start', exclusive: true });
-  assert.equal(definition.match(event({ surfaceOp: { op: 'replace' } })), null, 'a replacement copy is not drawn');
-  assert.equal(definition.match({ ...event(), data: { id: 'm2', source: { kind: 'user' } } }), null);
-  assert.equal(definition.match({ type: 'assistant/message', data: {} }), null);
-
-  const text = '<system-reminder>\nCurrent memories.\n\n## project/project_deploy.md (updated 2026-11-12)\nDeploys use make release.\n\n## user/user_role.md\nBackend engineer.\n</system-reminder>';
-  assert.deepEqual(plain(parseRecall(text)), [
-    { scope: 'project', file: 'project_deploy.md', body: 'Deploys use make release.' },
-    { scope: 'user', file: 'user_role.md', body: 'Backend engineer.' },
-  ]);
-  const start = definition.start(null, { event: { seq: 7, data: { content: [{ type: 'text', text }] } } });
-  const node = definition.buildViewNode({ key: 'k', id: 'm1', state: start, start: { location: { kind: 'turn' } }, matches: [] });
-  assert.deepEqual(plain([node.kind, node.target, node.anchorSeq, node.visibility, node.location]), ['cc-memory-recall', 'chat', 7, 'visible', { kind: 'turn' }]);
-  // Without this a completed Turn folds the Step-level row into its hidden process group (seen in DSH 0.2.2-rc.3).
-  assert.equal(node.groupTree, 'turn');
-});
-
-// ------------------------------------------------ usage-ordered index, archive
-
 test('an over-budget index keeps the most used entries first; the file on disk is unchanged', async (t) => {
   const env = await toolsEnv(t, { userMemory: 'project', indexMaxLines: 4 });
   const files = [];
@@ -470,4 +395,3 @@ test('an over-budget index keeps the most used entries first; the file on disk i
   const plain = await env.pctx.store.injectedIndex('project');
   assert.deepEqual(plain.text.split('\n').filter((line) => line.startsWith('- ')).map((line) => /\((.*?)\)/.exec(line)[1]), files.slice(0, 3));
 });
-

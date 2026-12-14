@@ -13,7 +13,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { attachRecall } from '../src/recall.js';
 import { MemoryRuntime } from '../src/runtime.js';
 import { runAutoExtract } from '../src/auto-extract.js';
 import { currentBody, mergeObservedEvidence } from '../src/memory-body.js';
@@ -24,65 +23,6 @@ import { toolsEnv } from './v10-helpers.mjs';
 // ---------------------------------------------------------------------------
 // Contradiction 1: Small-store prefix inlining + already-shown source fast path
 // ---------------------------------------------------------------------------
-
-test('C1: already-shown sourced notes use fast source-recheck path without invoking recall selector', async (t) => {
-  const dir = await makeTempDir(t, 'c1-source-fastpath-');
-  const srcFile = path.join(dir, 'app.js');
-  await fs.writeFile(srcFile, 'export const PORT = 4173;\n', 'utf8');
-  let llmCalls = 0;
-  const hostCtx = {
-    get(name) {
-      if (name === 'workingDirectory') return { ensure: async () => dir };
-      if (name === 'llm') {
-        return {
-          stream() {
-            llmCalls += 1;
-            throw new Error('selector must not be called for already-shown sourced notes');
-          },
-        };
-      }
-      return undefined;
-    },
-  };
-  const runtime = new MemoryRuntime(
-    hostCtx,
-    testConfig({ recallMode: 'model', memoryRoot: path.join(dir, 'store'), autoRecallWholeStore: true }),
-  );
-  const pctx = await runtime.storeFor(dir);
-  await pctx.store.saveEntry({
-    name: 'app-port',
-    type: 'project',
-    description: 'App port',
-    content: 'Port is 4173.',
-    sources: ['app.js'],
-  });
-
-  let preStep;
-  const shown = new Set();
-  const agent = { id: 'sess-fast', session: { id: 'sess-fast', header: { cwd: dir }, on() { return () => {}; } } };
-  const agentCtx = {
-    on(event, fn) {
-      if (event === 'agent/pre-step') preStep = fn;
-      return () => {};
-    },
-  };
-  const stop = attachRecall({ agent, agentCtx, runtime, config: () => runtime.config, shown });
-
-  // Turn 1 attaches the note (small-store).
-  const turn1Decision = { kind: 'enter', messages: [{ id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'check port' }] }] };
-  const turn1 = await preStep({ messages: turn1Decision.messages }, () => turn1Decision);
-  assert.equal(turn1.messages.length, 2);
-
-  // Turn 2: note is already shown and only re-queued because it has `sources`.
-  // Fast path must verify source without calling selector and without re-attaching.
-  const turn2Decision = { kind: 'enter', messages: [{ id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next question' }] }] };
-  const turn2 = await preStep({ messages: turn2Decision.messages }, () => turn2Decision);
-  assert.equal(turn2.messages.length, 1);
-  assert.equal(llmCalls, 0);
-  assert.equal(runtime.getLastRecall('sess-fast')?.selectorReason, 'already-shown');
-
-  stop();
-});
 
 // ---------------------------------------------------------------------------
 // Contradiction 2: Auto-extract pending-Dream guard & Dream safe auto-apply

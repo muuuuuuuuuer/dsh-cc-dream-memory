@@ -4,7 +4,7 @@ import fsSync from 'node:fs';
 import { resolveMemoryRoot } from './paths.js';
 import { renameWithRetry } from './atomic-file.js';
 import { withFileLock } from './lock.js';
-import { isAutoMemoryDisabledByEnv, RECALL_MODES, resolveConfig } from './config.js';
+import { warnLegacyMode, isAutoMemoryDisabledByEnv, RECALL_MODES, resolveConfig } from './config.js';
 import { warn } from './log.js';
 
 /** Boolean runtime overrides users may toggle without editing the profile. */
@@ -17,6 +17,10 @@ const OVERRIDE_KEYS = [
 
 function runtimeOverrides(data) {
   const clean = {};
+  if (data?.recallMode === 'model') {
+    warnLegacyMode();
+    clean.recallMode = 'agent';
+  }
   if (RECALL_MODES.includes(data?.recallMode)) clean.recallMode = data.recallMode;
   for (const key of OVERRIDE_KEYS) {
     if (typeof data?.[key] === 'boolean') clean[key] = data[key];
