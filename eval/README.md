@@ -1,4 +1,44 @@
-# 同场景配对实验（A/B/C）
+# 日常验收
+
+先运行 `npm run verify`。日常入口可单独运行 `node --test test/manual-memory.test.mjs test/tool-evidence.test.mjs test/dream-citations.test.mjs`。这些测试用临时项目和模拟宿主，不发送会话数据。
+
+| 指标 | 当前可复核结果 | 真实使用还要观察什么 |
+| --- | --- | --- |
+| 回执溯源 | 用命令、退出码和时间定位到会话和事件序号。检查原文、失败结果、未执行的建议及被隔离的来源 | 按原始日志逐项对照模型给出的命令、退出码和结论，分别统计漏报和误报 |
+| 约定遵守 | 用 `/remember` 和 `/memory pin` 写入的有效约定出现在第二次会话的开场中。编辑后旧置顶失效 | 对实际回答按适用的约定逐条计分，另记过期约定误用 |
+| 日常开销 | 模拟宿主的默认回合产生 0 次后台模型请求和 0 次 Dream 启动。下列开场样本最高 752 Token | 在同项目、模型和任务下配对关闭插件的基线，记录成功率、额外工具调用、耗时与 Token。尚未做真实模型对照 |
+| 工程体量 | 对照 `2f0fd6d`，`src/*.js` 从 111 个文件、27,172 行降为 74 个文件、14,891 行。空项目状态从 43 个顶层字段、1,151 字节降为 15 个字段、363 字节 | 另测有真实历史和待审草稿的目录。保留原有备份、旧台账和用户笔记，不据空状态推算实际磁盘占用 |
+
+物理行数按 LF 计。状态取 `src/state-format.js` 的 `emptyState()`，去掉单独保存的 `sessionFlags`，按两空格缩进的 JSON 计算 UTF-8 字节数。
+
+用两个新建的临时项目对照 `2f0fd6d` 和当前版本。模拟宿主分别执行 `/remember --type=project 每周周报使用北京时区。`，置顶返回的笔记，再调用 `ProjectState.save()`。递归统计记忆根目录下文件名以点开头的普通文件。旧版 `.state.json` 和 `.verification.json` 共 1,636 字节，新版 `.state.json` 和 `.pins.json` 共 492 字节。字节数下降 69.9%，文件数仍为两个。这是新项目样本，未清理旧项目目录。
+
+## 首轮开场抽样
+
+在仓库根目录使用 PowerShell 7、Node 和已安装 `tiktoken` 的 Python。脚本只统计 `buildInjectionText` 返回的文本。插件运行无需 Python。
+
+```powershell
+@'
+import { buildInjectionText as opening } from './src/opening.js'
+const pins = ['所有项目的周报统一使用北京时间，日期用年、月、日。', 'Write customer replies in plain Chinese.', '每个需求单独建分支。']
+  .map((text, i) => ({file: 'project_rules_' + i + '.md', text}))
+const index = {text: Array.from({length: 60}, (_, i) =>
+  '- project_' + i + '.md — 北京时区、每日记录、清理命令及适用条件').join('\n')}
+const long = pins.map(({file}) => ({file, text: '每周验收交付前，先核实该项目的所有约定，保留操作回执。'.repeat(9).slice(0, 180)}))
+console.log(JSON.stringify([opening(), opening({index}), opening({index, pins}),
+  opening({index, pins: long}), opening({index, pins, recallMode: 'off'})]))
+'@ | node --input-type=module - | python -X utf8 -c "import json,sys,tiktoken; enc=tiktoken.get_encoding('o200k_base'); print([len(enc.encode(s)) for s in json.load(sys.stdin)])"
+```
+
+按空目录、60 条索引、加三条置顶、三条长置顶、关闭注入的顺序，结果为 233、363、355、752、0。置顶会挤占目录预算。用户规则和置顶按原文保留，其他分词器或自定义长规则可能超过 800。
+
+[笔记检索](retrieval/README.md) 只测本地匹配。历史回执用上面的工具和面板回归检查。
+
+## 历史资料
+
+下文记录旧版 A/B/C 实验。`host-auto`、`longmemeval`、`game-memory`、`opt-baseline`、`traps-v2`、`wiki-benefit` 和 `real-tasks` 等旧流程依赖原有自动化接口或实验条件。复查旧结果请使用 `2f0fd6d` 的代码及对应数据。旧命令可能调用付费模型或读取真实会话，不能用旧成绩代表当前版本。
+
+## 旧版同场景配对实验（A/B/C）
 
 目标：回答两个问题——**跨会话记忆有没有帮助**，以及 **Dream 是否带来额外收益**。正式结论前，先用开发场景校准评分与隔离，再扩大样本。
 
@@ -8,7 +48,7 @@
 
 主动搜索、选择器候选排序和实际召回附件的配对方法与结果见[召回与检索测评](retrieval/README.md)。
 
-## 现有评测一览
+## 旧版评测一览
 
 | 目录或文件 | 内容 |
 |---|---|
@@ -96,7 +136,7 @@ node eval/run.mjs --scenario-file eval/scenarios.dream-session.dev.json --runs 1
 
 调用次数写作 **headless 执行次数**（一次可能含多次模型请求）；样本描述写"历史场景数 / 查询用例数 / 每组重复次数"，不只写 n=1。
 
-## 当前状态
+## 旧版实验状态
 
 - 首轮运行发现 A 污染、C 快照被覆盖、变体 rubric 有歧义，均已修复；首轮数据只保留为装置诊断，不作效果结论。
 - 干净 dev-01 小验证：工具隔离生效、Dream `sessionsReviewed=0`、pre/post 快照恢复校验通过；失败标签（格式 vs 内容）仍需人工校准，见 [PILOT-REPORT.md](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/2c2d409/eval/PILOT-REPORT.md)。
