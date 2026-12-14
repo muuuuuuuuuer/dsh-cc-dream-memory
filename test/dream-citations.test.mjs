@@ -94,6 +94,27 @@ test('a single-order note stays historical when it also cites standing rules for
   assert.equal((await env.pctx.store.readEntry(file)).frontmatter.status, 'historical');
 });
 
+test('accepting a page does not invalidate an independent edit deferred in the same draft', async t => {
+  const env = await setup(t);
+  const [first, second] = ['project_first.md', 'project_second.md'];
+  for (const file of [first, second]) await env.pctx.store.writeRawEntry(file, { type: 'project', body: 'Old command.' });
+  env.child(async invoke => {
+    for (const file of [first, second]) {
+      const header = await invoke('dream_read_note', { file });
+      const { version } = JSON.parse(header.split('\n')[0]);
+      assert.match(await submit(invoke, [note({ file, version, citations: [cite(0, USER)] })]), /^WROTE/);
+    }
+  });
+  const run = await env.run();
+  assert.equal(run.ready, true, run.error);
+  const apply = defer => env.runtime.switchDream({ pctx: env.pctx, runId: run.runId, confirm: [first, second], defer });
+  assert.ok((await apply([second])).ok);
+  assert.equal((await env.pctx.store.readEntry(second)).body, 'Old command.');
+  const later = await apply([]);
+  assert.equal(later.ok, true, JSON.stringify(later));
+  assert.equal((await env.pctx.store.readEntry(second)).body, USER);
+});
+
 test('a changed repository source blocks a reviewed draft until the evidenced version returns', async t => {
   const env = await setup(t);
   const { writeFile } = await import('node:fs/promises');

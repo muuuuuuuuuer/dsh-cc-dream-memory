@@ -135,6 +135,14 @@ export class DreamEngine {
       files: unconfirmed.map(({ file }) => file),
       message: 'Review and explicitly confirm, defer, or reject: ' + unconfirmed.map(({ file }) => file).join(', ') };
     const confirmedWithoutSource = passed.filter((item) => !sourced(item)).map(({ file }) => file);
+    if (remaining) {
+      // Subsequent decisions compare against the exact pages published by this switch.
+      remaining.base = { ...pending.base };
+      for (const { file, action } of passed) {
+        if (action === 'removed') delete remaining.base[file];
+        else remaining.base[file] = proofs.get(file).revision;
+      }
+    }
     const passedFiles = new Set(passed.map((item) => item.file));
     // A change may quote a shared user note; its citation is checked against the user store.
     const citesShared = boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
