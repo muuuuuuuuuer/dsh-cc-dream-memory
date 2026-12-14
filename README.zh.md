@@ -10,7 +10,7 @@
 
 `dsh-cc-dream-memory` 把项目决定和修复经验保存在本地 Markdown 里。你可以直接改笔记，也可以让 Dream 把散落在几段会话里的证据整理成一篇 Wiki，审阅后再采纳。
 
-本地重构版以原始回执和显式笔记为主。下文描述当前源码。已发布的 0.36.0 仍有旧版后台功能。
+跨会话查原始工具回执和置顶笔记。需要整理时手动运行 `/memory dream run`，审阅差异后再采纳。
 
 ## 安装
 
@@ -33,7 +33,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.36.0**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.37.0**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
 如需复现上个发布版本，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`，或在桌面版粘贴对应的发布包地址。
 

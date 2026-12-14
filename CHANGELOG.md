@@ -1,5 +1,13 @@
 # Changelog — dsh-cc-dream-memory
 
+## 0.37.0 (2026-12-13)
+
+- Search original tool results by command, exit code, failure and time. Read the exact session event and its surrounding context.
+- Keep more complete project entries alongside pinned facts in the opening prompt.
+- Run Dream manually with `/memory dream run`. Review the shadow diff, accept changes in batches and use `/memory undo` to revert. Source and revision checks guard publication.
+- **Breaking changes**. Background extraction, automatic Dream, model-selected recall and tool execution interception have been removed. Legacy `model` settings fall back to `agent`. Use `off` to disable opening injection while retaining tools.
+- Back up your memory directory before upgrading. Restart the host and reopen the panel after installation.
+
 ## 0.36.0 (2026-12-12)
 
 - Pin up to three short facts per project with `/memory pin`. The opening preview shows the selected revision. Editing the note retires that pin until you pin it again.

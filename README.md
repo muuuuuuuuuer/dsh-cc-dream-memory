@@ -10,7 +10,7 @@ Open a new chat in the same project. Your agent can find the fix, check the orig
 
 **`dsh-cc-dream-memory`** · Claude Code-style auto memory and Dream for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
 
-This checkout prioritizes original receipts and explicit notes. The published 0.36.0 package still contains the previous background features.
+Use original tool results and pinned notes across sessions. Run `/memory dream run` manually to consolidate notes and review the diff before applying changes.
 
 ## Install
 
@@ -33,7 +33,7 @@ If `dsh` is unavailable on your PATH, run
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.36.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.37.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
 To reproduce the previous release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0` or paste its archive URL into Desktop.
 
