@@ -34,6 +34,58 @@ test('opening pins deliver only a selected, unchanged and accessible version onc
   assert.doesNotMatch(await opening(), /Use short headings|feedback_brief/);
 });
 
+test('three Chinese pins leave ten complete project cues even with a full shared directory', async t => {
+  const { runtime, pctx, invokeMemory, commandDefinitions } = await commandEnv(t, { userMemory: 'global' });
+  const facts = [
+    '项目周报和验收记录统一使用北京时间，日期按年月日书写。',
+    '每次修改结算逻辑都要单独建分支，保留变更前的订单样本。',
+    '发版前先核对回滚清单，发布结果写进当日的交接记录。',
+  ];
+  for (const body of facts) {
+    const reply = await commandDefinitions.get('remember').handler({
+      rawInput: '--type=project ' + body, agent: { id: 'agent-1' }, sessionId: 'agent-1',
+    });
+    const file = reply.text.match(/saved memory: (\S+\.md)/)?.[1];
+    assert.ok(file, reply.text);
+    assert.equal((await invokeMemory('pin ' + file)).kind, 'success');
+  }
+  const user = await runtime.userContext(pctx);
+  for (let i = 0; i < 16; i++) {
+    await pctx.store.writeRawEntry(`project_delivery_${i}.md`, { type: 'project',
+      description: '核对每日部署记录、清理命令与异常处理的适用条件', body: 'private body' });
+    await user.store.writeRawEntry(`user_preference_${i}.md`, { type: 'user',
+      description: '报告优先提供结论和下一步建议', body: 'private body' });
+  }
+  const opening = await openingDirectories(runtime, pctx, 'agent');
+  const prompt = buildInjectionText(opening);
+  for (const fact of facts) assert.ok(prompt.includes(fact));
+  const cues = prompt.match(/<index>\n([\s\S]*?)\n<\/index>/)?.[1].split('\n') ?? [];
+  assert.ok(cues.length >= 10, `only ${cues.length} project cues`);
+  assert.deepEqual(cues, opening.index.text.split('\n').slice(0, cues.length));
+  assert.doesNotMatch(prompt, /private body/);
+  const shortNames = facts.map((text, i) => ({ file: `project_rules_${i}.md`, text }));
+  const mixed = buildInjectionText({ ...opening, pins: shortNames });
+  assert.match(mixed, /<user-index>\n- user\//);
+  assert.ok(mixed.includes(cues.slice(0, 10).join('\n')));
+  const pins = mixed.match(/<pinned-facts>[\s\S]*?<\/pinned-facts>/)[0];
+  const shared = mixed.match(/<user-index>\n([\s\S]*?)<\/user-index>/)[1];
+  const project = mixed.match(/<index>\n([\s\S]*?)<\/index>/)[1];
+  assert.ok(Buffer.byteLength(pins + shared + project) <= 1600);
+});
+
+test('a small project leaves space for shared cues and oversized rows are never cut', () => {
+  const small = '- project_setup.md — 启动步骤';
+  const shared = Array.from({ length: 12 }, (_, i) => `- user/rule_${i}.md — 周报格式与时区要求`).join('\n');
+  const prompt = buildInjectionText({ index: { text: small }, userIndex: { text: shared } });
+  assert.ok(prompt.includes(shared) && prompt.includes(small));
+  const large = '- project_large.md — ' + '字'.repeat(520);
+  assert.ok(buildInjectionText({ index: { text: large } }).includes(large));
+  const oversized = large + '字'.repeat(10);
+  const next = buildInjectionText({ index: { text: oversized + '\n' + small } });
+  assert.doesNotMatch(next, /project_large/);
+  assert.ok(next.includes(small));
+});
+
 test('default agent mode supplies a compact directory and never invokes the automatic pipeline', async t => {
   const { runtime, pctx, definitions } = await toolsEnv(t);
   assert.equal(runtime.config.recallMode, 'agent');

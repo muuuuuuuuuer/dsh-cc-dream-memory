@@ -33,20 +33,22 @@ export function buildInjectionText(input = {}) {
   const block = (tag, value) => value?.trim() ? `<${tag}>\n${escapePromptTags(value.trim())}\n</${tag}>` : '';
   const rules = input.rulesSource !== 'default' ? block('rules', input.rules) : '';
   const pins = block('pinned-facts', input.pins?.map(fact => JSON.stringify(fact)).join('\n'));
-  // Spend spare bytes on complete directory rows. Never cut a pin or a custom rule.
-  let remaining = Math.max(0, 480 - Buffer.byteLength(rules + pins));
-  const directory = (tag, text) => {
+  // Preserve pins and rules. Reserve up to 1 KiB for project cues before adding shared ones.
+  let remaining = Math.max(0, 1600 - Buffer.byteLength(rules + pins));
+  const project = index.text || '(empty)';
+  const projectReserve = Math.min(1024, Buffer.byteLength(escapePromptTags(project.trim())) + 1);
+  const directory = (tag, text, reserve = 0) => {
     const rows = [];
     for (const row of (text || '').trim().split('\n')) {
       const bytes = Buffer.byteLength(escapePromptTags(row)) + 1;
-      if (bytes > remaining) continue;
+      if (bytes + reserve > remaining) continue;
       remaining -= bytes;
       rows.push(row);
     }
     return block(tag, rows.join('\n'));
   };
   return ['<system-reminder>', memoryInstructions(input), rules, pins,
-    directory('user-index', input.userIndex?.text), directory('index', index.text || '(empty)'),
+    directory('user-index', input.userIndex?.text, projectReserve), directory('index', project),
     '</system-reminder>'].filter(Boolean).join('\n');
 }
 
