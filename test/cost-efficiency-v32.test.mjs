@@ -107,7 +107,7 @@ test('auto-extract skips trivial continuation/ack windows with zero model calls'
   const memoryRoot = path.join(tmp, 'mem');
   await fs.mkdir(workspaceDir, { recursive: true });
   await fs.mkdir(memoryRoot, { recursive: true });
-  const config = testConfig({ memoryRoot });
+  const config = testConfig({ memoryRoot, autoExtract: true });
   const paths = buildPaths({ memoryRoot, workspaceDir });
   const store = new MemoryStore({ paths, getConfig: () => config });
   const state = new ProjectState(paths);

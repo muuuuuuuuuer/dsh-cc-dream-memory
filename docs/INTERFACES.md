@@ -26,7 +26,7 @@
 | `recallMode` | 默认 `agent`，模型通过开场目录和工具按需读取。`model` 使用独立的自动选择与交付分支。`off` 不自动选择。 |
 | `recallWaitMs`、`recallProvider`、`recallModel` | 等待预算默认 2500 毫秒，供应商和模型默认空字符串。等待预算与选择器超时分别控制。 |
 | `userMemory`、`subagentMemory` | 默认分别为 `global`、`off`。用户层有独立存储，普通委派会话按配置限制权限。 |
-| `autoExtract`、`autoDreamEnabled` | 默认分别为 `true`、`false`。后台抽取和自动整理分别控制。 |
+| `autoExtract`、`autoDreamEnabled` | 默认均为 `false`。后台抽取和自动整理分别控制。 |
 | `dreamAnalyzerProvider`、`dreamAnalyzerModel` | 默认均为空，沿用会话模型。指定时两者成对填写。 |
 
 `src/config.js` 的 `TUNING` 还定义内部上限。默认索引 200 行和 25 KiB，单条内容 128 KiB。抽取默认每 3 轮或空闲 60 秒检查，单次最多 5 项。兼容模式默认选择器超时 6000 毫秒，自动召回预算 12000 字符。可配置项以 `index.js` 的 Schema 为准。

@@ -170,7 +170,7 @@ Dream 组多答对 **25 个知识点**，答题多用 **22,733 Token**。普通�
 | `recallWaitMs` | `2500` | 自动选择等待毫秒数，设为 0 等待完成 |
 | `recallProvider` | `''` | 与 `recallModel` 配对，供自动筛选和后台抽取使用 |
 | `recallModel` | `''` | 留空沿用对话模型 |
-| `autoExtract` | `true` | 在后台抽取用户明确说过的长期信息 |
+| `autoExtract` | `false` | 在后台抽取用户明确说过的长期信息 |
 | `userMemory` | `global` | 本机共享个人笔记，设为 `project` 后各项目独立 |
 | `subagentMemory` | `off` | 设为 `shared` 后子代理可读写项目笔记 |
 | `autoDreamEnabled` | `false` | 自动启动 Dream，提案仍需审阅 |

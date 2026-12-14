@@ -51,7 +51,7 @@ export function createReadTool(runtime, config, rememberVersion) {
     parameters: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'Copy Note.md or session#seq exactly. Use nearby for context.' },
+        file: { type: 'string', description: 'Exact Note.md or session#seq. nearby adds context.' },
         nearby: { type: 'boolean' },
         context: { type: 'string', description: 'Target environment from the task only.' },
       },
@@ -169,10 +169,14 @@ export function createSearchTool(runtime, config) {
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Keywords.' },
+        query: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
         type: { type: 'string', enum: ['user', 'feedback', 'project', 'reference', 'wiki'] },
         history: { type: 'boolean', description: 'User turns and runs.' },
+        command: { type: 'string' },
+        exitCode: { type: 'integer' },
+        failed: { type: 'boolean' },
+        order: { type: 'string', enum: ['oldest', 'newest'] },
       },
       required: ['query'],
       additionalProperties: false,
@@ -188,10 +192,18 @@ export function createSearchTool(runtime, config) {
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
+      const { command, exitCode, failed, order } = input;
+      if ((input.history !== true && [command, exitCode, failed, order].some(v => v !== undefined))
+        || (command !== undefined && (typeof command !== 'string' || !command.trim()))
+        || (exitCode !== undefined && !Number.isSafeInteger(exitCode))
+        || (failed !== undefined && typeof failed !== 'boolean')
+        || (order !== undefined && !['oldest', 'newest'].includes(order))) {
+        return { ok: false, error: 'INVALID_ARGUMENT', message: 'Invalid history filters. Use history: true.' };
+      }
       if (input.history === true) {
         try {
           const found = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
-            sessionId: sessionIdOf(exec), text: input.query, maxChars: 3600, force: true,
+            sessionId: sessionIdOf(exec), text: input.query, maxChars: 3600, force: true, filters: { command, exitCode, failed, order },
             limit: Number.isInteger(input.limit) && input.limit > 0 ? input.limit : 5,
             readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
           const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);

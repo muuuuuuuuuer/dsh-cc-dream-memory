@@ -44,12 +44,10 @@ export const MEMORY_INSTRUCTIONS = [
  */
 export function memoryInstructions(options = {}) {
   if (options.recallMode === 'agent') return [
-    'MEMORY.md is a partial directory. Copy the filename into memory_read(file). Use memory_search(query) across notes and Wiki.',
-    'Resolve conflicts against original evidence. Use memory_search(query, history: true) for user turns and tool results. Read session#seq with nearby: true for context. Try new terms only if useful. Stop when answered. Leave unresolved claims uncertain.',
+    'Follow applicable pinned rules and project agreements. MEMORY.md is partial. Use memory_search(query) and memory_read(file) for gaps.',
+    'For past fixes, commands and errors search original records with memory_search(query, history: true), then memory_read(file: "session#seq", nearby: true). Report the command, exit and source. A suggestion is not an execution. Say when proof is missing.',
     REUSE,
-    DECISION_GUIDANCE,
-    'Use memory_save or memory_update only for lasting changes to future decisions. Update source notes. Wiki is read-only. Skip routine runs, one-offs, secrets and facts recoverable from files.',
-    'Verified fixes need symptoms, scope, remedy and passing check. Use env for explicit limits and run for reusable actions only.',
+    'Use memory_save for durable facts and memory_update for corrections. Name the fact and a source that can resolve it. Skip secrets.',
     options.userMemory === 'project' ? 'All notes stay in this project.' : 'Only user notes are shared across projects.',
   ].join('\n');
   return options.userMemory !== 'project'
@@ -81,10 +79,22 @@ export function buildInjectionText(input = {}) {
   const index = input.index && typeof input.index === 'object' ? input.index : {};
   if (input.recallMode === 'agent') {
     const block = (tag, value) => value?.trim() ? `<${tag}>\n${escapePromptTags(value.trim())}\n</${tag}>` : '';
-    return ['<system-reminder>', memoryInstructions(input),
-      input.rulesSource !== 'default' && block('rules', input.rules),
-      block('pinned-facts', input.pins?.map(fact => JSON.stringify(fact)).join('\n')),
-      block('user-index', input.userIndex?.text), block('index', index.text || '(empty)'),
+    const rules = input.rulesSource !== 'default' ? block('rules', input.rules) : '';
+    const pins = block('pinned-facts', input.pins?.map(fact => JSON.stringify(fact)).join('\n'));
+    // Spend spare bytes on complete directory rows. Never cut a pin or a custom rule.
+    let remaining = Math.max(0, 480 - Buffer.byteLength(rules + pins));
+    const directory = (tag, text) => {
+      const rows = [];
+      for (const row of (text || '').trim().split('\n')) {
+        const bytes = Buffer.byteLength(escapePromptTags(row)) + 1;
+        if (bytes > remaining) continue;
+        remaining -= bytes;
+        rows.push(row);
+      }
+      return block(tag, rows.join('\n'));
+    };
+    return ['<system-reminder>', memoryInstructions(input), rules, pins,
+      directory('user-index', input.userIndex?.text), directory('index', index.text || '(empty)'),
       '</system-reminder>'].filter(Boolean).join('\n');
   }
   const lines = [];

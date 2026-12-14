@@ -170,7 +170,7 @@ Reviewed notes added **25 correct fields** at a cost of **22,733 additional answ
 | `recallWaitMs` | `2500` | Wait for automatic selection in milliseconds. Zero waits until completion |
 | `recallProvider` | `''` | Provider for automatic selection and extraction, paired with `recallModel` |
 | `recallModel` | `''` | Use the conversation model when empty |
-| `autoExtract` | `true` | Extract lasting user statements in the background |
+| `autoExtract` | `false` | Extract lasting user statements in the background |
 | `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
 | `subagentMemory` | `off` | Choose `shared` for subagent read and write access to project notes |
 | `autoDreamEnabled` | `false` | Run Dream automatically and queue proposals for review |

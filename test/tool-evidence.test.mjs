@@ -36,6 +36,31 @@ function emitSession(env, { header, events }) {
   for (const event of events) env.host.emit('session/event', { id: header.id, header }, event);
 }
 
+test('history filters run before limit and only include actual matching executions', async t => {
+  const env = await toolsEnv(t);
+  assert.equal(env.runtime.config.autoExtract, false);
+  assert.equal(env.runtime.config.autoDreamEnabled, false);
+  const old = fixtureSession('before', env.workspaceDir, [['npm test', 'alpha failed\n[exit code: 7]']]);
+  const recent = fixtureSession('after', env.workspaceDir, [
+    ['npm test', 'alpha ok\n[exit code: 0]'],
+    ['npm test', 'alpha broken\n[exit code: 7]'],
+    ['print', 'npm test alpha\n[exit code: 7]'],
+  ], 2000);
+  recent.events.push({ type: 'user/message', seq: 8, time: 2008, data: { role: 'user', content: [{ type: 'text', text: 'suggest npm test alpha' }] } });
+  hostSessions(env, [old, recent]);
+  const exec = { agent: { id: 'agent-1' }, sessionId: 'reader' };
+  const search = args => env.definitions.get('memory_search').execute({ history: true, query: 'alpha', command: 'NPM test', limit: 1, ...args }, exec);
+  assert.match((await search({ order: 'oldest', failed: true })).history, /before#2/);
+  assert.match((await search({ order: 'newest', exitCode: 7 })).history, /after#4/);
+  assert.match((await search({ exitCode: 0 })).history, /after#2/);
+  assert.equal((await search({ failed: false, exitCode: 7 })).history, '');
+  assert.equal((await search({ history: false })).error, 'INVALID_ARGUMENT');
+  assert.equal((await search({ order: 'bogus' })).error, 'INVALID_ARGUMENT');
+  const read = await env.definitions.get('memory_read').execute({file:'before#2'}, exec);
+  assert.equal(read.evidence.exitCode, 7);
+  assert.equal(read.evidence.command, 'npm test');
+});
+
 test('agent history preserves wording and conditions and expands only safe neighbours', async t => {
   const env = await toolsEnv(t, { autoExtract: false });
   const { definitions, workspaceDir, pctx } = env;

@@ -11,7 +11,7 @@ const call = (id, name, args) => ({ type: 'block-end', block: { type: 'tool-call
 const save = (name, text, seq = 1) => ({ name, type: 'project', description: name, content: text, citations: [{ seq, quote: text }] });
 
 async function setup(t, config) {
-  const env = await toolsEnv(t, config);
+  const env = await toolsEnv(t, { autoExtract: true, ...config });
   const logs = new Map();
   const read = async (id) => ({ events: logs.get(id) ?? [] });
   env.host.services.sessionQuery = { readSession: read, filterSessions: async ([filter] = []) =>

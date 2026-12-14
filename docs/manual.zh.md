@@ -58,7 +58,7 @@ $DSH_HOME/cc-memory/
 
 | 维度 | 官方（2026-11） | 本插件（v23） |
 |---|---|---|
-| 写入时机 | 每轮 query loop 后 forked agent 自动抽取，主 agent 已写则跳过，5-turn 预算 | `autoExtract` 默认开：主线 `turn/end`、本 turn 主 agent 写过则跳过、默认每 3 个 turn 一次、进程内 5-turn 工具循环，只读游标之后的转写；写入直接过 `memory_save` 门 |
+| 写入时机 | 每轮 query loop 后 forked agent 自动抽取，主 agent 已写则跳过，5-turn 预算 | `autoExtract` 默认关：主线 `turn/end`、本 turn 主 agent 写过则跳过、默认每 3 个 turn 一次、进程内 5-turn 工具循环，只读游标之后的转写；写入直接过 `memory_save` 门 |
 | 召回 | 每轮一次 Sonnet selector，最多自动附 5 个主题文件 | `recallMode:'model'`：按标题、简介和当前正文搜候选，再由模型从清单最多选 5 篇，实际附加受 `autoRecallMaxFiles`（默认 3）限制。选择失败时，仅在有唯一的强字面匹配时附上一条记忆。 |
 | 系统提示 | 完整 auto-memory 段：类型+scope、保存/不保存清单、Why/How、漂移核验 | 19 行紧凑手册：四类型、保存/不保存、Why/How、绝对日期、推荐前核验；无 team |
 | 子代理记忆 | 子代理可用 frontmatter `memory` 拥有 user/project/local 目录，快照合并 | 单一 `subagentMemory`：`off` 不注入/不可写，`shared` 项目库读写；无快照合并 |
@@ -71,7 +71,7 @@ $DSH_HOME/cc-memory/
 
 | 配置 | 默认 | 作用 |
 |---|---|---|
-| `autoExtract` | `true` | turn/end 后自动抽取；进程内 5-turn 工具循环，写入直接过 `memory_save` |
+| `autoExtract` | `false` | turn/end 后自动抽取；进程内 5-turn 工具循环，写入直接过 `memory_save` |
 | `autoDreamEnabled` | `false` | Dream 自动整理 |
 
 **安全取舍**：索引原文注入意味着手工改 `MEMORY.md` 会直接进上下文（官方同样如此）。插件只保证「正常写入时按笔记元数据生成索引行」，不再过滤手改行；需要审查就关闭 `autoMemoryEnabled` 或删掉行。
@@ -270,7 +270,7 @@ node eval/run.mjs --runs 1
 | `recallMode` | `model` | 自动召回：`model`（每条消息一次 selector 调用）/ `off` |
 | `recallWaitMs` | `2500` | 新消息最多等召回这么久；没等到先放行，结果在同一宿主轮的下一步附上；`0` 等完整个选择 |
 | `recallProvider` / `recallModel` | `''` | 召回和自动抽取共用的模型对；两项都填才生效，空 = 当前会话模型 |
-| `autoExtract` | `true` | turn/end 后自动抽取并直接写记忆 |
+| `autoExtract` | `false` | turn/end 后自动抽取并直接写记忆 |
 | `userMemory` | `global` | `global`：type `user` 笔记跨项目共享；`project`：留在各项目里 |
 | `subagentMemory` | `off` | `off`：子代理不注入、不可写；`shared`：读写项目库。旧 profile 里的 `own` 按 `off` 读入 |
 | `autoDreamEnabled` | `false` | 自动 Dream；提案仍要人审 |

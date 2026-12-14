@@ -19,7 +19,7 @@ export const DEFAULTS = Object.freeze({
   // The selector model; extraction uses the same pair. Empty = the host default.
   recallProvider: '',
   recallModel: '',
-  autoExtract: true,
+  autoExtract: false,
   // 'global' keeps type user notes in one directory shared by every project on this machine.
   userMemory: 'global',
   // Subagents: off (no injection, no writes) or shared (project store, read/write).

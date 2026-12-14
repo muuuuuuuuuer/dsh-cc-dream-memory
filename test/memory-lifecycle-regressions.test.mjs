@@ -14,7 +14,7 @@ import { callHttp, httpEnv, makeEnv, streamOf, toolsEnv } from './v10-helpers.mj
 const exec = { agent: { id: 'agent-1' }, sessionId: 'sess-1' };
 
 test('extraction excludes withdrawn note titles and descriptions from both indexes', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'global' });
+  const env = await toolsEnv(t, { autoExtract: true, userMemory: 'global' });
   const { runtime, pctx, host } = env;
   const user = await runtime.userContext(pctx);
   for (const [layer, label] of [[pctx, 'project'], [user, 'profile']]) {
@@ -39,7 +39,7 @@ test('extraction excludes withdrawn note titles and descriptions from both index
 });
 
 test('learn off withdraws the session as a source and stops extraction; learn on restores it', async (t) => {
-  const env = await toolsEnv(t, { userMemory: 'global' });
+  const env = await toolsEnv(t, { autoExtract: true, userMemory: 'global' });
   const { runtime, pctx, host } = env;
   const service = createStatusService(runtime);
   await pctx.store.writeRawEntry('from-w.md', { name: 'From w', body: 'Body.', source: { sessionId: 'w' } });

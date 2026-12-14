@@ -311,7 +311,14 @@ function sourceExcerpt(rawOutput, text) {
 // Explicit history queries rank both kinds of evidence in the same pool.
 // A word in a query is a search term, never an implicit exclusion by intent,
 // target environment or success. Exact identifiers carry extra weight.
-function rankHistory(indexes, rows, text) {
+function matchesRun(row, { command, exitCode, failed }) {
+  if (row.user) return command === undefined && failed === undefined && exitCode === undefined;
+  return (exitCode === undefined || exitCode === row.exitCode)
+    && (failed === undefined || failed === row.failed)
+    && (!command || oneLine(row.command, Infinity).toLowerCase().includes(oneLine(command, Infinity).toLowerCase()));
+}
+
+function rankHistory(indexes, rows, text, filters) {
   const terms = evidenceTokens(text);
   const literal = 'id:' + text.trim().toLowerCase();
   const wanted = new Map((terms.includes(literal) ? [literal] : terms)
@@ -330,7 +337,8 @@ function rankHistory(indexes, rows, text) {
       }
     }
   }
-  return candidates.sort((a, b) => b.score - a.score || order(a, b));
+  return candidates.filter(row => matchesRun(row, filters)).sort((a, b) =>
+    filters.order === 'oldest' ? order(b, a) : filters.order === 'newest' ? order(a, b) : b.score - a.score || order(a, b));
 }
 
 // One contiguous window. A snippet must not join separate clauses into
@@ -451,7 +459,7 @@ export async function lastRecoveryFor({ ctx, pctx, config, sessionId, command = 
 }
 
 /** Ranking uses the index. Delivery reopens and verifies each exact result. */
-export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags, force = false, reference, nearby = false, limit = MAX_RESULTS }) {
+export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, scope, maxChars, signal, diagnostic, readFlags, force = false, reference, nearby = false, filters = {}, limit = MAX_RESULTS }) {
   const question = text.slice(0, 1600);
   // `force`: the agent asked for history itself (memory_search history), so the question needs no historical wording.
   if (maxChars < 370 || (!force && (!HISTORICAL.test(question) || (!OPERATIONAL.test(question) && !DECISION_QUERY.test(question)))) || signal?.aborted) return null;
@@ -518,7 +526,7 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
   const rows = candidateIndexes.flatMap(({ id, rows }) =>
     rows.filter((row) => Number.isSafeInteger(row?.seq) && Array.isArray(row.commandTerms) && Array.isArray(row.terms))
       .map((row) => ({ ...row, sessionId: id })));
-  const ranked = force || DECISION_QUERY.test(question) ? rankHistory(candidateIndexes, rows, question) : [];
+  const ranked = force || DECISION_QUERY.test(question) ? rankHistory(candidateIndexes, rows, question, filters) : [];
   const scopeForQuery = force ? null : requestedEnvironments(question, rows, scope);
   // Legacy automatic delivery stays conservative. Explicit reads are never
   // conditioned on the wording of a question or a quoted user's phrasing.
@@ -584,7 +592,7 @@ export async function lookupToolEvidence({ ctx, pctx, config, sessionId, text, s
     }
     if (latest && scopes.has(row.scope)) continue;
     const current = results.get(row.sessionId)?.tools.get(row.seq);
-    if (!current || !safeResult(current) || current.outputHash !== row.outputHash || current.invocation !== row.invocation
+    if (!current || !matchesRun(current, filters) || !safeResult(current) || current.outputHash !== row.outputHash || current.invocation !== row.invocation
       || current.time !== row.time || current.exitCode !== row.exitCode || current.failed !== row.failed || sourceScope(current) !== row.scope) continue;
     const excerpt = force ? preview(current.rawOutput, question, 'output') : { output: sourceExcerpt(current.rawOutput, question) };
     if (append(row, row.exitCode === null ? 'tool error, exit unknown' : 'exit ' + row.exitCode,
