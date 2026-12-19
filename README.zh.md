@@ -10,7 +10,7 @@
 
 `dsh-cc-dream-memory` 把项目决定和修复经验保存在本地 Markdown 里。你可以直接改笔记，也可以让 Dream 把散落在几段会话里的证据整理成一篇 Wiki，审阅后再采纳。
 
-跨会话查原始工具回执和置顶笔记。需要整理时手动运行 `/memory dream run`，审阅差异后再采纳。
+**0.38.0 新增** [定时起草与用量限制](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/INTERFACES.md)、子代理提案和 PTC 内部回执查询。可查看[宿主验收及 Flash 实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.zh.md#测试结果)。
 
 ## 安装
 
@@ -96,6 +96,13 @@ memory_read({file: "session-id#42", nearby: true})
 
 请使用搜索返回的实际引用。用户说过的命令只能证明有人提及，工具回执才说明运行结果。
 
+### 0.38.0 如何处理历史证据
+
+- **切换项目。** 在同一会话从 A 切到 B 再切到 C，各项目只能查到自己的记录。切换同一项目下的子目录仍保留历史。分支会话排除继承的事件，沿用祖先会话的隔离和学习限制。
+- **核对命令。** DSH 的 PTC 模式允许一个程序调用多个工具。即使程序没有打印输出，也能按内部调用的原始序号核对命令、退出码和回执。外层程序成功不能证明每条命令都成功。
+- **搜索范围。** 先按项目和权限筛选，再用 DSH 原生搜索选出候选，补查全文索引未覆盖的 PTC 会话。一次最多回查 24 个会话，直接读取、Dream 引用和采纳前都会复核来源。宿主缺少搜索接口或查询异常时沿用兼容索引。
+- **撤回来源。** `/memory session learn off` 停止当前会话写入，并撤回它作为历史和 Dream 来源的权限。目录、Wiki 依赖和共享笔记也检查来源。宿主只读会话禁止模型写入记忆。
+
 ## 让 Dream 整理一次
 
 积累几段相关会话后，可以指定一个问题让 Dream 回看。
@@ -119,7 +126,55 @@ memory_read({file: "session-id#42", nearby: true})
 
 [命令与恢复说明](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [查看演示，同一个错误在测试和生产环境里如何处理](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4)
 
+### 委派和定时起草
+
+将 `subagentMemory` 设为 `propose`，普通子代理可以提议新建项目或参考笔记，也可以先读笔记再按该版本提交修改。用 `/memory dream merge <runId>` 合并同一文件的提案。原提案会保留到合并稿获准发布。Dream 可引用共享用户笔记，但不能修改它们或把它们作为 Wiki 来源。
+
+| 定时任务 | 0.38.0 默认行为 |
+|---|---|
+| 开启与关闭 | 默认关闭。用 `/memory dream schedule 24` 每 24 小时检查一次，`/memory dream schedule status` 查看状态，`/memory dream schedule off` 关闭 |
+| 增量判断 | 首次成功后保存输入指纹。以后检查按最近人工发言选出的至多 10 个可用会话、项目笔记、Wiki 和可读的共享笔记。材料不变就跳过模型调用，失败或取消不推进进度 |
+| 每轮预算 | 最多 8 次模型请求，含宿主重试。每次最多输出 8,192 Token，父会话限制更低时沿用较低值。每轮限时 5 分钟 |
+| 失败冷却 | 同类失败连续两次后暂停两个调度周期，至少 6 小时。到期后随下一次投递重试。手动运行独立，不改定时进度 |
+
+在 DSH 0.3.0-rc.4 上，Dream 子代理只可调用四个整理工具和 `structured_output`。宿主负责投递，插件核对任务和回执，单独的匹配提醒会在普通聊天生成前消费。用量优先采用宿主总数，否则合计未缓存输入、缓存读写和输出。失败或取消时保留已上报用量。
+
 ## 测试结果
+
+### 0.38.0 发布验收
+
+[发布提交的 CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/50515853337) 在 Windows 和 Ubuntu 的 Node 22、24 上通过。本地 `npm run verify` 通过 862 项测试，0 失败、0 跳过。
+
+在 DSH 0.3.0-rc.4 桌面版和 CLI 上，各用两个临时项目分别投递三次。下表记录每次投递的模型请求数。宿主和调度器真实运行，模型回复由脚本提供。
+
+| 场景 | 首次 | 第二次 | 第三次 |
+|---|---:|---:|---:|
+| 建立基线 → 输入不变 → 新增输入 | 1 | 0 | 1 |
+| 触及上限 → 再次触顶 → 冷却中新增输入 | 8 | 8 | 0 |
+
+[复现宿主验收](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md)可运行 `node eval/host-auto/run.mjs --schedule`。桌面版另测了电脑操作开关、跨项目隔离及 PTC 内部回执。模拟用量下，三次调用合计 1,260 Token，修复前只计入 345。超时和冷却到期恢复使用模拟时间验证。这里没有测量长期自然调度、真实账单或整理质量。
+
+### Flash 与记忆插件实验
+
+以下为 0.37.1 开发期间的历史实验。除桌面小样外，使用真实 Flash API 和模拟会话环境。各行的样本与预算不同，无法合并成 0.38.0 的成功率。
+
+| 实验 | 观察结果 |
+|---|---|
+| [桌面单例](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/FLASH-1214.zh.md) | 8 次搜索、6 次读取后，第 4 次模型请求给出回答。正确区分了交付更正、一次性例外、执行结果和未执行的建议 |
+| [10 题三轮对照](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/RESULTS-2026-12-14.md) | 同题 A、B 两版均通过才计一次。普通档案 17/30，初版插件 2/30。31 次插件作答耗尽请求预算。手动 Dream 后有两例改善、两例退步。初测超出原授权请求量，后续驱动加入全程总额检查 |
+| [修复后复测](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/PLUGIN-RETEST-2026-12-14.md) | 插件单份通过 49/60，双版通过 19/30。权限和预算也有变化，未重跑普通档案组。全套中两次受限标题泄露计失败，再修复后专项分别通过 6/6、5/6，未再观察到泄露 |
+| [提示分层](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/LAYERS-2026-12-15.md) | Q02、Q05 单轮限额下，策略与资料分开时通过 3/4，合并时 0/4。Q02 仍有三次拿到证据后继续查找，最终耗尽预算 |
+| [检索消融](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/PHASE2-ABLATION.md) | 原策略和候选策略各通过 6/8，候选工具调用从 44 增至 62。全文标记未改善 Q02。拆分跨语言别名后，固定查询从 1/2 提高到 2/2 |
+
+[十道题与评分键](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/README.md) · [复测方法和预算限制](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/README.md)
+
+### 独立的 Flash 工具实验
+
+- [提示与事件格式](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-lab/README.md)　48 个留出任务各跑三次。自然语言原版通过 90/144，优化版 99/144。两种 v3 事件格式组合分别为 89/144、87/144。另测真实插件跨会话任务，四组分别通过 17、18、18、18 次，每组 18 次。
+- [跨会话与并发](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-lab2/README.md)　每条链包含五次写入会话、三次读取会话。自然语言基线通过 10/12，选 ID 并受限追加的候选通过 12/12，两组最终均保留 240/240 条记录。差距出在回读。历史代码修复中，自然语言工单通过 9/12，结构化工单配合可执行样例通过 12/12。
+- [表格与程序交付](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-study/README.md)　直接回答通过 28/32，程序交付通过 32/32，总 Token 从 198,667 降至 42,001，减少 78.9%。迁移题分别为 7/16、12/16，程序组四次失败均未在计算 P90 前排序。这个节省比例只适用于该组表格任务。另在三种程序方案的 48 份迁移输出中，初次通过 37 份。事后倒序复查标出 11 份错例，明确提示顺序问题后修复 11/11。
+
+### 更早的基准
 
 [旧实验](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md)用了 14 个冻结合成用例，各跑 3 轮，衡量的是旧版行为。当前版本可单独复跑[本地检索](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md)。这些数据无法证明真实任务成功率。
 
@@ -136,7 +191,7 @@ memory_read({file: "session-id#42", nearby: true})
 | 配置 | 默认值 | 用途 |
 |---|---|---|
 | `enabled` | `true` | 启用插件记忆功能 |
-| `autoMemoryEnabled` | `true` | 允许开场加载、显式写入和手动整理。`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 可关闭 |
+| `autoMemoryEnabled` | `true` | 允许开场加载、显式写入、手动和定时整理。`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` 可关闭 |
 | `memoryRoot` | `''` | 自定义记忆目录 |
 | `projectId` | `''` | 手动指定项目标识，留空按项目标记、Git 根目录、工作区顺序识别 |
 | `recallMode` | `agent` | 按需检索。旧 model 自动回落到 agent。off 关闭注入，保留工具 |

@@ -10,7 +10,7 @@ Open a new chat in the same project. Your agent can find the fix, check the orig
 
 **`dsh-cc-dream-memory`** · Claude Code-style auto memory and Dream for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
 
-Use original tool results and pinned notes across sessions. Run `/memory dream run` manually to consolidate notes and review the diff before applying changes.
+**New in 0.38.0** · [Scheduled drafts and usage limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/INTERFACES.md), subagent proposals and PTC subcall receipts. See [host checks and Flash experiments](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md#test-results).
 
 ## Install
 
@@ -96,6 +96,13 @@ memory_read({file: "session-id#42", nearby: true})
 
 Replace the example reference with a returned file. A mention proves what was said. A tool result records the execution.
 
+### How 0.38.0 handles evidence
+
+- **Project changes.** Move one session from A to B to C and each project can still find its own segment. Moving between subdirectories of one project preserves history. Forks exclude inherited events and respect ancestor privacy settings.
+- **Command outcomes.** In DSH's programmatic tool calling (PTC) mode, one program can call several tools. Look up each command, exit status and receipt by its original event number even if the program printed nothing. A successful outer program cannot establish that every command succeeded.
+- **Search coverage.** Project and permission filters run before native DSH search. The plugin adds eligible PTC sessions missed by full-text indexing and checks at most 24 sessions per search. Direct reads, Dream citations and publication recheck sources. A compatibility index covers missing or failed native search.
+- **Withdrawn sources.** `/memory session learn off` blocks writes from the current conversation and withdraws it from history and Dream. Directory listings, Wiki dependencies and shared notes also respect source permissions. A read-only host session blocks model writes.
+
 ## Review a Dream
 
 After a few related chats, try a focused review.
@@ -119,7 +126,55 @@ Use `/memory dream run --session <id>` for one conversation or `--memory-only` f
 
 [All commands and restore instructions](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [Watch the staging recovery and production comparison](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4)
 
+### Delegation and scheduled drafts
+
+Set `subagentMemory` to `propose` to let ordinary subagents propose project or reference notes and submit edits against a version they read. Use `/memory dream merge <runId>` to combine proposals for one file. The originals remain until you approve the merged draft. Dream can cite shared user notes in project notes but cannot edit them or use them as Wiki sources.
+
+| Schedule | Defaults in 0.38.0 |
+|---|---|
+| Controls | Off by default. Use `/memory dream schedule 24` to check every 24 hours, `/memory dream schedule status` to inspect it and `/memory dream schedule off` to stop |
+| Change detection | The first successful run saves an input fingerprint. Later checks cover up to 10 eligible sessions ranked by recent human prompts, project notes, Wiki pages and readable shared notes. Unchanged inputs skip the model. Failure or cancellation preserves the previous checkpoint |
+| Per-run budget | Up to 8 model requests including host retries, 8,192 output tokens per request or the parent's lower limit, and 5 minutes per run |
+| Cooldown | Two consecutive failures of the same kind pause retries for two intervals or 6 hours, whichever is longer. The next delivery after that window retries. Manual runs are independent and leave scheduled progress intact |
+
+On DSH 0.3.0-rc.4, Dream children can call only four Dream tools and `structured_output`. DSH delivers reminders. The plugin checks the task and receipt and consumes a solitary matching reminder before ordinary chat generation. Accounting uses the host total when available, otherwise sums uncached input, cache reads, cache writes and output. Failed and cancelled runs retain reported usage.
+
 ## Test results
+
+### 0.38.0 release checks
+
+[Release CI](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/actions/runs/50515853337) passed on Windows and Ubuntu with Node 22 and 24. Local `npm run verify` passed 862 tests with no failures or skips.
+
+DSH 0.3.0-rc.4 Desktop and CLI each delivered three reminders to each of two temporary projects. Both hosts produced the same model request counts. The scheduler and sessions ran on the installed hosts with scripted model replies.
+
+| Scenario | First | Second | Third |
+|---|---:|---:|---:|
+| Establish baseline → unchanged inputs → new input | 1 | 0 | 1 |
+| Reach limit → reach limit again → new input during cooldown | 8 | 8 | 0 |
+
+[Reproduce the host checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/README.md) with `node eval/host-auto/run.mjs --schedule`. Separate desktop checks covered computer use on and off, project isolation and PTC subcall receipts. Three simulated usage reports totaled 1,260 tokens, up from 345 counted before the fix. Timeout and cooldown recovery used simulated time. Long-term scheduling, actual bills and draft quality were outside these checks.
+
+### Flash and plugin experiments
+
+These historical tests used 0.37.1 development builds. Apart from the desktop example, they used the live Flash API with simulated sessions. Samples and budgets differ across rows, so the figures cannot establish a 0.38.0 success rate.
+
+| Experiment | Findings |
+|---|---|
+| [One desktop example](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/host-auto/FLASH-1214.zh.md) | After 8 searches and 6 reads, the fourth model request returned an answer distinguishing a correction, a one-time exception, actual command outcomes and an unexecuted suggestion |
+| [10 tasks, three rounds](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/RESULTS-2026-12-14.md) | Requiring both A and B to pass gave ordinary archives 17/30 and the original plugin 2/30. The plugin exhausted the request budget on 31 answers. After manual Dream, two cases improved and two regressed. The initial trial exceeded its authorized request count. The runner now checks a total across phases |
+| [Retest after fixes](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/PLUGIN-RETEST-2026-12-14.md) | The plugin passed 49/60 individual cases and 19/30 pairs. Permissions and budgets also changed. The archive baseline was not rerun. Two restricted title disclosures counted as failures. Focused checks after another fix passed 6/6 and 5/6 with no further disclosures observed |
+| [Prompt separation](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/LAYERS-2026-12-15.md) | In a single Q02/Q05 round, separate policy and data passed 3/4 versus 0/4 combined. Three Q02 attempts found the evidence but kept searching until the limit |
+| [Retrieval ablations](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/PHASE2-ABLATION.md) | Both policies passed 6/8. Tool calls rose from 44 to 62 with the candidate. A full-text marker did not improve Q02. Splitting bilingual aliases improved two fixed queries from 1/2 to 2/2 |
+
+[Ten tasks and scoring keys](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/README.md) · [Methods and request limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/adversarial-037/analysis/README.md)
+
+### Separate Flash tool studies
+
+- [Prompts and event formats](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-lab/README.md) · 48 held-out tasks ran three times each. Original and revised natural-language prompts passed 90/144 and 99/144. The two v3 event-format variants passed 89/144 and 87/144. Separate cross-session checks with the plugin passed 17, 18, 18 and 18 of 18 per group.
+- [Cross-session concurrency](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-lab2/README.md) · Each chain had five writing sessions and three reading sessions. The natural-language baseline passed 10/12 chains and a candidate with ID selection and constrained appends passed 12/12. Both retained 240/240 records. The difference came from reads. On historical code repairs, plain tickets passed 9/12 and structured tickets with executable examples passed 12/12.
+- [Tables and program outputs](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/flash-study/README.en.md) · Direct answers passed 28/32 and program outputs passed 32/32. Total tokens fell from 198,667 to 42,001, a 78.9% reduction specific to this table workload. On transfer tasks the two groups passed 7/16 and 12/16. All four program failures omitted sorting before computing P90. Across three program variants, 37/48 transfer outputs passed initially. A post hoc order reversal flagged 11 errors. Explicit feedback about the discrepancy repaired 11/11.
+
+### Earlier benchmarks
 
 [Historical trials](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/RESULTS-2026-12.md) used 14 frozen synthetic cases, 3 repetitions each, on an earlier version. [Local search checks](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/eval/retrieval/README.md) can be rerun separately. Neither measures production task success.
 
@@ -136,7 +191,7 @@ Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by d
 | Setting | Default | Purpose |
 |---|---|---|
 | `enabled` | `true` | Enable the plugin’s memory features |
-| `autoMemoryEnabled` | `true` | Allow startup context, explicit writes and manual Dream. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
+| `autoMemoryEnabled` | `true` | Allow startup context, explicit writes and manual or scheduled Dream. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
 | `memoryRoot` | `''` | Override the storage directory |
 | `projectId` | `''` | Override project discovery by marker, Git root or workspace |
 | `recallMode` | `agent` | On demand. Legacy model profiles use agent. Off keeps tools without injection. |
