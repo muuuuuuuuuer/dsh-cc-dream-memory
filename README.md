@@ -27,7 +27,7 @@ Enable the plugin, restart DSH and open a new chat. Requires DSH ≥ 0.2.2-rc.1.
 In DSH 0.3, open **Plugins → Dream memory** for global settings. You can also open **Memory → Settings** in a conversation.
 
 <details>
-<summary>Using npx, pinning an older release or upgrading</summary>
+<summary>Using npx, pinning 0.38.0 or upgrading</summary>
 
 If `dsh` is unavailable on your PATH, run
 
@@ -37,10 +37,10 @@ npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 
 The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.38.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
-To reproduce the previous release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.37.0` or paste its archive URL into Desktop.
+To install this exact release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.38.0` or paste its archive URL into Desktop.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.37.0/dsh-cc-dream-memory-0.37.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.38.0/dsh-cc-dream-memory-0.38.0.tgz
 ```
 
 </details>
