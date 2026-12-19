@@ -36,6 +36,8 @@ test('P0: package.json, locale meta, DETAIL docs, and preview.svg conform to DSH
     assert.ok(dict.meta.title.trim().length > 0);
     assert.equal(typeof dict.meta?.description, 'string');
     assert.ok(dict.meta.description.trim().length > 40);
+    assert.doesNotMatch(dict.meta.description, /内置插件|Built-in plugins/i);
+    assert.match(dict.meta.description, lang === 'zh' ? /插件 → Dream 长期记忆/ : /Plugins → Dream memory/);
     assert.equal(dict.meta?.detail, expectedDetail);
   }
 
@@ -401,7 +403,7 @@ test('Bug A regression: session opened while enabled=false rebuilds and lifts to
   await runtime.drain();
 
   assert.equal(disposedCount, 1, 'enabling memory must lift tools.restrict on sessions opened while disabled');
-  assert.match(runtime.getInjectedText('sess-disabled-boot'), /<system-reminder>/);
+  assert.match(runtime.getInjectedText('sess-disabled-boot'), /<memory-context>/);
 
   dispose();
 });

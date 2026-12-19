@@ -101,7 +101,8 @@ test('undo can retry after an added page has already been removed', async (t) =>
     ['memory_write', { file: 'project_b.md', body: newB, type: 'project', citations: citeB }],
   ]]);
   assert.equal((await dream(env)).ready, true);
-  const switched = await env.runtime.switchDream({ pctx: env.pctx });
+  assert.deepEqual((await env.runtime.switchDream({ pctx: env.pctx })).files, [a.file]);
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, confirm: [a.file] });
   assert.equal(switched.ok, true);
   const original = path.join(switched.backupDir, a.file);
   const held = original + '.held';
@@ -285,7 +286,10 @@ test('a cited rewrite reaches review with its evidence bound to the page revisio
   assert.equal(pending.evidence.length, 1);
   assert.equal(pending.evidence[0].revision, pending.proofs[0].revision);
   assert.equal(pending.evidence[0].role, 'user');
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx })).ok, true);
+  const blocked = await env.runtime.switchDream({ pctx: env.pctx });
+  assert.equal(blocked.error, 'evidence-required');
+  assert.deepEqual(blocked.files, [file]);
+  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, confirm: [file] })).ok, true);
 });
 
 test('a deduplication can remove a source without a quote only while the destination preserves it', async (t) => {

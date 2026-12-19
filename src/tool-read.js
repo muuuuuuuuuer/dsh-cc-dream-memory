@@ -28,7 +28,11 @@ function ageOf(entry) {
 // Keep provenance once, after the decision and text, without changing execute().
 function renderRead(args, value) {
   if (!value?.ok || !value.frontmatter) return renderValue(args, value);
-  const { sourceSession, evidenceSessions, frontmatter, body, pastObservations, ...summary } = value;
+  const { sourceSession, evidenceSessions, frontmatter: meta, body, pastObservations, ...summary } = value;
+  // Wiki content versions include scope rules and are incomparable with the
+  // whole-file hash used for optimistic edits. Expose the actual review result.
+  const { cited_versions, ...frontmatter } = meta;
+  if (cited_versions?.length) summary.wikiNeedsReview = !!value.wikiNeedsReview;
   return renderValue(args, { ...summary, body, frontmatter, pastObservations });
 }
 
@@ -63,14 +67,14 @@ export function createReadTool(runtime, config, rememberVersion) {
           const evidence = await lookupToolEvidence({ ctx: runtime.ctx, pctx: resolved.projectContext, config: runtime.config,
             sessionId: sessionIdOf(exec), text: '', reference: input.file, nearby: input.nearby === true, maxChars: 6000,
             readFlags: () => runtime.readEvidenceFlags?.(resolved.projectContext) });
-          if (!evidence) return { ok: false, error: 'EVIDENCE_UNAVAILABLE', hint: 'Search history and copy a returned file. Never guess event numbers.' };
+          if (!evidence) return { ok: false, error: 'EVIDENCE_UNAVAILABLE', hint: 'This record is unavailable. Use an independent source if known, otherwise report the gap. Never guess event numbers.' };
           const nowIsolated = await sessionIsolated(runtime, resolved.projectContext, exec);
           return nowIsolated ?? { ok: true, evidence };
         }
         // Project store first, then the user store.
         const file = input.file.trim();
-        const { ctx: layer, label, entry } = await locate(runtime, resolved.projectContext, file.endsWith('.md') ? file : file + '.md');
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
+        const { ctx: layer, label, entry } = await locate(runtime, resolved.projectContext, file.endsWith('.md') ? file : file + '.md', allowEntry);
         if (!await allowEntry(entry)) return { ok: false, error: 'SOURCE_WITHDRAWN', message: 'The note has a withdrawn or unavailable source.' };
         rememberVersion(exec, layer, entry.file, memoryHash(entry.raw));
         // v23: one read is one read. The counters share a single best-effort
@@ -89,7 +93,7 @@ export function createReadTool(runtime, config, rememberVersion) {
         const corrected = wikiCorrectionSources(entry.frontmatter.cited, corrections);
         const { files: check, wiki: held, needsReview, modifiedCited } = await layer.store.checkEntrySources(entry.frontmatter, {
           page: entry,
-          sourceRoot: resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot,
+          sourceRoot: resolved.projectContext.paths?.sourceRoot || resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot,
           wikiCorrections: corrections ?? {},
         });
         const sourcesNote = brokenNote(check);
@@ -190,7 +194,7 @@ export function createSearchTool(runtime, config) {
           if (nowIsolated) return nowIsolated;
           return found
             ? { ok: true, query: input.query, history: found.text.replace(/<\/?system-reminder>\n?/gu, '').trim() }
-            : { ok: true, query: input.query, history: '', hint: 'No match in the checked history. Try another term, command or identifier.' };
+            : { ok: true, query: input.query, history: '' };
         } catch (error) {
           return toolError(error);
         }
@@ -200,7 +204,7 @@ export function createSearchTool(runtime, config) {
         const user = await userLayer(runtime, resolved.projectContext);
         const hits = [];
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
-        const sourceRoot = resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot;
+        const sourceRoot = resolved.projectContext.paths?.sourceRoot || resolved.projectContext.paths?.workspaceRoot || resolved.projectContext.paths?.projectRoot;
         for (const [scope, layer] of [['project', resolved.projectContext], ...(user ? [['user', user]] : [])]) {
           const found = await layer.store.search(input.query, {
             aliases: config.recallMode === 'agent' ? 'cross' : true,
@@ -213,7 +217,7 @@ export function createSearchTool(runtime, config) {
         const compact = config.recallMode === 'agent' && !exec?.internal;
         hits.length = Math.min(hits.length, Number.isInteger(input.limit) && input.limit > 0 ? input.limit : compact ? 5 : 20);
         const items = hits.map((hit) => ({
-          file: hit.file,
+          file: hit.scope === 'user' ? 'user/' + hit.file : hit.file,
           ...(user ? { scope: hit.scope } : {}),
           name: hit.name,
           description: hit.description,
@@ -228,7 +232,6 @@ export function createSearchTool(runtime, config) {
           query: input.query,
           count: items.length,
           items,
-          hint: 'Snippets can omit conditions. Read the source for missing context or conflicting claims.',
         };
       } catch (error) {
         return toolError(error);

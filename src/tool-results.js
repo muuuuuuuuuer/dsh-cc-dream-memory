@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { eventText, isInjectedEvent } from './citation.js';
-import { isErrorResult, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
+import { evidenceEvents, isErrorResult, isMemoryToolName, parseToolArguments, toolCallIdOf, toolCommandOf, toolResultExitCode } from './session-events.js';
 import { scanSecrets } from './secrets.js';
 
 const textOf = (value) => (typeof value === 'string' ? value : '');
@@ -22,7 +22,7 @@ function invocationOf(call) {
 export function physicalToolResults(events, { minSeq = 0, createdAt = 0 } = {}) {
   const calls = new Map();
   const results = [];
-  for (const event of events) {
+  for (const event of evidenceEvents(events)) {
     if (!Number.isSafeInteger(event?.seq) || isInjectedEvent(event)) continue;
     if (event.type === 'tool/call') {
       const id = toolCallIdOf(event);

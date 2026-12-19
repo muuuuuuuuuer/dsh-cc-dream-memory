@@ -7,7 +7,7 @@ import { withFileLock } from './lock.js';
 import { pendingDreamTarget, pendingDreams, RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
-import { projectSessions, readSnapshot } from './project-sessions.js';
+import { projectSessions } from './project-sessions.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
 import { diffShadow, shadowPathsOf, switchShadow as commitShadow } from './dream-shadow.js';
 import { writeSwitchMeta } from './store-publication.js';
@@ -48,15 +48,15 @@ export class DreamEngine {
   }
 
   // Apply the pending copy.
-  async switchShadow({ pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
+  async switchShadow({ pctx, reject = [], defer = [], confirm = [], runId = '', batchOnly = false } = {}) {
     if (!pctx?.paths) return { ok: false, error: 'no-project' };
     return withFileLock(pctx.paths.lockFile, async () => {
       await pctx.state?.read?.();
-      return this.#switchShadow({ pctx, reject, defer, confirm, runId });
+      return this.#switchShadow({ pctx, reject, defer, confirm, runId, batchOnly });
     }, { strict: true, reclaimDeadOwner: true });
   }
 
-  async #switchShadow({ pctx, reject, defer, confirm, runId, discardDeferred = false }) {
+  async #switchShadow({ pctx, reject, defer, confirm, runId, batchOnly, discardDeferred = false }) {
     const store = pctx?.store;
     const paths = pctx?.paths;
     const state = pctx?.state;
@@ -67,6 +67,8 @@ export class DreamEngine {
     }
     if (!target) return { ok: false, error: 'no-pending' };
     const { batch: pending, group } = target;
+    const queue = pendingDreams(state.snapshot());
+    const merged = (pending.mergedIds ?? []).map(id => queue.find(item => item.runId === id && item.author));
     const config = this.effectiveConfig;
     const shadowStore = new MemoryStore({ paths: shadowPathsOf(paths, pending.dir), getConfig: () => config });
     const stamp = timestampName(Date.now());
@@ -96,6 +98,16 @@ export class DreamEngine {
       } while (together.size !== previousSize);
       return together;
     };
+    if (batchOnly) {
+      if (!runId || reject.length || defer.length || confirm.length) return { ok: false, error: 'invalid-batch' };
+      const eligible = new Set((pending.proofs ?? []).filter(proof =>
+        ['receipt', 'duplicate', 'anchors'].includes(proof.batchReason) && proof.highImpact === false
+        && !proof.requiresExplicitReview && proof.kind === 'citation' && proof.action !== 'removed')
+        .map(item => item.file));
+      defer = selected.filter(item => !eligible.has(item.file)).map(item => item.file);
+      const held = withLinked(defer);
+      if (selected.every(item => held.has(item.file))) return { ok: false, error: 'no-batch-items' };
+    }
     const rejected = withLinked(reject);
     const deferred = withLinked(defer);
     for (const file of rejected) deferred.delete(file);
@@ -108,7 +120,7 @@ export class DreamEngine {
     const kept = discardDeferred ? others : [...others, ...selected.filter(({ file }) => deferred.has(file))];
     const keptNames = new Set(kept.map(({ file }) => file));
     const remaining = kept.length > 0 ? {
-      ...pending, files: kept, groups: (pending.groups ?? []).filter((item) => item.files.some((file) => keptNames.has(file))),
+      ...pending, files: kept, summary: kept.map(item => item.action + ' ' + item.file).join(', '), groups: (pending.groups ?? []).filter((item) => item.files.some((file) => keptNames.has(file))),
       counts: Object.fromEntries(['added', 'changed', 'removed'].map((action) => [action, kept.filter((item) => item.action === action).length])),
     } : undefined;
     const rejectedFiles = changedFiles.filter((file) => rejected.has(file));
@@ -118,6 +130,7 @@ export class DreamEngine {
       if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
       return { ok: true, discarded: !remaining, decision, rejected: rejectedFiles, deferred: deferredFiles };
     }
+    if (merged.some(item => !item)) return { ok: false, error: 'stale-dream' };
     const confirmed = new Set(confirm);
     const sourced = ({ file, action }) => {
       const proof = proofs.get(file);
@@ -144,9 +157,22 @@ export class DreamEngine {
       }
     }
     const passedFiles = new Set(passed.map((item) => item.file));
-    // A change may quote a shared user note; its citation is checked against the user store.
-    const citesShared = boundEvidence.some((item) => item.source === 'memory' && passedFiles.has(item.file) && isUserLayerFile(item.memoryFile));
-    const userStore = citesShared ? (await this.runtime.userContext?.(pctx))?.store : undefined;
+    // A quote taken from another page is a dependency too: editing that page
+    // before the switch leaves the approved change without the support the
+    // reviewer read it on.
+    const dependencies = [
+      ...(pending.groups ?? []).filter((component) => component.files.some((file) => passedFiles.has(file)))
+        .flatMap((component) => component.dependencies),
+      ...passed.map(({ file }) => proofs.get(file).dependsOn).filter(Boolean),
+      ...(!pending.groups?.length ? pending.analysisFiles ?? [] : []),
+      ...boundEvidence
+        .filter((item) => item.source === 'memory' && passedFiles.has(item.file))
+        .map((item) => item.memoryFile),
+    ];
+    // A change may read or quote a shared user note; conflict and citation checks
+    // must resolve any `user-layer--` dependency against the user store.
+    const usesShared = dependencies.some(isUserLayerFile);
+    const userStore = usesShared ? (await this.runtime.userContext?.(pctx))?.store : undefined;
     const readStore = userStore ? withUserLayer(store, userStore) : store;
     const result = await commitShadow({
       store,
@@ -158,29 +184,23 @@ export class DreamEngine {
       files: passedFiles,
       sourceHashes: new Map(passed.map(({ file }) => [file, proofs.get(file).sourceHash])),
       revisions: new Map(passed.map(({ file }) => [file, proofs.get(file).revision])),
-      // A quote taken from another page is a dependency too: editing that page
-      // before the switch leaves the approved change without the support the
-      // reviewer read it on.
-      dependencies: [
-        ...(pending.groups ?? []).filter((component) => component.files.some((file) => passedFiles.has(file)))
-          .flatMap((component) => component.dependencies),
-        ...passed.map(({ file }) => proofs.get(file).dependsOn).filter(Boolean),
-        ...(!pending.groups?.length ? pending.analysisFiles ?? [] : []),
-        ...boundEvidence
-          .filter((item) => item.source === 'memory' && passedFiles.has(item.file))
-          .map((item) => item.memoryFile),
-      ],
+      dependencies,
       beforePublish: async () => {
         const refs = boundEvidence.filter(({ file, sessionId }) => passedFiles.has(file) && sessionId);
         const noteRefs = boundEvidence.filter(({ file, source }) => passedFiles.has(file) && source === 'memory');
+        if (pending.author || merged.length) {
+          const flags = await this.runtime.readEvidenceFlags(pctx);
+          if ([pending.author, ...(pending.ancestors ?? []), ...(pending.contributors ?? [])].some(id => flags[id]?.isolate || flags[id]?.learn === false)) return [...passedFiles];
+        }
         if (!refs.length && !noteRefs.length) return [];
         const freshFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
         const query = this.runtime.ctx?.get?.('sessionQuery');
         const snapshots = new Map();
         const signal = AbortSignal.timeout(4000);
         const wanted = new Set(refs.map(item => item.sessionId));
-        const { sessions, scopeOf } = refs.length
-          ? await projectSessions({ ctx: this.runtime.ctx, config, pctx, signal, wanted })
+        const delegatedIds = new Set(pending.author ? [pending.author] : pending.contributors ?? []);
+        const { sessions, readEvents } = refs.length
+          ? await projectSessions({ ctx: this.runtime.ctx, config, pctx, signal, wanted, delegatedIds, flags: freshFlags })
           : { sessions: [] };
         const allowed = new Set(sessions.map(item => item.id));
         const invalid = new Set();
@@ -189,7 +209,7 @@ export class DreamEngine {
           const source = await readStore.readEntry(memoryFile).catch(() => null);
           if (!source || !await allowNote(source)) invalid.add(file);
         }
-        for (const { file, sessionId, seq, quote, role } of refs) {
+        for (const { file, sessionId, seq, quote, role, receiptHash } of refs) {
           const flags = freshFlags[sessionId];
           if (flags?.isolate || flags?.learn === false) {
             invalid.add(file);
@@ -199,12 +219,11 @@ export class DreamEngine {
             invalid.add(file);
             continue;
           }
-          if (!snapshots.has(sessionId)) snapshots.set(sessionId, readSnapshot(query, sessionId, signal,
-            cwd => scopeOf(cwd) === scopeOf(pctx.workspaceDir))
+          if (!snapshots.has(sessionId)) snapshots.set(sessionId, readEvents(sessionId)
             .then((events) => new Map((events ?? []).map((event) => [event.seq, event]))).catch(() => new Map()));
           const events = await snapshots.get(sessionId);
           const verified = await checkCitations([{ session_id: sessionId, seq, quote }], { session: () => events, requireToolOrigin: () => true });
-          if (verified.evidence[0]?.role !== role) invalid.add(file);
+          if (verified.evidence[0]?.role !== role || (receiptHash && verified.evidence[0]?.receiptHash !== receiptHash)) invalid.add(file);
         }
         const finalFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
         for (const { file, sessionId } of refs) {
@@ -215,7 +234,7 @@ export class DreamEngine {
       recordSwitch: async ({ backupDir, counts, switchReceipt }) => {
         const publish = async () => {
           await writeSwitchMeta(store, paths, {
-            stamp, backupDir, counts, files: passed, summary: group ? passed.map(({ file }) => file).join(', ') : pending.summary,
+            stamp, backupDir, counts, files: passed, summary: group || passed.length !== allChanges.length ? passed.map(({ file }) => file).join(', ') : pending.summary,
             sessions: [...new Set(boundEvidence.filter(item => passedFiles.has(item.file)).map(item => item.sessionId).filter(Boolean))], runId: pending.runId, confirmedWithoutSource,
             ...(group ? { proposalId: group.id } : {}),
             evidence: evidence.filter((item) => passedFiles.has(item.file)),
@@ -246,6 +265,9 @@ export class DreamEngine {
     }
     // The copy is settled into live memory; the backup under `.dreams/` stays.
     if (!remaining) await removePendingDraft(paths, pending).catch((error) => warn('remove pending draft', error));
+    if (!remaining) for (const source of merged) {
+      await removePendingDraft(paths, source).catch(error => warn('remove merged proposal', error));
+    }
     await pruneDreams(paths);
     return { ok: true, backupDir: result.backupDir, counts: result.counts, rejected: rejectedFiles, deferred: deferredFiles, confirmedWithoutSource };
   }

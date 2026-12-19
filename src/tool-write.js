@@ -4,7 +4,7 @@ import { WIKI_TYPE } from './store-format.js';
 import { checkSources } from './sources.js';
 import { USE_ENVIRONMENTS, USE_KINDS } from './memory-applicability.js';
 import { checkSessionCitations } from './citation.js';
-import { sessionIdOf } from './tool-common.js';
+import { renderValue, sessionIdOf } from './tool-common.js';
 
 const USE_ENV_LIST = { type: 'array', items: { type: 'string', enum: USE_ENVIRONMENTS } };
 const USE_LIST = { type: 'array', items: { type: 'string' } };
@@ -69,8 +69,9 @@ export async function writeAdvisory(store, scope, candidate, config, allowEntry,
 }
 
 export async function citedBy(runtime, exec, citations) {
-  const { evidence, problems } = await checkSessionCitations({ ctx: runtime.ctx, sessionId: sessionIdOf(exec), citations });
+  const { evidence, problems } = await checkSessionCitations({ ctx: runtime.ctx, config: runtime.config, sessionId: sessionIdOf(exec), citations });
   return {
+    evidence,
     userHeld: evidence.some((item) => item.role === 'user'),
     singleUse: evidence.length > 0 && evidence.every(item => item.singleUse === true),
     userQuotes: evidence.filter((item) => item.role === 'user'),
@@ -82,10 +83,19 @@ export async function citedBy(runtime, exec, citations) {
 }
 
 // Learn off: this conversation puts nothing into memory, so a write is refused rather than saved as a withdrawn note.
-export function learningOff(runtime, projectContext, exec) {
+export async function learningOff(runtime, projectContext, exec) {
   const sessionId = sessionIdOf(exec);
-  if (!sessionId || runtime.sessionFlags?.(projectContext, sessionId)?.learn !== false) return null;
+  if (!sessionId || (await runtime.sessionFlags?.(projectContext, sessionId))?.learn !== false) return null;
   return { ok: false, error: 'learn-off', message: 'learning is off for this conversation, so nothing is saved; run `/memory session learn on` first' };
+}
+
+const sharedNotice = 'Stored in global user memory (shared across all projects on this machine)';
+
+export function renderWrite(args, value) {
+  if (!value?.scopeDir) return renderValue(args, value);
+  const { scopeDir, ...receipt } = value;
+  if (receipt.sharedAcrossProjects) receipt.scopeNotice = sharedNotice;
+  return renderValue(args, receipt);
 }
 
 export function scopeNoticeFields(label, target) {
@@ -96,7 +106,7 @@ export function scopeNoticeFields(label, target) {
     sharedAcrossProjects,
     ...(scopeDir ? { scopeDir } : {}),
     ...(sharedAcrossProjects
-      ? { scopeNotice: `Stored in global user memory (shared across all projects on this machine): ${scopeDir}` }
+      ? { scopeNotice: `${sharedNotice}: ${scopeDir}` }
       : {}),
   };
 }
@@ -121,5 +131,32 @@ export function subagentReadonly(runtime, exec) {
     ok: false,
     error: 'subagent-readonly',
     message: 'this subagent session is read-only under the current subagentMemory policy',
+  };
+}
+
+// DSH's session permission policy is separate from the plugin's own learn/isolate
+// switches. A model-facing write must honor a host read-only session even though
+// the memory store lives outside the workspace sandbox.
+export function hostReadOnly(runtime, exec) {
+  if (runtime.isScheduledTurn?.(exec?.agent?.id)) return { ok: false, error: 'scheduled-draft-only' };
+  let readOnly = false;
+  if (typeof runtime?.isHostReadOnly === 'function') {
+    readOnly = runtime.isHostReadOnly(exec?.agent);
+  } else {
+    const session = exec?.agent?.session;
+    const policy = session ? runtime?.ctx?.get?.('sandboxPolicy') : null;
+    if (typeof policy?.resolve === 'function') {
+      try {
+        readOnly = policy.resolve({ session })?.mode === 'read-only';
+      } catch {
+        readOnly = true;
+      }
+    }
+  }
+  if (!readOnly) return null;
+  return {
+    ok: false,
+    error: 'host-read-only',
+    message: 'this host session is read-only; memory writes are disabled until the session permission changes',
   };
 }

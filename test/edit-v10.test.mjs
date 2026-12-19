@@ -211,7 +211,12 @@ test('editing then merging a note keeps all sessions able to withdraw its conten
   const page = await store.readEntry(out.file);
   assert.equal(page.frontmatter.source_session, 'merger');
   assert.deepEqual(page.frontmatter.evidence_sessions.sort(), ['editor', 'evidence', 'original', 'writer']);
-  assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), true);
+  const query = { filterSessions: async () => ['merger', 'original', 'editor', 'writer', 'evidence'].map(id => ({ header: { id } })) };
+  const policyRuntime = {
+    readEvidenceFlags: () => env.runtime.readEvidenceFlags(env.pctx),
+    ctx: { get: (name) => name === 'sessionQuery' ? query : undefined },
+  };
+  assert.equal(await (await memorySourcePolicy(policyRuntime, env.pctx))(page), true);
   await state.setSessionFlag('original', 'learn', false);
-  assert.equal(await (await memorySourcePolicy({}, env.pctx))(page), false);
+  assert.equal(await (await memorySourcePolicy(policyRuntime, env.pctx))(page), false);
 });

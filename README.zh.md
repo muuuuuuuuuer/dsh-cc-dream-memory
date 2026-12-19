@@ -24,6 +24,8 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 启用插件，重启 DSH，打开新会话。需要 DSH 0.2.2-rc.1 或更高版本。Web 命令行需要 Node.js 22 或更高版本。
 
+DSH 0.3 可在「插件 → Dream 长期记忆」调整全局设置。也可以在会话中打开「记忆 → 设置」。
+
 <details>
 <summary>使用 npx、安装旧版或升级前备份</summary>
 
@@ -33,7 +35,7 @@ dsh plugin --profile web add dsh-cc-dream-memory
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.37.0**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.37.1**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
 如需复现上个发布版本，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`，或在桌面版粘贴对应的发布包地址。
 
@@ -71,7 +73,7 @@ Cedar CI 的工作进程关闭前要做什么？给我准确的验收命令和�
 | **Wiki** | 能复用的经验，连同条件和例外 | 这次该走哪一步，怎样判断成功 |
 | **Dream** | 跨会话整理出的修改建议 | 采纳前看差异、来源和仍待确认的问题 |
 
-默认开场提供短目录、置顶事实和自定义项目规则。按需查阅。
+记忆策略放在宿主的系统提示段；短目录、置顶事实、项目规则和历史作为独立的 `memory-context` 运行时上下文，晚到的记忆块不会看起来像覆盖当前用户指令的更高优先级规则。
 
 - **重要事实可以置顶。** 用 `/remember` 返回的文件名运行 `/memory pin <文件名.md>`。每个项目最多置顶三条，每条一行、最多 180 个字符。笔记一改，旧置顶就失效。核对新版后可以重新置顶。
 - **可以追问原始证据。** 比如「上次真的恢复回放了吗，还是工具只告诉了我们恢复命令？」模型可以搜索用户原话和工具回执，再读命中位置前后的记录。历史覆盖不完整时，没搜到仍然可能是未知。
@@ -125,7 +127,11 @@ memory_read({file: "session-id#42", nearby: true})
 
 ## 设置与隐私
 
-笔记默认位于 `$DSH_HOME/cc-memory/`。用户笔记默认跨项目共享。对话和手动 Dream 会将用到的内容送往配置的模型服务。
+笔记默认位于 `$DSH_HOME/cc-memory/`。用户笔记默认跨项目共享。对话与 Dream 起草会将用到的内容送往配置的模型服务。
+
+- **定时起草**默认关闭。在 Dream 页设置周期，或执行 `/memory dream schedule 24`。支持创建会话的本地宿主会为项目保留独立会话，远程项目和兼容模式绑定当前会话。起草可能产生模型用量。用 `/memory dream schedule status` 查看，`/memory dream schedule off` 关闭。采纳始终由人决定。
+- **批量审阅**覆盖同节重复段落和列表项去重、仅刷新已核验的源码指纹、附完整原始回执的补充。短说明与回执并列，说明的含义需人核对。改写原文、删除、用户规则、跨层引用和变更适用范围需要逐项确认。用 `/memory undo` 撤销最近一次采纳。
+- **远程工作区**按宿主 ID 与远程目录单独存放，不加载本机共享笔记。通过 DSH 远程执行宿主校验源码，无法读取时标记未知。开场目录、置顶、规则被宿主关闭时，设置页会标明。
 
 | 配置 | 默认值 | 用途 |
 |---|---|---|
@@ -135,9 +141,10 @@ memory_read({file: "session-id#42", nearby: true})
 | `projectId` | `''` | 手动指定项目标识，留空按项目标记、Git 根目录、工作区顺序识别 |
 | `recallMode` | `agent` | 按需检索。旧 model 自动回落到 agent。off 关闭注入，保留工具 |
 | `userMemory` | `global` | 本机共享个人笔记，设为 `project` 后各项目独立 |
-| `subagentMemory` | `off` | 设为 `shared` 后子代理可读写项目笔记 |
+| `subagentMemory` | `off` | `propose` 只读共享，可提议新建或修改项目笔记。同名提案可在 Dream 页合并。`shared` 允许直接读写项目笔记 |
 | `dreamAnalyzerProvider` | `''` | 与 `dreamAnalyzerModel` 配对指定 Dream 服务 |
 | `dreamAnalyzerModel` | `''` | Dream 使用的模型，留空沿用对话模型 |
+| `dreamSubagentProvider` | `''` | Dream 使用的宿主子代理 provider；留空时使用宿主兼容的 `spawn`，宿主用了别的注册名时再填 |
 
 ## 贡献一个真实案例
 

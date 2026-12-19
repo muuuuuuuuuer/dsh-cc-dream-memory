@@ -1,5 +1,33 @@
 # Changelog — dsh-cc-dream-memory
 
+## Unreleased
+
+- Scheduled Dream skips unchanged inputs, caps model requests including retries, and cools down after repeated failures. Manual runs remain independent.
+- On DSH 0.3.0-rc.4, Dream filters agent-local tools with a scoped registry and checks execution with a guard. Other agents keep their tools.
+- Split local history by project across workspace changes. Search, citations, Dream and publication recheck the original project segments.
+- Pair PTC subcalls with their own receipts and preserve their event numbers. Supplement native search for log-only results within the existing candidate limit.
+- Include disjoint cache reads and writes in Dream token totals when the host omits an aggregate. Keep reported usage on failure and cancellation.
+- Configure recurring drafts in Dream. Reserve a local project session where available, handle late scheduler startup and consume a matching single reminder before normal chat generation.
+- Review delegated saves and version-bound edits with citations. Ask Dream to merge proposals for a single note, then inspect and approve the result.
+- Group review by risk. Batch exact same-section deduplication, checked fingerprint refreshes and complete tool receipts with visible annotations. Protected changes require individual confirmation. Undo follows the latest adoption or correction.
+- Separated remote projects, followed ancestor privacy restrictions and excluded inherited events. Check remote sources via DSH, recover cold workspace projections from history, seed host search with command filters and distinguish partial coverage from sparse hits. Verify hits against original events.
+- Exposed optional context suppression and the Dream subagent provider in settings.
+
+## 0.37.1 (2026-12-14)
+
+- Open global settings under Plugins → Dream memory on DSH 0.3, even without a conversation. Older hosts retain the existing settings tab.
+- Updated both plugin descriptions to show the current settings paths.
+- Keep tool receipts when Dream copies the exact header shown with a result. Ask for corrections if a cited receipt fails verification even when a user quote is valid. Use the same exit status rules for citations and history.
+- Restored the desktop evaluation for on-demand lookup and manual Dream. It defaults to offline replay. The optional live sample limits model requests.
+- Filter generated Wiki directories for the current reader, including Dream and opening page counts. Keep machine-local memory directories out of model-facing save and update receipts.
+- Apply source permissions on direct reads of MEMORY.md. Show the checked Wiki status without internal citation fingerprints. Explain the read-only session setting and when to end a lookup.
+- Honor profile-level session revocations for the current session, status, Dream and command paths. Source checks now fail closed when sessionQuery is unavailable and recurse through Wiki dependencies and shared user notes.
+- Follow DSH working-directory changes instead of keeping the first cached project. Respect a host read-only session for model-facing memory writes.
+- Let Dream read and cite shared user notes in project notes while keeping those notes read-only and blocking user-layer Wiki links/citations. Return `user/` references from memory_search, keep `/remember` origins, and warn about pre-0.33 project directories.
+- Put the stable memory policy in the host system prompt and keep directory, pins, rules and history in a separate `memory-context` runtime block. Remove the old stop/recheck/skip prompt heuristics and the search-result “answer now” hints. The late dynamic block no longer reads as a higher-priority instruction; the policy also survives optional runtime-context suppression.
+- Follow `workspace-root/change` for project history, Dream source selection and persisted session resolution, not only for the live memory-tool cache.
+- Decouple Dream from the hardcoded `spawn` provider: `dreamSubagentProvider` selects a registered provider, and Dream verifies continuable/fresh-context/preset/structured-output capabilities before starting. A missing or incompatible provider is reported as a skip with a reason.
+
 ## 0.37.0 (2026-12-13)
 
 - Search original tool results by command, exit code, failure and time. Read the exact session event and its surrounding context.

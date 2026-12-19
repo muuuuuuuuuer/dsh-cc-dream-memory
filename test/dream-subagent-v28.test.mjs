@@ -263,7 +263,9 @@ test('one short fact supplies the recall description without importing extra cla
     description: 'Mandatory for every team.', citations: [{ session_id: 's1', seq: 3, quote }],
   }] } }));
   const run = await env.runtime.dream({ pctx: env.pctx, agent: env.parent });
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: run.runId })).ok, true);
+  const review = { pctx: env.pctx, runId: run.runId };
+  assert.deepEqual((await env.runtime.switchDream(review)).files, ['feedback_handoff.md']);
+  assert.equal((await env.runtime.switchDream({ ...review, confirm: ['feedback_handoff.md'] })).ok, true);
   const note = await env.pctx.store.readEntry('feedback_handoff.md');
   assert.equal(note.frontmatter.description, note.body);
 });

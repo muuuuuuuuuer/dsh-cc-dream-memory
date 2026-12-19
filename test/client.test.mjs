@@ -204,6 +204,39 @@ function findDefinition(definitions, name) {
   return definitions.find((definition) => definition.name === name);
 }
 
+test('DSH 0.3 bundle settings mount without a session and use the global backend', async () => {
+  const client = await loadClient({ apiBridge: { base: '/api/cc-memory', token: 'local' } });
+  const slots = [];
+  let mountBundle;
+  await client.plugin.apply({
+    slots: {
+      inject(name, mount) {
+        if (name === 'plugins.bundle.config') mountBundle = mount;
+      },
+      register(meta, component) {
+        slots.push({ ...meta, component });
+        return () => slots.pop();
+      },
+    },
+  });
+  assert.equal(typeof mountBundle, 'function', 'subscribe even before the Plugins page opens');
+  const dispose = mountBundle();
+  assert.equal(slots.length, 1);
+  const [bundle] = slots;
+  assert.equal(bundle.name, 'plugins.bundle.config');
+  assert.equal(bundle.key, client.config.id);
+  assert.equal(bundle.component, client.windowObject.__CC_MEMORY_INTERNALS__.GlobalSettingsTabReady);
+  const { memBackend } = bundle.inject({ view: 'page', sessionId: 'unrelated' });
+  await memBackend.globalStatus();
+  await memBackend.toggle({ recallMode: 'off' });
+  const [, [get], [post, options]] = client.fetchCalls;
+  assert.equal(get, '/api/cc-memory/status?view=global');
+  assert.equal(post, '/api/cc-memory/toggle');
+  assert.deepEqual(JSON.parse(options.body), { recallMode: 'off' });
+  dispose();
+  assert.equal(slots.length, 0);
+});
+
 /** Unwrap a rendered node list (renderMarkdown may return one node). */
 function toNodeArray(value) {
   if (Array.isArray(value)) return value;
@@ -331,11 +364,12 @@ test('client: refreshing a stale edit preserves its baseline until the user revi
 });
 
 /** Reach the real Dream tab through its registered view and injected backend. */
-async function dreamTabHarness({ localeActive = 'en', pending = null, dreamRuns } = {}) {
+async function dreamTabHarness({ localeActive = 'en', pending = null, dreamRuns, schedule } = {}) {
   const actions = [];
   const bodies = [];
   const payload = makeStatusPayload({
     config: { enabled: true, autoMemoryEnabled: true },
+    schedule,
     state: { dreamProposals: pending ? [pending] : [], lastDreamMode: 'shadow' },
     dreamRuns: dreamRuns ?? [],
   });
@@ -1157,6 +1191,58 @@ test('Dream review distinguishes a matched quote with unsupported claims from an
   const text = collectText(ui.render().tree);
   assert.match(text, /Source text was found/u);
   assert.match(text, /No checked source/u);
+});
+
+test('client: Dream schedules show interval, create, update and disable through the project endpoint', async () => {
+  for (const [schedule, caption, expected] of [
+    [{ active: false }, 'Enable schedule', '24'],
+    [{ active: true, hours: 12, next: '2026-12-17T00:00:00Z' }, 'Update interval', '12'],
+    [{ active: true, hours: 24, next: '2026-12-17T00:00:00Z' }, 'Disable schedule', 'off'],
+  ]) {
+    const ui = await dreamTabHarness({ schedule });
+    const button = findNode(ui.render().tree, node => node.type === 'button' && collectText(node) === caption);
+    assert.equal(button.props.disabled, false);
+    await button.props.onClick();
+    assert.equal(ui.bodies[0].action, 'schedule');
+    assert.equal(ui.bodies[0].hours, expected);
+  }
+});
+
+test('client: scheduled limits, cooldown and unchanged checks are visible in the Dream tab', async () => {
+  const schedule = { active: true, hours: 1, limits: { requests: 8, timeoutMs: 300000, outputTokens: 8192 },
+    lastResult: 'unchanged' };
+  const ui = await dreamTabHarness({ schedule });
+  const text = collectText(ui.render().tree);
+  assert.match(text, /8 requests.*8192 output tokens.*5 minutes/);
+  assert.match(text, /No model call/);
+  const cooling = await dreamTabHarness({ schedule: { ...schedule, failures: 2, retryAt: Date.now() + 60000 } });
+  assert.match(collectText(cooling.render().tree), /2 similar failures/);
+});
+
+test('client: batch button sends only the reviewed run and leaves the risky edit for inspection', async () => {
+  const pending = { dir: '/tmp/shadow/B', runId: 'run-9',
+    files: [{ file: 'receipt.md', action: 'added' }, { file: 'release.md', action: 'changed' }],
+    proofs: [
+      { file: 'receipt.md', kind: 'citation', highImpact: false, unsupportedClaims: [], batchReason: 'receipt', receiptCount: 1, exitCodes: [7] },
+      { file: 'release.md', kind: 'citation', highImpact: true, unsupportedClaims: [], impactKinds: ['rewrite'] },
+    ] };
+  const ui = await dreamTabHarness({ pending });
+  const button = () => findNode(ui.render().tree, node => node.type === 'button' && collectText(node).startsWith('Accept only'));
+  assert.equal(button().props.disabled, false);
+  assert.match(collectText(ui.render().tree), /Remaining for review \(1\)/u);
+  assert.match(collectText(ui.render().tree), /Verified exit codes: 7/u);
+  const groups = findAll(ui.render().tree, node => node.type === 'details');
+  assert.ok(groups.some(group => group.props.open === false && collectText(group).includes('receipt.md')));
+  assert.ok(groups.some(group => group.props.open === true && collectText(group).includes('release.md')));
+  await button().props.onClick();
+  assert.deepEqual(ui.actions, ['batch']);
+  assert.deepEqual(ui.bodies[0], { action: 'batch', runId: 'run-9', sessionId: 'cost-preview-session' });
+  const main = await dreamTabHarness({ pending });
+  const pass = () => findAll(main.render().tree, node => node.type === 'button' && collectText(node) === 'Pass');
+  assert.equal(pass()[1].props.disabled, true);
+  const preview = findNode(main.render().tree, node => node.type === 'button' && collectText(node).includes('release.md'));
+  await preview.props.onClick();
+  assert.equal(pass()[1].props.disabled, false);
 });
 
 test('client: each change of a dream result is passed or rejected', async () => {

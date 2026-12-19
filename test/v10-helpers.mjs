@@ -125,7 +125,7 @@ export function mountDreamFixture(host, spec, { append = () => {}, restrict = ()
     agent: {
       id: spec.childId,
       session: { append },
-      ctx: { tools: { restrict, register: (definition) => {
+      ctx: { on: host.on, tools: { restrict, register: (definition) => {
         definitions.set(definition.name, definition);
         return () => definitions.delete(definition.name);
       } } },

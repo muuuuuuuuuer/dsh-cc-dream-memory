@@ -25,6 +25,46 @@ export async function resolveDreamPreset(ctx) {
     return DREAM_CHILD_PRESET;
   }
 }
+
+/**
+ * Resolve a host subagent provider for Dream without hard-coding the backend.
+ * The default `spawn` provider is used only when it actually supports the
+ * lifetime and structured-output contract Dream needs. A configured provider
+ * must be present; older hosts without provider discovery keep the legacy
+ * fallback.
+ */
+export function resolveDreamProvider(ctx, configured = '', { needsAgentOptions = false } = {}) {
+  const subagents = ctx?.get?.('subagents');
+  if (typeof subagents?.startActivation !== 'function') return { error: 'subagent-unavailable' };
+  if (typeof subagents.getProvider !== 'function') {
+    return { provider: configured || 'spawn' };
+  }
+  const names = configured ? [configured] : ['spawn'];
+  const reasons = [];
+  for (const name of names) {
+    const provider = subagents.getProvider(name);
+    if (!provider) {
+      reasons.push(`${name}: not registered`);
+      continue;
+    }
+    const missing = [];
+    if (provider.continuable !== true) missing.push('continuable');
+    if (provider.inheritsParentContext !== false) missing.push('fresh context');
+    if (!provider.capabilities?.outputSchema) missing.push('outputSchema');
+    if (!provider.capabilities?.agentPreset) missing.push('agentPreset');
+    if (needsAgentOptions && !provider.capabilities?.agentOptions) missing.push('agentOptions');
+    if (missing.length > 0) {
+      reasons.push(`${name}: missing ${missing.join(', ')}`);
+      continue;
+    }
+    return { provider: name };
+  }
+  return {
+    error: configured ? 'dream-provider-unavailable' : 'subagent-provider-unavailable',
+    detail: reasons.join('; '),
+  };
+}
+
 const RESULT_GRACE_MS = 15_000;
 const DISPOSE_WAIT_MS = 5_000;
 
@@ -183,6 +223,49 @@ export function dreamWorkerTools({ readSession, readNote, noteDelivered, listNot
   ].map((tool) => ({ ...tool, output: textOutput }));
 }
 
+// DSH restrict() masks inherited tools only. A scoped root also filters tools
+// other plugins attach to this very agent, including after agent/created.
+// Keep the live source: structured_output is installed by the host later.
+export function limitAgentTools(tools, names, disposers) {
+  const allowed = new Set(names);
+  if (typeof tools.guard === 'function') {
+    disposers.push(tools.guard(({ name }) => allowed.has(name) ? undefined : 'Tool outside the agent allowlist'));
+  }
+  if (typeof tools.setRoot !== 'function') return;
+  let source;
+  disposers.push(tools.setRoot({
+    register() { throw Error('Register through the scoped tools service'); },
+    include(registry) {
+      source = registry;
+      return () => { source = undefined; };
+    },
+    get: (name, scope) => allowed.has(name) ? source?.get(name, scope) : undefined,
+    getAll: scope => (source?.getAll(scope) ?? []).filter(tool => allowed.has(tool.name)),
+  }));
+}
+
+// A new step and a host-approved retry each admit one model request. Scope
+// both hooks to this child and leave the normal retry policy in control.
+function limitRequests(agent, worker) {
+  const admit = () => {
+    if (worker.budget.used >= worker.budget.requests) {
+      worker.error = Error('schedule-request-limit');
+      throw worker.error;
+    }
+    worker.budget.used++;
+  };
+  worker.disposers.push(agent.ctx.on('agent/pre-step', async ({ agent: caller }, next) => {
+    const decision = await next();
+    if (caller === agent && decision.kind === 'enter') admit();
+    return decision;
+  }));
+  worker.disposers.push(agent.ctx.on('agent/request-error', async ({ agent: caller }, next) => {
+    const action = await next();
+    if (caller === agent && action?.kind === 'retry') admit();
+    return action;
+  }, { prepend: true }));
+}
+
 // Live subagent runs, from the host lifecycle events.
 export class SubagentTracker {
   constructor() {
@@ -247,6 +330,8 @@ export class SubagentTracker {
       }
       agent.session.append('sandbox/mode', { mode: 'workspace-write' });
       worker.disposers.push(tools.restrict({ allow: [] }));
+      limitAgentTools(tools, [...worker.tools.map(tool => tool.name), 'structured_output'], worker.disposers);
+      if (worker.budget) limitRequests(agent, worker);
       for (const definition of worker.tools) worker.disposers.push(tools.register(definition));
       worker.mounted = true;
     } catch (error) {
@@ -311,9 +396,9 @@ function failureOf(result, seen) {
 }
 
 // Start one child and wait for its result.
-export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, graceMs = RESULT_GRACE_MS }) {
+export async function runDreamChild({ subagents, tracker, parent, provider = 'spawn', cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, budget, graceMs = RESULT_GRACE_MS }) {
   const childId = randomUUID();
-  const worker = tools && { tools, disposers: [] };
+  const worker = tools && { tools, budget, disposers: [] };
   tracker.own.add(childId);
   if (worker) tracker.workers.set(childId, worker);
   try {
@@ -324,7 +409,7 @@ export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, t
       signal.throwIfAborted();
       try {
         activation = await subagents.startActivation({
-          provider: 'spawn',
+          provider,
           label: 'Dream',
           name: 'dream-' + childId.slice(0, 8),
           delivery: 'caller',
@@ -357,6 +442,7 @@ export async function runDreamChild({ subagents, tracker, parent, cwd, prompt, t
       const stalled = turnEnded.then(() => later(graceMs,
         { stopReason: 'aborted', output: [], diagnostic: 'the child ended its turn without a result' }));
       const result = await untilAborted(Promise.race([activation.result, stalled]), signal);
+      if (worker?.error) throw worker.error;
       return { childId, result, failure: failureOf(result, tracker.failures.get(childId)) };
     } finally {
       signal.removeEventListener('abort', stop);

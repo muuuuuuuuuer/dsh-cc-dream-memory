@@ -35,8 +35,12 @@ Each project can pin three facts. Choose a current, accessible note with one lin
 | `/memory dream status [runId]` | Show the review queue with proposal IDs and files, recent run status, or one specific run |
 | `/memory dream run [--session <id> \| --memory-only] [--focus "<topic>"] [--wait]` | Review recent conversations, one selected conversation or only saved notes in a private draft |
 | `/memory dream cancel [runId]` | Stop a running Dream run and discard its work |
+| `/memory dream merge <runId>` | Ask Dream to combine same-file agent proposals with the current note. Inspect the resulting draft before confirming it |
+| `/memory dream schedule <hours>` | Set a positive integer interval. Local DSH with session creation reserves a project session. Remote or legacy sessions bind to the caller. Model usage may be billed |
+| `/memory dream schedule status` | Inspect this project's next delivery, request limit, last check and active cooldown |
+| `/memory dream schedule off` | Remove this project's task from DSH |
 
-Dream starts manually. Review the diff in the Dream tab before applying it. A cancelled run can be started again. Use `/memory undo` to restore the last accepted change when versions still match.
+Dream starts manually by default. DSH can also deliver scheduled requests after explicit setup. Review the diff in the Dream tab before applying it. A cancelled run can be started again. Use `/memory undo` to restore the last accepted change when versions still match.
 
 The model has four tools of its own: `memory_save`, `memory_update`, `memory_read`, and `memory_search`.
 

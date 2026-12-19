@@ -16,7 +16,9 @@ import Schema from '@deepseek-ai/schemastery';
 import { DEFAULTS, resolveConfig } from './src/config.js';
 import { MemoryRuntime } from './src/runtime.js';
 import { registerInjection } from './src/inject.js';
+import { registerHistoryHints } from './src/session-cwd.js';
 import { registerTools } from './src/tools.js';
+import { registerSchedule } from './src/dream-schedule.js';
 import { registerCommands } from './src/commands.js';
 import { registerHttpApi } from './src/http.js';
 import { VERSION } from './src/meta.js';
@@ -33,9 +35,10 @@ export const Config = Schema.object({
   recallMode: Schema.union(['agent', 'off', Schema.const('model').hidden()]).default(DEFAULTS.recallMode).description('On-demand memory or tools only.').volatile(),
   userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
   // `own` was removed in 0.35; an old profile that still says it loads as off.
-  subagentMemory: Schema.union(['off', 'shared', Schema.const('own').hidden()]).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
+  subagentMemory: Schema.union(['off', 'propose', 'shared', Schema.const('own').hidden()]).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
   dreamAnalyzerProvider: Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.').volatile(),
   dreamAnalyzerModel: Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.').volatile(),
+  dreamSubagentProvider: Schema.string().default(DEFAULTS.dreamSubagentProvider).description('Optional host subagent provider override for Dream; empty uses the host default spawn provider when compatible.').volatile(),
 });
 
 function warn(scope, error) {
@@ -71,6 +74,7 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
     };
 
     mount('volatile config', () => ctx.on?.('loader/volatile-update', () => { void runtime.config; }));
+    mount('history hints', () => registerHistoryHints(ctx));
     mount('prompt injection', () => registerInjection(ctx, runtime));
     if (config.tools) {
       try {
@@ -80,6 +84,7 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
         warn('memory tools registration', error);
       }
     }
+    mount('Dream schedule', () => registerSchedule(ctx, runtime));
     mount('slash commands', () => registerCommands(ctx, runtime));
     mount('web api', () => registerHttpApi(ctx, runtime));
     try {

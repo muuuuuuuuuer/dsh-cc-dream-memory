@@ -245,10 +245,11 @@ export class ProjectState {
     });
   }
 
-  async takeUserCorrection() {
+  async takeUserCorrection(after = -1) {
     let taken = null;
     await this._mutate((state) => {
       const { lastCorrection } = state;
+      if (lastCorrection && lastCorrection.at <= after) return;
       if (lastCorrection && Date.now() - lastCorrection.at < 24 * 60 * 60 * 1000) taken = lastCorrection;
       state.lastCorrection = null;
     });

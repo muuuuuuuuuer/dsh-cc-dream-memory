@@ -74,6 +74,13 @@ export class DreamState {
           return false;
         });
       }
+      if (switchReceipt && pending.mergedIds?.length) {
+        const inputs = new Set(pending.mergedIds);
+        const merged = state.dreamPending.filter(item => item.author && inputs.has(item.runId));
+        if (merged.length !== inputs.size) throw Error('A proposal changed before the merge was published');
+        state.dreamPending = state.dreamPending.filter(item => !merged.includes(item));
+        for (const item of merged) recordRunDecision(state, item.runId, 'merged');
+      }
       if (switchReceipt) state.dreamSwitchReceipt = switchReceipt;
       state.lastDreamDecision = { runId, decision, at: Date.now() };
       const appliedSome = pending.appliedSome || decision === 'applied' || decision === 'partially-applied';

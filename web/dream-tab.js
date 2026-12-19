@@ -20,7 +20,7 @@ export function DreamTab(props) {
   const state = status.state;
   const config = status.config;
   const proposals = state.dreamProposals ?? [];
-  const pending = proposals.find(({ runId }) => runId === proposalId) ?? proposals[0] ?? null;
+  const pending = proposals.find(({ runId }) => runId === proposalId) ?? proposals.find(item => item.merged) ?? proposals[0] ?? null;
   const idle = busy === '';
   const canRun = !readOnly && config.enabled && config.autoMemoryEnabled && !pending;
   // A background run reports its own progress; /status only carries a log.
@@ -80,8 +80,9 @@ export function DreamTab(props) {
     };
   }, [status, readOnly, backend]);
 
-  const startDream = async () => {
-    const started = await run('start', () => backend.dream('start', { focus, noSessions: memoryOnly }), {
+  const startDream = async (mergeId = '') => {
+    const merge = typeof mergeId === 'string' && mergeId;
+    const started = await run('start', () => merge ? backend.dream('merge', { runId: merge }) : backend.dream('start', { focus, noSessions: memoryOnly }), {
       check: (result) => (result && result.ok === false ? result.error || 'failed' : ''),
       refresh: false,
     });
@@ -150,8 +151,8 @@ export function DreamTab(props) {
         : confirmedFiles.filter((name) => !together.has(name)) });
     }
   };
-  const switchTo = (rejectAll = false) =>
-    run('switch', () => backend.dream('switch', rejectAll
+  const switchTo = (rejectAll = false, batchOnly = false) =>
+    run('switch', () => backend.dream(batchOnly ? 'batch' : 'switch', batchOnly ? { runId: pending.runId } : rejectAll
       ? { runId: pending?.runId, reject: pending.files.map((item) => item.file) }
       : { runId: pending?.runId, reject: rejectedFiles, defer: deferredFiles,
         confirm: confirmedFiles }), {
@@ -227,15 +228,11 @@ export function DreamTab(props) {
 
   const pendingFiles = pending ? [...pending.files.filter((item) => item.file !== 'MEMORY.md'),
     { file: 'MEMORY.md', action: 'index' }] : [];
-  // Wiki page changes read as their own group above the notes.
-  const isWikiFile = (file) => /^wiki_/.test(file);
-  const wikiOps = pendingFiles.filter((item) => isWikiFile(item.file));
-  const noteOps = pendingFiles.filter((item) => !isWikiFile(item.file));
-  const orderedOps = wikiOps.length === 0 ? noteOps : [
-    { header: 'wiki', file: 'header:wiki', count: wikiOps.length },
-    ...wikiOps,
-    ...(noteOps.length > 0 ? [{ header: 'notes', file: 'header:notes', count: noteOps.length }] : []),
-    ...noteOps,
+  const quickFiles = new Set(pending?.quick?.map(item => item.file));
+  const sections = [
+    ['quick', pendingFiles.filter(item => quickFiles.has(item.file))],
+    ['protected', pendingFiles.filter(item => blockedFiles.includes(item.file))],
+    ['ordinary', pendingFiles.filter(item => !quickFiles.has(item.file) && !blockedFiles.includes(item.file))],
   ];
   const wikiSizeLine = pending && pending.wiki && (pending.wiki.pages[0] > 0 || pending.wiki.pages[1] > 0)
     ? h('p', { className: 'ccm-help', key: 'wikisize', style: { margin: 0, padding: '0 16px 8px' } }, t('tidy.wikiSize', {
@@ -297,91 +294,109 @@ export function DreamTab(props) {
           h('select', { className: 'ccm-input', value: pending.runId, disabled: !idle,
             onChange: (event) => setProposalId(event.target.value) },
           proposals.map((proposal) => h('option', { key: proposal.runId, value: proposal.runId },
-            proposal.files.map(({ file }) => file).join(', ') + (proposal.overlaps.length
+            (proposal.merged ? t('tidy.merged') + ' · ' : proposal.author ? proposal.author + ' · ' : '') + proposal.files.map(({ file }) => file).join(', ') + (proposal.overlaps.length
               ? ` · ${t('tidy.proposalAlternative')} ${proposal.runId.slice(-9)}` : ''))))) : null,
+        pending.author ? h('button', { type: 'button', className: 'ccm-btn',
+          disabled: !idle || readOnly || running || proposals.some(item => !item.author) || !config.autoMemoryEnabled,
+          onClick: () => startDream(pending.runId) }, t('tidy.mergeProposals')) : null,
         pending.overlaps?.length ? h('p', { className: 'ccm-help' }, t('tidy.proposalOverlap')) : null,
         pending.summary ? h('p', { className: 'ccm-plan-summary' }, String(pending.summary).slice(0, 400)) : null,
-        wikiOps.length === 0 ? wikiSizeLine : null,
-        orderedOps.map((item) => {
-          if (item.header) {
-            return h('div', { key: item.file },
-              h('div', { className: 'ccm-domain' }, t('tidy.group.' + item.header), ' · ', String(item.count)),
-              item.header === 'wiki' ? wikiSizeLine : null);
-          }
-          const kind = item.action === 'added' ? 'create' : item.action === 'removed' ? 'delete' : item.action === 'index' ? 'index' : 'update';
-          const expanded = preview?.runId === pending.runId && preview.file === item.file;
-          const detail = expanded ? preview.result : null;
-          const decision = decisionOf(item.file);
-          const isRejected = decision === 'rejected';
-          const isUnsupported = unsupportedFiles.includes(item.file);
-          const isHighImpact = highImpactFiles.includes(item.file);
-          const unsourced = blockedFiles.includes(item.file);
-          const impactKinds = Array.isArray(pending.impactKinds?.[item.file]) ? pending.impactKinds[item.file] : [];
-          const matchedSource = pending.matchedSources?.includes(item.file);
-          // An unsourced change can only be passed after its diff was read.
-          const canPass = !unsourced || canConfirm(item.file);
-          const linked = kind === 'index' ? '' : linkOf(item.file);
-          const rejectedBefore = Array.isArray(pending.rejectedBefore?.[item.file]) ? pending.rejectedBefore[item.file] : [];
-          return h(
-            'div',
-            { key: item.file, className: 'ccm-op' + (isRejected ? ' is-refused' : decision === 'deferred' ? ' is-muted' : '') },
-            h(
-              'div',
-              { className: 'ccm-op-row' },
-              h(
-                'button',
-                { type: 'button', className: 'ccm-op-toggle', 'aria-expanded': expanded, onClick: () => openDiff(item.file) },
-                h('span', { className: 'ccm-chev' + (expanded ? ' is-open' : '') }, icon('chevron', 13)),
-                h('span', { className: 'ccm-opkind', 'data-kind': kind }, t('tidy.op.' + kind)),
-                h('span', { className: 'ccm-op-file' }, item.file),
-                ...impactKinds.map((imp) => h('span', { key: imp, className: 'ccm-pill ccm-pill-warn' }, t('tidy.impact.' + imp))),
-                linked ? h('span', { className: 'ccm-op-delta' }, t('tidy.linked', { file: linked })) : null,
-              ),
-              // The index follows the pages that pass; it is not decided on its own.
-              kind === 'index'
-                ? null
-                : h(
-                    'div',
-                    { className: 'ccm-seg', role: 'group', 'aria-label': item.file },
-                    h('button', { type: 'button', 'aria-pressed': decision === 'passed' ? 'true' : 'false', disabled: !idle || readOnly || !canPass, title: canPass ? undefined : t('tidy.readDiffFirst'), onClick: () => decision !== 'passed' && decide(item.file, true) }, icon('check', 12), t(isUnsupported ? 'tidy.passUnsourced' : 'tidy.pass')),
-                    h('button', { type: 'button', 'aria-pressed': isRejected ? 'true' : 'false', disabled: !idle || readOnly, onClick: () => !isRejected && decide(item.file, false) }, icon('close', 12), t('tidy.reject')),
+        pending.quick?.length ? h('div', { className: 'ccm-notes' },
+          h('p', { className: 'ccm-help' }, t('tidy.batchSummary', {
+            receipts: pending.quick.reduce((n, item) => n + (item.receiptCount || 0), 0),
+            anchors: pending.quick.filter(item => item.batchReason === 'anchors').length,
+            duplicates: pending.quick.filter(item => item.batchReason === 'duplicate').length,
+            deferred: pending.files.length - pending.quick.length,
+          })),
+          ...pending.quick.map(item => h('div', { className: 'ccm-note', key: item.file },
+            h('code', null, item.file), ' · ', item.batchReason === 'duplicate'
+              ? t('tidy.duplicateRemoved', { n: item.removedParagraphs ?? 1 })
+              : item.batchReason === 'anchors' ? t('tidy.anchors', { files: item.anchors.join(', ') })
+              : t('tidy.receiptCodes', { codes: item.exitCodes.join(', ') }),
+            item.annotation ? h('p', { className: 'ccm-note-warn' }, t('tidy.annotation'), ' ', item.annotation) : null,
+            ...item.receiptLines.map((line, index) => h('pre', { key: index, className: 'ccm-pre' }, line)))),
+          h('button', { type: 'button', className: 'ccm-btn ccm-btn-primary',
+            disabled: !idle || readOnly || rejectedFiles.length > 0 || confirmedFiles.length > 0,
+            onClick: () => switchTo(false, true) }, t('tidy.batchApply', { n: pending.quick.length }))) : null,
+        wikiSizeLine,
+        ...sections.filter(([, items]) => items.length).map(([risk, items]) =>
+          h('details', { key: pending.runId + risk, open: risk !== 'quick', className: 'ccm-review-section' },
+            h('summary', { className: 'ccm-domain' }, t('tidy.risk.' + risk), ' · ', String(items.length)),
+            ...items.map(item => {
+              const kind = item.action === 'added' ? 'create' : item.action === 'removed' ? 'delete' : item.action === 'index' ? 'index' : 'update';
+              const expanded = preview?.runId === pending.runId && preview.file === item.file;
+              const detail = expanded ? preview.result : null;
+              const decision = decisionOf(item.file);
+              const isRejected = decision === 'rejected';
+              const isUnsupported = unsupportedFiles.includes(item.file);
+              const isHighImpact = highImpactFiles.includes(item.file);
+              const unsourced = blockedFiles.includes(item.file);
+              const impactKinds = Array.isArray(pending.impactKinds?.[item.file]) ? pending.impactKinds[item.file] : [];
+              const matchedSource = pending.matchedSources?.includes(item.file);
+              // An unsourced change can only be passed after its diff was read.
+              const canPass = !unsourced || canConfirm(item.file);
+              const linked = kind === 'index' ? '' : linkOf(item.file);
+              const rejectedBefore = Array.isArray(pending.rejectedBefore?.[item.file]) ? pending.rejectedBefore[item.file] : [];
+              return h(
+                'div',
+                { key: item.file, className: 'ccm-op' + (isRejected ? ' is-refused' : decision === 'deferred' ? ' is-muted' : '') },
+                h(
+                  'div',
+                  { className: 'ccm-op-row' },
+                  h(
+                    'button',
+                    { type: 'button', className: 'ccm-op-toggle', 'aria-expanded': expanded, onClick: () => openDiff(item.file) },
+                    h('span', { className: 'ccm-chev' + (expanded ? ' is-open' : '') }, icon('chevron', 13)),
+                    h('span', { className: 'ccm-opkind', 'data-kind': kind }, t('tidy.op.' + kind)),
+                    h('span', { className: 'ccm-op-file' }, item.file),
+                    ...impactKinds.map((imp) => h('span', { key: imp, className: 'ccm-pill ccm-pill-warn' }, t('tidy.impact.' + imp))),
+                    linked ? h('span', { className: 'ccm-op-delta' }, t('tidy.linked', { file: linked })) : null,
                   ),
-            ),
-            pending.rationales?.[item.file] ? h('div', { className: 'ccm-op-note' },
-              h('div', { className: 'ccm-diff-label' }, t('tidy.nextTime')),
-              h('div', null, pending.rationales[item.file])) : null,
-            isUnsupported && kind !== 'index'
-              ? h('p', { className: 'ccm-note-error ccm-op-note' }, t(matchedSource
-                ? (decision === 'passed' ? 'tidy.sourcePartialConfirmed' : 'tidy.sourcePartial')
-                : (decision === 'passed' ? 'tidy.sourceConfirmed' : 'tidy.sourceMissing')))
-              : isHighImpact && kind !== 'index'
-                ? h('p', { className: 'ccm-note-warn ccm-op-note' }, t(decision === 'passed' ? 'tidy.highImpactConfirmed' : 'tidy.highImpactWait'))
-                : null,
-            rejectedBefore.length > 0
-              ? h('div', { className: 'ccm-op-note' },
-                h('div', { className: 'ccm-diff-label' }, t('tidy.rejectedBefore')),
-                ...rejectedBefore.map((line, index) => h('div', { key: index, className: 'ccm-help' }, line)))
-              : null,
-            expanded ? (detail && !detail.failed
-              ? h('div', { className: 'ccm-diff-wide' },
-                h('div', { className: 'ccm-diff' },
-                  ...['before', 'after'].map((side) => h('div', { key: side },
-                    h('div', { className: 'ccm-diff-label' }, t('tidy.' + side)),
-                    h('pre', { className: 'ccm-pre' }, detail[side]
-                      ? detail[side].split(/\r?\n/u).map((line, index) => {
-                        const changed = (side === 'before' ? detail.removedLines : detail.addedLines)?.some((item) => item.line === index + 1);
-                        return h('span', { key: index, className: changed ? (side === 'before' ? 'ccm-pre-removed' : 'ccm-pre-after') : undefined }, line, '\n');
-                      })
-                      : t('tidy.emptyFile'))))),
-                Array.isArray(detail.evidence) && detail.evidence.length > 0
-                  ? h('div', { className: 'ccm-evidence' },
-                    h('div', { className: 'ccm-diff-label' }, t('tidy.evidenceTitle')),
-                    ...dreamEvidenceRows(detail.evidence, t))
-                    : null)
-              : h('p', { className: 'ccm-card-text', role: 'status' }, t(detail ? 'tidy.diffError' : 'tidy.diffLoading')))
-              : null,
-          );
-        }),
+                  // The index follows the pages that pass; it is not decided on its own.
+                  kind === 'index'
+                    ? null
+                    : h(
+                        'div',
+                        { className: 'ccm-seg', role: 'group', 'aria-label': item.file },
+                        h('button', { type: 'button', 'aria-pressed': decision === 'passed' ? 'true' : 'false', disabled: !idle || readOnly || !canPass, title: canPass ? undefined : t('tidy.readDiffFirst'), onClick: () => decision !== 'passed' && decide(item.file, true) }, icon('check', 12), t(isUnsupported ? 'tidy.passUnsourced' : 'tidy.pass')),
+                        h('button', { type: 'button', 'aria-pressed': isRejected ? 'true' : 'false', disabled: !idle || readOnly, onClick: () => !isRejected && decide(item.file, false) }, icon('close', 12), t('tidy.reject')),
+                      ),
+                ),
+                pending.rationales?.[item.file] ? h('div', { className: 'ccm-op-note' },
+                  h('div', { className: 'ccm-diff-label' }, t('tidy.nextTime')),
+                  h('div', null, pending.rationales[item.file])) : null,
+                isUnsupported && kind !== 'index'
+                  ? h('p', { className: 'ccm-note-error ccm-op-note' }, t(matchedSource
+                    ? (decision === 'passed' ? 'tidy.sourcePartialConfirmed' : 'tidy.sourcePartial')
+                    : (decision === 'passed' ? 'tidy.sourceConfirmed' : 'tidy.sourceMissing')))
+                  : isHighImpact && kind !== 'index'
+                    ? h('p', { className: 'ccm-note-warn ccm-op-note' }, t(decision === 'passed' ? 'tidy.highImpactConfirmed' : 'tidy.highImpactWait'))
+                    : null,
+                rejectedBefore.length > 0
+                  ? h('div', { className: 'ccm-op-note' },
+                    h('div', { className: 'ccm-diff-label' }, t('tidy.rejectedBefore')),
+                    ...rejectedBefore.map((line, index) => h('div', { key: index, className: 'ccm-help' }, line)))
+                  : null,
+                expanded ? (detail && !detail.failed
+                  ? h('div', { className: 'ccm-diff-wide' },
+                    h('div', { className: 'ccm-diff' },
+                      ...['before', 'after'].map((side) => h('div', { key: side },
+                        h('div', { className: 'ccm-diff-label' }, t('tidy.' + side)),
+                        h('pre', { className: 'ccm-pre' }, detail[side]
+                          ? detail[side].split(/\r?\n/u).map((line, index) => {
+                            const changed = (side === 'before' ? detail.removedLines : detail.addedLines)?.some((item) => item.line === index + 1);
+                            return h('span', { key: index, className: changed ? (side === 'before' ? 'ccm-pre-removed' : 'ccm-pre-after') : undefined }, line, '\n');
+                          })
+                          : t('tidy.emptyFile'))))),
+                    Array.isArray(detail.evidence) && detail.evidence.length > 0
+                      ? h('div', { className: 'ccm-evidence' },
+                        h('div', { className: 'ccm-diff-label' }, t('tidy.evidenceTitle')),
+                        ...dreamEvidenceRows(detail.evidence, t))
+                        : null)
+                  : h('p', { className: 'ccm-card-text', role: 'status' }, t(detail ? 'tidy.diffError' : 'tidy.diffLoading')))
+                  : null,
+              );
+            }))),
         h('div', { className: 'ccm-notes' }, h('div', { className: 'ccm-note' }, t('tidy.rejectHint'))),
         h(
           'div',
@@ -465,5 +480,30 @@ export function DreamTab(props) {
       )
     : null;
 
-  return h(React.Fragment, null, runCard, resultCard, pending ? null : hero, historyCard);
+  const schedule = status.schedule;
+  const [hours, setHours] = React.useState(null);
+  const updateSchedule = value => run('schedule', () => backend.dream('schedule', { hours: value }), {
+    check: result => result?.error || '', success: t('notice.toggled'),
+  });
+  const interval = hours ?? String(schedule?.hours || 24);
+  const scheduleCard = schedule ? h('section', { className: 'ccm-card' },
+    h('div', { className: 'ccm-card-head' },
+      h('span', { className: 'ccm-card-title' }, t('tidy.schedule')),
+      h('span', { className: 'ccm-card-sub' }, schedule.error ? t('tidy.scheduleError')
+        : schedule.active ? t('tidy.scheduleNext', { hours: schedule.hours, next: formatTime(Date.parse(schedule.next)) }) : t('tidy.scheduleOff'))),
+    h('p', { className: 'ccm-card-text' }, t('tidy.scheduleHint')),
+    schedule.limits ? h('p', { className: 'ccm-card-sub' }, t('tidy.scheduleLimits', {
+      requests: schedule.limits.requests, tokens: schedule.limits.outputTokens, minutes: schedule.limits.timeoutMs / 60000,
+    })) : null,
+    schedule.retryAt ? h('p', { className: 'ccm-card-text' }, t('tidy.scheduleCooling', {
+      count: schedule.failures, time: formatTime(schedule.retryAt),
+    })) : schedule.lastResult === 'unchanged' ? h('p', { className: 'ccm-card-text' }, t('tidy.scheduleUnchanged')) : null,
+    h('div', { className: 'ccm-foot' },
+      h('label', null, t('tidy.hours'), ' ', h('input', { className: 'ccm-input', type: 'number', min: 1, step: 1,
+        value: interval, style: { width: '6em' }, disabled: !idle || readOnly, onChange: event => setHours(event.target.value) })),
+      h('button', { className: 'ccm-btn', type: 'button', disabled: !idle || readOnly || !!schedule.error || !config.autoMemoryEnabled
+        || !/^[1-9]\d*$/u.test(interval), onClick: () => updateSchedule(interval) }, t(schedule.active ? 'tidy.periodSave' : 'tidy.periodStart')),
+      schedule.active || schedule.hours ? h('button', { className: 'ccm-btn', type: 'button', disabled: !idle || readOnly,
+        onClick: () => updateSchedule('off') }, t('tidy.periodStop')) : null)) : null;
+  return h(React.Fragment, null, runCard, resultCard, pending ? null : hero, scheduleCard, historyCard);
 }

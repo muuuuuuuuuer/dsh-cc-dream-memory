@@ -153,7 +153,7 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
     const file = textOf(args.file);
     if (file === '') return 'ERROR: file is required';
     try {
-      const entry = await shadowStore.readEntry(file, 'project');
+      const entry = await shadowStore.readEntry(file, 'project', { allowEntry: allowNote });
       if (!await allowNote(entry)) return 'ERROR: the note has a withdrawn or unavailable source';
       const version = memoryHash(entry.raw);
       if (scanSecrets(entry.body).matches.length > 0) return 'ERROR: note contains a sensitive passage';
@@ -262,7 +262,7 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
       // Recall and the index pick a note by its description; a blank one is never chosen.
       if (!wiki && !previous && !shortFact && !description) return `ERROR: ${file}: a new note needs a description; say when to open it in the index`;
       const requestedSources = normalizeSources(args.sources);
-      const projectRoot = liveStore?.paths?.workspaceRoot || liveStore?.paths?.projectRoot;
+      const projectRoot = liveStore?.paths?.sourceRoot || liveStore?.paths?.workspaceRoot || liveStore?.paths?.projectRoot;
       const knownSources = previous?.frontmatter.sources ?? [];
       const newSources = (requestedSources ?? []).filter((anchor) => !knownSources.includes(anchor));
       const broken = (await checkSources(projectRoot, newSources)).broken;
@@ -277,7 +277,7 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
         sources: knownSources.filter((anchor) => !(requestedSources ?? []).includes(anchor)),
       };
       const sourceVersions = await captureSourceVersions(projectRoot, sources, keptBaseline);
-      const evidenceSessions = [];
+      const evidenceSessions = [...(args.proposalSources ?? [])];
       for (const item of valid.filter(({ verified }) => verified)) {
         if (item.sessionId) evidenceSessions.push(item.sessionId);
         if (item.source === 'memory' && item.memoryFile) {

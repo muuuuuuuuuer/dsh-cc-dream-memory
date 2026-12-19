@@ -1,4 +1,6 @@
 // The one provenance check: does a quoted text exist where a citation says?
+import { memoryHash } from './memory-version.js';
+import { ownEvents } from './session-cwd.js';
 import { normalizeForMatch } from './memory-body.js';
 function splitEvidenceClauses(text) {
   return String(text ?? '').split(/[\r\n。！？；!?;]+|\.(?=\s|$)|[,，]\s*(?=(?:and\s+)?(?:staging|prod(?:uction)?|preprod|development|dev|qa)\b|预发布|生产环境|测试环境|开发环境)/iu)
@@ -170,9 +172,10 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
   const events = await session(sessionId);
   if (!events) return { problem: `session ${sessionId} was not offered` };
   const hold = (event) => {
-    const exitCode = event.type === 'tool/result' ? toolResultExitCode(event) : undefined;
     const linkedCall = linkedToolCall(event, events);
     const toolCommand = commandOf(linkedCall);
+    const exitCode = event.type === 'tool/result'
+      ? toolResultExitCode(event, { commandTool: toolCommand && linkedCall?.data?.name }) : undefined;
     // The files an edit tool changed: its result often names them only in part, or not at all.
     const editedFiles = linkedCall ? editedPaths(linkedCall.data?.name, parseToolArguments(linkedCall)) : [];
     const toolName = toolOrigin(event, events).trim();
@@ -186,7 +189,9 @@ export async function checkCitation(citation, { session, note, resolveNote, requ
       ...(toolName ? { toolName } : {}),
       ...(toolCommand ? { toolCommand } : {}),
       ...(editedFiles.length ? { editedFiles } : {}),
-      ...(observedOutput ? { observedOutput } : {}),
+      ...(observedOutput ? { observedOutput, receiptHash: memoryHash(JSON.stringify([
+        linkedCall?.data?.name, linkedCall?.data?.arguments, toolCallIdOf(event), rawEventText, exitCode,
+      ])) } : {}),
       ...(Number.isSafeInteger(event.time) ? { eventTime: event.time } : {}) } };
   };
   if (given || requireSeq) {
@@ -222,7 +227,7 @@ export async function checkCitations(raw, source) {
 }
 
 // Citations of a main-session write: the quote must be in the calling session.
-export async function checkSessionCitations({ ctx, sessionId, citations }) {
+export async function checkSessionCitations({ ctx, sessionId, citations, config }) {
   if (!Array.isArray(citations) || citations.length === 0) return { evidence: [], problems: [] };
   const own = (citation) => ({ quote: citation?.quote, seq: citation?.seq, session_id: sessionId });
   const sessionQuery = ctx && typeof ctx.get === 'function' ? ctx.get('sessionQuery') : undefined;
@@ -233,7 +238,7 @@ export async function checkSessionCitations({ ctx, sessionId, citations }) {
   else {
     try {
       const snapshot = await sessionQuery.readSession(sessionId);
-      events = new Map((Array.isArray(snapshot?.events) ? snapshot.events : [])
+      events = new Map(ownEvents(snapshot, { config }).events
         .filter((event) => Number.isSafeInteger(event?.seq)).map((event) => [event.seq, event]));
     } catch (error) {
       failure = `session ${sessionId} could not be read: ${error?.message ?? error}`;

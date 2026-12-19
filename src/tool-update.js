@@ -1,3 +1,4 @@
+import { proposeNote } from './agent-proposal.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, withProcedureObservations } from './memory-body.js';
 import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName } from './store-format.js';
@@ -11,13 +12,13 @@ import { composeCorrection, replacePassage, splitMemoryBody } from './write-revi
 import { memoryHash } from './memory-version.js';
 import { warn } from './log.js';
 import {
-  OUTPUT_SCHEMA, autoMemoryOn, autoMemoryDisabled, argsOf, toolError, renderValue,
+  OUTPUT_SCHEMA, autoMemoryOn, autoMemoryDisabled, argsOf, toolError,
   projectFor, sessionIsolated, locate,
 } from './tool-common.js';
 import {
   durationError, DURATION, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory,
   citedBy, learningOff, scopeNoticeFields,
-  withSourceWarnings, sourcesSchema, subagentReadonly,
+  withSourceWarnings, sourcesSchema, subagentReadonly, hostReadOnly, renderWrite,
 } from './tool-write.js';
 
 // `memory_read` answers with `currentBody()`, so the text a caller edits has no `## History` section.
@@ -60,12 +61,20 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
       },
       required: ['file'],
     },
-    output: { schema: OUTPUT_SCHEMA, render: renderValue },
+    output: { schema: OUTPUT_SCHEMA, render: renderWrite },
     async execute(args, exec) {
       const input = { ...argsOf(args) };
       if (!autoMemoryOn(config)) return autoMemoryDisabled(config);
-      const blocked = subagentReadonly(runtime, exec);
+      // A proposed edit must name the version the child reviewed. Never let
+      // delegated deletes, renames or lifecycle operations reach a live writer.
+      const proposing = runtime.canPropose?.(exec?.agent);
+      const proposalEdit = proposing && typeof input.expectedHash === 'string' && input.expectedHash
+        && typeof input.content === 'string' && !input.delete && !input.name && !input.superseded_by
+        && !input.recheckSources && (!exec.sessionId || exec.sessionId === exec.agent.id);
+      const blocked = proposalEdit ? null : subagentReadonly(runtime, exec);
       if (blocked) return blocked;
+      const hostBlocked = hostReadOnly(runtime, exec);
+      if (hostBlocked) return hostBlocked;
       if (typeof input.file !== 'string' || input.file.trim() === '') {
         return { ok: false, error: 'INVALID_NAME', message: 'file must be a memory file name' };
       }
@@ -73,12 +82,12 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
-      const learnOff = learningOff(runtime, resolved.projectContext, exec);
+      const learnOff = await learningOff(runtime, resolved.projectContext, exec);
       if (learnOff) return learnOff;
       const invalid = durationError(input.duration);
       if (invalid) return invalid;
       let projectContext = resolved.projectContext;
-      const projectRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
+      const projectRoot = projectContext.paths?.sourceRoot || projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       let scope = 'project';
       let label = 'project';
       const source = sourceOf(exec, 'memory_update');
@@ -94,6 +103,9 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         if (!existing) return { ok: false, error: 'NOT_FOUND', message: `memory file not found: ${input.file}` };
         const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
         if (!await allowEntry(existing)) return { ok: false, error: 'SOURCE_WITHDRAWN', message: 'The note has a withdrawn or unavailable source.' };
+        if (proposing && (label !== 'project' || !['project', 'reference'].includes(existing.frontmatter.type))) {
+          return { ok: false, error: 'proposal-project-only' };
+        }
         if (label === 'user' && Array.isArray(requestedSources) && requestedSources.length > 0) {
           return {
             ok: false,
@@ -109,6 +121,8 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         const currentHash = memoryHash(existing.raw);
         const seenHash = readsFor(exec).get(readHashKey(exec, projectContext, existing.file));
         const wantedHash = typeof input.expectedHash === 'string' && input.expectedHash !== '' ? input.expectedHash : seenHash;
+        if (proposing && !seenHash) return { ok: false, error: 'READ_REQUIRED' };
+        if (proposing && wantedHash !== seenHash) return { ok: false, error: 'STALE' };
         if (!wantedHash && input.delete !== true && (typeof input.content === 'string')) {
           return { ok: false, error: 'READ_REQUIRED', message: 'Read this memory before replacing its body.' };
         }
@@ -205,6 +219,11 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
           normalizeName(input.name) !== '' &&
           normalizeName(input.name) !== normalizeName(existing?.frontmatter?.name);
         let sourceVersions = await captureSourceVersions(projectRoot, sources, existing.frontmatter);
+        if (proposing) {
+          return await proposeNote(runtime, projectContext, exec.agent, {
+            type: existing.frontmatter.type, content: writeContent, description, sources, sourceVersions, use: input.use, lifecycle,
+          }, { existing, evidence: cited.evidence, advisory });
+        }
         if (input.recheckSources === true) {
           // The model says it verified the note against the files: record what they are now.
           // Checked before any write, so a missing source leaves the note untouched.

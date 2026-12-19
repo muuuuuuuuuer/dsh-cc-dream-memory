@@ -1,15 +1,16 @@
+import { proposeNote } from './agent-proposal.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { statusHidingMessage, statusHidingPage } from './memory-body.js';
 import { normalizeType } from './store-format.js';
 import { captureSourceVersions, dropUnresolvedSources, normalizeSources } from './sources.js';
 import {
-  OUTPUT_SCHEMA, autoMemoryOn, autoMemoryDisabled, argsOf, toolError, renderValue,
+  OUTPUT_SCHEMA, autoMemoryOn, autoMemoryDisabled, argsOf, toolError,
   projectFor, userLayer, sessionIsolated,
 } from './tool-common.js';
 import {
   durationError, DURATION, USE_SCHEMA, CITATIONS_SCHEMA, sourceOf, writeAdvisory, citedBy,
   learningOff, scopeNoticeFields,
-  withSourceWarnings, sourcesSchema, subagentReadonly,
+  withSourceWarnings, sourcesSchema, subagentReadonly, hostReadOnly, renderWrite,
 } from './tool-write.js';
 
 export function createSaveTool(runtime, config) {
@@ -35,12 +36,16 @@ export function createSaveTool(runtime, config) {
       },
       required: ['name', 'content'],
     },
-    output: { schema: OUTPUT_SCHEMA, render: renderValue },
+    output: { schema: OUTPUT_SCHEMA, render: renderWrite },
     async execute(args, exec) {
       const input = argsOf(args);
       if (!autoMemoryOn(config)) return autoMemoryDisabled(config);
-      const blocked = subagentReadonly(runtime, exec);
+      const proposing = runtime.canPropose?.(exec?.agent);
+      if (proposing && exec.sessionId && exec.sessionId !== exec.agent.id) return { ok: false, error: 'session-mismatch' };
+      const blocked = proposing ? null : subagentReadonly(runtime, exec);
       if (blocked) return blocked;
+      const hostBlocked = hostReadOnly(runtime, exec);
+      if (hostBlocked) return hostBlocked;
       if (typeof input.name !== 'string' || input.name.trim() === '') {
         return { ok: false, error: 'INVALID_NAME', message: 'name must be a non-empty string' };
       }
@@ -51,12 +56,12 @@ export function createSaveTool(runtime, config) {
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
-      const learnOff = learningOff(runtime, resolved.projectContext, exec);
+      const learnOff = await learningOff(runtime, resolved.projectContext, exec);
       if (learnOff) return learnOff;
       const invalid = durationError(input.duration);
       if (invalid) return invalid;
       let projectContext = resolved.projectContext;
-      const sourceRoot = projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
+      const sourceRoot = projectContext.paths?.sourceRoot || projectContext.paths?.workspaceRoot || projectContext.paths?.projectRoot || '';
       const projectRoot = projectContext.paths?.projectRoot ?? '';
       // The project this save runs in, recorded on a note that goes to the shared layer.
       const originRoot = projectContext.paths?.canonicalRoot ?? projectRoot;
@@ -64,7 +69,7 @@ export function createSaveTool(runtime, config) {
       let label = 'project';
       let type;
       try {
-        type = normalizeType(input.type);
+        type = normalizeType(input.type, proposing ? 'project' : undefined);
       } catch (error) {
         return toolError(error);
       }
@@ -80,6 +85,7 @@ export function createSaveTool(runtime, config) {
         // Type user notes belong to the person, not the project: they go to the shared layer.
         // A note anchored to repo files (`sources`) is project-specific by definition, so it stays here.
         let keptInProject = false;
+        if (proposing && !['project', 'reference'].includes(type)) return { ok: false, written: false, error: 'proposal-project-only' };
         if (type === 'user') {
           if ((normalizeSources(input.sources) ?? []).length > 0) {
             keptInProject = true;
@@ -94,8 +100,8 @@ export function createSaveTool(runtime, config) {
         const cited = await citedBy(runtime, exec, input.citations);
         if (cited.fields.citationProblems?.length) return { ok: false, written: false, error: 'INVALID_CITATION', ...cited.fields };
         // A near-duplicate is reported, not refused: the model decides whether to merge.
-        const allowEntry = await memorySourcePolicy(runtime, resolved.projectContext);
-        const advisory = await writeAdvisory(projectContext.store, scope, candidate, config, allowEntry);
+        const advisory = await writeAdvisory(projectContext.store, scope, candidate, config,
+          await memorySourcePolicy(runtime, resolved.projectContext));
         const historical = cited.singleUse || input.duration === 'historical' && cited.userHeld;
         const writeContent = input.content;
         const hiding = input.historical === true || input.duration === 'historical' ? statusHidingPage(undefined, 'historical') : '';
@@ -103,6 +109,11 @@ export function createSaveTool(runtime, config) {
         // The user's own words make this the current value; an old value the user asked to keep is historical.
         const lifecycle = historical ? { status: 'historical' } : cited.userHeld ? {} : undefined;
         const sourceVersions = await captureSourceVersions(sourceRoot, sources);
+        if (proposing) {
+          return await proposeNote(runtime, projectContext, exec.agent, {
+            ...candidate, sources, sourceVersions, use: input.use, lifecycle,
+          }, { evidence: cited.evidence, advisory });
+        }
         const result = await projectContext.store.saveEntry({
           scope,
           name: input.name,

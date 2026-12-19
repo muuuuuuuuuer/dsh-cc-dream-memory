@@ -255,7 +255,7 @@ test('enabled:false: no memory text is injected, enabled:true injects the index 
   assert.equal(enabledCalls[0].name, 'cc-memory');
   assert.equal(enabledCalls[0].required, false);
   const injected = String(enabledCalls[0].text?.() ?? '');
-  assert.match(injected, /<system-reminder>/, 'enabled:true must inject the system reminder block');
+  assert.match(injected, /<memory-context>/, 'enabled:true must inject the memory context block');
   assert.match(injected, /MEMORY.md is partial/, 'enabled:true must inject the memory header');
   if (typeof disposeEnabled === 'function') disposeEnabled();
 });

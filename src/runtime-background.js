@@ -69,11 +69,11 @@ export class BackgroundTasks {
   }
 
   // Apply the pending copy, except the files named in `reject`.
-  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '' } = {}) {
+  async switchDream({ agent, pctx, reject = [], defer = [], confirm = [], runId = '', batchOnly = false } = {}) {
     const projectContext = pctx ?? (agent ? await this.runtime.forAgent(agent) : undefined);
     if (!projectContext) return { ok: false, error: 'no-project' };
     try {
-      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, reject, defer, confirm, runId });
+      const result = await this.#dreamEngine.switchShadow({ pctx: projectContext, reject, defer, confirm, runId, batchOnly });
       if ((result.ok && result.counts) || result.partial) await this.runtime.invalidateMemory(projectContext, 'dream-switch');
       return result;
     } catch (error) {

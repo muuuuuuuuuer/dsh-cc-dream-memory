@@ -1,4 +1,5 @@
 import { writeJsonAtomic } from './atomic-file.js';
+import { untilAborted } from './async-io.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -63,13 +64,17 @@ export async function listRunManifests(paths, limit = 20) {
   }
   dirs.sort().reverse();
   const out = [];
-  for (const name of dirs.slice(0, Math.max(1, limit))) {
+  // IDs end in random bytes. Include every run in the cutoff second, then
+  // use the manifest's millisecond timestamp, even across rapid manual runs.
+  const count = Math.max(1, limit);
+  for (const name of dirs) {
+    if (out.length >= count && name.slice(0, 19) !== out.at(-1).runId.slice(0, 19)) break;
     const dir = path.join(paths.dreamsDir, name);
     const manifest = await readRunManifest(dir);
     if (!manifest) continue;
     out.push({ dir, runId: manifest.runId || name, manifest });
   }
-  return out;
+  return out.sort((a, b) => b.manifest.startedAt - a.manifest.startedAt).slice(0, count);
 }
 
 export function shapeManifest(base = {}) {
@@ -133,6 +138,7 @@ export function summarizeRun(manifest, { running = false, outcome } = {}) {
     skipReason: manifest.skipReason,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,
     usage: manifest.usage,
+    ...(manifest.budget ? { budget: manifest.budget } : {}),
     errors: manifest.errors ?? [],
   };
 }
@@ -160,12 +166,33 @@ export async function listSwitches(paths) {
 
 export function totalTokensOf(usage) {
   if (!usage || typeof usage !== 'object') return null;
-  const total = Number(usage.totalTokens);
-  if (Number.isFinite(total) && total >= 0) return total;
-  const input = Number(usage.inputTokens);
-  const output = Number(usage.outputTokens);
-  if (Number.isFinite(input) && Number.isFinite(output) && input >= 0 && output >= 0) return input + output;
-  return null;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (count(usage.totalTokens)) return usage.totalTokens;
+  // DSH's cache buckets are disjoint from uncached input. Reasoning is
+  // included in output, so adding reasoningTokens would double count it.
+  const parts = [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens ?? 0, usage.cacheWriteTokens ?? 0];
+  return parts.every(count) ? parts.reduce((sum, n) => sum + n, 0) : null;
+}
+
+// A failed or cancelled attempt can have a final usage chunk without an
+// assembled message. Count one report per attempt, never the inherited prefix.
+export async function readDreamUsage(ctx, childId) {
+  try {
+    const child = await untilAborted(ctx.get('sessionQuery')?.readSession?.(childId), AbortSignal.timeout(1500));
+    if (!child?.events || (child.session?.id && child.session.id !== childId)) return {};
+    let totalTokens;
+    for (const { type, data } of child.events.slice(child.inheritedEventCount ?? 0)) {
+      if (type !== 'assistant/message' && type !== 'assistant/attempt') continue;
+      const report = data.usage ?? data.message?.usage
+        ?? data.stream?.findLast(row => row.type === 'chunk' && row.chunk?.type === 'usage')?.chunk.usage;
+      const n = totalTokensOf(report);
+      if (n !== null) totalTokens = (totalTokens ?? 0) + n;
+    }
+    return totalTokens === undefined ? {} : { totalTokens };
+  } catch {
+    // Missing accounting must not replace a failure or hold up plugin disposal.
+    return {};
+  }
 }
 
 export function pendingDreams(snapshot) {
@@ -181,7 +208,15 @@ export function pendingDreamTarget(snapshot, id = '') {
   return null;
 }
 
-export function pendingProposalViews(snapshot) {
+// A pending draft can outlive the consent for its evidence. Apply the same
+// rule to the receipt preview and to the expanded diff, including the index.
+export function withdrawnDraft(batch, file, flags) {
+  const sources = [batch.author, ...(batch.ancestors ?? []), ...(batch.contributors ?? []),
+    ...(batch.evidence ?? []).filter(item => !file || item.file === file).map(item => item.sessionId)];
+  return sources.some(id => id && (!flags || flags[id]?.isolate || flags[id]?.learn === false));
+}
+
+export function pendingProposalViews(snapshot, flags) {
   const queue = pendingDreams(snapshot);
   const proposals = queue.flatMap((batch) => batch.groups?.length
     ? batch.groups.map((group) => ({ batch, group })) : [{ batch, group: null }]);
@@ -197,19 +232,23 @@ export function pendingProposalViews(snapshot) {
   return proposals.map(({ batch, group }) => {
     const files = group ? batch.files.filter(({ file }) => group.files.includes(file)) : batch.files ?? [];
     const names = new Set(files.map(({ file }) => file));
+    const hidden = new Set([...names].filter(file => withdrawnDraft(batch, file, flags)));
     const counts = { added: 0, changed: 0, removed: 0 };
     for (const { action } of files) if (Object.hasOwn(counts, action)) counts[action] += 1;
     const overlaps = [...new Set([...names].flatMap((file) => (targets.get(file.toLowerCase()) ?? [])
       .filter((item) => item.batch !== batch).map((item) => item.group?.id ?? item.batch.runId)))];
     return {
       runId: group?.id ?? batch.runId, parentRunId: batch.runId, createdAt: batch.createdAt, dir: batch.dir,
-      summary: batch.summary, files, counts, wiki: batch.wiki, overlaps,
+      ...(batch.author ? { author: batch.author } : {}),
+      ...(batch.mergedIds?.length ? { merged: true } : {}),
+      summary: hidden.size ? '' : batch.summary, files, counts, wiki: batch.wiki, overlaps,
       ...(proposals.length === 1 && batch.usage ? { usage: batch.usage } : {}),
-      proofs: batch.proofs?.filter(({ file }) => names.has(file)),
-      evidence: batch.evidence?.filter(({ file, verified }) => names.has(file) && verified).map(({ file }) => ({ file, verified: true })),
+      proofs: batch.proofs?.filter(({ file }) => names.has(file)).map(proof => hidden.has(proof.file)
+        ? { file: proof.file, kind: 'missing', highImpact: true } : proof),
+      evidence: batch.evidence?.filter(({ file, verified }) => names.has(file) && !hidden.has(file) && verified).map(({ file }) => ({ file, verified: true })),
       links: Object.fromEntries(Object.entries(batch.links ?? {}).filter(([from, to]) => names.has(from) && names.has(to))),
       rejectedBefore: Object.fromEntries(Object.entries(batch.rejectedBefore ?? {}).filter(([file]) => names.has(file))),
-      rationales: Object.fromEntries(Object.entries(batch.rationales ?? {}).filter(([file]) => names.has(file))),
+      rationales: Object.fromEntries(Object.entries(batch.rationales ?? {}).filter(([file]) => names.has(file) && !hidden.has(file))),
     };
   });
 }

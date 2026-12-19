@@ -40,6 +40,16 @@ test('citation extracts lossless observedOutput and formats single-line Observed
   assert.equal(summarizeToolOutput('Authorization: Bearer sk-1234567890abcdef1234567890abcdef12345678'), '');
 });
 
+test('Dream keeps the same implicit success as the session reader for completed shell commands only', async () => {
+  for (const [name, code] of [['pwsh', 0], ['custom', undefined]]) {
+    const quote = 'release check ok';
+    const events = new Map([[1, mkCall(1, 'c1', 'make check', name)],
+      [2, { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'c1', content: quote } } }]]);
+    const { evidence } = await checkCitation({ session_id: 's1', seq: 2, quote }, { session: () => events });
+    assert.equal(evidence.exitCode, code);
+  }
+});
+
 test('mergeObservedEvidence stays inside currentBody, precedes History, and strips cleanly for claim checks', () => {
   const body = 'Staging sync uses full vacuum when bloat is high.\n\n## History\n- Superseded: old rule';
   const merged = mergeObservedEvidence(body, [

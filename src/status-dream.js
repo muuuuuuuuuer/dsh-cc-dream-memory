@@ -1,4 +1,5 @@
-import { listSwitches } from './dream-run.js';
+import { configureSchedule, scheduleStatus } from './dream-schedule.js';
+import { listSwitches, pendingDreamTarget, withdrawnDraft } from './dream-run.js';
 function bodyLineChanges(before, after) {
   const lines = value => String(value ?? '').replace(/\r\n?/g, '\n').split('\n');
   const oldLines = lines(before);
@@ -14,7 +15,6 @@ function bodyLineChanges(before, after) {
   };
   return { addedLines: unmatched(newLines, oldLines), removedLines: unmatched(oldLines, newLines) };
 }
-import { pendingDreamTarget } from './dream-run.js';
 import { shadowPathsOf } from './dream-shadow.js';
 import { mergeIndexText } from './store-publication.js';
 import { MemoryStore } from './store.js';
@@ -52,6 +52,10 @@ export function createDreamService(rt) {
     await pctx.state.read?.();
     if (!pendingDreamTarget(pctx.state.snapshot(), runId)) {
       throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
+    }
+    const scope = file === 'MEMORY.md' ? undefined : file;
+    if (withdrawnDraft(pending, scope, null) && withdrawnDraft(pending, scope, await rt.readEvidenceFlags?.(pctx))) {
+      throw coded('source-withdrawn', 'A source for this draft is no longer available.');
     }
     return {
       before,
@@ -101,6 +105,14 @@ export function createDreamService(rt) {
     };
     const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
     switch (action) {
+      case 'schedule': {
+        if (typeof options.hours !== 'string' || !options.hours) throw coded('invalid-kind', 'Supply an hourly interval or off.');
+        await configureSchedule(rt, pctx, agent, options.hours);
+        return { ok: true, result: { ok: true, schedule: await scheduleStatus(rt, pctx) } };
+      }
+      case 'merge':
+        if (!runId) throw coded('invalid-id', 'Select a proposal to merge.');
+        return launched(await rt.startDream(pctx, { agent, sessionId: options.sessionId, mergeId: runId, noSessions: true }));
       case 'start':
       case 'run': {
         const started = await rt.startDream(pctx, launch);
@@ -111,17 +123,19 @@ export function createDreamService(rt) {
         return { ok: true, result: lossless(await rt.dreamRun(pctx, runId)) };
       case 'cancel':
         return { ok: true, result: lossless(await rt.cancelDreamRun(pctx, runId)) };
+      case 'batch':
       case 'switch': {
         const files = (value) => (Array.isArray(value) ? value.filter((file) => typeof file === 'string') : []);
         const reject = files(options.reject);
-        const result = await rt.switchDream({ pctx, agent, reject, defer: files(options.defer), confirm: files(options.confirm), runId });
+        const result = await rt.switchDream({ pctx, agent, batchOnly: action === 'batch', reject, defer: files(options.defer), confirm: files(options.confirm), runId });
         return { ok: true, result: lossless(result) };
       }
       case 'discard':
         return { ok: true, result: lossless(await rt.discardDream({ pctx, agent, runId })) };
       case 'undo': {
-        // The user's own latest correction comes back first; Dream's batch is the next undo.
-        const correction = await pctx.state?.takeUserCorrection?.();
+        // A correction made before the latest adoption must not swallow that undo.
+        const latest = (await listSwitches(pctx.paths)).find(item => !item.undone);
+        const correction = await pctx.state?.takeUserCorrection?.(latest?.appliedAt ?? -1);
         if (correction) {
           const restored = [];
           for (const { file, hash } of correction.files) {

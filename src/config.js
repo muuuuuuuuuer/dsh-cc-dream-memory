@@ -1,5 +1,9 @@
 export const RECALL_MODES = Object.freeze(['agent', 'off']);
 
+// Only the host's recurring task receives these limits. Manual runs retain
+// the host's existing controls and cancellation semantics.
+export const SCHEDULE_LIMITS = Object.freeze({ requests: 8, outputTokens: 8192, timeoutMs: 300_000 });
+
 // The settings a profile can set.
 export const DEFAULTS = Object.freeze({
   enabled: true,
@@ -13,6 +17,8 @@ export const DEFAULTS = Object.freeze({
   subagentMemory: 'off',
   dreamAnalyzerProvider: '',
   dreamAnalyzerModel: '',
+  // Empty means use the host's default `spawn` provider when it supports Dream.
+  dreamSubagentProvider: '',
 });
 
 // Internal tuning.
@@ -114,9 +120,10 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
     recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, RECALL_MODES),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
-    subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'shared']),
+    subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'propose', 'shared']),
     dreamAnalyzerProvider: model ? provider : '',
     dreamAnalyzerModel: provider ? model : '',
+    dreamSubagentProvider: text(input.dreamSubagentProvider, DEFAULTS.dreamSubagentProvider).trim().slice(0, 200),
 
     evalMode: evalRun !== null || tune.evalMode === true,
     indexMaxLines: integer(tune.indexMaxLines, TUNING.indexMaxLines, { min: 1, max: 100_000 }),

@@ -7,12 +7,13 @@ import { wikiLinks, wikiSourceVersion } from './wiki-citations.js';
 import { parseSourceVersions } from './sources.js';
 import { scanSecrets, SECRET_DETECTED, secretScanDecision, secretScanMode, secretWarnings } from './secrets.js';
 import {
-  CASE_INSENSITIVE_FS, WIKI_TYPE, isMemoryNoteFile, memoryError, isMissing, byteLength, countLines,
+  CASE_INSENSITIVE_FS, WIKI_TYPE, WIKI_INDEX_FILE, isWikiFile, isMemoryNoteFile, memoryError, isMissing, byteLength, countLines,
   cleanInline, normalizeDescription, normalizeName, noteTypeOf, provenanceOf, sourcesOf,
   sourceVersionsOf, wikiFieldsOf, stripExtension, normalizeScope, WIKI_CATEGORY_MAX,
   CONFLICT_HASH_CHARS, CONFLICT_ATTEMPTS, slugify, normalizeSource,
 } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
+import { indexLine, referencedFile, wikiIndexBody } from './store-index.js';
 import { createHash } from 'node:crypto';
 import { warn } from './log.js';
 
@@ -84,7 +85,7 @@ export class NoteRepository {
     return wikiSourceVersion(body, data);
   }
 
-  async listEntries(scope = 'project', { currentOnly = false } = {}) {
+  async listEntries(scope = 'project', { currentOnly = false, wikiOnly = false } = {}) {
     await this.backend.recoverBeforeRead();
     normalizeScope(scope);
     const dir = this.backend.scopeDir();
@@ -105,7 +106,7 @@ export class NoteRepository {
     for (const name of this._metaCache.keys()) {
       if (!present.has(name)) this._metaCache.delete(name);
     }
-    return mapNoteFiles(noteNames, name => this.loadMeta(name, path.join(dir, name), currentOnly));
+    return mapNoteFiles(wikiOnly ? noteNames.filter(isWikiFile) : noteNames, name => this.loadMeta(name, path.join(dir, name), currentOnly));
   }
 
   _entryMeta(file, parsed, raw) {
@@ -141,13 +142,41 @@ export class NoteRepository {
     };
   }
 
-  async readEntry(file, scope = 'project') {
+  // The generated directory carries no source IDs of its own. Build its
+  // reader-specific view from permitted pages, including category headings.
+  async visibleWikiPages(allowEntry, entries) {
+    const pages = (entries ?? await this.listEntries('project', { wikiOnly: true })).filter(meta => isWikiFile(meta.file) && isCurrentPage(meta));
+    return mapNoteFiles(pages, async page => await allowEntry(page) ? page : undefined);
+  }
+
+  // A direct read of MEMORY.md must honor the same withdrawals as the opening.
+  // Rebuild links from current metadata. Raw lines may contain old titles.
+  async visibleDirectory(raw, allowEntry) {
+    const entries = await this.listEntries();
+    const lines = raw.split(/\r?\n/u).map(referencedFile).filter(Boolean);
+    const listed = new Set(lines);
+    const pages = entries.filter(meta => isCurrentPage(meta) && (listed.has(meta.file) || isWikiFile(meta.file)));
+    const visible = await mapNoteFiles(pages, async meta => await allowEntry(meta) ? meta : undefined);
+    const byName = new Map(visible.map(meta => [meta.file, indexLine(meta)]));
+    const count = visible.filter(meta => isWikiFile(meta.file)).length;
+    if (count) byName.set(WIKI_INDEX_FILE, `- [Wiki index](${WIKI_INDEX_FILE}) — ${count} pages by topic`);
+    return lines.map(file => byName.get(file)).filter(Boolean).join('\n');
+  }
+
+  async readEntry(file, scope = 'project', { allowEntry } = {}) {
     await this.backend.recoverBeforeRead();
     const normalized = normalizeScope(scope);
     const { name, target } = await this.backend.canonicalTarget(file, normalized);
     await this.backend.assertReadableFile(target, name);
-    const raw = await this.backend.readContent(target);
+    let raw = await this.backend.readContent(target);
     if (raw === undefined) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
+    if (allowEntry && name.toLowerCase() === this.backend.indexName().toLowerCase()) {
+      raw = await this.visibleDirectory(raw, allowEntry);
+    } else if (allowEntry && name.toLowerCase() === WIKI_INDEX_FILE) {
+      const pages = await this.visibleWikiPages(allowEntry);
+      if (!pages.length) throw memoryError('NOT_FOUND', `memory file not found: ${name}`);
+      raw = stringifyFrontmatter(parseFrontmatter(raw).data, wikiIndexBody(pages));
+    }
     const parsed = parseFrontmatter(raw);
     const meta = this._entryMeta(name, parsed, raw);
     return {

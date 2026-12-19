@@ -195,6 +195,52 @@ test('a citation whose quote is in a user event is recorded with its role', asyn
   assert.deepEqual(env.pending().origins, { 'project_release.md': ['s1'] });
 });
 
+test('Dream keeps both receipts when the model copies the tool details shown before the output', async t => {
+  const request = '青岬预检，核对这两次运行的回执。';
+  const fail = '青岬预检失败：索引过期 IDX-413';
+  const pass = '青岬预检通过，回执 VQ-852';
+  const run = (seq, command, output, code) => [
+    { seq: seq - 1, type: 'tool/call', data: { callId: String(seq), name: 'cape_check', arguments: { command } } },
+    { seq, type: 'tool/result', data: { message: { toolCallId: String(seq), content: output + '\n[exit code: ' + code + ']' } } },
+  ];
+  const env = await setup(t, { s1: [event(38, 'user/message', request),
+    ...run(41, 'cape verify --delta', fail, 7), ...run(43, 'cape verify --refresh', pass, 0)] });
+  const failed = '{"command":"cape verify --delta","exitCode":7,"failed":true} ' + fail;
+  const passed = '{"command":"cape verify --refresh","exitCode":0,"failed":false} ' + pass;
+  env.child(async invoke => {
+    const page = await invoke('dream_read_session', { session_id: 's1' });
+    assert.ok(page.includes(failed) && page.includes(passed));
+    const citations = [cite(38, request), cite(41, failed), cite(43, passed)];
+    assert.match(await submit(invoke, [note({ body: '青岬预检记录', citations })]), /^WROTE/u);
+  });
+  assert.equal((await env.run()).ready, true);
+  assert.deepEqual(env.pending().evidence.map(e => [e.seq, e.quote, e.exitCode]), [
+    [38, request, undefined], [41, fail, 7], [43, pass, 0],
+  ]);
+  assert.ok((await env.runtime.switchDream({ pctx: env.pctx, confirm: ['project_release.md'] })).ok);
+  const { body } = await env.pctx.store.readEntry('project_release.md');
+  assert.match(body, /\[exit 7\].*cape verify --delta.*IDX-413/u);
+  assert.match(body, /\[exit 0\].*cape verify --refresh.*VQ-852/u);
+});
+
+test('a valid user quote cannot hide bad tool evidence in the same Dream change', async t => {
+  const output = 'Build check failed';
+  const env = await setup(t, { s1: [event(0, 'user/message', USER),
+    { seq: 1, type: 'tool/call', data: { callId: 'a', name: 'bash', arguments: { command: 'make' } } },
+    { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'a', content: output + '\n[exit code: 7]' } } }] });
+  env.child(async invoke => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    const prefix = '{"command":"make","exitCode":7,"failed":true} ';
+    for (const quote of [prefix, prefix + 'Never printed', prefix.replace('7', '0') + output, prefix.replace('make', 'other') + output]) {
+      const bad = note({ citations: [cite(0, USER), cite(2, quote)] });
+      assert.match(await submit(invoke, [bad], { done: false }), /^ERROR: no change/u);
+      assert.deepEqual(JSON.parse(await invoke('dream_list_notes', {})).items, []);
+    }
+    assert.match(await submit(invoke, [note({ citations: [cite(2, output)] })]), /^WROTE/u);
+  });
+  assert.ok((await env.run()).ready);
+});
+
 test('a quote that is not in the cited event rejects the whole call with one message', async (t) => {
   const env = await setup(t);
   const replies = [];

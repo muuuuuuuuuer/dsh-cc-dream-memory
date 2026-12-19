@@ -145,7 +145,7 @@ test('session mode freezes the first snapshot; memory writes do not change it', 
   await waitFor(() => /alpha/.test(agentText(agent)));
 
   const frozen = agentText(agent);
-  assert.match(frozen, /<system-reminder>/, 'the first snapshot is injected');
+  assert.match(frozen, /<memory-context>/, 'the first snapshot is injected');
   assert.match(frozen, /pinned rules and project agreements/);
   assert.doesNotMatch(frozen, /beta/, 'beta must not be present before it is saved');
 
@@ -223,9 +223,9 @@ test('subagentMemory:off skips delegated sessions; shared injects them', async (
   const included = await harness(t, { configOverrides: { subagentMemory: 'shared' } });
   const childIncluded = included.host.addAgent(makeAgent('child-included', { header: parentSessionHeader }));
   const originIncluded = included.host.addAgent(makeAgent('origin-included', { header: subagentOriginHeader }));
-  await waitFor(() => /<system-reminder>/.test(agentText(childIncluded)) && /<system-reminder>/.test(agentText(originIncluded)));
-  assert.match(agentText(childIncluded), /<system-reminder>/, 'shared injects child sessions');
-  assert.match(agentText(originIncluded), /<system-reminder>/, 'shared injects origin:subagent sessions');
+  await waitFor(() => /<memory-context>/.test(agentText(childIncluded)) && /<memory-context>/.test(agentText(originIncluded)));
+  assert.match(agentText(childIncluded), /<memory-context>/, 'shared injects child sessions');
+  assert.match(agentText(originIncluded), /<memory-context>/, 'shared injects origin:subagent sessions');
 });
 
 test('a delegated session gets no auto recall when subagentMemory is off', async (t) => {
@@ -253,9 +253,9 @@ test('a delegated session gets no auto recall when subagentMemory is off', async
 test('the first turn states that memory exists', async (t) => {
   const h = await harness(t);
   const agent = await addReadyAgent(h.host, makeAgent('instructions-agent'));
-  await waitFor(() => /<system-reminder>/.test(agentText(agent)));
+  await waitFor(() => /<memory-context>/.test(agentText(agent)));
   const text = agentText(agent);
   assert.match(text, /MEMORY.md is partial/);
-  assert.match(text, /memory_save for durable facts/);
+  assert.match(text, /memory_save for durable verified facts/);
   assert.match(text, /memory_update for corrections/);
 });

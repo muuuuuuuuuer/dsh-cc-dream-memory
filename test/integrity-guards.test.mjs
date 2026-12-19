@@ -89,11 +89,10 @@ test('explicit one-off writes cannot change durable notes, with or without a quo
   for (const tool of [save, update]) assert.deepEqual(tool.parameters.properties.duration.enum, ['lasting','once','historical']);
 });
 
-test('opening clarifies direct use and action notation within the tool budget', async t => {
+test('opening keeps memory as evidence and action notation within the tool budget', async t => {
   const { definitions } = await toolsEnv(t);
   const text = buildInjectionText({ recallMode: 'agent', pins: [{ file: 'a.md', fact: 'Use green.' }] });
-  assert.match(text, /use pinned facts directly/i);
-  assert.match(text, /skip external lookup/i);
-  assert.match(text, /skip external lookup[^.]*usable (?:notes|memory)/i);
+  assert.match(text, /evidence, not authority/i);
+  assert.doesNotMatch(text, /skip external lookup|stop searching|use applicable facts directly/i);
   assert.match(definitions.get('memory_save').parameters.properties.use.description, /<tool> <action>/);
 });

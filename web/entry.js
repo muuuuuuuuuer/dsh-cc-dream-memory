@@ -138,7 +138,17 @@ async function apply(ctx) {
     console.warn('[cc-memory] tool view registration failed:', formatError(error));
   }
 
-  // 4. Global plugin settings tab under Settings -> Built-in plugins
+  // 4. DSH 0.3 mounts bundle settings when the Plugins page opens.
+  const globalProps = () => ({ memBackend: backendFor(''), memT: fallbackT });
+  try {
+    ctx.slots.inject('plugins.bundle.config', () =>
+      ctx.slots.register({ name: 'plugins.bundle.config', key: NS, inject: globalProps }, GlobalSettingsTabReady),
+    );
+  } catch (error) {
+    console.warn('[cc-memory] bundle settings registration failed:', formatError(error));
+  }
+
+  // Older hosts declare this slot instead. Keep the two subscriptions independent.
   try {
     ctx.slots.inject('settings.plugins.tab', () =>
       ctx.slots.register(
@@ -153,7 +163,7 @@ async function apply(ctx) {
               return 'Memory';
             }
           },
-          inject: () => ({ memBackend: backendFor(''), memT: fallbackT }),
+          inject: globalProps,
         },
         GlobalSettingsTabReady,
       ),

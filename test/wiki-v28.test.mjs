@@ -520,7 +520,9 @@ test('Windows Dream uses canonical names for a Wiki change and its cited note', 
   const result = await env.run();
   assert.equal(result.ready, true, result.error ?? reply);
   assert.match(reply, /^WROTE wiki_release[.]md/u);
-  assert.ok((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId })).ok);
+  const review = { pctx: env.pctx, runId: result.runId };
+  assert.deepEqual((await env.runtime.switchDream(review)).files, ['wiki_release.md']);
+  assert.ok((await env.runtime.switchDream({ ...review, confirm: ['wiki_release.md'] })).ok);
   const entry = await env.pctx.store.readEntry('wiki_release.md');
   assert.deepEqual(entry.frontmatter.cited, ['project_release.md']);
 });

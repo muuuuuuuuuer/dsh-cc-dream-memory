@@ -1,9 +1,12 @@
-// Prompt injection: register one dynamic prompt context per live agent that advertises the project memory directory, the memory rules, and the head of `MEMORY.md`.
-import { buildInjectionText, openingDirectories } from './opening.js';
-export { buildInjectionText, openingDirectories, memoryInstructions, MEMORY_INSTRUCTIONS } from './opening.js';
+// Prompt injection: put stable policy in the system prompt and dynamic memory
+// data in a separate runtime context, so a late context block never looks like
+// an instruction that supersedes the current user.
+import { buildInjectionText, buildMemoryContextText, memoryInstructions, openingDirectories } from './opening.js';
+export { buildInjectionText, buildMemoryContextText, openingDirectories, memoryInstructions, MEMORY_INSTRUCTIONS } from './opening.js';
 import { warn } from './log.js';
 
 export const CONTEXT_NAME = 'cc-memory';
+export const POLICY_SECTION_NAME = 'cc-memory-policy';
 export const MEMORY_TOOL_NAMES = Object.freeze(['memory_save', 'memory_update', 'memory_read', 'memory_search']);
 const DEFAULT_ORDER = 850;
 const REBUILD_REASONS = new Set(['config', 'rules', 'compaction', 'manual', 'recall-dismissed', 'source-revocation']);
@@ -16,35 +19,47 @@ export function registerInjection(ctx, runtime) {
   const order = Number.isFinite(orderValue) ? orderValue : DEFAULT_ORDER;
 
   const cache = new Map();
+  const policyCache = new Map();
   const records = new Map();
   const cleanups = [];
   let disposed = false;
 
+  const allowed = agent => runtime.canWriteMemory(agent) || runtime.canPropose?.(agent);
   const agentsService = () => ctx.get('agents');
 
   const buildSnapshot = async (record) => {
     const { agent } = record;
     const effective = configNow();
-    if (effective.enabled === false) return { text: '', allowTools: false };
-    if (!runtime.canWriteMemory(agent)) return { text: '', allowTools: false };
+    if (effective.enabled === false) return { text: '', policy: '', allowTools: false };
+    if (!allowed(agent)) return { text: '', policy: '', allowTools: false };
     const projectContext = await runtime.forAgent(agent);
-    if (!projectContext || disposed) return { text: '', allowTools: true };
+    if (!projectContext || disposed) return { text: '', policy: '', allowTools: true };
     record.store = projectContext.store;
     await projectContext.state?.read?.();
-    const flags = runtime.sessionFlags?.(projectContext, agent.id, agent);
+    const flags = await runtime.sessionFlags?.(projectContext, agent.id, agent);
     const allowTools = flags?.isolate !== true;
-    if (effective.autoMemoryEnabled === false || effective.recallMode === 'off' || !allowTools) return { text: '', allowTools };
+    if (effective.autoMemoryEnabled === false || effective.recallMode === 'off' || !allowTools) {
+      return { text: '', policy: '', allowTools };
+    }
     const opening = await openingDirectories(runtime, projectContext, effective.recallMode);
-    if (!opening) return { text: '', allowTools: false };
+    if (!opening) return { text: '', policy: '', allowTools: false };
     const rules = runtime.rulesFor(projectContext);
-    const text = buildInjectionText({
+    const instructions = {
       ...opening,
       rules: rules?.text,
       rulesSource: rules?.source,
-      userMemory: effective.userMemory,
+      readOnly: flags?.learn === false || runtime.isHostReadOnly?.(agent) === true,
+      propose: runtime.canPropose?.(agent),
+      userMemory: projectContext.hostKey ? 'project' : effective.userMemory,
       recallMode: effective.recallMode,
-    });
-    return { text, allowTools, pinned: opening.hasSavedPins };
+    };
+    const policy = record.usesSection
+      ? memoryInstructions(instructions)
+      : '';
+    const text = record.usesSection
+      ? buildMemoryContextText(instructions)
+      : buildInjectionText(instructions);
+    return { text, policy, allowTools, pinned: opening.hasSavedPins };
   };
 
   const syncToolRestriction = (record, allow) => {
@@ -89,10 +104,12 @@ export function registerInjection(ctx, runtime) {
         do {
           record.again = false;
           let text = '';
-          let allowTools = configNow().enabled !== false && runtime.canWriteMemory(record.agent);
+          let policy = '';
+          let allowTools = configNow().enabled !== false && allowed(record.agent);
           try {
             const built = await buildSnapshot(record);
             text = built.text;
+            policy = built.policy;
             allowTools = built.allowTools;
             record.pinned = built.pinned;
           } catch (error) {
@@ -103,6 +120,7 @@ export function registerInjection(ctx, runtime) {
           // while it was being read. Only publish the replacement build.
           if (record.again) continue;
           cache.set(record.agent.id, text);
+          policyCache.set(record.agent.id, policy);
           syncToolRestriction(record, allowTools);
         } while (record.again && !disposed);
       } finally {
@@ -120,9 +138,9 @@ export function registerInjection(ctx, runtime) {
       existing.agent = agent;
       return existing.building ?? Promise.resolve();
     }
-    if (!runtime.canWriteMemory(agent)) {
+    if (!allowed(agent)) {
       const restricted = {
-        agent, dispose: null, disposeRestrict: null,
+        agent, dispose: null, disposeSection: null, disposeRestrict: null,
         restrictedOnly: true, building: null, again: false,
       };
       records.set(sessionId, restricted);
@@ -136,16 +154,45 @@ export function registerInjection(ctx, runtime) {
       return Promise.resolve();
     }
     const record = {
-      agent, dispose: null, disposeRestrict: null,
+      agent, dispose: null, disposeSection: null, disposeRestrict: null,
       restrictedOnly: false, building: null, again: false,
+      usesSection: false,
     };
+    if (typeof systemPrompt.section === 'function') {
+      try {
+        const dispose = agentCtx.effect(
+          () => systemPrompt.section({
+            name: POLICY_SECTION_NAME,
+            order,
+            interpolate: false,
+            text: () => policyCache.get(sessionId) ?? '',
+          }),
+          'cc-memory.prompt-policy',
+        );
+        record.disposeSection = typeof dispose === 'function' ? dispose : null;
+        record.usesSection = true;
+      } catch (error) {
+        warn('register prompt policy', error);
+      }
+    }
     try {
       const dispose = agentCtx.effect(
-        () => systemPrompt.context({ name: CONTEXT_NAME, order, required: false, text: () => cache.get(sessionId) ?? '' }),
+        () => systemPrompt.context({
+          name: CONTEXT_NAME,
+          order,
+          required: false,
+          interpolate: false,
+          text: () => cache.get(sessionId) ?? '',
+        }),
         'cc-memory.prompt-context',
       );
       record.dispose = typeof dispose === 'function' ? dispose : null;
     } catch (error) {
+      try {
+        record.disposeSection?.();
+      } catch {
+        /* best effort */
+      }
       warn('register prompt context', error);
       return Promise.resolve();
     }
@@ -157,7 +204,7 @@ export function registerInjection(ctx, runtime) {
     const record = records.get(sessionId);
     if (record) {
       records.delete(sessionId);
-      for (const dispose of [record.disposeRestrict, record.dispose]) {
+      for (const dispose of [record.disposeRestrict, record.dispose, record.disposeSection]) {
         try {
           dispose?.();
         } catch (error) {
@@ -166,6 +213,7 @@ export function registerInjection(ctx, runtime) {
       }
     }
     cache.delete(sessionId);
+    policyCache.delete(sessionId);
   };
 
   const rebuild = (sessionId, agent) => {
@@ -192,12 +240,27 @@ export function registerInjection(ctx, runtime) {
     runtime.forgetSession(sessionId);
   }));
 
-  // Compaction invalidates the request prefix anyway: rebuild the snapshot so
-  // the re-injected context reflects current memory.
+  // Compaction invalidates the request prefix anyway, and workspace/sandbox
+  // changes alter which project or write mode applies: rebuild the snapshot.
   cleanups.push(ctx.on('session/event', (session, event) => {
     const type = typeof event?.type === 'string' ? event.type : '';
-    if (!type.startsWith('compaction/') || typeof session?.id !== 'string') return;
-    rebuild(session.id);
+    if (typeof session?.id !== 'string') return;
+    if (type.startsWith('compaction/')) {
+      rebuild(session.id);
+      return;
+    }
+    if (type === 'workspace-root/change') {
+      runtime.forgetSession?.(session.id);
+      cache.delete(session.id);
+      policyCache.delete(session.id);
+      rebuild(session.id);
+      return;
+    }
+    if (type === 'sandbox/mode') {
+      cache.delete(session.id);
+      policyCache.delete(session.id);
+      rebuild(session.id);
+    }
   }));
 
   // Ordinary writes leave a completed, unpinned snapshot frozen.
@@ -211,6 +274,7 @@ export function registerInjection(ctx, runtime) {
       // write into a fresh build before publishing the snapshot.
       if (!record || (!record.building && !record.pinned && !REBUILD_REASONS.has(reason))) return;
       if (record.pinned || reason === 'config' || reason === 'manual' || reason === 'source-revocation') cache.delete(sessionId);
+      if (reason === 'config' || reason === 'manual' || reason === 'source-revocation') policyCache.delete(sessionId);
       if (reason === 'config' && configNow().enabled === false) syncToolRestriction(record, false);
       return rebuild(sessionId, agent);
     };
@@ -249,7 +313,8 @@ export function registerInjection(ctx, runtime) {
   }));
 
   // Status surfaces (`/memory refresh`) read the snapshot through the runtime.
-  runtime.getInjectedText = (sessionId) => cache.get(sessionId) ?? '';
+  runtime.getInjectedText = (sessionId) => [policyCache.get(sessionId), cache.get(sessionId)]
+    .filter(Boolean).join('\n\n');
 
   return function dispose() {
     if (disposed) return;
@@ -263,6 +328,7 @@ export function registerInjection(ctx, runtime) {
       }
     }
     cache.clear();
+    policyCache.clear();
     delete runtime.getInjectedText;
   };
 }

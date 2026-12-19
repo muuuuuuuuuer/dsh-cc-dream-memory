@@ -179,7 +179,9 @@ test('an edit that drops a link unblocks deleting the note in a later call', asy
   assert.match(replies[0], /^WROTE wiki_ops\.md/u);
   assert.match(replies[1], /^DELETED project_release\.md/u);
   assert.ok(env.pending().files.some(({ file, action }) => file === 'project_release.md' && action === 'removed'));
-  assert.equal((await env.runtime.switchDream({ pctx: env.pctx, runId: result.runId, confirm: ['project_release.md'] })).ok, true);
+  const review = { pctx: env.pctx, runId: result.runId };
+  assert.deepEqual((await env.runtime.switchDream({ ...review, confirm: ['project_release.md'] })).files, ['wiki_ops.md']);
+  assert.equal((await env.runtime.switchDream({ ...review, confirm: ['project_release.md', 'wiki_ops.md'] })).ok, true);
   assert.equal((await env.live('wiki_ops.md')).frontmatter.description, 'Open the ops runbook when preparing a production release.');
 });
 
@@ -378,7 +380,7 @@ test('the correction rule is always available but Wiki navigation requires a Wik
   const { buildInjectionText } = await import('../src/inject.js');
   const plain = buildInjectionText({ index: { text: '- [A](project_a.md) — a\n' } });
   // A guide may be found by search even if it was omitted from the opening index.
-  assert.match(plain, /For Wiki corrections update the source note/u);
+  assert.match(plain, /For a Wiki correction update the source note/u);
   assert.doesNotMatch(plain, /Entries named wiki_|wiki_index\.md|project handbook/iu);
   const withWiki = buildInjectionText({ index: { text: '- [W](wiki_w.md) — w\n- [A](project_a.md) — a\n' } });
   assert.match(withWiki, /wiki_w\.md/u);

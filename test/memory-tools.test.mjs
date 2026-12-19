@@ -83,11 +83,25 @@ test('the over-budget warning points at something the model can actually do', as
   assert.match(last.index?.error ?? last.warning ?? '', /merge or drop stale entries/i);
 });
 
-test('injected guidance names the tools and carries one instruction block', async () => {
+test('memory context names the tools and carries one data block', async () => {
   const { buildInjectionText } = await import('../src/inject.js');
   const text = buildInjectionText({ index: { text: '' }, rules: '' });
   assert.match(text, /memory_save/);
   assert.match(text, /memory_read/);
-  assert.equal(text.split('<system-reminder>').length - 1, 1, 'exactly one instruction block');
+  assert.equal(text.split('</memory-context>').length - 1, 1, 'exactly one memory context block');
   assert.doesNotMatch(text, /<rules>/, 'no rules block without a rules file');
+});
+
+test('memory_search returns evidence without answer-now hints', async (t) => {
+  const env = await toolsEnv(t);
+  await env.pctx.store.saveEntry({
+    name: 'alpha', type: 'project', description: 'Alpha', content: 'Alpha fact',
+  });
+  const exec = { sessionId: 'reader', agent: { id: 'reader' } };
+  const read = await env.definitions.get('memory_search').execute({ query: 'Alpha' }, exec);
+  assert.equal(read.ok, true);
+  assert.equal(Object.hasOwn(read, 'hint'), false);
+  const miss = await env.definitions.get('memory_search').execute({ query: 'zzzzzz' }, exec);
+  assert.equal(miss.ok, true);
+  assert.equal(Object.hasOwn(miss, 'hint'), false);
 });

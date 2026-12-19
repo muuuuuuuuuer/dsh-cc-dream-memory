@@ -3,12 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { buildPaths, buildUserPaths, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
+import { buildPaths, buildUserPaths, projectLayout, isInside, resolveMemoryRoot, resolveWorkspaceRoot } from './paths.js';
 import { resolveIdentity } from './identity.js';
 import { MemoryStore } from './store.js';
 import { dreamSwitchJournalPath, recoverDreamSwitch } from './store-publication.js';
 import { SubagentTracker } from './dream-subagent.js';
 import { isDelegated } from './session-kind.js';
+import { parentIds, inheritWithdrawals } from './session-lineage.js';
+import { remoteSources } from './remote-sources.js';
+import { currentSessionCwd, currentHostKey, sessionLocation, executionHost, hostKey } from './session-cwd.js';
 import { ProjectState } from './state.js';
 import { loadRules, saveRulesFile } from './rules.js';
 import { warn } from './log.js';
@@ -26,6 +29,14 @@ function canonicalMapKey(dir) {
 function sameWorkspacePath(a, b) {
   if (!a || !b) return false;
   return canonicalMapKey(a) === canonicalMapKey(b);
+}
+
+function bindWorkspace(project, workspaceDir) {
+  if (project.hostKey) return { ...project, workspaceDir };
+  const workspaceRoot = resolveWorkspaceRoot(workspaceDir);
+  const paths = project.paths.workspaceRoot === workspaceRoot
+    ? project.paths : { ...project.paths, workspaceRoot };
+  return { ...project, workspaceDir, paths };
 }
 
 export class MemoryRuntime {
@@ -131,24 +142,50 @@ export class MemoryRuntime {
     return this.isMemoryWorkspace(sessionId, cwd);
   }
 
+  _liveWorkingDir(agent) {
+    if (!agent?.session) return '';
+    const workingDirectory = this.ctx?.get?.('workingDirectory');
+    if (typeof workingDirectory?.get !== 'function') return '';
+    try {
+      const current = workingDirectory.get(agent.session);
+      return typeof current === 'string' && current.trim() !== '' ? current : '';
+    } catch {
+      return '';
+    }
+  }
+
+  isHostReadOnly(agent) {
+    const session = agent?.session;
+    if (!session) return false;
+    const policy = this.ctx?.get?.('sandboxPolicy');
+    if (typeof policy?.resolve !== 'function') return false;
+    try {
+      return policy.resolve({ session })?.mode === 'read-only';
+    } catch {
+      return true;
+    }
+  }
+
   async forAgent(agent) {
     if (!agent || typeof agent !== 'object' || typeof agent.id !== 'string') return undefined;
     const headerCwd = typeof agent.session?.header?.cwd === 'string' && agent.session.header.cwd.trim() !== ''
       ? agent.session.header.cwd
       : (typeof agent.cwd === 'string' && agent.cwd.trim() !== '' ? agent.cwd : '');
-    if (this.isMemoryWorkspace(agent.id, headerCwd || agent.session?.header?.cwd)) return undefined;
+    const workingDirectory = this.ctx.get?.('workingDirectory');
+    let liveCwd = this._liveWorkingDir(agent) || headerCwd;
+    if (!liveCwd && typeof workingDirectory?.ensure === 'function') {
+      try {
+        liveCwd = await workingDirectory.ensure(agent) ?? '';
+      } catch {
+        liveCwd = '';
+      }
+    }
+    if (this.isMemoryWorkspace(agent.id, liveCwd || agent.session?.header?.cwd)) return undefined;
+    const host = currentHostKey(this.ctx, agent.session?.header, agent);
+    if (host === null) return undefined;
     const cached = this.bySession.get(agent.id);
     if (cached) {
-      let liveCwd = headerCwd;
-      if (!liveCwd) {
-        try {
-          const wd = this.ctx.get?.('workingDirectory');
-          if (typeof wd?.ensure === 'function') liveCwd = await wd.ensure(agent) ?? '';
-        } catch {
-          liveCwd = '';
-        }
-      }
-      if (!liveCwd || sameWorkspacePath(cached.workspaceDir, liveCwd)) {
+      if ((cached.hostKey ?? '') === host && (!liveCwd || sameWorkspacePath(cached.workspaceDir, liveCwd))) {
         cached.agent = agent;
         return cached;
       }
@@ -162,6 +199,10 @@ export class MemoryRuntime {
     return promise;
   }
 
+  canPropose(agent) {
+    return this.config.subagentMemory === 'propose' && isDelegated(agent) && !this.subagents.isOwn(agent?.id);
+  }
+
   canWriteMemory(agent) {
     // A Dream child works only on the shadow copy, whatever subagentMemory says.
     if (this.subagents.isOwn(agent?.id)) return false;
@@ -170,7 +211,7 @@ export class MemoryRuntime {
 
   // The cross-project user memory layer for one project context, or undefined when `userMemory` is `project` or the context is a subagent's own store.
   async userContext(pctx) {
-    if (this.config.userMemory !== 'global' || !pctx) return undefined;
+    if (this.config.userMemory !== 'global' || !pctx || pctx.hostKey) return undefined;
     this._userContext ??= (async () => {
       const paths = buildUserPaths({ memoryRoot: this.config.memoryRoot, homeDir: this.homeDir });
       const store = new MemoryStore({ paths, getConfig: () => this.config,
@@ -192,27 +233,63 @@ export class MemoryRuntime {
   async readEvidenceFlags(pctx) {
     const local = await pctx?.state?.readSessionFlags?.() ?? {};
     const profile = await this.sourceState().readSessionFlags();
-    return { ...local, ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value.learn === false)
-      .map(([id]) => [id, { ...local[id], learn: false }])) };
+    const merged = { ...local };
+    for (const [id, value] of Object.entries(profile)) {
+      if (value?.learn !== false && value?.isolate !== true) continue;
+      merged[id] = {
+        ...merged[id],
+        ...(value.learn === false ? { learn: false } : {}),
+        ...(value.isolate === true ? { isolate: true, learn: false } : {}),
+      };
+    }
+    return inheritWithdrawals(this.ctx, merged);
   }
 
   // A withdrawn conversation cannot supply evidence. Isolation also disables the tools.
-  sessionFlags(pctx, sessionId, agent) {
-    const own = pctx?.state?.flagsOf?.(sessionId) ?? { learn: true };
+  async sessionFlags(pctx, sessionId, agent) {
+    let local = {};
+    let profile = {};
+    let localUnavailable = false;
+    let profileUnavailable = false;
+    try {
+      local = await pctx?.state?.readSessionFlags?.() ?? {};
+    } catch {
+      localUnavailable = true;
+    }
+    try {
+      profile = await this.sourceState().readSessionFlags();
+    } catch {
+      profileUnavailable = true;
+    }
+    const flagsFor = (id) => {
+      const own = local[id] ?? {};
+      const remote = profile[id] ?? {};
+      const flags = { learn: true };
+      if (own.learn === false || remote.learn === false) flags.learn = false;
+      if (own.isolate === true || remote.isolate === true) {
+        flags.isolate = true;
+        flags.learn = false;
+      }
+      if (localUnavailable || profileUnavailable) {
+        flags.learn = false;
+        flags.isolate = true;
+        flags.flagsUnavailable = true;
+      }
+      return flags;
+    };
     const agents = this.ctx?.get?.('agents');
     const findAgent = (id) => agents?.get?.(id) ?? this.bySession.get(id)?.agent;
     const liveAgent = agent ?? (pctx?.agent?.id === sessionId ? pctx.agent : findAgent(sessionId));
-    let parentId = liveAgent?.session?.header?.parentSession;
-    const seen = new Set([sessionId]);
-    const flags = { ...own };
-    while (typeof parentId === 'string' && parentId !== '' && !seen.has(parentId)) {
-      seen.add(parentId);
-      const parent = pctx?.state?.flagsOf?.(parentId);
-      if (parent) {
+    const flags = flagsFor(sessionId);
+    const header = liveAgent?.session?.header ?? liveAgent?.header ?? (pctx?.sessionId === sessionId ? pctx.header : undefined);
+    try {
+      for (const id of await parentIds(this.ctx, header, id => findAgent(id)?.session?.header)) {
+        const parent = flagsFor(id);
         if (parent.isolate) flags.isolate = true;
-        flags.learn = !flags.isolate && flags.learn !== false && parent.learn !== false;
+        if (!parent.learn) flags.learn = false;
       }
-      parentId = findAgent(parentId)?.session?.header?.parentSession;
+    } catch {
+      return { learn: false, isolate: true, flagsUnavailable: true };
     }
     return flags;
   }
@@ -224,6 +301,8 @@ export class MemoryRuntime {
       const workingDirectory = this.ctx.get('workingDirectory');
       if (workingDirectory && typeof workingDirectory.ensure === 'function') {
         workspaceDir = await workingDirectory.ensure(agent);
+      } else {
+        workspaceDir = this._liveWorkingDir(agent);
       }
     } catch (error) {
       warn('workingDirectory.ensure', error);
@@ -234,15 +313,15 @@ export class MemoryRuntime {
       warn('workingDirectory', new Error('no working directory for this session; memory features are disabled for it'));
       return undefined;
     }
-    const bindWorkspace = (ctxObj, dir) => {
-      const wsRoot = resolveWorkspaceRoot(dir);
-      return ctxObj.paths?.workspaceRoot === wsRoot
-        ? { ...ctxObj, workspaceDir: dir }
-        : { ...ctxObj, workspaceDir: dir, paths: { ...ctxObj.paths, workspaceRoot: wsRoot } };
-    };
-    const projectContext = { ...bindWorkspace(await this.storeFor(workspaceDir), workspaceDir), agent, sessionId: agent.id };
-    this.bySession.delete(agent.id);
-    this.bySession.set(agent.id, projectContext);
+    const remote = executionHost(this.ctx, agent.session?.header, agent);
+    if (remote === null) return undefined;
+    const project = bindWorkspace(await this.storeFor(workspaceDir, hostKey(remote), remote), workspaceDir);
+    return this._cacheSession(agent.id, { ...project, agent, sessionId: agent.id });
+  }
+
+  _cacheSession(id, projectContext) {
+    this.bySession.delete(id);
+    this.bySession.set(id, projectContext);
     while (this.bySession.size > this.maxSessionCache) {
       const oldest = this.bySession.keys().next().value;
       if (oldest === undefined) break;
@@ -255,12 +334,21 @@ export class MemoryRuntime {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined;
     if (this.isMemoryWorkspace(sessionId, cwdHint)) return undefined;
     const cached = this.bySession.get(sessionId);
+    const agents = this.ctx?.get?.('agents');
+    const liveAgent = (typeof agents?.get === 'function' ? agents.get(sessionId) : undefined) ?? cached?.agent;
+    const explicitHint = typeof cwdHint === 'string' && cwdHint.trim() !== '' ? cwdHint : '';
+    const liveCwd = explicitHint || this._liveWorkingDir(liveAgent);
+    if (liveCwd && this.isMemoryWorkspace(sessionId, liveCwd)) return undefined;
     if (cached) {
-      if (typeof cwdHint !== 'string' || cwdHint.trim() === '' || sameWorkspacePath(cached.workspaceDir, cwdHint)) {
+      const currentCwd = liveCwd || currentSessionCwd(this.ctx, await this._persistedHeader(sessionId));
+      const host = currentHostKey(this.ctx, liveAgent?.session?.header ?? cached.header, liveAgent);
+      if (host === null) return this._resolveSession(sessionId, cwdHint);
+      if ((cached.hostKey ?? '') === host && (!currentCwd || sameWorkspacePath(cached.workspaceDir, currentCwd))) {
         return cached;
       }
       this.bySession.delete(sessionId);
       this.invalidateInjection(sessionId, 'config');
+      if (!explicitHint && liveAgent) return this.forAgent(liveAgent);
     }
     const pending = this.agentPromises.get(sessionId);
     if (pending) return pending;
@@ -278,32 +366,15 @@ export class MemoryRuntime {
       warn('agents.get', error);
     }
     const header = await this._persistedHeader(sessionId);
-    const cwd = cwdHint || (typeof header?.cwd === 'string' ? header.cwd : '');
+    const location = await sessionLocation(this.ctx, header);
+    if (!location) return undefined;
+    const { host } = location;
+    const cwd = cwdHint || location.cwd;
     if (!cwd || this.isMemoryWorkspace(sessionId, cwd)) return undefined;
-    const setCachedSession = (id, context) => {
-      this.bySession.delete(id);
-      this.bySession.set(id, context);
-      while (this.bySession.size > this.maxSessionCache) {
-        const oldest = this.bySession.keys().next().value;
-        if (oldest === undefined) break;
-        this.bySession.delete(oldest);
-      }
-      return context;
-    };
-    const bindWorkspace = (ctxObj, dir) => {
-      const wsRoot = resolveWorkspaceRoot(dir);
-      return ctxObj.paths?.workspaceRoot === wsRoot
-        ? { ...ctxObj, workspaceDir: dir }
-        : { ...ctxObj, workspaceDir: dir, paths: { ...ctxObj.paths, workspaceRoot: wsRoot } };
-    };
     const syntheticAgent = header ? { id: sessionId, session: { header } } : null;
-    if (syntheticAgent && isDelegated(syntheticAgent)) {
-      if (this.config.subagentMemory === 'off') return undefined;
-      const base = { ...bindWorkspace(await this.storeFor(cwd), cwd), sessionId };
-      return setCachedSession(sessionId, base);
-    }
-    const projectContext = { ...bindWorkspace(await this.storeFor(cwd), cwd), sessionId };
-    return setCachedSession(sessionId, projectContext);
+    if (syntheticAgent && isDelegated(syntheticAgent) && this.config.subagentMemory === 'off') return undefined;
+    const projectContext = { ...bindWorkspace(await this.storeFor(cwd, host, location.remote), cwd), sessionId, header };
+    return this._cacheSession(sessionId, projectContext);
   }
 
   async _persistedHeader(sessionId) {
@@ -319,10 +390,10 @@ export class MemoryRuntime {
     }
   }
 
-  // The directory a saved (not live) session was created in.
+  // The effective directory of a saved (not live) session.
   async _persistedCwd(sessionId) {
     const header = await this._persistedHeader(sessionId);
-    return typeof header?.cwd === 'string' ? header.cwd : '';
+    return header ? currentSessionCwd(this.ctx, header) : '';
   }
 
   // Resolve (and cache) the project context for a workspace directory.
@@ -337,14 +408,14 @@ export class MemoryRuntime {
     return identity;
   }
 
-  async storeFor(workspaceDir) {
+  async storeFor(workspaceDir, host = '', remote) {
     const resolved = path.resolve(String(workspaceDir || process.cwd()));
-    const key = canonicalMapKey(resolved);
+    const key = host || canonicalMapKey(resolved);
     const cached = this.byWorkspace.get(key);
     if (cached) return cached;
     const pending = this.workspacePromises.get(key);
     if (pending) return pending;
-    const identity = this.identityFor(resolved);
+    const identity = host ? { source: 'remote', projectId: host, remote } : this.identityFor(resolved);
     const promise = this._openProject(resolved, key, identity).finally(() => this.workspacePromises.delete(key));
     this.workspacePromises.set(key, promise);
     return promise;
@@ -353,7 +424,12 @@ export class MemoryRuntime {
   // Open and cache one project; concurrent opens of one project share one promise.
   async _openProject(workspaceDir, workspaceKey, identity) {
     const resolvedIdentity = identity || this.identityFor(workspaceDir);
-    const planned = buildPaths({
+    const remote = resolvedIdentity.source === 'remote';
+    const root = resolveMemoryRoot(this.config.memoryRoot, this.homeDir);
+    const planned = remote ? {
+      root, projectId: resolvedIdentity.projectId, projectRoot: '', workspaceRoot: '', sourceRoot: remoteSources(this.ctx, resolvedIdentity.remote),
+      ...projectLayout(path.join(root, 'hosts', resolvedIdentity.projectId)),
+    } : buildPaths({
       memoryRoot: this.config.memoryRoot,
       homeDir: this.homeDir,
       workspaceDir,
@@ -381,7 +457,7 @@ export class MemoryRuntime {
       await store.ensure();
       const state = new ProjectState(paths);
       await state.load();
-      const projectContext = { workspaceDir, paths, store, state, identity: resolvedIdentity };
+      const projectContext = { workspaceDir, paths, store, state, identity: resolvedIdentity, ...(remote ? { hostKey: resolvedIdentity.projectId } : {}) };
       this.byProject.set(projectKey, projectContext);
       return projectContext;
     })().finally(() => this.projectPromises.delete(projectKey));

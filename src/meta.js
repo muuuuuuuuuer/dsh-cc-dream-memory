@@ -1,6 +1,8 @@
 // Plugin identity and health for upgrade-safe operation.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { projectSlug } from './paths.js';
 
 // Data schema version written by `src/state.js`, reported in the health block.
 export const DATA_SCHEMA = 1;
@@ -21,7 +23,7 @@ export const VERSION = readPackageVersion();
 const STATE_RECOVERY_SHOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
 // Optional Host services whose absence degrades one capability only.
-const OPTIONAL_SERVICES = ['commands', 'agents', 'workingDirectory', 'webServer'];
+const OPTIONAL_SERVICES = ['commands', 'agents', 'workingDirectory', 'webServer', 'sessionQuery'];
 
 // Build the health block returned by the HTTP status endpoint and `memory_status`.
 export async function buildHealth({ runtime, projectContext, rules, entries } = {}) {
@@ -62,6 +64,17 @@ export async function buildHealth({ runtime, projectContext, rules, entries } = 
     }
   } catch (error) {
     warnings.push(`state unreadable: ${error?.message ?? error}`);
+  }
+  try {
+    const paths = projectContext?.paths;
+    if (paths?.root && paths?.projectRoot) {
+      const legacy = path.join(paths.root, 'projects', projectSlug(paths.projectRoot));
+      if (legacy !== paths.projectDir && fs.existsSync(path.join(legacy, 'memory'))) {
+        warnings.push(`a pre-0.33 project memory directory was found at ${legacy}; this version no longer migrates it. Install 0.34, open this project once, then upgrade, or import the notes manually.`);
+      }
+    }
+  } catch {
+    /* optional legacy-directory diagnostic */
   }
   try {
     runtime?.overrides();

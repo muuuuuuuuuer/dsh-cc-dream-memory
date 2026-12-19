@@ -24,6 +24,8 @@ dsh plugin --profile web add dsh-cc-dream-memory
 
 Enable the plugin, restart DSH and open a new chat. Requires DSH ≥ 0.2.2-rc.1. The Web CLI needs Node.js ≥ 22.
 
+In DSH 0.3, open **Plugins → Dream memory** for global settings. You can also open **Memory → Settings** in a conversation.
+
 <details>
 <summary>Using npx, pinning an older release or upgrading</summary>
 
@@ -33,7 +35,7 @@ If `dsh` is unavailable on your PATH, run
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.37.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.37.1**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
 To reproduce the previous release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0` or paste its archive URL into Desktop.
 
@@ -43,7 +45,7 @@ https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/ds
 
 </details>
 
-**What remembers a fix?** The agent can explicitly use `memory_save` or `memory_update`. Dream is separate and off unless you start it with `/memory dream run`. There is no end-of-turn model call.
+**What remembers a fix?** The agent can explicitly use `memory_save` or `memory_update`. Dream is separate and off unless you start it with `/memory dream run` or enable host scheduling. There is no end-of-turn model call.
 
 ## Try your first recall
 
@@ -71,7 +73,7 @@ Look for `queue.drain()` and `node --test ci-queue.test.mjs`. Compare the cited 
 | **Wiki** | A reusable procedure with conditions and exceptions | Which step applies here and how to verify it |
 | **Dream** | Proposed edits across sessions | The diff, supporting evidence and open questions before adoption |
 
-The default opening contains a short directory, pinned facts and your project rules.
+The memory policy is a system-prompt section. The short directory, pinned facts, project rules and history arrive as a separate `memory-context` runtime block, so a late memory block does not read as an instruction that overrides the current user.
 
 - **Pin a fact for the next chat.** Run `/memory pin <file.md>` using the filename returned by `/remember`. Each project can pin up to three one-line facts, each up to 180 characters. An edit invalidates the pin. Review the new version before pinning it again.
 - **Look past the summary.** Ask “Did we actually release the hold, or did the tool just tell us how?” The agent can search user messages and tool results, then read the surrounding events. Incomplete history leaves room for an unknown answer.
@@ -125,7 +127,11 @@ Check source fidelity, pinned agreements, overhead and code size. See [acceptanc
 
 ## Settings
 
-Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by default. Chat and manual Dream can send selected content to the configured model provider.
+Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by default. Chat and Dream can send selected content to the configured model provider.
+
+- **Scheduled drafts** are off by default. Choose an interval in the Dream tab or use `/memory dream schedule 24`. On local DSH with session creation, the task gets a dedicated project session. Other hosts bind to the current session. Drafting can incur model costs. Check with `/memory dream schedule status` and remove with `/memory dream schedule off`. Only a human can publish.
+- **Quick review** groups exact repeats within the same section, verified source fingerprint refreshes and additions backed by complete tool receipts. Review any short model annotation alongside the original receipt. Rewrites, deletions, user rules, changes of scope and shared-layer references need individual confirmation. Use `/memory undo` to reverse an adoption.
+- **Remote projects** use separate storage per host and remote directory. Remote anchors use the DSH execution host. Unavailable checks stay unknown. Local shared notes are excluded. Settings show when the host suppresses the optional opening context.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -135,9 +141,10 @@ Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by d
 | `projectId` | `''` | Override project discovery by marker, Git root or workspace |
 | `recallMode` | `agent` | On demand. Legacy model profiles use agent. Off keeps tools without injection. |
 | `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
-| `subagentMemory` | `off` | Choose `shared` for subagent read and write access to project notes |
+| `subagentMemory` | `off` | Use `propose` for shared reads and reviewable saves and edits. Merge competing proposals in Dream. `shared` permits direct writes |
 | `dreamAnalyzerProvider` | `''` | Dream provider, paired with `dreamAnalyzerModel` |
 | `dreamAnalyzerModel` | `''` | Dream model. Empty follows the conversation model |
+| `dreamSubagentProvider` | `''` | Host subagent provider for Dream. Empty uses the host's compatible `spawn` provider; set this when the host registers the provider under another name |
 
 ## Contribute a case
 

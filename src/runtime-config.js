@@ -23,6 +23,7 @@ function runtimeOverrides(data) {
   for (const key of OVERRIDE_KEYS) {
     if (typeof data?.[key] === 'boolean') clean[key] = data[key];
   }
+  if (typeof data?.dreamSubagentProvider === 'string') clean.dreamSubagentProvider = data.dreamSubagentProvider.trim().slice(0, 200);
   if (typeof data?.dreamAnalyzerProvider === 'string' && typeof data?.dreamAnalyzerModel === 'string') {
     const provider = data.dreamAnalyzerProvider.trim();
     const model = data.dreamAnalyzerModel.trim();

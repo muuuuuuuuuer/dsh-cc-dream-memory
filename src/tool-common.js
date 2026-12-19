@@ -94,7 +94,7 @@ export async function userLayer(runtime, projectContext) {
 export async function sessionIsolated(runtime, projectContext, exec) {
   await projectContext.state?.read?.().catch(() => {});
   const sessionId = sessionIdOf(exec);
-  const flags = sessionId ? runtime.sessionFlags?.(projectContext, sessionId) : null;
+  const flags = sessionId ? await runtime.sessionFlags?.(projectContext, sessionId) : null;
   if (flags?.flagsUnavailable === true) {
     return {
       ok: false,
@@ -113,18 +113,18 @@ export async function sessionIsolated(runtime, projectContext, exec) {
 }
 
 // Find a note by file name: the project store first, then the user store.
-export async function locate(runtime, projectContext, file) {
+export async function locate(runtime, projectContext, file, allowEntry) {
   const user = await userLayer(runtime, projectContext);
   const raw = typeof file === 'string' ? file.trim() : '';
   if (raw.startsWith('user/') && user) {
     const name = raw.slice('user/'.length);
-    return { ctx: user, label: 'user', entry: await user.store.readEntry(name) };
+    return { ctx: user, label: 'user', entry: await user.store.readEntry(name, 'project', { allowEntry }) };
   }
   const bare = raw.startsWith('project/') ? raw.slice('project/'.length) : raw;
   let missing;
   for (const [label, ctx] of [['project', projectContext], ...(user && !raw.startsWith('project/') ? [['user', user]] : [])]) {
     try {
-      return { ctx, label, entry: await ctx.store.readEntry(bare) };
+      return { ctx, label, entry: await ctx.store.readEntry(bare, 'project', { allowEntry }) };
     } catch (error) {
       if (error?.code !== 'NOT_FOUND') throw error;
       missing ??= error;

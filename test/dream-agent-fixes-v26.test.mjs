@@ -124,7 +124,8 @@ test('a note created during the run neither fails the run nor gets removed by th
     content: 'Keep me too.',
     source: { via: 'test' },
   });
-  const switched = await env.runtime.switchDream({ pctx: env.pctx });
+  assert.deepEqual((await env.runtime.switchDream({ pctx: env.pctx })).files, [styleFile]);
+  const switched = await env.runtime.switchDream({ pctx: env.pctx, confirm: [styleFile] });
   assert.equal(switched.ok, true, JSON.stringify(switched));
   assert.equal(await exists(path.join(env.pctx.paths.memoryDir, lateFile)), true);
   assert.equal(await exists(path.join(env.pctx.paths.memoryDir, after.file)), true);

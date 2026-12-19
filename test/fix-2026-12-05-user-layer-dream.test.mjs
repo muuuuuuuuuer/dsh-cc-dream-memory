@@ -82,3 +82,66 @@ test('Dream cannot change a shared note: edit, delete, create, merge and move ar
   assert.equal(env.pending(), undefined, 'nothing is proposed');
   assert.match((await env.user.store.readEntry(USER_FILE)).body, /Rust engineer/u);
 });
+
+test('Dream reads and cites a shared note in a project note', async (t) => {
+  const env = await setup(t);
+  const replies = [];
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    replies.push(await invoke('dream_read_note', { file: SHADOW_NAME }));
+    replies.push(await propose([{
+      file: 'project_go.md', op: 'write', name: 'go', type: 'project',
+      description: 'Language in use', body: 'The user uses Go.',
+      citations: [{ memory_file: SHADOW_NAME, quote: 'User is a Rust engineer.' }],
+    }])(invoke));
+  });
+  await env.run();
+  assert.match(env.starts[0].prompt[0].text, /user-layer--user_role\.md/u);
+  assert.match(replies[0], /Rust engineer/u);
+  assert.match(replies[1], /WROTE project_go\.md/u);
+  const batch = env.pending();
+  assert.ok(batch);
+  const decision = await env.runtime.switchDream({ pctx: env.pctx, runId: batch.runId, confirm: batch.files.map(f => f.file) });
+  assert.equal(decision.ok, true, JSON.stringify(decision));
+  assert.match((await env.pctx.store.readEntry('project_go.md')).body, /Go/u);
+  assert.match((await env.user.store.readEntry(USER_FILE)).body, /Rust engineer/u);
+});
+
+test('Dream reading a shared note without citing it still applies cleanly and detects real user-layer edits', async (t) => {
+  const env = await setup(t);
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    await invoke('dream_read_note', { file: SHADOW_NAME });
+    await propose([{
+      file: 'project_go.md', op: 'write', name: 'go', type: 'project',
+      description: 'Language in use', body: 'The project uses Go now.',
+      citations: [cite],
+    }])(invoke);
+  });
+  await env.run();
+  const batch = env.pending();
+  assert.ok(batch);
+  assert.ok(batch.analysisFiles.includes(SHADOW_NAME), 'read shared note is recorded as an analysis dependency');
+  const decision = await env.runtime.switchDream({ pctx: env.pctx, runId: batch.runId, confirm: batch.files.map(f => f.file) });
+  assert.equal(decision.ok, true, JSON.stringify(decision));
+  assert.match((await env.pctx.store.readEntry('project_go.md')).body, /Go/u);
+
+  // If the read shared user note actually changed before apply, conflict detection still catches it.
+  env.child(async (invoke) => {
+    await invoke('dream_read_session', { session_id: 's1' });
+    await invoke('dream_read_note', { file: SHADOW_NAME });
+    await propose([{
+      file: 'project_go_2.md', op: 'write', name: 'go 2', type: 'project',
+      description: 'Second Go note', body: 'Go is also used for CLI tools.',
+      citations: [cite],
+    }])(invoke);
+  });
+  await env.run();
+  const second = env.pending();
+  assert.ok(second);
+  await env.user.store.writeRawEntry(USER_FILE, { type: 'user', description: 'who I am', body: 'User is a Go engineer now.' });
+  const conflict = await env.runtime.switchDream({ pctx: env.pctx, runId: second.runId, confirm: second.files.map(f => f.file) });
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.error, 'conflict');
+  assert.ok(conflict.conflicts.some((item) => item.file === SHADOW_NAME));
+});

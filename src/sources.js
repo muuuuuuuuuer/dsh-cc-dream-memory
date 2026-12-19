@@ -126,6 +126,15 @@ export function normalizeSources(value) {
 // Check one source: ok | changed | missing | symbol-missing | outside | unknown.
 async function checkOne(root, source, withRevision, expectedVersions) {
   const { path: file, symbol } = parseSource(source);
+  if (typeof root?.readAnchor === 'function') {
+    const remote = await root.readAnchor(file);
+    if (remote.status !== 'ok' || typeof remote.text !== 'string') return { source, status: remote.status === 'ok' ? 'unknown' : remote.status };
+    if (symbol && !remote.text.includes(symbol)) return { source, status: 'symbol-missing' };
+    const fingerprint = sourceFingerprint(remote.text, symbol);
+    const expected = Object.hasOwn(expectedVersions ?? {}, source) ? expectedVersions[source] : '';
+    return { source, status: expected && expected !== fingerprint ? 'changed' : 'ok', fingerprint,
+      ...(expected ? { expectedFingerprint: expected } : {}), ...(withRevision ? { revision: fingerprint } : {}) };
+  }
   const target = path.resolve(root, file);
   if (file === '' || path.isAbsolute(file) || !isInside(root, target)) return { source, status: 'outside' };
   let info;
@@ -163,8 +172,9 @@ export function sourcesNeedingReview(check) {
 
 export async function checkSources(root, sources, { withRevision = false, expectedVersions } = {}) {
   const list = Array.isArray(sources) ? sources.slice(0, MAX_SOURCES) : [];
-  if (list.length === 0 || typeof root !== 'string' || root === '') return { items: [], broken: [] };
-  const base = path.resolve(root);
+  const remote = typeof root?.readAnchor === 'function';
+  if (list.length === 0 || (!remote && (typeof root !== 'string' || !root))) return { items: [], broken: [] };
+  const base = remote ? root : path.resolve(root);
   const versions = Array.isArray(expectedVersions) ? parseSourceVersions(expectedVersions) : expectedVersions;
   const items = await Promise.all(list.map((source) => checkOne(base, source, withRevision, versions)));
   return { items, broken: items.filter((item) => item.status !== 'ok' && item.status !== 'unknown') };

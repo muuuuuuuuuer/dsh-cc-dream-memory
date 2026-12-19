@@ -4,6 +4,8 @@ const routeKey = ({ provider, model }) => model ? JSON.stringify([provider, mode
 
 export function DreamModelSettings({ config, backend, t, run, idle }) {
   const [draft, setDraft] = React.useState(null);
+  const [providerDraft, setProviderDraft] = React.useState(null);
+  const runner = providerDraft ?? config.dreamSubagentProvider ?? '';
   const [catalog, setCatalog] = React.useState(null);
   const [refresh, setRefresh] = React.useState(0);
   const saved = { provider: config.dreamAnalyzerProvider, model: config.dreamAnalyzerModel };
@@ -22,11 +24,12 @@ export function DreamModelSettings({ config, backend, t, run, idle }) {
 
   const models = catalog?.models ?? [];
   const missing = selectedKey && !models.some((item) => routeKey(item) === selectedKey);
-  const dirty = selectedKey !== routeKey(saved);
+  const runnerChanged = runner.trim() !== (config.dreamSubagentProvider ?? '');
+  const dirty = selectedKey !== routeKey(saved) || runnerChanged;
   const unavailable = catalog?.failed || (catalog && !models.length);
   const save = async () => {
-    const result = await run('dream-model', () => backend.saveDreamModel(selection), { success: t('settings.dreamModelSaved') });
-    if (result) setDraft(null);
+    const result = await run('dream-model', () => backend.saveDreamModel(runnerChanged ? { ...selection, dreamSubagentProvider: runner.trim() } : selection), { success: t('settings.dreamModelSaved') });
+    if (result) { setDraft(null); setProviderDraft(null); }
   };
 
   return h('section', { className: 'ccm-card' },
@@ -42,6 +45,9 @@ export function DreamModelSettings({ config, backend, t, run, idle }) {
         h('option', { value: '' }, t('settings.dreamModelInherit')),
         missing ? h('option', { value: selectedKey }, `${model} · ${provider}`) : null,
         models.map((item) => h('option', { key: routeKey(item), value: routeKey(item) }, `${item.name} · ${item.providerName}`)))),
+      h('label', null, h('span', { className: 'ccm-label' }, t('settings.dreamRunner')),
+        h('input', { className: 'ccm-input', value: runner, disabled: !idle, maxLength: 200,
+          placeholder: 'spawn', onChange: event => setProviderDraft(event.target.value) })),
       unavailable ? h('p', { className: 'ccm-help', role: 'status' }, t('settings.dreamModelsUnavailable')) : null),
     h('div', { className: 'ccm-foot' },
       h('button', { type: 'button', className: 'ccm-btn ccm-btn-primary', disabled: !idle || !dirty, onClick: save }, t('settings.dreamModelSave')),

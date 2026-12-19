@@ -153,8 +153,8 @@ export function createNoteService(rt) {
     let sourceVersions;
     if (input.recheckSources === true && existing.frontmatter?.sources?.length > 0) {
       const sources = existing.frontmatter.sources;
-      const check = await checkSources(pctx.paths?.workspaceRoot || pctx.paths?.projectRoot, sources);
-      if (check.broken.length > 0) {
+      const check = await checkSources(pctx.paths?.sourceRoot || pctx.paths?.workspaceRoot || pctx.paths?.projectRoot, sources);
+      if (check.items.some(item => item.status !== 'ok') || check.items.length !== sources.length) {
         throw coded('source-unavailable', 'Every source must be available to confirm its current version.');
       }
       sourceVersions = encodeSourceVersions(check.items);
@@ -364,15 +364,15 @@ export function createNoteService(rt) {
   }
 
   async function pin(pctx, { sessionId, file, pin, expectedHash }) {
-    const flags = rt.sessionFlags(pctx, sessionId);
+    const flags = await rt.sessionFlags(pctx, sessionId);
     if (!rt.config.enabled || flags.isolate || flags.learn === false || flags.flagsUnavailable
       || typeof pin !== 'boolean' || (pin && !expectedHash)) throw coded('invalid-query', 'Cannot pin this version');
     await changePin(rt, pctx, file, pin, expectedHash);
   }
 
   async function history(pctx, { sessionId, q, reference, order, command, exitCode, failed }) {
-    const blocked = () => !rt.config.enabled || rt.sessionFlags(pctx, sessionId).isolate || pctx.state.flagsUnavailable;
-    if (blocked() || (!reference && !q?.trim()) || (exitCode && !Number.isSafeInteger(Number(exitCode)))
+    const blocked = async () => !rt.config.enabled || (await rt.sessionFlags(pctx, sessionId)).isolate || pctx.state.flagsUnavailable;
+    if (await blocked() || (!reference && !q?.trim()) || (exitCode && !Number.isSafeInteger(Number(exitCode)))
       || (order && !['oldest', 'newest'].includes(order)) || (failed && !['true', 'false'].includes(failed))) {
       throw coded('invalid-query', 'History unavailable');
     }
@@ -380,7 +380,7 @@ export function createNoteService(rt) {
       reference, nearby: true, maxChars: reference ? 16000 : 6000, readFlags: () => rt.readEvidenceFlags(pctx),
       filters: { order, command: command?.trim() || undefined, exitCode: exitCode ? Number(exitCode) : undefined,
         failed: failed === 'true' ? true : undefined } });
-    if (blocked()) throw coded('invalid-query', 'History unavailable');
+    if (await blocked()) throw coded('invalid-query', 'History unavailable');
     if (reference) return { evidence: result };
     return { items: result?.hits ?? [], partial: result?.partial ?? false };
   }

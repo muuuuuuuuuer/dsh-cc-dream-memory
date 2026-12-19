@@ -9,7 +9,9 @@ import {
 import { isDelegated } from './session-kind.js';
 import { warn as logWarn } from './log.js';
 import { clearShadow } from './dream-shadow.js';
-import { runManualReview } from './dream-review.js';
+import { runManualReview, scheduledInputs } from './dream-review.js';
+import { SCHEDULE_LIMITS } from './config.js';
+import { resolveDreamProvider } from './dream-subagent.js';
 
 export class DreamAgent {
   constructor({ ctx, runtime }) {
@@ -27,13 +29,20 @@ export class DreamAgent {
     if (!paths) return { ok: false, started: false, error: 'no-project' };
     const skip = reason => ({ ok: false, started: false, ran: false, ready: false, skipped: true, skipReason: reason, error: reason });
     if (!this.config.enabled || !this.config.autoMemoryEnabled) return skip('disabled');
-    if (options.sessionId && this.runtime.sessionFlags(options.pctx, options.sessionId).isolate) return skip('isolated');
+    if (options.sessionId && (await this.runtime.sessionFlags(options.pctx, options.sessionId)).isolate) return skip('isolated');
     const delegation = this.#delegation(options.pctx, options);
     if (!delegation) return skip('subagent-unavailable');
+    if (delegation.error) {
+      return {
+        ...skip(delegation.error),
+        ...(delegation.detail ? { errorDetail: { code: delegation.error, message: delegation.detail } } : {}),
+      };
+    }
     const key = paths.projectDir;
     if (options.resume || (options.runId && !validRunId(options.runId))) return { ok: false, started: false, error: 'not-resumable' };
     const active = this.active.get(key);
     if (active) {
+      if (options.mergeId) return skip('dream-busy');
       return { ok: true, started: false, reused: true, runId: active.runId, status: 'running', done: active.promise };
     }
     const runId = options.runId || newRunId();
@@ -106,13 +115,17 @@ export class DreamAgent {
     return { ok: true, running: false, ...summarizeRun(manifest, { outcome: dreamRunOutcome(pctx.state, wanted) }) };
   }
 
-  #delegation(pctx, { agent, sessionId } = {}) {
+  #delegation(pctx, { agent, sessionId, trigger } = {}) {
     const subagents = this.ctx?.get?.('subagents');
     const agents = this.ctx?.get?.('agents');
     if (typeof subagents?.startActivation !== 'function' || typeof agents?.get !== 'function') return null;
     const live = (item) => (item && !isDelegated(item) && agents.get(item.id) === item ? item : null);
     const parent = live(agent) ?? live(pctx?.agent) ?? (sessionId ? live(agents.get(sessionId)) : null);
-    return parent ? { subagents, parent } : null;
+    if (!parent) return null;
+    const resolved = resolveDreamProvider(this.ctx, this.config.dreamSubagentProvider, {
+      needsAgentOptions: trigger === 'schedule' || Boolean(this.config.dreamAnalyzerModel || this.config.dreamReasoningEffort),
+    });
+    return resolved.error ? { error: resolved.error, detail: resolved.detail } : { subagents, parent, provider: resolved.provider };
   }
 
   async #run(options) {
@@ -124,23 +137,35 @@ export class DreamAgent {
       await state.read();
       await reconcileRunOutcomes(paths, state);
       await state.dropStaleShadowPending();
-      if (state.snapshot().dreamPending.length) return skip('dream-pending');
+      if (state.snapshot().dreamPending.some(item => !item.author)) return skip('dream-pending');
       const dir = runDirOf(paths, runId);
       if (await readRunManifest(dir)) return skip('run-exists');
       const startedAt = Date.now();
-      const manifest = shapeManifest({ runId, startedAt, stage: 'agent', projectId: paths.projectId });
-      await writeRunManifest(dir, manifest);
+      const manifest = shapeManifest({ runId, startedAt, stage: 'agent', projectId: paths.projectId,
+        trigger: options.trigger === 'schedule' ? 'schedule' : 'manual', reason: options.reason || '' });
+      const scheduled = manifest.trigger === 'schedule';
+      const deadline = scheduled ? AbortSignal.timeout(SCHEDULE_LIMITS.timeoutMs) : null;
+      const reviewOptions = { ...options, ctx: this.ctx, runtime: this.runtime, config, delegation, manifest,
+        signal: deadline ? AbortSignal.any([signal, deadline]) : signal };
       let result;
       try {
         signal.throwIfAborted();
-        const review = await runManualReview({ ...options, ctx: this.ctx, runtime: this.runtime, config, delegation, manifest });
+        if (scheduled) {
+          reviewOptions.inputs = await scheduledInputs(reviewOptions);
+          if (reviewOptions.inputs.digest === options.checkpoint) return skip('unchanged');
+          manifest.budget = { ...SCHEDULE_LIMITS, used: 0,
+            outputTokens: Math.min(SCHEDULE_LIMITS.outputTokens, delegation.parent.options?.maxTokens ?? Infinity) };
+        }
+        await writeRunManifest(dir, manifest);
+        const review = await runManualReview(reviewOptions);
         result = { ok: true, ran: true, runId, status: review.ready ? 'ready' : 'done', ...review };
+        if (scheduled) result.checkpoint = reviewOptions.inputs.digest;
         await state.markDreamDone({ sessions: review.sessionsReviewed, ops: review.files.length, summary: review.summary })
           .catch(error => logWarn('record review', error));
       } catch (error) {
         const cancelled = signal.aborted;
-        result = { ok: false, ran: true, runId, ready: false, errorDetail: manifest.errorDetail, status: cancelled ? 'cancelled' : 'failed',
-          error: cancelled ? 'cancelled' : error?.message || 'dream-failed' };
+        result = { ok: false, ran: true, runId, ready: false, usage: manifest.usage, errorDetail: manifest.errorDetail, status: cancelled ? 'cancelled' : 'failed',
+          error: cancelled ? 'cancelled' : deadline?.aborted ? 'schedule-time-limit' : error?.message || 'dream-failed' };
         if (!cancelled) await state.markDreamFailed(result.error).catch(error => logWarn('record Dream failure', error));
       } finally {
         await clearShadow(paths, runId).catch(error => logWarn('clear working copy', error));

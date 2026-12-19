@@ -62,7 +62,7 @@ test('memory_read, memory_update and memory_search look in the project store, th
   assert.equal(found.ok, true);
   assert.deepEqual(new Set(found.items.map((item) => item.scope)), new Set(['project']));
   const rust = await env.definitions.get('memory_search').execute({ query: 'Rust engineer' }, exec);
-  assert.deepEqual(rust.items.map((item) => [item.scope, item.file]), [['user', person.file]]);
+  assert.deepEqual(rust.items.map((item) => [item.scope, item.file]), [['user', 'user/' + person.file]]);
 
   const missing = await env.definitions.get('memory_read').execute({ file: 'user_nope.md' }, exec);
   assert.equal(missing.error, 'NOT_FOUND');

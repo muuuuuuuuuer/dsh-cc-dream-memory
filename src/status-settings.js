@@ -1,3 +1,4 @@
+import { resolveDreamProvider } from './dream-subagent.js';
 import { memoryInstructions } from './opening.js';
 import { RECALL_MODES } from './config.js';
 import { SECRET_DETECTED, scanSecrets, secretScanDecision, secretScanMode, secretWarnings } from './secrets.js';
@@ -108,6 +109,15 @@ export function createSettingsService(rt) {
     }
     const route = { dreamAnalyzerProvider: provider.trim(), dreamAnalyzerModel: model.trim() };
     if (route.dreamAnalyzerProvider) await checkDreamModel(route.dreamAnalyzerProvider, route.dreamAnalyzerModel);
+    if (Object.hasOwn(patch, 'dreamSubagentProvider') || rt.config.dreamSubagentProvider) {
+      const name = Object.hasOwn(patch, 'dreamSubagentProvider') ? patch.dreamSubagentProvider : rt.config.dreamSubagentProvider;
+      if (typeof name !== 'string' || name.length > 200 || /[\r\n]/u.test(name)) throw coded('invalid-dream-model', 'Invalid Dream provider.');
+      if (name.trim()) {
+        const result = resolveDreamProvider(rt.ctx, name.trim(), { needsAgentOptions: Boolean(route.dreamAnalyzerModel || rt.config.dreamReasoningEffort) });
+        if (result.error) throw coded('invalid-dream-model', result.detail || result.error);
+      }
+      if (Object.hasOwn(patch, 'dreamSubagentProvider')) route.dreamSubagentProvider = name.trim();
+    }
     await rt.setOverrides(route);
     return route;
   }
@@ -118,11 +128,17 @@ export function createSettingsService(rt) {
     if (!['learn', 'isolate'].includes(request.key)) throw coded('invalid-name', 'flag must be learn or isolate');
     if (typeof request.value !== 'boolean') throw coded('invalid-kind', 'value must be true or false');
     if (request.key === 'learn') await rt.sourceState?.().setSessionFlag(sessionId, 'learn', request.value);
-    await pctx.state.setSessionFlag(sessionId, request.key, request.value);
+    try {
+      await pctx.state.setSessionFlag(sessionId, request.key, request.value);
+    } catch (error) {
+      // The profile revocation is already durable; drop cached openings even if
+      // this project's local mirror could not be written.
+      if (request.key === 'learn') await rt.invalidateAllInjections?.('source-revocation');
+      throw error;
+    }
     // A frozen snapshot only rebuilds on an explicit user action: this is one.
-    if (request.key === 'isolate') await rt.invalidateInjection(sessionId, 'manual');
-    if (request.key === 'learn') await rt.invalidateAllInjections?.('source-revocation');
-    return { ok: true, sessionId, ...rt.sessionFlags(pctx, sessionId) };
+    await rt.invalidateAllInjections?.('source-revocation');
+    return { ok: true, sessionId, ...await rt.sessionFlags(pctx, sessionId) };
   }
 
   return { setSessionFlag, rules, saveRules, toggle, dreamModels, saveDreamModel };

@@ -2,7 +2,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { checkSources } from './sources.js';
+import { checkSources, parseSourceVersions } from './sources.js';
 import { MemoryStore } from './store.js';
 import { WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
@@ -211,11 +211,20 @@ export async function shadowConflicts({ store, base, files }) {
 
 // Apply the passed changes of the pending copy to the live notes.
 // Compare with the files as they were during review. A previously stale anchor stays stale.
-export async function sourceSnapshot(paths, page) {
+export async function sourceReview(paths, page) {
   const sources = page?.frontmatter.sources;
-  if (!sources?.length) return undefined;
-  const { items } = await checkSources(paths.workspaceRoot || paths.projectRoot, sources);
-  return hashText(JSON.stringify(items.map(({ source, status, fingerprint }) => [source, status, fingerprint])));
+  if (!sources?.length) return {};
+  const { items } = await checkSources(paths.sourceRoot || paths.workspaceRoot || paths.projectRoot, sources);
+  const versions = parseSourceVersions(page.frontmatter.source_versions);
+  // Bind the decision and the publication guard to the very same read.
+  const anchorsVerified = items.length === sources.length && items.every(item =>
+    item.status === 'ok' && item.fingerprint && versions[item.source] === item.fingerprint);
+  const sourceHash = hashText(JSON.stringify(items.map(({ source, status, fingerprint }) => [source, status, fingerprint])));
+  return { sourceHash, anchorsVerified };
+}
+
+export async function sourceSnapshot(paths, page) {
+  return (await sourceReview(paths, page)).sourceHash;
 }
 
 export async function switchShadow({ store, readStore, shadowStore, paths, base, stamp = '', files, revisions, sourceHashes, dependencies = [], beforePublish, recordSwitch }) {

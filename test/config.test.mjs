@@ -11,7 +11,7 @@ import { DEFAULTS, TUNING, resolveConfig } from '../src/config.js';
 import { PLUGIN_ROOT } from './helpers.mjs';
 
 const PUBLIC_KEYS = [
-  'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider',
+  'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider', 'dreamSubagentProvider',
   'enabled', 'memoryRoot', 'projectId', 'recallMode',
   'subagentMemory', 'userMemory',
 ];
@@ -93,7 +93,9 @@ test('model choices take effect only as a provider and model pair', () => {
   assert.equal(pair.dreamAnalyzerModel, 'small');
 });
 
-test('subagentMemory is off or shared; an old profile that says own loads as off', () => {
+test('subagentMemory is off, propose or shared; an old profile that says own loads as off', () => {
+  assert.equal(resolveConfig({ subagentMemory: 'propose' }).subagentMemory, 'propose');
+  assert.equal(Config({ subagentMemory: 'propose' }).subagentMemory, 'propose');
   assert.equal(resolveConfig({ subagentMemory: 'shared' }).subagentMemory, 'shared');
   assert.equal(resolveConfig({ subagentMemory: 'own' }).subagentMemory, 'off');
   assert.doesNotThrow(() => Config({ subagentMemory: 'own' }), 'the host still loads the old profile');

@@ -114,7 +114,7 @@ test('runtime: mid-session workingDirectory switch updates bySession and parent 
   let currentCwd = repoA;
   const ctx = {
     get: (name) => {
-      if (name === 'workingDirectory') return { ensure: async () => currentCwd };
+      if (name === 'workingDirectory') return { ensure: async () => currentCwd, get: () => currentCwd };
       return undefined;
     },
   };
@@ -125,7 +125,6 @@ test('runtime: mid-session workingDirectory switch updates bySession and parent 
 
   // Switch workingDirectory mid-session
   currentCwd = repoB;
-  agent.session.header.cwd = repoB;
   const pctxB = await runtime.forAgent(agent);
   assert.equal(pctxB.workspaceDir, repoB);
   assert.notEqual(pctxA.paths.projectDir, pctxB.paths.projectDir);
@@ -133,13 +132,13 @@ test('runtime: mid-session workingDirectory switch updates bySession and parent 
   // Parent session isolate flag propagates to child subagent
   await pctxB.state.setSessionFlag('sess-main', 'isolate', true);
   const child = { id: 'sess-child', session: { header: { id: 'sess-child', parentSession: 'sess-main', cwd: repoB } } };
-  const childFlags = runtime.sessionFlags(pctxB, child.id, child);
+  const childFlags = await runtime.sessionFlags(pctxB, child.id, child);
   assert.equal(childFlags.isolate, true);
   assert.equal(childFlags.learn, false);
   // A child of a learn-off parent has learn off too, and is not isolated.
   await pctxB.state.setSessionFlag('sess-main', 'isolate', false);
   await pctxB.state.setSessionFlag('sess-main', 'learn', false);
-  const learnChild = runtime.sessionFlags(pctxB, child.id, child);
+  const learnChild = await runtime.sessionFlags(pctxB, child.id, child);
   assert.equal(learnChild.learn, false);
   assert.notEqual(learnChild.isolate, true);
 });

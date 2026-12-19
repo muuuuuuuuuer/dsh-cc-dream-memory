@@ -17,6 +17,7 @@ import { pick, requireStore } from './status-common.js';
 import { createSettingsService } from './status-settings.js';
 import { createNoteService } from './status-notes.js';
 import { createBackupService } from './status-backups.js';
+import { scheduleStatus } from './dream-schedule.js';
 import { createDreamService } from './status-dream.js';
 
 // Version of the data contract between this backend and client.js.
@@ -31,6 +32,7 @@ export const CONFIG_FIELDS = Object.freeze([
   'autoMemoryEnabled',
   'dreamAnalyzerProvider',
   'dreamAnalyzerModel',
+  'dreamSubagentProvider',
   'indexMaxLines',
   'indexMaxBytes',
   'recallMode',
@@ -140,6 +142,22 @@ export async function readTail(file, count) {
   }
 }
 
+// Ask the public refresh path whether an optional context survives this scope.
+// Older hosts expose only config or no suppression signal at all.
+function runtimeContext(rt, pctx) {
+  try {
+    // DSH 0.3 assembleContextFor(agent) uses the agent itself as the scope key.
+    const scope = pctx?.agent;
+    const prompt = scope?.ctx?.get?.('systemPrompt') ?? rt.ctx?.get?.('systemPrompt');
+    if (prompt?.config?.includeRuntimeContext === false) return false;
+    if (typeof prompt?.refreshContext === 'function') {
+      const name = 'cc-memory-optional-probe';
+      return prompt.refreshContext({ contexts: [{ name, text: '' }] }, { scope, agent: scope, session: scope?.session }).contexts.some(item => item.name === name);
+    }
+    return prompt?.config?.includeRuntimeContext ?? null;
+  } catch { return null; }
+}
+
 export function createStatusService(rt) {
   const settings = createSettingsService(rt);
   function overridesOf() {
@@ -162,6 +180,7 @@ export function createStatusService(rt) {
   async function status(pctx, options = {}) {
     const config = rt.config;
     const store = requireStore(pctx);
+    await pctx.state?.read?.();
     const rulesValue = settings.rules(pctx);
     const [index, entries, trashCount, changelogTail, user, dreamRuns] = await Promise.all([
       store.injectedIndex('project'),
@@ -175,14 +194,24 @@ export function createStatusService(rt) {
     const bodies = await readNoteBodies(store, entries);
     const snapshot = pctx?.state?.snapshot() ?? {};
     const [trustedEntries, health, userEntries] = await Promise.all([
-      annotateTrust(store, entries, { projectRoot: pctx?.paths?.workspaceRoot || pctx?.paths?.projectRoot, wikiCorrections: snapshot.wikiCorrections }),
+      annotateTrust(store, entries, { projectRoot: pctx?.paths?.sourceRoot || pctx?.paths?.workspaceRoot || pctx?.paths?.projectRoot, wikiCorrections: snapshot.wikiCorrections }),
       buildHealth({ runtime: rt, projectContext: pctx, rules: rulesValue, entries }),
       user ? annotateTrust(user.store, await user.store.listEntries('project')) : [],
     ]);
+    const includeRuntimeContext = runtimeContext(rt, pctx);
+    if (includeRuntimeContext === false) {
+      health.ok = false;
+      health.warnings.push('DSH suppresses optional runtime context (includeRuntimeContext). Memory directories, pins and rules are hidden.');
+    }
     const stateView = pick(snapshot, STATE_FIELDS);
-    stateView.dreamProposals = pendingProposalViews(snapshot);
+    let flags;
+    if (snapshot.dreamPending?.length) {
+      try { flags = await rt.readEvidenceFlags?.(pctx); } catch { /* Hide withdrawn or unavailable sources. */ }
+    }
+    stateView.dreamProposals = pendingProposalViews(snapshot, flags);
     const wiki = (await wikiOverview({ store, entries, bodies, config, corrections: snapshot.wikiCorrections }).catch(() => null))?.summary ?? emptyWikiSummary(config);
     const sessionId = typeof options.sessionId === 'string' ? options.sessionId : '';
+    const sessionFlags = sessionId === '' ? null : await rt.sessionFlags(pctx, sessionId);
 
     return {
       ok: true,
@@ -190,11 +219,11 @@ export function createStatusService(rt) {
       uiApi: UI_API,
       build: buildIdentity(),
       project: {
-        projectRoot: String(pctx?.paths?.projectRoot ?? ''),
+        projectRoot: String(pctx?.paths?.projectRoot || pctx.hostKey || ''),
         memoryDir: String(pctx?.paths?.memoryDir ?? ''),
         projectId: String(pctx?.paths?.projectId ?? pctx?.identity?.projectId ?? ''),
       },
-      config: { ...pick(config, CONFIG_FIELDS), recallSettings: true },
+      config: { ...pick(config, CONFIG_FIELDS), ...(pctx.hostKey ? { userMemory: 'project' } : {}), recallSettings: true },
       overrides: overridesOf(),
       index: {
         text: index.text,
@@ -206,29 +235,29 @@ export function createStatusService(rt) {
         maxBytes: index.maxBytes,
       },
       injection: {
+        includeRuntimeContext,
         recallMode: typeof config.recallMode === 'string' ? config.recallMode : 'agent',
-        subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
+        subagentMemory: config.subagentMemory ?? 'off',
       },
       entries: trustedEntries.map(withWikiFields),
-      pins: rt.sessionFlags(pctx, sessionId).isolate ? [] : await memorySourcePolicy(rt, pctx)
+      pins: sessionFlags?.isolate ? [] : await memorySourcePolicy(rt, pctx)
         .then(allow => openingPins(pctx, user, allow))
         .then(pins => pins.map(({ file, hash }) => ({ file, hash }))).catch(() => []),
       wiki,
       userMemory: {
-        mode: config.userMemory === 'project' ? 'project' : 'global',
+        mode: pctx.hostKey || config.userMemory === 'project' ? 'project' : 'global',
         memoryDir: user ? String(user.paths.memoryDir) : '',
         entries: userEntries,
       },
-      ...(sessionId === '' ? {} : (() => {
-        return { session: { id: sessionId, ...rt.sessionFlags(pctx, sessionId) } };
-      })()),
+      ...(sessionFlags === null ? {} : { session: { id: sessionId, ...sessionFlags } }),
+      schedule: await scheduleStatus(rt, pctx),
       state: stateView,
       dreamRuns,
       changelogTail,
       trashCount,
       rules: rulesValue,
       subagentPolicy: {
-        mode: config.subagentMemory === 'shared' ? 'shared' : 'off',
+        mode: config.subagentMemory ?? 'off',
       },
       health,
     };
@@ -236,9 +265,9 @@ export function createStatusService(rt) {
 
   async function openingPreview(pctx, sessionId) {
     const config = rt.config;
-    if (!config.enabled || !config.autoMemoryEnabled || config.recallMode === 'off') return null;
+    if (!config.enabled || !config.autoMemoryEnabled || config.recallMode === 'off' || runtimeContext(rt, pctx) === false) return null;
     await pctx.state?.read?.();
-    if (pctx.state?.flagsUnavailable || (sessionId && rt.sessionFlags(pctx, sessionId).isolate)) return null;
+    if (pctx.state?.flagsUnavailable || (sessionId && (await rt.sessionFlags(pctx, sessionId)).isolate)) return null;
     return openingDirectories(rt, pctx, config.recallMode);
   }
 
@@ -246,11 +275,12 @@ export function createStatusService(rt) {
     const config = pick(rt.config, ['enabled', 'autoMemoryEnabled', 'indexMaxLines', 'recallMode']);
     const store = requireStore(pctx);
     const [index, entries] = await Promise.all([store.injectedIndex('project'), store.listEntries('project')]);
+    const sessionFlags = sessionId ? await rt.sessionFlags(pctx, sessionId) : null;
     return {
       ok: true,
       config,
       index: pick(index, ['lines', 'overflow']),
-      ...(sessionId ? { session: { id: sessionId, isolate: !!rt.sessionFlags(pctx, sessionId).isolate } } : {}),
+      ...(sessionFlags ? { session: { id: sessionId, isolate: !!sessionFlags.isolate } } : {}),
       entryCount: entries.length,
       needsReview: Boolean(pctx.state?.snapshot()?.dreamPending?.length),
     };

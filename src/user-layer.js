@@ -3,7 +3,7 @@
 export const USER_LAYER_PREFIX = 'user-layer--';
 
 export function isUserLayerFile(file) {
-  return typeof file === 'string' && file.startsWith(USER_LAYER_PREFIX);
+  return typeof file === 'string' && file.toLowerCase().startsWith(USER_LAYER_PREFIX);
 }
 
 export function userLayerNote(file) {

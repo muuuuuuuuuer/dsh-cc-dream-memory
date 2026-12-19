@@ -1,3 +1,4 @@
+import { configureSchedule } from './dream-schedule.js';
 import { VERSION } from './meta.js';
 import { createStatusService } from './status.js';
 import { textSimilarity } from './policy.js';
@@ -11,7 +12,7 @@ const REMEMBER_NAME = 'remember';
 const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference']);
 
 const MEMORY_HINT = '[pin [file] | unpin <file> | dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
-const DREAM_ACTIONS = Object.freeze(['run', 'status', 'cancel']);
+const DREAM_ACTIONS = Object.freeze(['run', 'status', 'cancel', 'schedule', 'merge']);
 const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>';
 
 const RELATED_SIMILARITY = 0.35;
@@ -120,7 +121,7 @@ function formatDreamRun(run) {
   const skipped = run.ran === false;
   const state = run.status ?? (skipped ? 'skipped' : 'finished');
   const lines = [`dream run ${run.runId || '(unknown)'}: ${state}${run.stage ? ` at ${run.stage}` : ''}`];
-  lines.push(`sessions reviewed: ${Number(run.sessionsReviewed) || 0}, tokens: ${Number(run.usage?.totalTokens) || 0}`);
+  lines.push(`sessions reviewed: ${Number(run.sessionsReviewed) || 0}, tokens: ${run.usage?.totalTokens ?? 'unknown'}`);
   if (run.counts && typeof run.counts === 'object') {
     lines.push(`result: +${Number(run.counts.added) || 0} added, ~${Number(run.counts.changed) || 0} changed, -${Number(run.counts.removed) || 0} removed`);
   }
@@ -168,7 +169,7 @@ export function registerCommands(ctx, runtime) {
     const { config, index, state, session } = status;
     const lines = [
       `cc-memory v${VERSION}`,
-      `project: ${pctx.paths.projectRoot || '(unknown)'}`,
+      `project: ${pctx.paths.projectRoot || pctx.hostKey || '(unknown)'}`,
       `memory: ${pctx.paths.memoryDir}`,
       'plugin: ' + (config.enabled ? 'enabled' : 'disabled') + '   recall: ' + config.recallMode,
       `index: ${index.lines} lines, ${formatBytes(index.bytes)}${index.overflow ? ' (over budget)' : ''}   notes: ${status.entries.length}`,
@@ -176,7 +177,7 @@ export function registerCommands(ctx, runtime) {
     if (session) {
       lines.push(`this conversation: learn ${session.learn ? 'ON' : 'OFF'}${session.isolate ? ', isolate ON (tools blocked)' : ''}`);
     }
-    if (state.dreamPending?.length) lines.push('Dream is ready to review in the Dream tab.');
+    if (state.dreamProposals?.length) lines.push('Dream is ready to review in the Dream tab.');
     if (state.lastError) lines.push(`last Dream error: ${state.lastError}`);
     for (const warning of status.health?.warnings?.slice(0, 6) ?? []) lines.push(`warning: ${warning}`);
     lines.push(`usage: /memory ${MEMORY_HINT}`, `       /remember ${REMEMBER_HINT}`);
@@ -265,7 +266,7 @@ export function registerCommands(ctx, runtime) {
       `pending dream proposals: ${proposals.length}`,
     ];
     for (const proposal of proposals) {
-      lines.push(`  - ${proposal.runId} ${proposal.files.map(({ file }) => file).join(', ')}`);
+      lines.push(`  - ${proposal.runId} ${proposal.author ? proposal.author + ' → ' : ''}${proposal.files.map(({ file }) => file).join(', ')}`);
     }
     if (status.state.dreamProposals?.length) lines.push('Review and apply the pending proposal in the Dream tab.');
     if (status.dreamRuns?.[0]) lines.push(formatDreamRun(status.dreamRuns[0]));
@@ -283,6 +284,19 @@ export function registerCommands(ctx, runtime) {
       if (blocked) return blocked;
     }
     const pctx = await requireProject(invocation);
+    if (sub === 'merge') {
+      const { result, failure } = await callDream(pctx, invocation, sub, { action: 'merge', runId, sessionId: invocation.agent.id });
+      if (failure) return failure;
+      return result.started ? ok('Dream merge started: ' + result.runId) : fail(result.error || 'Dream is busy');
+    }
+    if (sub === 'schedule') {
+      const task = await configureSchedule(runtime, pctx, invocation.agent, runId || 'status');
+      if (!task) return ok('Dream schedule off');
+      const details = task.limits ? [`up to ${task.limits.requests} requests per run`,
+        task.lastResult, task.retryAt && 'cooldown until ' + new Date(task.retryAt).toISOString()] : [];
+      return ok([`Dream schedule ${task.id} · ${task.status} · ${task.scheduledAt}`, ...details,
+        'drafts only, review in Dream'].filter(Boolean).join(' · '));
+    }
     if (sub === 'status' && runId === '') return dreamOverview(pctx, invocation);
 
     if (sub === 'run') {
@@ -334,7 +348,7 @@ export function registerCommands(ctx, runtime) {
     }
     const pctx = await requireProject(invocation);
     const config = runtime.config;
-    if (runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent)?.learn === false) {
+    if ((await runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent))?.learn === false) {
       return fail('remember: learning is off for this conversation, so nothing is saved; run `/memory session learn on` first');
     }
     if (config.enabled === false) {
@@ -342,6 +356,7 @@ export function registerCommands(ctx, runtime) {
     }
     const user = type === 'user' ? await runtime.userContext?.(pctx) : undefined;
     const target = user ?? pctx;
+    const originRoot = pctx.paths?.canonicalRoot ?? pctx.paths?.projectRoot ?? '';
     const name = deriveName(text);
     const description = firstLine(text);
     let related = [];
@@ -365,7 +380,7 @@ export function registerCommands(ctx, runtime) {
           .slice(0, 3)
           .map((item) => item.entry);
       } catch (error) {
-        warn('remember: write check failed', error);
+        return fail(`remember: could not check existing memory (${errorText(error)}); nothing saved`);
       }
     }
     const saved = await target.store.saveEntry({
@@ -378,6 +393,7 @@ export function registerCommands(ctx, runtime) {
       content: text,
       lifecycle: {},
       source: { sessionId: invocation?.agent?.id, via: 'command:/remember' },
+      ...(user && originRoot ? { originProject: originRoot } : {}),
     });
     await runtime.invalidateMemory?.(pctx, 'memory-write', user ? 'user' : 'project');
     const lines = [
@@ -412,7 +428,7 @@ export function registerCommands(ctx, runtime) {
         return fail(`session: could not save "${sub} ${value}" (${errorText(error)}); the switch is unchanged`);
       }
     }
-    const flags = runtime.sessionFlags(pctx, sessionId);
+    const flags = await runtime.sessionFlags(pctx, sessionId);
     return ok([
       `learn from this conversation: ${flags.learn ? 'ON' : 'OFF'}   (OFF: nothing from it is learned or saved, and it is withdrawn as a source)`,
       `isolate this session: ${flags.isolate === true ? 'ON' : 'OFF'}   (ON: no opening or Dream, and the memory tools are blocked)`,
@@ -423,7 +439,7 @@ export function registerCommands(ctx, runtime) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
     const pctx = await requireProject(invocation);
-    const flags = runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent);
+    const flags = await runtime.sessionFlags?.(pctx, invocation?.agent?.id, invocation?.agent);
     if (runtime.config.enabled === false || flags?.flagsUnavailable || flags?.isolate || flags?.learn === false) {
       return fail('Opening pins are unavailable in this session.');
     }

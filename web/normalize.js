@@ -104,8 +104,15 @@ export function normalizePendingSwitch(raw) {
     ? raw.proofs.filter((item) => item?.kind === 'missing'
       || (item?.kind === 'citation' && (typeof item.highImpact !== 'boolean' || item.unsupportedClaims?.length !== 0)))
       .map((item) => item.file) : [];
+  const quick = (Array.isArray(raw.proofs) ? raw.proofs : []).filter(item =>
+    item?.highImpact === false && !item.requiresExplicitReview && ['receipt', 'duplicate', 'anchors'].includes(item.batchReason))
+    .map(({ file, batchReason, receiptCount, exitCodes, removedParagraphs, receiptLines, annotation, anchors }) => ({
+      file, batchReason, receiptCount, removedParagraphs, annotation,
+      receiptLines: Array.isArray(receiptLines) ? receiptLines : [], anchors: Array.isArray(anchors) ? anchors : [],
+      exitCodes: Array.isArray(exitCodes) ? exitCodes.filter(Number.isSafeInteger) : [],
+    }));
   const highImpact = Array.isArray(raw.proofs)
-    ? raw.proofs.filter((item) => item?.highImpact === true && typeof item.file === 'string').map((item) => item.file) : [];
+    ? raw.proofs.filter((item) => (item?.highImpact === true || item?.requiresExplicitReview === true) && typeof item.file === 'string').map((item) => item.file) : [];
   const impactKinds = Array.isArray(raw.proofs)
     ? Object.fromEntries(raw.proofs
       .filter((item) => typeof item?.file === 'string' && Array.isArray(item.impactKinds) && item.impactKinds.length > 0)
@@ -135,9 +142,12 @@ dir: raw.dir,
 createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
 summary: typeof raw.summary === 'string' ? raw.summary : '',
 runId: typeof raw.runId === 'string' ? raw.runId : '',
+author: typeof raw.author === 'string' ? raw.author : '',
+merged: raw.merged === true,
 parentRunId: typeof raw.parentRunId === 'string' ? raw.parentRunId : '',
 overlaps: Array.isArray(raw.overlaps) ? raw.overlaps.filter((id) => typeof id === 'string') : [],
 unsupported,
+quick,
 highImpact,
 impactKinds,
 claimReviews,
@@ -208,6 +218,7 @@ export function normalizeStatus(raw) {
   const stateRecord = record.state && typeof record.state === 'object' ? record.state : {};
   const entries = Array.isArray(record.entries) ? record.entries.filter(isEntryLike).map(normalizeEntry) : [];
   return {
+    schedule: record.schedule ?? null,
     pins: Array.isArray(record.pins) ? record.pins : [],
     project: record.project && typeof record.project === 'object' ? record.project : {},
     config: {
@@ -217,13 +228,14 @@ export function normalizeStatus(raw) {
       recallSettings: config.recallSettings === true,
       dreamAnalyzerProvider: typeof config.dreamAnalyzerProvider === 'string' ? config.dreamAnalyzerProvider : '',
       dreamAnalyzerModel: typeof config.dreamAnalyzerModel === 'string' ? config.dreamAnalyzerModel : '',
+      dreamSubagentProvider: typeof config.dreamSubagentProvider === 'string' ? config.dreamSubagentProvider : '',
       indexMaxLines: asNumber(config.indexMaxLines, 0),
       indexMaxBytes: asNumber(config.indexMaxBytes, 0),
       dreamAllowDelete: Boolean(config.dreamAllowDelete),
       minHours: asNumber(config.minHours, 0),
       minSessions: asNumber(config.minSessions, 0),
       recallMode,
-      subagentMemory: config.subagentMemory === 'shared' ? 'shared' : 'off',
+      subagentMemory: ['shared', 'propose'].includes(config.subagentMemory) ? config.subagentMemory : 'off',
       userMemory: config.userMemory === 'project' ? 'project' : 'global',
     },
     version: typeof record.version === 'string' ? record.version : '',
@@ -254,7 +266,8 @@ export function normalizeStatus(raw) {
       const injection = record.injection && typeof record.injection === 'object' ? record.injection : {};
       return {
         recallMode: ['off', 'agent'].includes(injection.recallMode) ? injection.recallMode : recallMode,
-        subagentMemory: injection.subagentMemory === 'shared' ? 'shared' : config.subagentMemory,
+        includeRuntimeContext: injection.includeRuntimeContext ?? null,
+        subagentMemory: injection.subagentMemory ?? config.subagentMemory,
       };
     })(),
     overrides: record.overrides && typeof record.overrides === 'object' ? record.overrides : {},

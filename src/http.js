@@ -208,11 +208,11 @@ export function createHttpHandler({ runtime, token }) {
       sendJson(res, 400, { ok: false, error: 'no-project' });
       return undefined;
     }
-    if (!runtime.effectiveEnabled()) {
+    if (!runtime.effectiveEnabled() && !(action === 'schedule' && body.hours === 'off')) {
       sendJson(res, 200, { ok: false, error: 'plugin-disabled', message: 'memory is disabled; enable it first' });
       return undefined;
     }
-    const startsRun = ['start', 'run'].includes(String(action).toLowerCase());
+    const startsRun = ['start', 'run', 'merge'].includes(String(action).toLowerCase());
     if (runtime.config.autoMemoryEnabled === false && startsRun) {
       sendJson(res, 200, { ok: false, error: 'auto-memory-disabled', message: 'auto memory is off; enable it in the Memory panel (Settings) or plugin config' });
       return undefined;
@@ -223,7 +223,7 @@ export function createHttpHandler({ runtime, token }) {
   async function handleAction(res, action, body) {
     const projectContext = await dreamContext(res, body, action);
     if (!projectContext) return;
-    if (['switch', 'discard'].includes(String(action).toLowerCase())
+    if (['switch', 'batch', 'discard', 'merge'].includes(String(action).toLowerCase())
       && (typeof body.runId !== 'string' || !body.runId.trim())) {
       return sendJson(res, 400, { ok: false, error: 'missing-run-id', message: 'Open the current Dream before reviewing it.' });
     }
@@ -235,6 +235,7 @@ export function createHttpHandler({ runtime, token }) {
         action,
         runId: typeof body.runId === 'string' ? body.runId : '',
         focus: body.focus,
+        hours: body.hours,
         sourceSession: body.sourceSession,
         noSessions: body.noSessions === true,
         reject: Array.isArray(body.reject) ? body.reject : [],
@@ -308,7 +309,7 @@ export function createHttpHandler({ runtime, token }) {
     // disabled, so the UI can always re-enable it.
     if (!runtime.effectiveEnabled() && !(route === '/status' && method === 'GET')) {
       const isToggle = route === '/toggle' && method === 'POST';
-      if (!isToggle) {
+      if (!isToggle && !(route === '/dream' && method === 'POST')) {
         return sendJson(res, 200, {
           ok: false,
           error: 'plugin-disabled',

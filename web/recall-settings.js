@@ -72,12 +72,14 @@ export function RecallSettings({ config, status, backend, t, run, idle, readOnly
       ),
       h('div', { className: 'ccm-recall-hint', 'aria-live': 'polite' }, t(!enabled ? 'load.off' : selected[2])),
       isolated ? h('div', { className: 'ccm-card-sub' }, t('load.isolated')) : null,
-      status && mode === 'agent' && enabled && !isolated && config.recallSettings && backend?.openingPreview
+      status?.injection?.includeRuntimeContext === false && enabled && mode === 'agent'
+        ? h('p', { className: 'ccm-note-warn', role: 'status' }, t('settings.contextHidden'))
+        : status && mode === 'agent' && enabled && !isolated && config.recallSettings && backend?.openingPreview
         ? h(OpeningPreview, { key: JSON.stringify([status.project.projectId, status.session?.id, mode]), backend, mode, t })
         : null,
       status ? h('div', { className: 'ccm-directory-head' },
         h('span', null, t('settings.perAgent')),
-        h('span', { className: 'ccm-card-sub' }, t(config.subagentMemory === 'shared' ? 'settings.perAgentShared' : 'settings.perAgentOff')),
+        h('span', { className: 'ccm-card-sub' }, t(config.subagentMemory === 'propose' ? 'settings.perAgentPropose' : config.subagentMemory === 'shared' ? 'settings.perAgentShared' : 'settings.perAgentOff')),
       ) : null,
     ),
   );

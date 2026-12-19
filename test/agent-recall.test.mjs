@@ -107,12 +107,9 @@ test('default agent mode supplies a compact directory and never invokes the auto
   {
     const recallMode = 'agent';
     const instructions = memoryInstructions({ recallMode });
-    assert.ok(instructions.includes('Use applicable facts directly when sufficient'));
-    assert.match(instructions, /One-off exceptions expire with their case/);
-    assert.ok(instructions.includes('gaps or conflicts that could change the decision'));
-    assert.match(instructions, /For verify-first resolve the stated issue/);
-    assert.match(instructions, /Keep required outcome checks/);
-    assert.match(instructions, /Name the fact and a source that can resolve it/);
+    assert.match(instructions, /Current instructions and corrections win/);
+    assert.match(instructions, /a suggestion is not an execution/);
+    assert.doesNotMatch(instructions, /stop searching|Skip external lookup|Use applicable facts directly|Name the fact and a source/);
   }
   const omitted = Array.from({ length: 21 }, (_, i) => 'project_' + i + '.md')
     .find(file => !index.text.includes(file) && file !== 'project_9.md');

@@ -217,10 +217,17 @@ export class IndexCatalog {
       if (entry.sources?.length) return [file, { suffix: INDEX_MARKERS.sources }];
       return entry.evidenceSessions?.length ? [file, { suffix: INDEX_MARKERS.evidence }] : undefined;
     }));
+    if (limits.allowEntry && lines.some(line => referencedFile(line) === WIKI_INDEX_FILE)) {
+      const visible = await this.notes.visibleWikiPages(limits.allowEntry);
+      replacements.set(WIKI_INDEX_FILE, visible.length ? {
+        line: `- [Wiki index](${WIKI_INDEX_FILE}) — ${visible.length} pages by topic`,
+      } : '');
+    }
     if (replacements.size > 0) {
       text = lines.flatMap((line) => {
         const replacement = replacements.get(referencedFile(line));
         if (replacement === '') return [];
+        if (replacement?.line) return [replacement.line];
         return [replacement ? line.trimEnd() + replacement.suffix : line];
       }).join('\n') + '\n';
     }
@@ -319,7 +326,7 @@ export class IndexCatalog {
     });
   }
 
-  async checkEntrySources(frontmatter, { sourceRoot = this.backend.paths.workspaceRoot || this.backend.paths.projectRoot, wikiCorrections, page } = {}) {
+  async checkEntrySources(frontmatter, { sourceRoot = this.backend.paths.sourceRoot || this.backend.paths.workspaceRoot || this.backend.paths.projectRoot, wikiCorrections, page } = {}) {
     const data = frontmatter;
     const files = await checkSources(sourceRoot, data.sources, { expectedVersions: data.source_versions });
     // A guide can cite ordinary notes. Those notes in turn depend on repository files.
@@ -546,6 +553,10 @@ export class IndexCatalog {
       const parsed = parseFrontmatter(raw);
       // Current-only search excludes retired pages and superseded facts.
       if (currentOnly && !isCurrentPage(parsed.data)) return undefined;
+      if (meta.file === WIKI_INDEX_FILE && options.allowEntry) {
+        const pages = await this.notes.visibleWikiPages(options.allowEntry, entries);
+        return pages.length ? { meta, frontmatter: parsed.data, body: wikiIndexBody(pages) } : undefined;
+      }
       const body = currentOnly ? currentBody(parsed.body) : parsed.body;
       return { meta, frontmatter: parsed.data, body };
     });

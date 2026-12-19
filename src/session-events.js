@@ -1,4 +1,46 @@
 // Decode host session messages and tool events without loading any workflow.
+import { isDeepStrictEqual } from 'node:util';
+
+// A PTC program can print arbitrary text or no text. Only paired dispatch
+// events identify the actual command and its result. Keep both original seqs.
+export function evidenceEvents(events) {
+  if (!events.some(e => e?.type === 'tool/ptc-dispatch' || e?.type === 'tool/ptc-dispatch-start'
+    || (e?.type === 'tool/call' && ['run_code', 'cua_run_code'].includes(e.data?.name)))) return events;
+  const programs = new Set();
+  const starts = new Map();
+  const rows = [];
+  for (const event of events) {
+    if (!event) continue;
+    const { type, data } = event;
+    if (type === 'tool/call' && ['run_code', 'cua_run_code'].includes(data?.name)) {
+      programs.add(data.callId);
+      continue;
+    }
+    if (type === 'tool/result' && programs.delete(toolCallIdOf(event))) continue;
+    if (type !== 'tool/ptc-dispatch-start' && type !== 'tool/ptc-dispatch') {
+      rows.push(event);
+      continue;
+    }
+    const { rootCallId, parentCallId, subCallId, name } = data ?? {};
+    if (![rootCallId, parentCallId, subCallId, name].every(s => typeof s === 'string' && s)
+      || !programs.has(rootCallId) || !Number.isSafeInteger(event.seq)) continue;
+    if (type === 'tool/ptc-dispatch-start') {
+      starts.set(subCallId, starts.has(subCallId) ? null : { event, index: rows.length });
+      rows.push(null);
+      continue;
+    }
+    const pending = starts.get(subCallId);
+    const start = pending?.event;
+    starts.set(subCallId, null);
+    if (!start || start.seq >= event.seq || start.data.rootCallId !== rootCallId
+      || start.data.parentCallId !== parentCallId || start.data.name !== name
+      || !isDeepStrictEqual(start.data.arguments, data.arguments) || typeof data.isError !== 'boolean') continue;
+    rows[pending.index] = { ...start, type: 'tool/call', data: { ...start.data, callId: subCallId } };
+    rows.push({ ...event, type: 'tool/result', data: { message: { toolCallId: subCallId,
+        content: data.content, isError: data.isError }, error: data.error } });
+  }
+  return rows.filter(Boolean);
+}
 
 const PASTE_MIN_CHARS = 800;
 const PASTE_MIN_LINES = 12;

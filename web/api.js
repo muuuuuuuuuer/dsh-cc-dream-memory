@@ -170,6 +170,7 @@ export function createBackend({ api, sessionId, connection }) {
   /** POST /dream: start, status, cancel, switch, discard, undo. */
   async function dream(action, options = {}) {
     const body = { action };
+    if (action === 'schedule') body.hours = options.hours;
     const focus = typeof options.focus === 'string' ? options.focus.trim() : '';
     if (focus !== '') body.focus = focus;
     if (typeof options.runId === 'string' && options.runId !== '') body.runId = options.runId;
