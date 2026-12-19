@@ -14,7 +14,7 @@ const zh = JSON.parse(await read('locale/zh.json'));
 
 test('package.json carries the public identity', async () => {
   assert.equal(pkg.name, 'dsh-cc-dream-memory');
-  assert.equal(pkg.version, '0.37.1');
+  assert.equal(pkg.version, '0.38.0');
   const lock = JSON.parse(await read('package-lock.json'));
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);

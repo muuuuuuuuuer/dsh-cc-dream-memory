@@ -1,0 +1,6 @@
+{
+  "name": "flash-lab2-offline-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": { "quickjs-emscripten": "0.31.0" }
+}

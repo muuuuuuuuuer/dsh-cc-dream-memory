@@ -1,6 +1,6 @@
 {
   "name": "dsh-cc-dream-memory",
-  "version": "0.37.1",
+  "version": "0.38.0",
   "type": "module",
   "description": "Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Local Markdown with Claude Code memory import.",
   "icon": "icon.svg",

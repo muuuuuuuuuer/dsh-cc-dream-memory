@@ -1,6 +1,6 @@
 # 代码导航
 
-版本来自 `package.json` **0.37.1**。入口 `index.js` 只装配插件。前端入口 `web/entry.js`，发布文件 `client.js` 由 `npm run build` 生成。
+版本来自 `package.json` **0.38.0**。入口 `index.js` 只装配插件。前端入口 `web/entry.js`，发布文件 `client.js` 由 `npm run build` 生成。
 
 ## 从使用入口定位
 

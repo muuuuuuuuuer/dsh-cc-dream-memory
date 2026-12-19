@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.38.0 (2026-12-19)
+
 - Scheduled Dream skips unchanged inputs, caps model requests including retries, and cools down after repeated failures. Manual runs remain independent.
 - On DSH 0.3.0-rc.4, Dream filters agent-local tools with a scoped registry and checks execution with a guard. Other agents keep their tools.
 - Split local history by project across workspace changes. Search, citations, Dream and publication recheck the original project segments.

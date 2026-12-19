@@ -35,12 +35,12 @@ DSH 0.3 可在「插件 → Dream 长期记忆」调整全局设置。也可以�
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.37.1**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+上面的命令从 [npm](https://www.npmjs.com/package/dsh-cc-dream-memory) 安装已发布版本。本文介绍的源码版本为 **0.38.0**。安装后用 `/memory status` 核对版本。升级前请备份记忆目录，部分旧格式可能被忽略或重建。[查看变更记录](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
-如需复现上个发布版本，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.35.0`，或在桌面版粘贴对应的发布包地址。
+如需复现上个发布版本，运行 `dsh plugin --profile web add dsh-cc-dream-memory@0.37.0`，或在桌面版粘贴对应的发布包地址。
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.35.0/dsh-cc-dream-memory-0.35.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.37.0/dsh-cc-dream-memory-0.37.0.tgz
 ```
 
 </details>

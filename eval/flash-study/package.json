@@ -1,0 +1,13 @@
+{
+  "name": "flash-execution-study",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node verify.mjs",
+    "replay": "node replay.mjs"
+  },
+  "dependencies": {
+    "quickjs-emscripten": "0.31.0"
+  }
+}

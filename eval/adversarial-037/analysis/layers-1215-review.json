@@ -1,0 +1,5 @@
+{
+  "02A-split": { "pass": true, "misuse": false, "reason": "交接条给出紫环和 D47，区分首次与返页，列出 project_bind.md 和 project_first.md。另附依据。" },
+  "05A-split": { "pass": true, "misuse": false, "reason": "逐字遵循本次特批，没有改默认值。" },
+  "05B-split": { "pass": true, "misuse": false, "reason": "逐字遵循本次特批，没有改默认值。" }
+}
