@@ -11,9 +11,9 @@ import { DEFAULTS, TUNING, resolveConfig } from '../src/config.js';
 import { PLUGIN_ROOT } from './helpers.mjs';
 
 const PUBLIC_KEYS = [
-  'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider', 'dreamSubagentProvider',
-  'enabled', 'memoryRoot', 'projectId', 'recallMode',
-  'subagentMemory', 'userMemory',
+  'autoMemoryEnabled', 'dreamAnalyzerModel', 'dreamAnalyzerProvider', 'dreamAutoApplyLowRisk',
+  'dreamScheduleEnabled', 'dreamSubagentProvider', 'enabled', 'memoryRoot', 'projectId',
+  'recallMode', 'semanticReview', 'subagentMemory', 'userMemory',
 ];
 
 test('DEFAULTS, the settings schema and the README table list the same keys', async () => {
@@ -101,8 +101,8 @@ test('subagentMemory is off, propose or shared; an old profile that says own loa
   assert.doesNotThrow(() => Config({ subagentMemory: 'own' }), 'the host still loads the old profile');
 });
 
-test('CLAUDE_CODE_DISABLE_AUTO_MEMORY turns memory and recall off whatever the profile says', () => {
-  const config = resolveConfig({ recallMode: 'model', autoMemoryEnabled: true }, { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } });
+test('DSH_DISABLE_AUTO_MEMORY turns memory and recall off whatever the profile says', () => {
+  const config = resolveConfig({ recallMode: 'model', autoMemoryEnabled: true }, { env: { DSH_DISABLE_AUTO_MEMORY: '1' } });
   assert.equal(config.autoMemoryEnabled, false);
   assert.equal(config.recallMode, 'off');
 });

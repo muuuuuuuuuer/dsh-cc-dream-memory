@@ -69,6 +69,9 @@ export function stemWord(word) {
   if (base.endsWith('e') && base.length >= 5 && !/[aeiou]e$/u.test(base)) {
     base = base.slice(0, -1);
   }
+  // evict/evicted/eviction and validate/validating/validation. Keep short
+  // roots intact and never apply stemming to code, paths or explicit groups.
+  if (base.length >= 8 && /(?:ation|[ei]ction)$/u.test(base)) base = base.slice(0, -3);
   return base;
 }
 

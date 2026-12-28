@@ -138,6 +138,7 @@ export function summarizeRun(manifest, { running = false, outcome } = {}) {
     skipReason: manifest.skipReason,
     sessionsReviewed: Number(manifest.sessionsReviewed) || 0,
     usage: manifest.usage,
+    ...(manifest.autoApplied ? { autoApplied: manifest.autoApplied } : {}),
     ...(manifest.budget ? { budget: manifest.budget } : {}),
     errors: manifest.errors ?? [],
   };
@@ -211,7 +212,10 @@ export function pendingDreamTarget(snapshot, id = '') {
 // A pending draft can outlive the consent for its evidence. Apply the same
 // rule to the receipt preview and to the expanded diff, including the index.
 export function withdrawnDraft(batch, file, flags) {
+  // A null origin list means an older draft's sources could not be checked.
+  if (file ? batch.origins?.[file] === null : Object.values(batch.origins ?? {}).includes(null)) return true;
   const sources = [batch.author, ...(batch.ancestors ?? []), ...(batch.contributors ?? []),
+    ...(file ? batch.origins?.[file] ?? [] : Object.values(batch.origins ?? {}).flat()),
     ...(batch.evidence ?? []).filter(item => !file || item.file === file).map(item => item.sessionId)];
   return sources.some(id => id && (!flags || flags[id]?.isolate || flags[id]?.learn === false));
 }

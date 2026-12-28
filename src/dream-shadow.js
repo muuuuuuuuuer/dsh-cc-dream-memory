@@ -8,7 +8,8 @@ import { WIKI_INDEX_FILE, isMemoryNoteFile, isWikiFile } from './store-format.js
 import { mapNoteFiles } from './async-io.js';
 import { affectsWikiLinks, wikiBatchProblems } from './wiki.js';
 import { validRunId } from './dream-run.js';
-import { USER_LAYER_PREFIX } from './user-layer.js';
+import { USER_LAYER_PREFIX, isUserLayerFile, withUserLayer } from './user-layer.js';
+import { parseWikiCitation } from './wiki-reference.js';
 import { hashText, mergeIndexText, publishStagedPages } from './store-publication.js';
 
 export { dreamSwitchJournalPath, startRestoreJournal } from './store-publication.js';
@@ -30,6 +31,13 @@ export function shadowPathsOf(paths, dir) {
 
 export async function clearShadow(paths, runId) {
   await fs.rm(shadowDirOf(paths, runId), { recursive: true, force: true });
+}
+
+export async function clearPendingDraft(paths, pending) {
+  if (!pending || !validRunId(pending.runId)) return;
+  const dir = path.join(paths.dreamsDir, pending.runId, 'pending');
+  if (path.resolve(pending.dir) !== path.resolve(dir)) return;
+  await fs.rm(dir, { recursive: true, force: true });
 }
 
 export async function prepareShadow({ store, paths, config, runId, userStore }) {
@@ -67,18 +75,87 @@ export async function prepareShadow({ store, paths, config, runId, userStore }) 
   return { shadowStore, base };
 }
 
+// A diff also exposes the old page, including for deletions. Bind the review
+// to both versions and to the original notes behind memory and Wiki citations.
+export async function draftOrigins(page, action, evidence, original) {
+  const ids = new Set(evidence.map(item => item.sessionId));
+  const notes = new Set(evidence.map(item => item.memoryFile).filter(Boolean));
+  function include(entry) {
+    ids.add(entry.sourceSession);
+    for (const id of entry.evidenceSessions ?? []) ids.add(id);
+    for (const ref of entry.cited ?? entry.frontmatter?.cited ?? []) {
+      const source = parseWikiCitation(ref);
+      if (source.kind === 'session') ids.add(source.id);
+      if (source.kind === 'note') notes.add(source.file);
+    }
+  }
+  include(page);
+  if (action === 'changed') notes.add(page.file);
+  // Set iteration follows newly discovered dependencies and skips repeats.
+  for (const file of notes) {
+    const entry = await original(file);
+    if (entry) include(entry);
+  }
+  return [...ids].filter(Boolean);
+}
+
+// Older drafts only recorded direct session quotes. Reconstruct their
+// provenance in memory from the affected files, without opening session logs.
+export async function withDraftOrigins(batch, runtime, pctx) {
+  if (batch.originsVersion === 2 && batch.files?.every(({ file }) => Array.isArray(batch.origins?.[file]))) return batch;
+  const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, batch.dir), getConfig: () => runtime.config });
+  const originals = new Map();
+  let user;
+  const readOriginal = async file => {
+    let store = pctx.store;
+    if (isUserLayerFile(file)) {
+      user ??= runtime.userContext(pctx);
+      const shared = await user;
+      if (!shared?.store) throw Error('user store unavailable');
+      store = withUserLayer(store, shared.store);
+    }
+    const entry = await store.readEntry(file);
+    if (batch.base?.[file] && hashText(entry.raw) !== batch.base[file]) throw Error('source changed');
+    return entry;
+  };
+  const original = file => {
+    if (!originals.has(file)) originals.set(file, readOriginal(file));
+    return originals.get(file);
+  };
+  const origins = { ...batch.origins };
+  await mapNoteFiles(batch.files ?? [], async ({ file, action }) => {
+    try {
+      const page = await (action === 'removed' ? original(file) : copy.readEntry(file));
+      const expected = batch.proofs?.find(item => item.file === file)?.revision;
+      if (action !== 'removed' && expected && hashText(page.raw) !== expected) throw Error('draft changed');
+      const evidence = (batch.evidence ?? []).filter(item => item.file === file);
+      const ids = await draftOrigins(page, action, evidence, original);
+      origins[file] = [...new Set([...(origins[file] ?? []), ...ids])];
+    } catch {
+      origins[file] = null;
+    }
+  });
+  return { ...batch, origins };
+}
+
 // Seal only changed pages and their index lines for later human review.
-export async function sealDreamDraft(paths, runId, shadowStore, files) {
+export async function sealDreamDraft(paths, runId, shadowStore, files, validate) {
   if (!validRunId(runId)) throw new Error('Invalid Dream run ID');
   const dir = path.join(paths.dreamsDir, runId, 'pending');
   await fs.rm(dir, { recursive: true, force: true });
   await fs.mkdir(dir, { recursive: true });
-  const draft = await captureShadowDraft(shadowStore, files);
-  for (const { file, raw } of draft.pages) {
-    if (raw !== null) await fs.writeFile(path.join(dir, file), raw, 'utf8');
+  try {
+    const draft = await captureShadowDraft(shadowStore, files);
+    for (const { file, raw } of draft.pages) {
+      if (raw !== null) await fs.writeFile(path.join(dir, file), raw, 'utf8');
+    }
+    await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, new Set(files)), 'utf8');
+    await validate?.();
+    return dir;
+  } catch (error) {
+    await fs.rm(dir, { recursive: true, force: true });
+    throw error;
   }
-  await fs.writeFile(path.join(dir, 'MEMORY.md'), mergeIndexText('', draft.index, new Set(files)), 'utf8');
-  return dir;
 }
 
 // Save only pages Dream touched.

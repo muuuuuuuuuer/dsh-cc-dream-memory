@@ -33,7 +33,7 @@
 
 ## 运行（B 层）
 
-与 [../longmemeval](../longmemeval/README.md) 同一种方式：进程内的 `MemoryRuntime` + `lme-lib.mjs` 的 `makeHost`，Dream 的子代理由真实模型（DeepSeek Messages API）通过插件自己的受限工具（`dream_read_session` / `dream_read_note` / `dream_submit` 与 `structured_output`）扮演。不需要 DSH profile、不需要 headless（headless 没有 agent presets，起不了 `standard` 子代理）。只需要环境变量 `DEEPSEEK_API_KEY`。
+与 [../longmemeval](../longmemeval/README.md) 同一种方式：进程内的 `MemoryRuntime` + `lme-lib.mjs` 的 `makeHost`，Dream 的子代理由真实模型（DeepSeek Chat Completions API）通过插件自己的受限工具（`dream_read_session` / `dream_read_note` / `dream_submit` 与 `structured_output`）扮演。不需要 DSH profile、不需要 headless（headless 没有 agent presets，起不了 `standard` 子代理）。只需要环境变量 `DEEPSEEK_API_KEY`。
 
 ```powershell
 # 无模型：脚本化“理想修正”应全部通过

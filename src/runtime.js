@@ -230,9 +230,13 @@ export class MemoryRuntime {
     return this._sourceState;
   }
 
-  async readEvidenceFlags(pctx) {
+  async readEvidenceFlags(pctx, live) {
     const local = await pctx?.state?.readSessionFlags?.() ?? {};
     const profile = await this.sourceState().readSessionFlags();
+    return this._combinedFlags(local, profile, live);
+  }
+
+  _combinedFlags(local, profile, live) {
     const merged = { ...local };
     for (const [id, value] of Object.entries(profile)) {
       if (value?.learn !== false && value?.isolate !== true) continue;
@@ -242,7 +246,7 @@ export class MemoryRuntime {
         ...(value.isolate === true ? { isolate: true, learn: false } : {}),
       };
     }
-    return inheritWithdrawals(this.ctx, merged);
+    return inheritWithdrawals(this.ctx, merged, live);
   }
 
   // A withdrawn conversation cannot supply evidence. Isolation also disables the tools.
@@ -283,6 +287,11 @@ export class MemoryRuntime {
     const flags = flagsFor(sessionId);
     const header = liveAgent?.session?.header ?? liveAgent?.header ?? (pctx?.sessionId === sessionId ? pctx.header : undefined);
     try {
+      if (header?.isSeeded || header?.parentSession) {
+        const inherited = (await this._combinedFlags(local, profile, liveAgent?.session))[sessionId];
+        if (inherited?.isolate) flags.isolate = true;
+        if (inherited?.isolate || inherited?.learn === false) flags.learn = false;
+      }
       for (const id of await parentIds(this.ctx, header, id => findAgent(id)?.session?.header)) {
         const parent = flagsFor(id);
         if (parent.isolate) flags.isolate = true;

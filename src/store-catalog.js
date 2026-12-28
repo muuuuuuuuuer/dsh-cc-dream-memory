@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { normalizeNewlines, parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
 import { currentBody, isCurrentPage, normalizeForMatch, stripObservedEvidence } from './memory-body.js';
-import { useOf } from './memory-applicability.js';
-import {
-  buildSearchIdf, prepareSearchQuery, scoreSearchEntry, searchSnippets,
-} from './store-search.js';
+import { evaluateApplicability, useOf } from './memory-applicability.js';
+import { scanSecrets } from './secrets.js';
+import { prepareSearchQuery, rankSearchEntries, searchExcerpts } from './store-search.js';
+import { reviewPassage, selectCatalog } from './search-passages.js';
+import { projectVocabulary, titleSuggestions } from './search-glossary.js';
 import { readMetrics } from './metrics.js';
 import { linkedNotes, sameWikiConditions, wikiCorrectionSources, wikiNoteSources } from './wiki-citations.js';
 import { checkSources, parseSourceVersions, sourcesNeedingReview } from './sources.js';
@@ -14,10 +15,12 @@ import {
   sourceFieldsOf, normalizeScope,
 } from './store-format.js';
 import {
-  INDEX_LINE_MAX_CHARS, indexTags, indexLine, MOVED_TO_RE, referencedFile, INDEX_MARKERS,
+  INDEX_LINE_MAX_CHARS, indexTags, indexLine, MOVED_TO_RE, referencedFile, compactIndexLine, INDEX_MARKERS,
   wikiIndexBody, wikiListedPages, isIndexEntryReference, orderByUsage, buildIndexHead,
 } from './store-index.js';
 import { mapNoteFiles } from './async-io.js';
+import { memoryHash } from './memory-version.js';
+import { attachFollowUps, noteConditions } from './search-links.js';
 
 export class IndexCatalog {
   constructor(backend, notes) {
@@ -41,7 +44,7 @@ export class IndexCatalog {
       && (lines / maxLines >= 0.8 || bytes / maxBytes >= 0.8);
     if (nearLimit) budget.nearLimit = true;
     if (overflow) {
-      // Claude Code parity: the write still succeeds, but the model is told the
+      // The write still succeeds, but the model is told the
       // index is past its read limit and that everything past it is dropped.
       budget.error =
         `MEMORY.md is over its read limit (${lines} lines / ${bytes} bytes; limit ${maxLines} lines / ${maxBytes} bytes). ` +
@@ -244,10 +247,7 @@ export class IndexCatalog {
       let next = 0;
       const directory = ranked.map(line => {
         if (!isEntryLine(line)) return line;
-        const cue = ordered[next++];
-        if (!cue.startsWith('- [')) return cue;
-        const end = cue.indexOf(')', cue.indexOf(']('));
-        return '- ' + (limits.prefix ?? '') + referencedFile(cue) + cue.slice(end + 1);
+        return compactIndexLine(ordered[next++], limits.prefix);
       });
       return buildIndexHead(directory.join('\n'), Math.min(16, maxLines), Math.min(3072, maxBytes));
     }
@@ -531,7 +531,7 @@ export class IndexCatalog {
     const offset = Number.isFinite(offsetValue) ? Math.max(0, Math.trunc(offsetValue)) : 0;
     const typeFilter = MEMORY_TYPES.includes(options.type) ? options.type : '';
     const currentOnly = options.currentOnly === true;
-    const searchQuery = prepareSearchQuery(text, { aliases: options.aliases });
+    let searchQuery = prepareSearchQuery(text, { aliases: options.aliases, concepts: options.concepts });
     const now = Date.now();
     const dir = this.backend.scopeDir(scope);
     const entries = await this.notes.listEntries(scope);
@@ -541,11 +541,11 @@ export class IndexCatalog {
     const all = catalog ? [...entries, catalog] : entries;
     const knownSources = new Set(entries.map(({ file }) => file));
     const candidates = all.filter(({ type }) => typeFilter === '' || type === typeFilter);
-    const loaded = await mapNoteFiles(candidates, async (meta) => {
-      if (isWikiFile(meta.file) && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions, { sourceRoot: options.sourceRoot, citedQuotes: meta.citedQuotes, page: meta })) return undefined;
+    const trackRevision = options.forReview === true || options.trackRevision === true;
+    const loaded = await mapNoteFiles(candidates, async ({ file }) => {
       let raw;
       try {
-        raw = await this.backend.readContent(path.join(dir, meta.file));
+        raw = await this.backend.readContent(path.join(dir, file));
       } catch {
         return undefined;
       }
@@ -553,35 +553,102 @@ export class IndexCatalog {
       const parsed = parseFrontmatter(raw);
       // Current-only search excludes retired pages and superseded facts.
       if (currentOnly && !isCurrentPage(parsed.data)) return undefined;
+      // A concurrent edit can replace a listed file. Authorize and score the
+      // exact bytes behind the snippet, before computing corpus statistics.
+      const meta = this.notes.entryMeta(file, parsed, raw);
+      if (typeFilter && meta.type !== typeFilter) return undefined;
+      if (options.allowEntry && !await options.allowEntry(meta)) return undefined;
+      if (isWikiFile(file) && await this.wikiNeedsReview(meta.cited, options.wikiCorrections, knownSources, meta.citedVersions, { sourceRoot: options.sourceRoot, citedQuotes: meta.citedQuotes, page: meta })) return undefined;
       if (meta.file === WIKI_INDEX_FILE && options.allowEntry) {
         const pages = await this.notes.visibleWikiPages(options.allowEntry, entries);
         return pages.length ? { meta, frontmatter: parsed.data, body: wikiIndexBody(pages) } : undefined;
       }
-      const body = currentOnly ? currentBody(parsed.body) : parsed.body;
-      return { meta, frontmatter: parsed.data, body };
+      const current = currentOnly ? currentBody(parsed.body) : parsed.body;
+      const body = options.navigation && currentOnly ? stripObservedEvidence(current) : current;
+      return { meta, frontmatter: parsed.data, body, ...(trackRevision ? { revision: memoryHash(raw) } : {}) };
     });
-    const idf = buildSearchIdf(loaded.map(({ meta, body }) => [
-      meta.name, meta.description, meta.file, meta.category,
-      ...(Array.isArray(meta.sources) ? meta.sources : []), body,
-    ].filter(Boolean).join('\n')), searchQuery);
-    const avgBodyLen = loaded.length > 0
-      ? loaded.reduce((sum, { body }) => sum + body.length, 0) / loaded.length
-      : 0;
-    const hits = await mapNoteFiles(loaded, async ({ meta, frontmatter, body }) => {
-      const hit = scoreSearchEntry({ meta, body, query: searchQuery, idf, avgBodyLen, now, includeSnippets: false });
-      if (!hit || (options.allowEntry && !await options.allowEntry(meta))) return undefined;
-      return { hit, frontmatter, body };
+    const revisions = trackRevision ? new Map(loaded.map(row => [row.meta.file, row.revision])) : null;
+    const navigation = Boolean(options.navigation && currentOnly && options.allowEntry && options.sourceRoot);
+    const sourceOk = async data => !(await this.checkEntrySources(data, { sourceRoot: options.sourceRoot })).needsReview;
+    if (navigation && options.aliases !== false) {
+      const vocabulary = await projectVocabulary(loaded, searchQuery, sourceOk);
+      if (vocabulary) searchQuery = prepareSearchQuery(text, { aliases: options.aliases, vocabulary });
+    }
+    const { hits, idf, insufficient, siblings } = rankSearchEntries(loaded, searchQuery, {
+      currentOnly, forReview: options.forReview, includeRelated: options.includeRelated, navigation, now,
     });
-    hits.sort((left, right) => right.hit.score - left.hit.score || left.hit.file.localeCompare(right.hit.file));
-    const items = await mapNoteFiles(hits.slice(offset, offset + limit), async ({ hit, frontmatter, body }) => {
+    if (navigation && options.aliases !== false && options.includeRelated && !hits.length && !insufficient) {
+      for (const { meta, body, frontmatter, revision } of await titleSuggestions(loaded, text, searchQuery, sourceOk)) {
+        const { file, name, description, type, modified, via } = meta;
+        hits.push({ body, frontmatter, hit: { file, name, description, type, modified, via,
+          weak: true, reviewGap: true, score: 0, revision, snippets: [] } });
+      }
+    }
+    const directTotal = hits.filter(row => !row.hit.weak).length;
+    const items = await mapNoteFiles(hits.slice(offset, offset + limit), async ({ hit, frontmatter, body, parts }) => {
+      if (revisions && !hit.revision) hit.revision = revisions.get(hit.file);
       if (options.sourceRoot) {
         const status = await this.checkEntrySources(frontmatter, { sourceRoot: options.sourceRoot });
         if (status.needsReview) return { ...hit, description: '', snippets: [], sourceCheck: status.files };
       }
-      hit.snippets = searchSnippets(body, searchQuery, MAX_DESCRIPTION, idf);
+      if (hit.weak && !options.forReview) return hit;
+      const conditions = noteConditions(frontmatter);
+      if (options.navigation && conditions) hit.conditions = conditions;
+      const excerpts = searchExcerpts(body, parts ?? searchQuery, MAX_DESCRIPTION, idf);
+      hit.snippets = excerpts.map(row => row.text);
+      if (options.forReview) {
+        const current = options.navigation ? body : stripObservedEvidence(body);
+        const best = current === body ? excerpts[0] : searchExcerpts(current, parts ?? searchQuery, MAX_DESCRIPTION, idf)[0];
+        Object.assign(hit, reviewPassage(hit, conditions, current, { offset: best?.offset, frontmatter }));
+      }
       return hit;
     });
-    return { items, total: hits.length };
+    if (navigation) {
+      await attachFollowUps(items, loaded, hits, searchQuery, sourceOk, siblings);
+      if (revisions) {
+        for (const item of items) {
+          if (!item.followUps) continue;
+          for (const link of item.followUps) link._revision = revisions.get(link.file);
+        }
+      }
+    }
+    let reviewCatalogItems;
+    let catalogTotal = 0;
+    const hasDirectUsable = items.some(hit => !hit.weak && hit.passage && !hit.sourceCheck);
+    if ((options.includeCatalog || (options.forReview && !hasDirectUsable)) && !searchQuery.identifier
+      && !searchQuery.plan.constrained) {
+      const candidates = loaded
+        .filter(({ meta }) => {
+          if (!searchQuery.plan.environment || (!meta.env && !meta.not_env)) return true;
+          return evaluateApplicability({ env: meta.env, notEnv: meta.not_env },
+            { observedEnvironment: searchQuery.plan.environment }).verdict !== 'scope-mismatch';
+        });
+      const eligible = await mapNoteFiles(candidates, async ({ meta, frontmatter, body, revision }) => {
+        if (options.sourceRoot && (await this.checkEntrySources(frontmatter, { sourceRoot: options.sourceRoot })).needsReview) {
+          return undefined;
+        }
+        const conditions = noteConditions(frontmatter);
+        const current = options.navigation ? body : stripObservedEvidence(body);
+        const summary = reviewPassage(meta, conditions, current, { compact: true, frontmatter });
+        if (!summary.passage || scanSecrets(summary.passage).matches.length > 0) return undefined;
+        return {
+          file: meta.file, name: meta.name, description: meta.description, type: meta.type,
+          ...(options.navigation && conditions ? { conditions } : {}),
+          modified: meta.modified, via: meta.via ?? '',
+          revision, ...summary, score: 0, snippets: [],
+        };
+      });
+      catalogTotal = eligible.length;
+      reviewCatalogItems = selectCatalog(eligible);
+    }
+    return {
+      items,
+      total: hits.length,
+      directTotal,
+      searched: loaded.length,
+      ...(reviewCatalogItems?.length ? { catalog: reviewCatalogItems, catalogTotal } : {}),
+      ...(!hits.length && insufficient ? { insufficient: true } : {}),
+    };
   }
 
   async status(scope = 'project') {

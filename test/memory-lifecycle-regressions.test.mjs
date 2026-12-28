@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { exportClaudeMemory, exportFullBackup, importClaudeMemory } from '../src/import-export.js';
+import { exportMarkdownMemory, exportFullBackup, importMarkdownMemory } from '../src/import-export.js';
 import { memorySourcePolicy } from '../src/memory-source-policy.js';
 
 import { captureSourceVersions, checkSources, sourceFingerprint } from '../src/sources.js';
@@ -86,23 +86,23 @@ test('full import reports missing and withdrawn evidence, keeps note age and pre
   assert.equal(to.pctx.state.snapshot().wikiCorrections['same.md'], localVersion);
 });
 
-test('Claude re-export removes only unchanged exported notes and preserves external edits and additions', async (t) => {
+test('Markdown re-export removes only unchanged exported notes and preserves external edits and additions', async (t) => {
   const from = await makeEnv(t);
   const to = await makeEnv(t);
-  const targetDir = path.join(from.tmp, 'claude');
+  const targetDir = path.join(from.tmp, 'markdown');
   for (const name of ['obsolete', 'edited', 'active']) {
     await from.store.writeRawEntry(`${name}.md`, { name, body: `The ${name} note.` });
   }
-  const { targetDir: memoryDir } = await exportClaudeMemory({ ...from, targetDir });
+  const { targetDir: memoryDir } = await exportMarkdownMemory({ ...from, targetDir });
   await writeFile(path.join(memoryDir, 'edited.md'), 'External edit.\n');
   await writeFile(path.join(memoryDir, 'external.md'), 'External note.\n');
   await from.store.trashEntry('obsolete.md');
   await from.store.trashEntry('edited.md');
-  const updated = await exportClaudeMemory({ ...from, targetDir });
+  const updated = await exportMarkdownMemory({ ...from, targetDir });
   assert.deepEqual(updated.exported, ['active.md']);
   assert.deepEqual(updated.conflicts, ['edited.md']);
   assert.doesNotMatch(await readFile(path.join(memoryDir, 'MEMORY.md'), 'utf8'), /obsolete[.]md/u);
   assert.equal(await readFile(path.join(memoryDir, 'edited.md'), 'utf8'), 'External edit.\n');
-  const restored = await importClaudeMemory({ ...to, sourceDir: targetDir });
+  const restored = await importMarkdownMemory({ ...to, sourceDir: targetDir });
   assert.deepEqual(restored.imported, ['active.md', 'edited.md', 'external.md']);
 });

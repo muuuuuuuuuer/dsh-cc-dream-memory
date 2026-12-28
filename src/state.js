@@ -283,12 +283,14 @@ export class ProjectState {
     });
   }
 
-  async restoreRevocations(ids) {
-    if (!ids.length) return;
+  async restoreRevocations(ids, isolated = []) {
+    if (!ids.length && !isolated.length) return;
     await this._mutateFlags((all) => {
-      for (const id of ids) {
-        Object.defineProperty(all, id, { value: { ...all[id], learn: false }, enumerable: true, configurable: true, writable: true });
-      }
+      const restrict = (id, flags) => Object.defineProperty(all, id, {
+        value: { ...all[id], ...flags }, enumerable: true, configurable: true, writable: true,
+      });
+      for (const id of ids) restrict(id, { learn: false });
+      for (const id of isolated) restrict(id, { isolate: true });
     });
   }
 
@@ -321,6 +323,7 @@ export class ProjectState {
   markDreamFailed(error) { return this.dream.markDreamFailed(error); }
   markDreamDone(...args) { return this.dream.markDreamDone(...args); }
   enqueueDreamPending(...args) { return this.dream.enqueueDreamPending(...args); }
+  supersedeScheduledPending(...args) { return this.dream.supersedeScheduledPending(...args); }
   settleShadowPending(...args) { return this.dream.settleShadowPending(...args); }
   dropStaleShadowPending(...args) { return this.dream.dropStaleShadowPending(...args); }
   noteCorrected(...args) { return this.dream.noteCorrected(...args); }

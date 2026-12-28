@@ -15,12 +15,17 @@ const [mode = '--offline'] = flags;
 const series = /^--series=([ABC])$/u.exec(mode)?.[1];
 const job = /^--(game|real)-job=(.+)$/u.exec(mode);
 const external = Boolean(series || job);
-if (flags.length > 1 || outputs.length > 1 || (!external && !['--live', '--offline', '--schedule'].includes(mode))) {
-  throw Error('Use node eval/host-auto/run.mjs [--offline|--schedule|--live] [new output directory]. For automatic extraction experiments use tag v0.36.0.');
+const pair = ['--flash-pair', '--flash-dry'].includes(mode);
+const trial = /^--agent-(dry|live)=(base|local|demand)-([012])$/u.exec(mode);
+if (flags.length > 1 || outputs.length > 1 || (!trial && !pair && !external && !['--live', '--offline', '--schedule'].includes(mode))) {
+  throw Error('Use node eval/host-auto/run.mjs [--offline|--schedule|--live|--flash-dry|--flash-pair] [new output directory]. For automatic extraction experiments use tag v0.36.0.');
 }
 const live = mode === '--live';
+if (process.env.CC_HOST_TEST_SEMANTIC === '1' && mode !== '--offline') {
+  throw Error('CC_HOST_TEST_SEMANTIC=1 requires --offline.');
+}
 const key = process.env.DEEPSEEK_API_KEY;
-if ((live || external) && !key) throw Error('Set DEEPSEEK_API_KEY before running live evaluations.');
+if ((live || external || mode === '--flash-pair' || trial?.[1] === 'live') && !key) throw Error('Set DEEPSEEK_API_KEY before running live evaluations.');
 const out = path.resolve(outputs[0] ?? 'eval/runs/host-auto-' + Date.now());
 await fs.mkdir(path.dirname(out), { recursive: true });
 await fs.mkdir(out);
@@ -40,12 +45,19 @@ if (!external) {
   env.DEEPSEEK_API_KEY = 'offline';
 }
 const { DSH_EXE, DSH_CLI } = resolveDshPaths();
+// Resolve SDK modules from the very CLI that runs this isolated profile.
+env.CC_HOST_RETRIEVAL_CLI = mode === '--offline' && env.CC_HOST_TEST_RETRIEVAL === '1' ? path.resolve(DSH_CLI) : '';
 const launch = ['--expose-internals', DSH_CLI];
 const opts = { env, cwd: root, encoding: 'utf8', windowsHide: true };
 const version = spawnSync(DSH_EXE, [...launch, '--version'], opts);
 if (version.status !== 0) throw Error('Cannot run the DSH desktop CLI. Check DSH_EXE and DSH_CLI.');
 env.CC_HOST_AUTO_DSH = version.stdout.trim();
-const entry = series ? '../continuous/probe.mjs' : job?.[1] === 'game' ? '../game-memory/probe.mjs'
+if (trial) {
+  env.CC_TRIAL_ARM = trial[2];
+  env.CC_TRIAL_BLOCK = trial[3];
+  env.CC_TRIAL_PLUGIN = new URL(trial[2] === 'base' ? '../../.baseline/before-autonomous/index.js' : '../../index.js', import.meta.url).href;
+}
+const entry = trial ? '../agent-pair/probe.mjs' : pair ? '../flash-pair/probe.mjs' : series ? '../continuous/probe.mjs' : job?.[1] === 'game' ? '../game-memory/probe.mjs'
   : job ? '../real-tasks/probe.mjs' : './probe.mjs';
 await fs.writeFile(path.join(profileDir, 'package.json'), JSON.stringify({ name: profile, private: true,
   dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', name] } },
@@ -55,7 +67,10 @@ await fs.writeFile(path.join(profileDir, 'cordis.yml'), '[]\n');
 await fs.writeFile(path.join(bundleDir, 'package.json'), JSON.stringify({ name, type: 'module', version: '0.0.1',
   exports: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } },
 }));
-await fs.writeFile(path.join(bundleDir, 'index.js'), 'export { apply, inject } from ' + JSON.stringify(new URL(entry, import.meta.url).href) + ';\n');
+const semantic = env.CC_HOST_TEST_SEMANTIC === '1';
+const schema = mode === '--offline' && (semantic || env.CC_HOST_TEST_INSPECT === '1' || env.CC_HOST_TEST_FTS === '1')
+  ? 'export { Config } from ' + JSON.stringify(new URL('../../index.js', import.meta.url).href) + ';\n' : '';
+await fs.writeFile(path.join(bundleDir, 'index.js'), schema + 'export { apply, inject } from ' + JSON.stringify(new URL(entry, import.meta.url).href) + ';\n');
 const hostRow = mode === '--offline' && env.CC_SSH_TEST_DIR
   ? '    - id: cc-memory-exec-test\n      name: "@deepseek-ai/dsh-exec-host"\n      config: {}\n' : '';
 await fs.writeFile(path.join(bundleDir, 'cordis.patch.yml'), '- insert:\n' + hostRow + '    - id: ' + name + '\n      name: ' + name + '\n      config: {}\n');
@@ -69,14 +84,22 @@ const disable = new Set(['tool-plugin-manager', 'tool-working-directory', 'tool-
 if (!external) disable.add('session-title-llm');
 const ids = [...dump.stdout.matchAll(/^- id: ([\w-]+)\r?$/gmu)].map(([, id]) => id).filter(id => disable.has(id));
 if (!ids.includes('tool-fs') || !ids.some(id => id === 'tool-pwsh' || id === 'tool-bash')) throw Error('Missing tool controls.');
-const budget = live ? await startBudget(key) : null;
+const budget = trial ? await (await import('../agent-pair/relay.mjs')).agentRelay(trial[1] === 'live' ? key : null, trial[2], +trial[3])
+  : pair ? await (await import('../flash-pair/relay.mjs')).startRelay(mode === '--flash-pair' ? key : null)
+  : live ? await startBudget(key) : null;
 let child;
 try {
-  if (live) env.DEEPSEEK_API_KEY = budget.credential;
-  const route = external ? '' : '- id: llm-deepseek\n  config:\n    baseURL: ' + (budget?.url ?? 'http://127.0.0.1:1') + '\n';
+  if (budget) env.DEEPSEEK_API_KEY = budget.credential;
+  const route = external ? '' : '- id: llm-deepseek\n  config:\n    baseURL: ' + (budget?.url ?? 'http://127.0.0.1:1') + '\n'
+    + (pair || trial ? '    thinking: enabled\n    reasoningEffort: high\n' : '');
   const cuaOff = mode === '--offline' && env.CC_HOST_TEST_CUA === 'off'
     ? '- id: ui-cua\n  config:\n    enabled: false\n' : '';
-  await fs.writeFile(patch, ids.map(id => '- id: ' + id + '\n  disabled: true\n').join('') + route + cuaOff);
+  const fts = mode === '--offline' && env.CC_HOST_TEST_FTS === '1'
+    ? "- id: session-query-sqlite\n  config:\n    path: ':memory:'\n    openAt: first-search\n" : '';
+  const review = semantic ? '- id: ' + name + '\n  config:\n    semanticReview: true\n' : '';
+  const receipts = mode === '--offline' && env.CC_HOST_TEST_RC1 === '1'
+    ? '- id: session-search-sqlite\n  config:\n    indexToolResults: true\n    maxToolResultBytes: 4096\n' : '';
+  await fs.writeFile(patch, ids.map(id => '- id: ' + id + '\n  disabled: true\n').join('') + route + cuaOff + fts + review + receipts);
   await fs.writeFile(path.join(out, 'host.json'), JSON.stringify({ dsh: env.CC_HOST_AUTO_DSH, mode, lockedTools: ids, sandbox: root,
     source: fileURLToPath(new URL('../../package.json', import.meta.url)) }, null, 2));
   child = spawn(DSH_EXE, [...probeArgs, '--host', '127.0.0.1', '--port', '0', '--no-open'], opts);
@@ -89,7 +112,7 @@ try {
     for (const line of text.split('\n')) if (line.includes('[host-auto]')) console.log(line.trim());
     if (external) void fs.appendFile(path.join(out, 'host.log'), text);
   });
-  const deadline = Date.now() + (external ? 50 : live ? 8 : mode === '--schedule' ? 4 : 1) * 60000;
+  const deadline = Date.now() + (external ? 50 : pair || trial ? 30 : live ? 8 : mode === '--schedule' ? 4 : 1) * 60000;
   while (Date.now() < deadline && exit === undefined) {
     const done = await fs.readFile(path.join(out, 'done.json'), 'utf8').then(JSON.parse, () => null);
     if (done) {

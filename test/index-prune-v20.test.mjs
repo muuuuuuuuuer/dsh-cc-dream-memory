@@ -1,7 +1,6 @@
 /**
- * v20 index hygiene: an index line is a pointer, not the note. Claude Code
- * demotes entries over ~200 characters; the host does the same by clipping the
- * hook so MEMORY.md stays scannable.
+ * v20 index hygiene: an index line is a pointer, not the note. The host clips
+ * long summaries so MEMORY.md stays scannable.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

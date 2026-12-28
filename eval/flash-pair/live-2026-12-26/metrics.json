@@ -1,0 +1,184 @@
+{
+  "host": "0.3.0-rc.5",
+  "off": {
+    "positives": 16,
+    "negatives": 16,
+    "first": 15,
+    "completeHits": 15,
+    "completeRead": 15,
+    "noise": 16,
+    "noiseRead": 16,
+    "reads": 58,
+    "abstained": 16,
+    "exact": 6,
+    "valueCorrect": 13,
+    "supported": 13,
+    "falseReject": 3,
+    "errors": [
+      9,
+      22,
+      26
+    ],
+    "fallback": 0,
+    "invalid": 0,
+    "truncated": 0,
+    "search": {
+      "mean": 10.5625,
+      "median": 6.5,
+      "p95": 34,
+      "total": 338
+    },
+    "ready": {
+      "mean": 17.46875,
+      "median": 13,
+      "p95": 54,
+      "total": 559
+    },
+    "latency": {
+      "mean": 954.46875,
+      "median": 920.5,
+      "p95": 1493,
+      "total": 30543
+    },
+    "all": {
+      "calls": 32,
+      "missing": 0,
+      "tokens": 9193,
+      "uncached": 6449,
+      "cached": 0,
+      "written": 0,
+      "output": 2744,
+      "duration": {
+        "mean": 936.8125,
+        "median": 893,
+        "p95": 1471,
+        "total": 29978
+      }
+    },
+    "review": {
+      "calls": 0,
+      "missing": 0,
+      "tokens": 0,
+      "uncached": 0,
+      "cached": 0,
+      "written": 0,
+      "output": 0,
+      "duration": null
+    },
+    "answer": {
+      "calls": 32,
+      "missing": 0,
+      "tokens": 9193,
+      "uncached": 6449,
+      "cached": 0,
+      "written": 0,
+      "output": 2744,
+      "duration": {
+        "mean": 936.8125,
+        "median": 893,
+        "p95": 1471,
+        "total": 29978
+      }
+    }
+  },
+  "on": {
+    "positives": 16,
+    "negatives": 16,
+    "first": 15,
+    "completeHits": 15,
+    "completeRead": 15,
+    "noise": 0,
+    "noiseRead": 0,
+    "reads": 16,
+    "abstained": 16,
+    "exact": 7,
+    "valueCorrect": 14,
+    "supported": 14,
+    "falseReject": 2,
+    "errors": [
+      9,
+      26
+    ],
+    "fallback": 0,
+    "invalid": 0,
+    "truncated": 0,
+    "search": {
+      "mean": 1081.28125,
+      "median": 1069,
+      "p95": 1644,
+      "total": 34601
+    },
+    "ready": {
+      "mean": 1083.75,
+      "median": 1070,
+      "p95": 1649,
+      "total": 34680
+    },
+    "latency": {
+      "mean": 1904.78125,
+      "median": 1824,
+      "p95": 2604,
+      "total": 60953
+    },
+    "all": {
+      "calls": 64,
+      "missing": 0,
+      "tokens": 19273,
+      "uncached": 11290,
+      "cached": 2304,
+      "written": 0,
+      "output": 5679,
+      "duration": {
+        "mean": 939.609375,
+        "median": 891.5,
+        "p95": 1286,
+        "total": 60135
+      }
+    },
+    "review": {
+      "calls": 32,
+      "missing": 0,
+      "tokens": 12420,
+      "uncached": 6312,
+      "cached": 2304,
+      "written": 0,
+      "output": 3804,
+      "duration": {
+        "mean": 1058.46875,
+        "median": 1036,
+        "p95": 1605,
+        "total": 33871
+      }
+    },
+    "answer": {
+      "calls": 32,
+      "missing": 0,
+      "tokens": 6853,
+      "uncached": 4978,
+      "cached": 0,
+      "written": 0,
+      "output": 1875,
+      "duration": {
+        "mean": 820.75,
+        "median": 800.5,
+        "p95": 1160,
+        "total": 26264
+      }
+    }
+  },
+  "offFirst": 16,
+  "identicalInputs": 2,
+  "addedMs": {
+    "mean": 950.3125,
+    "median": 861,
+    "p95": 1706,
+    "total": 30410
+  },
+  "slower": 32,
+  "differences": [
+    {
+      "question": 22,
+      "wonBy": "on"
+    }
+  ]
+}

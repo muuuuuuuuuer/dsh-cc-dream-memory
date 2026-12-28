@@ -10,6 +10,7 @@ import { NOTE_TYPES, WIKI_READONLY_MESSAGE, WIKI_TYPE, isWikiName, entryVersion,
 import { memoryHash } from './memory-version.js';
 import { currentBody, HISTORY_HEADING_RE, isCurrentPage, memoryBodyLines, stripVerification, SUPERSEDED_LINE_RE } from './memory-body.js';
 import { coded, evidenceForFile, requireStore, panelFile } from './status-common.js';
+import { compareSearchHits } from './search-evidence.js';
 
 export function createNoteService(rt) {
   // Ranked search with pagination.
@@ -35,7 +36,7 @@ export function createNoteService(rt) {
       const merged = [
         ...projectPage.items,
         ...userPage.items.map((item) => ({ ...item, file: `user/${item.file}` })),
-      ].sort((left, right) => right.score - left.score || left.file.localeCompare(right.file));
+      ].sort((left, right) => compareSearchHits(left, right) || left.file.localeCompare(right.file));
       return {
         items: merged.slice(offset, offset + limit),
         total: projectPage.total + userPage.total,

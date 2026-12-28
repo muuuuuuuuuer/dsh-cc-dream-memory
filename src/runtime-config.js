@@ -11,6 +11,9 @@ import { warn } from './log.js';
 const OVERRIDE_KEYS = [
   'enabled',
   'autoMemoryEnabled',
+  'semanticReview',
+  'dreamScheduleEnabled',
+  'dreamAutoApplyLowRisk',
 ];
 
 function runtimeOverrides(data) {

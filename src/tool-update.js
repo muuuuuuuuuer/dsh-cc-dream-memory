@@ -1,7 +1,7 @@
 import { proposeNote } from './agent-proposal.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { currentBody, isCurrentPage, memoryStatusOf, withProcedureObservations } from './memory-body.js';
-import { WIKI_READONLY_MESSAGE, WIKI_TYPE, normalizeName } from './store-format.js';
+import { WIKI_READONLY_MESSAGE, WIKI_TYPE, assertExpectedHash, isMemoryNoteFile, normalizeName } from './store-format.js';
 import { assertWikiDeletes } from './wiki.js';
 import {
   captureSourceVersions, checkSources, dropUnresolvedSources, encodeSourceVersions,
@@ -40,14 +40,14 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
   return {
     name: 'memory_update',
     description:
-      'Edit lasting facts or delete (recoverable). Read before replacing. Skip logs, date rolls and one-offs.',
+      'Read before editing durable facts or moving a note to trash.',
     parameters: {
       type: 'object',
       properties: {
         file: { type: 'string' },
         name: { type: 'string', description: 'Renames file and index.' },
         content: { type: 'string', description: 'Body or old_text replacement.' },
-        old_text: { type: 'string', description: 'Exact passage to replace; kept in History.' },
+        old_text: { type: 'string', description: 'Passage replaced by content; kept in History.' },
         description: { type: 'string', description: 'New index summary.' },
         sources: sourcesSchema('Replaces sources; same rules.'),
         duration: DURATION,
@@ -56,7 +56,7 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         recheckSources: { type: 'boolean' },
         expectedHash: { type: 'string', description: 'Hash from memory_read.' },
         superseded_by: { type: 'string' },
-        delete: { type: 'boolean', description: 'Remove this memory.' },
+        delete: { type: 'boolean' },
         citations: CITATIONS_SCHEMA,
       },
       required: ['file'],
@@ -82,6 +82,7 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
       if (resolved.error) return resolved.error;
       const isolated = await sessionIsolated(runtime, resolved.projectContext, exec);
       if (isolated) return isolated;
+      if (input.file.trim().startsWith('workspace/')) return { ok: false, error: 'workspace-readonly' };
       const learnOff = await learningOff(runtime, resolved.projectContext, exec);
       if (learnOff) return learnOff;
       const invalid = durationError(input.duration);
@@ -202,18 +203,16 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         let lifecycle = input.duration === 'historical' ? { status: 'historical' } : cited.userHeld && typeof composed === 'string' ? {} : undefined;
         // The user says another note replaces this one: this one stays readable, marked superseded.
         const replacedBy = typeof input.superseded_by === 'string' ? input.superseded_by.trim() : '';
+        const successor = cited.userHeld && isMemoryNoteFile(replacedBy)
+          ? await projectContext.store.readEntry(replacedBy, scope).catch(() => null) : null;
         if (replacedBy) {
-          const successor = cited.userHeld && replacedBy !== existing.file
-            ? await projectContext.store.readEntry(replacedBy, scope).catch(() => null) : null;
-          if (!successor || !isCurrentPage(successor) || !await allowEntry(successor)) {
+          if (!successor || successor.file === existing.file || !isCurrentPage(successor) || !await allowEntry(successor)) {
             return { ok: false, error: 'CORRECTION_EVIDENCE', file: existing.file,
               message: 'superseded_by needs the user\'s own words in citations and another current note of the same layer.' };
           }
           lifecycle = { status: 'superseded', superseded_by: successor.file };
         }
         const advisory = await writeAdvisory(projectContext.store, scope, candidate, config, allowEntry, existing.file);
-        let result;
-        let renameResult = null;
         const wantsRename =
           typeof input.name === 'string' &&
           normalizeName(input.name) !== '' &&
@@ -244,36 +243,23 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
           }
           sourceVersions = encodeSourceVersions(check.items);
         }
-        if (wantsRename) {
-          // Rename + body/description are one store operation: validation runs
-          // before any file is touched, so a rejected update cannot leave a
-          // renamed file with stale content.
-          renameResult = await projectContext.store.renameEntry(existing.file, input.name, {
-            scope,
-            source,
-            expectedHash: memoryHash(existing.raw),
-            content: writeContent,
-            description,
-            sources,
-            sourceVersions,
-            use: input.use,
-            lifecycle,
+        const changes = {
+          scope, source, content: writeContent, description, sources, sourceVersions, use: input.use, lifecycle,
+          expectedHash: currentHash, captureHistory: cited.userHeld && label === 'project',
+        };
+        const { store } = projectContext;
+        const commit = () => wantsRename
+          ? store.renameEntry(existing.file, input.name, {
+            ...changes,
             beforeRelink: label === 'project' ? (oldFile, newFile) => projectContext.state?.carryWikiCorrection?.(oldFile, newFile) : undefined,
-          });
-          result = renameResult;
-        } else {
-          result = await projectContext.store.updateEntry(existing.file, {
-            scope,
-            content: writeContent,
-            description,
-            source,
-            sources,
-            sourceVersions,
-            use: input.use,
-            lifecycle,
-            expectedHash: memoryHash(existing.raw),
-          });
-        }
+          })
+          : store.updateEntry(existing.file, changes);
+        // Keep the successor current through the write that retires its predecessor.
+        const { history, ...result } = successor ? await store.withWriteTransaction(async () => {
+          const latest = await store.readEntry(successor.file, scope);
+          assertExpectedHash(latest.raw, memoryHash(successor.raw), successor.file);
+          return commit();
+        }) : await commit();
         // Advance only a based edit, using the bytes committed under the write lock.
         if (wantedHash && result.hash) {
           if (existing.file !== result.file) readsFor(exec).delete(readHashKey(exec, projectContext, existing.file));
@@ -281,11 +267,11 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         }
         // The user's own correction is in force now; `/memory undo` puts it back.
         let correctionNotice = '';
-        if (cited.userHeld && label === 'project' && typeof result?.file === 'string' && result.file !== ''
+        if (cited.userHeld && label === 'project' && history && result.hash && projectContext.state?.noteUserCorrection
           && (replacedBy || (typeof writeContent === 'string' && currentBody(writeContent) !== currentBody(existing.body)))) {
           try {
-            const after = await projectContext.store.readEntry(result.file, scope);
-            await projectContext.state?.noteUserCorrection?.([{ file: result.file, hash: memoryHash(after.raw) }]);
+            // A later writer may already own the live file. Both versions come from this commit.
+            await projectContext.state.noteUserCorrection([{ file: result.file, hash: result.hash, history }]);
             correctionNotice = `Updated ${result.file} per your correction${replacedBy ? ` (superseded by ${replacedBy})` : ''}; /memory undo reverts it.`;
           } catch (error) {
             warn('noteUserCorrection', error);
@@ -302,7 +288,7 @@ export function createUpdateTool(runtime, config, { readsFor, readHashKey, remem
         }
         await runtime.invalidateMemory?.(resolved.projectContext, 'memory-update', label);
         return {
-          ...(await withSourceWarnings({ ...(renameResult ?? {}), ...result }, projectRoot, sources ?? existing.frontmatter?.sources, droppedSources)),
+          ...(await withSourceWarnings(result, projectRoot, sources ?? existing.frontmatter?.sources, droppedSources)),
           ...advisory,
           written: true,
           ...(correctionNotice ? { notice: correctionNotice } : {}),

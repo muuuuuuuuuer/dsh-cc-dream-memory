@@ -245,7 +245,7 @@ export function registerInjection(ctx, runtime) {
   cleanups.push(ctx.on('session/event', (session, event) => {
     const type = typeof event?.type === 'string' ? event.type : '';
     if (typeof session?.id !== 'string') return;
-    if (type.startsWith('compaction/')) {
+    if (type === 'compaction/end') {
       rebuild(session.id);
       return;
     }

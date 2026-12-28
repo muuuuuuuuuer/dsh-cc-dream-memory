@@ -6,7 +6,7 @@ import {
   normalizeLifecycle, statusHidingMessage, statusHidingPage, stripObservedEvidence,
 } from './memory-body.js';
 import { WIKI_CATEGORY_MAX, isWikiFile } from './store-format.js';
-import { duplicateWikiBody, wikiSizeProblem, wikiUsage } from './wiki.js';
+import { duplicateWikiBody, wikiConstraintProblems, wikiSizeProblem, wikiUsage } from './wiki.js';
 import { scanSecrets } from './secrets.js';
 import { captureSourceVersions, checkSources, MAX_SOURCES, normalizeSources, parseSourceVersions } from './sources.js';
 import { buildSearchIdf, prepareSearchQuery, scoreSearchEntry } from './store-search.js';
@@ -16,7 +16,23 @@ import { useOf } from './memory-applicability.js';
 
 const PAGE_CHARS = 8_000;
 const NOTE_LIST_PAGE_SIZE = 12;
+const SHORT_VERSION_CHARS = 16;
+const MIN_VERSION_PREFIX_CHARS = 12;
 const REMEMBER_REQUEST = /(?:^|[；;]|(?<=[。！？.!?]))[ \t]*(?:(?:请)?(?:记住它|记住这点|记住这一点)|(?:please )?remember this)[。！？.!?]?[ \t]*$/gimu;
+
+export function shortVersion(hash) {
+  return typeof hash === 'string' ? hash.slice(0, SHORT_VERSION_CHARS) : '';
+}
+
+export function versionMatches(provided, fullHash) {
+  if (typeof provided !== 'string' || typeof fullHash !== 'string' || !fullHash) return false;
+  const trimmed = provided.trim().toLowerCase();
+  if (trimmed === fullHash.toLowerCase()) return true;
+  return trimmed.length >= MIN_VERSION_PREFIX_CHARS
+    && trimmed.length <= fullHash.length
+    && /^[0-9a-f]+$/u.test(trimmed)
+    && fullHash.toLowerCase().startsWith(trimmed);
+}
 
 function textPageEnd(text, offset, length) {
   const end = Math.min(text.length, offset + length);
@@ -117,11 +133,19 @@ export async function listDreamNotes(store, files, args = {}) {
     }
     candidates = ranked.slice(offset, offset + NOTE_LIST_PAGE_SIZE + 1);
   }
+  const now = Date.now();
   return JSON.stringify({
-    items: candidates.slice(0, NOTE_LIST_PAGE_SIZE).map((entry) => ({
-      file: entry.file, type: entry.type, description: publicDescription(entry),
-      ...(entry.category ? { category: entry.category } : {}),
-    })),
+    items: candidates.slice(0, NOTE_LIST_PAGE_SIZE).map((entry) => {
+      const modifiedMs = Date.parse(entry.modified ?? '');
+      const ageDays = Number.isFinite(modifiedMs) ? Math.max(0, Math.floor((now - modifiedMs) / (24 * 60 * 60 * 1000))) : 0;
+      return {
+        file: entry.file, type: entry.type, description: publicDescription(entry),
+        ...(entry.category ? { category: entry.category } : {}),
+        ...(ageDays >= 30 ? { ageDays } : {}),
+        ...(entry.env?.length ? { env: entry.env } : {}),
+        ...(entry.not_env?.length ? { not_env: entry.not_env } : {}),
+      };
+    }),
     next_offset: candidates.length > NOTE_LIST_PAGE_SIZE ? offset + NOTE_LIST_PAGE_SIZE : null,
     empty_catalog: false,
   });
@@ -159,11 +183,11 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
       if (scanSecrets(entry.body).matches.length > 0) return 'ERROR: note contains a sensitive passage';
       const offset = Number(args.offset ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > entry.body.length) return 'ERROR: invalid offset';
-      if (offset > 0 && args.version !== version) return 'ERROR: page version changed; start at offset 0';
+      if (offset > 0 && !versionMatches(args.version, version)) return 'ERROR: page version changed; start at offset 0';
       const description = entry.frontmatter.description.slice(0, 250);
       const cited = entry.frontmatter.cited?.filter((source) => !scanSecrets(source).matches.length);
       const use = offset === 0 ? useOf(entry.frontmatter) : {};
-      const header = { file: entry.file, version, description: scanSecrets(description).matches.length ? '' : description,
+      const header = { file: entry.file, version: shortVersion(version), description: scanSecrets(description).matches.length ? '' : description,
         ...(offset === 0 && cited?.length ? { cited: cited.map((source) => source.slice(0, 120)) } : {}),
         ...(offset === 0 ? lifecycleOf(entry.frontmatter) : {}),
         ...(Object.keys(use).length ? { use } : {}) };
@@ -197,12 +221,18 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
         return 'ERROR: Dream works on project notes. Do not create a user note with global user memory enabled.';
       }
       if (targeted && !previous) return 'ERROR: add and edit require an existing note';
+      let currentVersion;
       if (previous) {
-        const version = memoryHash(previous.raw);
+        currentVersion = memoryHash(previous.raw);
         const read = pageReads.get(previous.file);
-        if (args.version && args.version !== version) return 'ERROR: page changed; read the new version before replacing it';
-        if ((targeted || previous.body.length > PAGE_CHARS) && (args.version !== version || read?.version !== version || read.end < previous.body.length)) {
-          return 'ERROR: read all pages of this memory and pass its version before replacing it';
+        if (args.version && !versionMatches(args.version, currentVersion)) {
+          if (read?.version === currentVersion && read.end >= previous.body.length) {
+            return `ERROR: ${previous.file}: version string mismatch (current version is ${shortVersion(currentVersion)}); copy the version from dream_read_note`;
+          }
+          return `ERROR: ${previous.file}: page changed; read the new version before replacing it`;
+        }
+        if ((targeted || previous.body.length > PAGE_CHARS) && (!versionMatches(args.version, currentVersion) || read?.version !== currentVersion || read.end < previous.body.length)) {
+          return `ERROR: ${previous.file}: read all pages of this memory and pass its version before replacing it`;
         }
       }
       if (args.op === 'add') {
@@ -278,19 +308,39 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
       };
       const sourceVersions = await captureSourceVersions(projectRoot, sources, keptBaseline);
       const evidenceSessions = [...(args.proposalSources ?? [])];
+      const citedNoteEntries = [];
+      const addCitedNote = (entry) => {
+        if (entry && !citedNoteEntries.some(existing => existing.file === entry.file)) citedNoteEntries.push(entry);
+      };
       for (const item of valid.filter(({ verified }) => verified)) {
         if (item.sessionId) evidenceSessions.push(item.sessionId);
         if (item.source === 'memory' && item.memoryFile) {
+          let draft;
           if (wiki && files.has(item.memoryFile)) {
-            const draft = await shadowStore.readEntry(item.memoryFile);
+            draft = await shadowStore.readEntry(item.memoryFile);
             const check = await checkCitation({ memory_file: item.memoryFile, quote: item.quote },
               { note: () => currentBody(draft.body) });
             if (!check.evidence) return 'ERROR: cited passage changed during this review';
             item.sourceBodyHash = wikiSourceVersion(draft.body, draft.frontmatter);
           }
           const cited = await liveStore.readEntry(item.memoryFile).catch(() => null);
+          if (wiki) addCitedNote(draft ?? cited);
           evidenceSessions.push(...(cited?.frontmatter?.evidence_sessions ?? []));
           if (cited?.frontmatter?.source_session) evidenceSessions.push(cited.frontmatter.source_session);
+        }
+      }
+      if (wiki && previous?.frontmatter.cited?.length) {
+        for (const priorFile of wikiNoteSources(previous.frontmatter.cited)) {
+          if (!files.has(priorFile) || citedNoteEntries.some(entry => entry.file === priorFile)) continue;
+          const priorEntry = await shadowStore.readEntry(priorFile).catch(() => liveStore.readEntry(priorFile).catch(() => null));
+          addCitedNote(priorEntry);
+        }
+      }
+      if (wiki && citedNoteEntries.length > 0) {
+        const wikiText = [description || previous?.frontmatter.description || '', currentBody(content)].filter(Boolean).join('\n');
+        const omitted = wikiConstraintProblems(wikiText, citedNoteEntries);
+        if (omitted.length > 0) {
+          return `ERROR: ${file}: ${omitted.join(' ')} Preserve cited scope and avoid rules in the Wiki page.`;
         }
       }
       const result = await shadowStore.writeRawEntry(file, {
@@ -303,7 +353,7 @@ export function workspaceFor({ config, shadowStore, liveStore, readEvents, wikiC
         ...(lifecycle ? { lifecycle } : {}),
         // Omitted fields keep the page's current value (new pages get the
         // store defaults); an empty string must not blank them.
-        expectedHash: targeted ? args.version : undefined,
+        expectedHash: targeted ? currentVersion : undefined,
         name: targeted ? undefined : textOf(args.name),
         type: targeted ? undefined : textOf(args.type) || undefined,
         description: wiki ? description || undefined : targeted ? undefined : shortFact || description || undefined,

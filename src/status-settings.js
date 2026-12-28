@@ -1,4 +1,5 @@
 import { resolveDreamProvider } from './dream-subagent.js';
+import { workspaceNotes } from './workspace-notes.js';
 import { memoryInstructions } from './opening.js';
 import { RECALL_MODES } from './config.js';
 import { SECRET_DETECTED, scanSecrets, secretScanDecision, secretScanMode, secretWarnings } from './secrets.js';
@@ -7,6 +8,9 @@ import { coded, pick } from './status-common.js';
 export const TOGGLE_FIELDS = Object.freeze([
   'enabled',
   'autoMemoryEnabled',
+  'semanticReview',
+  'dreamScheduleEnabled',
+  'dreamAutoApplyLowRisk',
 ]);
 
 function normalizeRules(value, pctx) {
@@ -130,10 +134,14 @@ export function createSettingsService(rt) {
     if (request.key === 'learn') await rt.sourceState?.().setSessionFlag(sessionId, 'learn', request.value);
     try {
       await pctx.state.setSessionFlag(sessionId, request.key, request.value);
+      if (request.key === 'isolate') {
+        const layer = await workspaceNotes(rt, pctx);
+        await layer?.state.setSessionFlag(sessionId, request.key, request.value);
+      }
     } catch (error) {
       // The profile revocation is already durable; drop cached openings even if
       // this project's local mirror could not be written.
-      if (request.key === 'learn') await rt.invalidateAllInjections?.('source-revocation');
+      await rt.invalidateAllInjections?.('source-revocation');
       throw error;
     }
     // A frozen snapshot only rebuilds on an explicit user action: this is one.

@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { renameWithRetry, retryFile } from './atomic-file.js';
-import { withFileLock } from './lock.js';
+import { queueKey, serialized, withFileLock } from './lock.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { warn } from './log.js';
 import { isInside } from './paths.js';
@@ -23,7 +23,6 @@ export class StorageBackend {
     if (typeof getConfig !== 'function') throw new TypeError('MemoryStore requires getConfig');
     this._getConfig = getConfig;
     this._writeRecovery = writeRecovery;
-    this._tail = Promise.resolve();
     // Content cache: one read per file per operation. Entries are validated
     // with stat (mtime + size) so an edit made outside the store is still
     // seen, and every write clears the cache (see `run`).
@@ -178,7 +177,8 @@ export class StorageBackend {
   unlink(...args) { return retryFile(() => fs.unlink(...args)); }
   writeFile(...args) { return fs.writeFile(...args); }
 
-  // Serialize mutating operations so index read-modify-write cannot interleave.
+  // A session or a reloaded plugin can hold a different instance of the same
+  // store. Queue by path before starting the cross-process lock timeout.
   run(operation) {
     const transaction = writeTransaction.getStore();
     if (transaction?.store === this && transaction.active) {
@@ -186,19 +186,17 @@ export class StorageBackend {
         this._contentCache.clear();
       });
     }
-    const locked = async () => {
+    const file = this._paths.writeLockFile;
+    if (transaction?.active && queueKey(transaction.store.paths.writeLockFile) === queueKey(file)) {
+      return Promise.reject(memoryError('LOCK_BUSY', 'Use the active store for nested writes'));
+    }
+    return serialized(file, async () => {
       try {
         return await this._withWriteLock(operation);
       } finally {
         this._contentCache.clear();
       }
-    };
-    const next = this._tail.then(locked, locked);
-    this._tail = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    });
   }
 
   // Run a batch and its awaited store mutations under the normal write lock.

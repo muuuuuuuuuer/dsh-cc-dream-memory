@@ -38,6 +38,21 @@ export function referencedFile(line) {
   return match[1].trim();
 }
 
+// A compact link must remain readable by memory_read. Keep a human title
+// when the filename is opaque and the summary doesn't already say it.
+export function compactIndexLine(line, prefix = '') {
+  const file = referencedFile(line);
+  if (!file || !line.startsWith('- [')) return line;
+  const link = line.indexOf('](');
+  const title = line.slice(3, link).trim();
+  const tail = line.slice(line.indexOf(')', link) + 1);
+  const comparable = text => text.toLowerCase().replace(/[\s_.-]/gu, '');
+  const label = comparable(title);
+  const redundant = comparable(file.slice(0, -3)).includes(label) || comparable(tail).includes(label);
+  const lead = '- ' + prefix + file;
+  return redundant ? lead + tail : lead + ' — ' + title + tail;
+}
+
 // Provenance alone is not a warning.
 export const INDEX_MARKERS = Object.freeze({
   sources: ' (source-linked: memory_read checks for changes)',
@@ -68,9 +83,24 @@ export function wikiIndexBody(pages) {
   return ['# Wiki index', ...sections].join('\n\n');
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DECAY_GRACE_DAYS = 30;
+const DECAY_HALF_LIFE_DAYS = 60;
+
+// Smooth exponential decay after a 30-day grace window so old high-read notes
+// do not permanently crowd out fresh active notes in the opening index.
+export function decayedUsage(reads, modifiedMs, now = Date.now()) {
+  const count = Number(reads) || 0;
+  if (count <= 0) return 0;
+  if (!(modifiedMs > 0) || !(now > modifiedMs)) return count;
+  const ageDays = (now - modifiedMs) / DAY_MS;
+  if (ageDays <= DECAY_GRACE_DAYS) return count;
+  return count * (0.5 ** ((ageDays - DECAY_GRACE_DAYS) / DECAY_HALF_LIFE_DAYS));
+}
+
 // The pages MEMORY.md lists: hubs first, then the most used (reads), at most `WIKI_INDEX_PAGES`.
-export function wikiListedPages(pages, usage = {}) {
-  const used = (page) => Number(usage[page.file]) || 0;
+export function wikiListedPages(pages, usage = {}, now = Date.now()) {
+  const used = (page) => decayedUsage(usage[page.file], Date.parse(page.modified ?? '') || 0, now);
   return [...pages]
     .sort((a, b) => Number(b.hub === true) - Number(a.hub === true) || used(b) - used(a) || a.file.localeCompare(b.file))
     .slice(0, WIKI_INDEX_PAGES);
@@ -85,7 +115,7 @@ export function isIndexEntryReference(reference) {
 export const INDEX_TRUNCATION_MARKER =
   '<!-- … index truncated at the read limit; content past this line is not loaded … -->';
 
-// Claude Code parity: the index is read from the top and everything past the line or byte limit is dropped, so the first entries are the ones that have to carry the important notes.
+// The index is read from the top and everything past the line or byte limit is dropped, so the first entries are the ones that have to carry the important notes.
 function selectIndexLinesWithinBudget(lines, maxLines, maxBytes) {
   const markerText = `${INDEX_TRUNCATION_MARKER}\n`;
   const markerBytes = byteLength(markerText);
@@ -107,18 +137,21 @@ function selectIndexLinesWithinBudget(lines, maxLines, maxBytes) {
 }
 
 // Reorder entry lines for an over-budget index without moving any other line: entry lines are permuted among the positions entry lines already occupy.
-export function orderByUsage(lines, usage, modified = new Map()) {
+export function orderByUsage(lines, usage, modified = new Map(), now = Date.now()) {
   const score = (line) => {
     const reference = referencedFile(line);
     return isIndexEntryReference(reference) ? Number(usage[reference]) || 0 : -1;
   };
   const slots = lines.map((line, index) => (score(line) >= 0 ? index : -1)).filter((index) => index >= 0);
-  const entries = slots.map((index, order) => ({
-    line: lines[index],
-    order,
-    used: score(lines[index]),
-    at: Date.parse(modified.get(referencedFile(lines[index])) ?? '') || 0,
-  }));
+  const entries = slots.map((index, order) => {
+    const at = Date.parse(modified.get(referencedFile(lines[index])) ?? '') || 0;
+    return {
+      line: lines[index],
+      order,
+      used: decayedUsage(score(lines[index]), at, now),
+      at,
+    };
+  });
   const wiki = entries.filter(({ line }) => isWikiLine(line));
   const notes = entries.filter(({ line }) => !isWikiLine(line));
   const byUse = [...notes].sort((a, b) => b.used - a.used || a.order - b.order);

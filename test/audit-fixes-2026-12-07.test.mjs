@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { parseFrontmatter, stringifyFrontmatter } from '../src/frontmatter.js';
 import { withFileLock } from '../src/lock.js';
 
-import { exportClaudeMemory, exportFullBackup, importFullBackup } from '../src/import-export.js';
+import { exportMarkdownMemory, exportFullBackup, importFullBackup } from '../src/import-export.js';
 import { evaluateApplicability, memoryUseRules } from '../src/memory-applicability.js';
 
 import { registerInjection } from '../src/inject.js';
@@ -93,15 +93,15 @@ test('import-export: overwrite restore does not leak overwritten provenance', as
   assert.equal(restored.frontmatter.source_session, 'sess-good');
   assert.equal((restored.frontmatter.evidence_sessions ?? []).includes('sess-bad'), false);
 
-  // exportMemory with format: 'claude' excludes revoked session notes
-  const claudeOut = await makeTempDir(t, 'claude-exp-');
+  // exportMemory with format: 'markdown' excludes revoked session notes
+  const markdownOut = await makeTempDir(t, 'markdown-exp-');
   await store.writeRawEntry('project_revoked.md', {
     scope: 'project', type: 'project', name: 'Secret', description: 'Revoked note', body: 'Secret body',
     source: { sessionId: 'sess-revoked', via: 'tool:memory_save' },
   });
   await state.setSessionFlag('sess-revoked', 'learn', false);
   const service = createStatusService(env.runtime);
-  const exported = await service.exportMemory(env.pctx, { targetDir: claudeOut, format: 'claude' });
+  const exported = await service.exportMemory(env.pctx, { targetDir: markdownOut, format: 'markdown' });
   assert.equal(exported.exportedFiles.includes('project_a.md'), true);
   assert.equal(exported.exportedFiles.includes('project_revoked.md'), false);
 });
@@ -152,9 +152,9 @@ test('tools & runtime: cross-process isolate refresh, enabled:false blocks read/
   const searchDisabled = await env.definitions.get('memory_search').execute({ query: 'Alpha' }, exec);
   assert.equal(searchDisabled.error, 'plugin-disabled');
 
-  // CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 wins over .plugin-state.json & corrupt .plugin-state.json heals
+  // DSH_DISABLE_AUTO_MEMORY=1 wins over .plugin-state.json & corrupt .plugin-state.json heals
   const dir = await makeTempDir(t, 'rt-env-');
-  const envVars = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+  const envVars = { DSH_DISABLE_AUTO_MEMORY: '1' };
   const rt = new MemoryRuntime(withCordis({}), testConfig({ memoryRoot: dir }, { env: envVars }), { env: envVars });
   await fs.writeFile(rt.overrideFile, JSON.stringify({ autoMemoryEnabled: true, recallMode: 'model' }), 'utf8');
   assert.equal(rt.config.autoMemoryEnabled, false);

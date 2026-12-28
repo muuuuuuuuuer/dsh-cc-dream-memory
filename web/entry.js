@@ -1,6 +1,7 @@
 import { GlobalSettingsTabReady } from './global-settings-tab.js';
 import { MEMORY_TOOL_KEYS, MemoryToolRowReady, summarizeMemoryToolCall } from './tool-row.js';
 import { MemoryStatusChipReady } from './status-chip.js';
+import { markerSubscription, SidebarMarker } from './sidebar.js';
 import { MemoryViewReady } from './view.js';
 import { NS, makeFallbackTranslate, registerDictionaries } from './i18n.js';
 import { apiRequest, createBackend, discoverBridge, sessionIdOf } from './api.js';
@@ -12,7 +13,7 @@ import { notifyMemoryStatusChanged, subscribeMemoryStatusChanged } from './chip-
 import { renderInline, renderMarkdown } from './markdown.js';
 import { setBackendFactory } from './slot-props.js';
 
-import { initializeReact } from './react.js';
+import { h, initializeReact } from './react.js';
 
 const inject = ['slots', 'locale'];
 
@@ -108,6 +109,18 @@ async function apply(ctx) {
   } catch (error) {
     // eslint-disable-next-line no-console
     console.warn('[cc-memory] status chip registration failed:', formatError(error));
+  }
+
+  // DSH 0.4 supplies this idle, non-interactive decoration slot.
+  try {
+    ctx.slots.inject('sidebar.session.row.trailing', () => {
+      const subscribe = markerSubscription(backendFor(''));
+      return ctx.slots.register({
+        name: 'sidebar.session.row.trailing', id: 'cc-memory', order: 80,
+      }, props => h(SidebarMarker, { memSessionId: sessionIdOf(props), memT: fallbackT, subscribe }));
+    });
+  } catch (error) {
+    console.warn('[cc-memory] sidebar registration failed', formatError(error));
   }
 
   // 3. Dedicated chat tool rows for memory_* tool calls

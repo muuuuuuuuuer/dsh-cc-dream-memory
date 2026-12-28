@@ -38,7 +38,9 @@ export async function projectSessions({ ctx, pctx, config, signal, wanted = null
     if (!cwd) return;
     const ptc = hints?.ptc || header.agentPreset === 'ptc' ||
       (!hints && ctx.get?.('sessionProjections')?.getProjectionsFromCache?.(header, ['agentPreset'])?.values?.agentPreset === 'ptc');
-    return { id, header, cwd, ptc };
+    // An absent/stale projection on a state-aware Host means unknown, not empty.
+    const receipts = hints?.receipts ?? (ctx.get?.('sessionData') ? true : undefined);
+    return { id, header, cwd, ptc, receipts };
   });
   // A conversation started in a git-ignored folder (eval runs, build output)
   // is scratch work, not a conversation about the project.

@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { memorySourceStatus } from './memory-source-policy.js';
-import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from './import-export.js';
+import { detectImportFormat, exportMarkdownMemory, exportFullBackup, importMarkdownMemory, importFullBackup } from './import-export.js';
 import { restoreBatch } from './store-restore.js';
 import { isMemoryNoteFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
@@ -220,8 +220,8 @@ export function createBackupService(rt) {
     const sourceDir = String(request?.sourceDir ?? '').trim();
     if (sourceDir === '') throw coded('invalid-path', 'a source directory path is required');
     const requestedFormat = String(request?.format ?? 'auto').toLowerCase();
-    if (!['auto', 'claude', 'full'].includes(requestedFormat)) {
-      throw coded('invalid-format', 'format must be "auto", "claude", or "full"');
+    if (!['auto', 'markdown', 'full'].includes(requestedFormat)) {
+      throw coded('invalid-format', 'format must be "auto", "markdown", or "full"');
     }
     const format = requestedFormat === 'auto' ? await detectImportFormat(sourceDir) : requestedFormat;
     const user = format === 'full' ? await rt.userContext?.(pctx) : null;
@@ -233,8 +233,9 @@ export function createBackupService(rt) {
         userStore: user?.store,
         state: pctx.state,
         overwrite: request?.overwrite === true,
+        onRevocations: scope => rt.invalidateMemory?.(pctx, 'source-revocation', scope),
       })
-      : await importClaudeMemory({ paths: pctx.paths, sourceDir, store });
+      : await importMarkdownMemory({ paths: pctx.paths, sourceDir, store });
     if (result && result.ok === false) {
       throw coded(
         typeof result.error === 'string' ? result.error : 'import-failed',
@@ -244,7 +245,7 @@ export function createBackupService(rt) {
     const imported = Array.isArray(result?.imported) ? result.imported : [];
     const userImported = Array.isArray(result?.userImported) ? result.userImported : [];
     const sourceAvailability = { available: 0, unavailable: [] };
-    if (format !== 'claude') {
+    if (format === 'full') {
       const inspect = await memorySourceStatus(rt, pctx).catch(() => null);
       const inspectUser = userImported.length ? await memorySourceStatus(rt, { ...pctx, paths: user.paths }).catch(() => null) : null;
       const checkImported = (files, layerStore, sourceStatus, prefix = '') => mapNoteFiles(files, async (file) => {
@@ -270,7 +271,7 @@ export function createBackupService(rt) {
       ...(Array.isArray(result?.wikiImported) ? { wikiImported: result.wikiImported } : {}),
       ...(Array.isArray(result?.userImported) ? { userImported: result.userImported } : {}),
       ...(result?.rulesRestored !== undefined ? { rulesRestored: result.rulesRestored } : {}),
-      ...(format !== 'claude' ? { sourceAvailability } : {}),
+      ...(format === 'full' ? { sourceAvailability } : {}),
       skipped: Array.isArray(result?.skipped) ? result.skipped : [],
       errors: Array.isArray(result?.errors) ? result.errors : [],
       sourceDir: typeof result?.sourceDir === 'string' ? result.sourceDir : sourceDir,
@@ -281,15 +282,15 @@ export function createBackupService(rt) {
     const store = requireStore(pctx);
     const targetDir = String(request?.targetDir ?? '').trim();
     if (targetDir === '') throw coded('invalid-path', 'a target directory path is required');
-    const format = String(request?.format ?? 'claude').toLowerCase();
-    if (!['claude', 'full'].includes(format)) {
-      throw coded('invalid-format', 'format must be "claude" or "full"');
+    const format = String(request?.format ?? 'markdown').toLowerCase();
+    if (!['markdown', 'full'].includes(format)) {
+      throw coded('invalid-format', 'format must be "markdown" or "full"');
     }
     const user = format === 'full' ? await rt.userContext?.(pctx) : null;
-    let allowClaudeEntry;
-    if (format === 'claude') {
+    let allowMarkdownEntry;
+    if (format === 'markdown') {
       const statusOf = await memorySourceStatus(rt, pctx).catch(() => null);
-      allowClaudeEntry = statusOf ? async (entry) => !(await statusOf(entry)).reason : () => false;
+      allowMarkdownEntry = statusOf ? async (entry) => !(await statusOf(entry)).reason : () => false;
     }
     const result = format === 'full'
       ? await exportFullBackup({
@@ -298,8 +299,9 @@ export function createBackupService(rt) {
         store,
         userStore: user?.store,
         state: pctx.state,
+        ctx: rt.ctx,
       })
-      : await exportClaudeMemory({ paths: pctx.paths, targetDir, store, allowEntry: allowClaudeEntry });
+      : await exportMarkdownMemory({ paths: pctx.paths, targetDir, store, allowEntry: allowMarkdownEntry });
     if (result && result.ok === false) {
       throw coded(
         typeof result.error === 'string' ? result.error : 'export-failed',

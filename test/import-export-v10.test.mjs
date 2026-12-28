@@ -1,5 +1,5 @@
 /**
- * v10 P1-11: Claude Code memory dir import/export.
+ * v10 P1-11: Markdown memory dir import/export.
  * Contract §5. os.tmpdir() only; no LLM.
  */
 import { test } from 'node:test';
@@ -8,8 +8,8 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { httpEnv, commandEnv, callHttp, importExportModule, exists } from './v10-helpers.mjs';
 
-async function makeClaudeDir(env) {
-  const sourceDir = path.join(env.tmp, 'claude-memory');
+async function makeMarkdownDir(env) {
+  const sourceDir = path.join(env.tmp, 'markdown-memory');
   await mkdir(sourceDir, { recursive: true });
   await writeFile(
     path.join(sourceDir, 'MEMORY.md'),
@@ -29,16 +29,16 @@ async function makeClaudeDir(env) {
   return sourceDir;
 }
 
-test('v10 import: HTTP POST /import reads CC memory dir (index + files, no frontmatter) and skips duplicates', async (t) => {
+test('v10 import: HTTP POST /import reads Markdown memory dir (index + files, no frontmatter) and skips duplicates', async (t) => {
   const env = await httpEnv(t);
-  // Pre-existing memory with the same file name makes the CC file a duplicate.
+  // Pre-existing memory with the same file name makes the incoming file a duplicate.
   await env.pctx.store.saveEntry({
     name: 'role',
     type: 'user',
     description: 'local role already exists',
     content: 'local role body',
   });
-  const sourceDir = await makeClaudeDir(env);
+  const sourceDir = await makeMarkdownDir(env);
 
   const res = await callHttp(env, {
     method: 'POST',
@@ -59,7 +59,7 @@ test('v10 import: HTTP POST /import reads CC memory dir (index + files, no front
   const plain = entries.find((entry) => entry.name === 'plain note' || entry.file.includes('plain_note'));
   assert.ok(plain, `the no-frontmatter file is imported: ${JSON.stringify(entries.map((e) => e.file))}`);
   const read = await env.pctx.store.readEntry(plain.file);
-  assert.equal(read.frontmatter.via, 'import:claude', 'imports are attributed via import:claude');
+  assert.equal(read.frontmatter.via, 'import:markdown', 'imports are attributed via import:markdown');
   assert.equal(read.frontmatter.type, 'project', 'an untyped import takes the store rule: filename prefix, else project');
   assert.match(read.frontmatter.description, /Plain note|plain note/i, 'description derived from the first line/index');
 
@@ -67,13 +67,13 @@ test('v10 import: HTTP POST /import reads CC memory dir (index + files, no front
   assert.equal((await callHttp(env, { method: 'POST', path: '/import', body: { sourceDir }, token: 'bad' })).statusCode, 401);
 });
 
-test('v10 import: direct importClaudeMemory module also imports and reports errors', async (t) => {
+test('v10 import: direct importMarkdownMemory module also imports and reports errors', async (t) => {
   const env = await httpEnv(t);
   const mod = await importExportModule();
-  assert.equal(typeof mod.importClaudeMemory, 'function');
-  assert.equal(typeof mod.exportClaudeMemory, 'function');
-  const sourceDir = await makeClaudeDir(env);
-  const result = await mod.importClaudeMemory({
+  assert.equal(typeof mod.importMarkdownMemory, 'function');
+  assert.equal(typeof mod.exportMarkdownMemory, 'function');
+  const sourceDir = await makeMarkdownDir(env);
+  const result = await mod.importMarkdownMemory({
     paths: env.pctx.paths,
     store: env.pctx.store,
     config: env.config,
@@ -88,7 +88,7 @@ test('v10 import: direct importClaudeMemory module also imports and reports erro
 test('import and export expand a leading ~ to the home directory', async (t) => {
   const env = await httpEnv(t);
   const mod = await importExportModule();
-  const sourceDir = await makeClaudeDir(env);
+  const sourceDir = await makeMarkdownDir(env);
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -99,7 +99,7 @@ test('import and export expand a leading ~ to the home directory', async (t) => 
   process.env.HOME = path.dirname(sourceDir);
   process.env.USERPROFILE = path.dirname(sourceDir);
 
-  const imported = await mod.importClaudeMemory({
+  const imported = await mod.importMarkdownMemory({
     paths: env.pctx.paths,
     store: env.pctx.store,
     sourceDir: `~/${path.basename(sourceDir)}`,
@@ -107,12 +107,12 @@ test('import and export expand a leading ~ to the home directory', async (t) => 
   assert.equal(imported.ok, true, JSON.stringify(imported));
   assert.ok(imported.imported.length >= 1, JSON.stringify(imported));
 
-  const exported = await mod.exportClaudeMemory({ paths: env.pctx.paths, store: env.pctx.store, targetDir: '~/exported' });
+  const exported = await mod.exportMarkdownMemory({ paths: env.pctx.paths, store: env.pctx.store, targetDir: '~/exported' });
   assert.equal(exported.targetDir, path.join(path.dirname(sourceDir), 'exported', 'memory'));
   assert.equal(await exists(path.join(exported.targetDir, 'MEMORY.md')), true);
 });
 
-test('v10 export: HTTP POST /export writes a Claude-compatible memory dir plus rules', async (t) => {
+test('v10 export: HTTP POST /export writes a Markdown memory dir plus rules', async (t) => {
   const env = await httpEnv(t);
   await env.pctx.store.saveEntry({
     name: 'export role',
@@ -132,6 +132,8 @@ test('v10 export: HTTP POST /export writes a Claude-compatible memory dir plus r
   assert.equal(res.statusCode, 200, res.bodyText());
   const body = res.json();
   assert.equal(body.ok, true);
+  assert.equal(body.format, 'markdown');
+  assert.deepEqual((await readdir(targetDir)).sort(), ['memory', 'memory-rules.md']);
   const exportedCount = Array.isArray(body.exported) ? body.exported.length : Number(body.exported);
   assert.equal(typeof exportedCount, 'number');
   assert.ok(exportedCount >= 1);
@@ -148,21 +150,28 @@ test('v10 export: HTTP POST /export writes a Claude-compatible memory dir plus r
   assert.match(exportedText, /description:/);
   assert.match(exportedText, /type:/);
 
-  const rulesFile = path.join(targetDir, '.claude', 'rules', 'dsh-memory.md');
-  assert.equal(await exists(rulesFile), true, 'project rules are exported to .claude/rules/dsh-memory.md');
+  const rulesFile = path.join(targetDir, 'memory-rules.md');
+  assert.equal(await exists(rulesFile), true, 'project rules are exported to memory-rules.md');
   assert.match(await readFile(rulesFile, 'utf8'), /V10 exported rule/);
+  await writeFile(rulesFile, 'local edits');
+  const again = await callHttp(env, {
+    method: 'POST', path: '/export', body: { targetDir, format: 'markdown' },
+    origin: 'http://127.0.0.1:61784',
+  });
+  assert.deepEqual(again.json().conflicts, ['memory-rules.md']);
+  assert.equal(await readFile(rulesFile, 'utf8'), 'local edits');
 
   const bad = await callHttp(env, {
     method: 'POST',
     path: '/import',
-    body: { sourceDir: path.join(env.tmp, 'missing-claude-dir') },
+    body: { sourceDir: path.join(env.tmp, 'missing-markdown-dir') },
   });
   assert.equal(bad.statusCode === 200 ? bad.json().ok : false, false, 'a missing import path is refused');
 });
 
 test('v10 import/export: /memory import and /memory export commands', async (t) => {
   const env = await commandEnv(t);
-  const sourceDir = await makeClaudeDir(env);
+  const sourceDir = await makeMarkdownDir(env);
   // The raw path is passed as typed, so Windows backslashes survive the tokenizer.
   const imported = await env.invokeMemory(`import ${sourceDir}`);
   assert.equal(imported.kind, 'success', imported.text);

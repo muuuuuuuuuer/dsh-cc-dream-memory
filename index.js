@@ -1,5 +1,5 @@
 /**
- * dsh-cc-dream-memory — Claude Code style auto memory and dreaming for DeepSeek Harness.
+ * dsh-cc-dream-memory — Long-term project memory and Dream for DeepSeek Harness.
  *
  * Host half. Designed as a self-contained Cordis plugin for upgrade safety:
  * - only `tools` and `systemPrompt` are hard dependencies; `commands`, `agents`,
@@ -22,6 +22,8 @@ import { registerSchedule } from './src/dream-schedule.js';
 import { registerCommands } from './src/commands.js';
 import { registerHttpApi } from './src/http.js';
 import { VERSION } from './src/meta.js';
+import { bindModelSlots } from './src/model-slot.js';
+import { registerDeletion } from './src/session-deletion.js';
 
 /** Hard dependencies only; everything else is looked up optionally. */
 export const inject = ['tools', 'systemPrompt'];
@@ -33,12 +35,15 @@ export const Config = Schema.object({
   memoryRoot: Schema.string().default(DEFAULTS.memoryRoot).description('Optional override for the memory root directory (default $DSH_HOME/cc-memory).'),
   projectId: Schema.string().default(DEFAULTS.projectId).description('Optional explicit project identity; empty uses the workspace marker or git root.'),
   recallMode: Schema.union(['agent', 'off', Schema.const('model').hidden()]).default(DEFAULTS.recallMode).description('On-demand memory or tools only.').volatile(),
+  semanticReview: Schema.boolean().default(false).description('Allow one extra model call per foreground search with the query and up to 8 excerpts. Weak or empty results may add summaries, up to 32 notes total. May include shared notes and incur charges.').volatile(),
   userMemory: Schema.union(['global', 'project']).default(DEFAULTS.userMemory).description('Store user-type notes globally across projects or per project.'),
   // `own` was removed in 0.35; an old profile that still says it loads as off.
   subagentMemory: Schema.union(['off', 'propose', 'shared', Schema.const('own').hidden()]).default(DEFAULTS.subagentMemory).description('Memory policy for subagents.'),
   dreamAnalyzerProvider: Schema.string().default(DEFAULTS.dreamAnalyzerProvider).description('Optional provider override for Dream.').volatile(),
   dreamAnalyzerModel: Schema.string().default(DEFAULTS.dreamAnalyzerModel).description('Optional model override for Dream.').volatile(),
   dreamSubagentProvider: Schema.string().default(DEFAULTS.dreamSubagentProvider).description('Optional host subagent provider override for Dream; empty uses the host default spawn provider when compatible.').volatile(),
+  dreamScheduleEnabled: Schema.boolean().default(DEFAULTS.dreamScheduleEnabled).description('Allow scheduled Dream tasks to run across projects. Turn off to pause all scheduled Dream deliveries without deleting schedules.').volatile(),
+  dreamAutoApplyLowRisk: Schema.boolean().default(DEFAULTS.dreamAutoApplyLowRisk).description('Automatically apply host-verified low-risk Dream maintenance (exact tool receipts, duplicate cleanup, verified source anchor refreshes) with backup for /memory undo; high-impact changes still wait for human review.').volatile(),
 });
 
 function warn(scope, error) {
@@ -75,6 +80,8 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
 
     mount('volatile config', () => ctx.on?.('loader/volatile-update', () => { void runtime.config; }));
     mount('history hints', () => registerHistoryHints(ctx));
+    mount('session deletion', () => registerDeletion(ctx, runtime));
+    mount('auxiliary models', () => bindModelSlots(ctx, runtime));
     mount('prompt injection', () => registerInjection(ctx, runtime));
     if (config.tools) {
       try {
@@ -165,7 +172,5 @@ export function createMemoryPlugin(ctx, rawConfig, { tuning } = {}) {
  */
 export function apply(ctx, rawConfig) {
   const plugin = createMemoryPlugin(ctx, rawConfig);
-  ctx.effect(() => () => {
-    void plugin.dispose();
-  });
+  ctx.effect(() => () => plugin.dispose());
 }

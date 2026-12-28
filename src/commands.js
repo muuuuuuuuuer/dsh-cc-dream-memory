@@ -5,19 +5,22 @@ import { textSimilarity } from './policy.js';
 import { warn } from './log.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { changePin, openingPins } from './opening-pins.js';
+import { workspaceNotes } from './workspace-notes.js';
+import { isDelegated } from './session-kind.js';
+import { memoryHash } from './memory-version.js';
 
 const MEMORY_NAME = 'memory';
 const REMEMBER_NAME = 'remember';
 
 const MEMORY_TYPES = Object.freeze(['user', 'feedback', 'project', 'reference']);
 
-const MEMORY_HINT = '[pin [file] | unpin <file> | dream [action] | undo | session [learn|isolate on|off] | import <path> | export <path>]';
+const MEMORY_HINT = '[pin [file] | unpin <file> | dream [action] | undo | workspace [remove <file>] | session [learn|isolate on|off] | import <path> | export <path>]';
 const DREAM_ACTIONS = Object.freeze(['run', 'status', 'cancel', 'schedule', 'merge']);
-const REMEMBER_HINT = '[--type=user|feedback|project|reference] [--force] <text>';
+const REMEMBER_HINT = '[--workspace] [--type=user|feedback|project|reference] [--force] <text>';
 
 const RELATED_SIMILARITY = 0.35;
 
-const VALUE_FLAGS = new Set(['session', 'type', 'focus', 'format']);
+const VALUE_FLAGS = new Set(['session', 'type', 'focus', 'format', 'min-sessions']);
 
 const TOKEN_PATTERN = /(?:"[^"]*"|'[^']*'|[^\s"']+|["'])+/gu;
 
@@ -129,6 +132,9 @@ function formatDreamRun(run) {
   if (run.blockedReason) lines.push(`blocked: ${run.blockedReason}`);
   if (run.error) lines.push(`error: ${errorText(run.error)}`);
   if (run.errorDetail) lines.push(`cause: ${[run.errorDetail.code, run.errorDetail.message].filter(Boolean).join(': ')}`);
+  if (run.autoApplied?.count > 0) {
+    lines.push(`auto-applied low-risk changes: ${run.autoApplied.count} (${(run.autoApplied.files ?? []).join(', ')}); undo with /memory undo`);
+  }
   if (run.ready || run.status === 'ready') lines.push('the result is waiting: review and apply it in the Dream tab');
   if (run.status === 'running') {
     lines.push(`stop: /memory dream cancel ${run.runId}`);
@@ -184,11 +190,11 @@ export function registerCommands(ctx, runtime) {
     return ok(lines.join('\n'));
   }
 
-  // `/memory import [--format=auto|claude|full] [--overwrite] <path>`: import memory or a full plugin backup.
+  // `/memory import [--format=auto|markdown|full] [--overwrite] <path>`: import memory or a full plugin backup.
   async function memoryImport(invocation, sourceDir, flags) {
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    if (sourceDir === '') return fail('usage: /memory import [--format=auto|claude|full] [--overwrite] <path>');
+    if (sourceDir === '') return fail('usage: /memory import [--format=auto|markdown|full] [--overwrite] <path>');
     const pctx = await requireProject(invocation);
     let result;
     try {
@@ -217,7 +223,7 @@ export function registerCommands(ctx, runtime) {
   }
 
   async function memoryExport(invocation, targetDir, flags) {
-    if (targetDir === '') return fail('usage: /memory export [--format=claude|full] <target-dir>');
+    if (targetDir === '') return fail('usage: /memory export [--format=markdown|full] <target-dir>');
     const pctx = await requireProject(invocation);
     let result;
     try {
@@ -290,10 +296,19 @@ export function registerCommands(ctx, runtime) {
       return result.started ? ok('Dream merge started: ' + result.runId) : fail(result.error || 'Dream is busy');
     }
     if (sub === 'schedule') {
-      const task = await configureSchedule(runtime, pctx, invocation.agent, runId || 'status');
+      const task = await configureSchedule(runtime, pctx, invocation.agent, runId || 'status', {
+        minSessions: flags['min-sessions'],
+      });
       if (!task) return ok('Dream schedule off');
-      const details = task.limits ? [`up to ${task.limits.requests} requests per run`,
-        task.lastResult, task.retryAt && 'cooldown until ' + new Date(task.retryAt).toISOString()] : [];
+      const details = task.limits ? [
+        `up to ${task.limits.requests} requests per run`,
+        task.minSessions > 1 && `min ${task.minSessions} changed sessions`,
+        task.globallyEnabled === false && 'paused globally (dreamScheduleEnabled=false)',
+        task.lastResult === 'too-few-sessions' && Number.isSafeInteger(task.pendingSessions)
+          ? `waiting (${task.pendingSessions}/${task.minSessions} sessions)`
+          : task.lastResult,
+        task.retryAt && 'cooldown until ' + new Date(task.retryAt).toISOString(),
+      ] : [task.minSessions > 1 && `min ${task.minSessions} changed sessions`];
       return ok([`Dream schedule ${task.id} · ${task.status} · ${task.scheduledAt}`, ...details,
         'drafts only, review in Dream'].filter(Boolean).join(' · '));
     }
@@ -342,7 +357,9 @@ export function registerCommands(ctx, runtime) {
     if (text === '') return fail(`usage: /remember ${REMEMBER_HINT}`);
     const blocked = subagentGuard(invocation);
     if (blocked) return blocked;
-    const type = flags.type === undefined ? 'user' : String(flags.type).toLowerCase();
+    const sharing = flags.workspace === true;
+    if (flags.workspace !== undefined && !sharing) return fail('usage: /remember --workspace <text>');
+    const type = flags.type === undefined ? (sharing ? 'project' : 'user') : String(flags.type).toLowerCase();
     if (!MEMORY_TYPES.includes(type)) {
       return fail(`unknown memory type "${type}"; use one of ${MEMORY_TYPES.join(', ')}`);
     }
@@ -354,15 +371,19 @@ export function registerCommands(ctx, runtime) {
     if (config.enabled === false) {
       return fail('remember: the memory plugin is disabled; enable it in the Memory panel (Settings) or plugin config');
     }
-    const user = type === 'user' ? await runtime.userContext?.(pctx) : undefined;
-    const target = user ?? pctx;
+    if (sharing && (isDelegated(invocation.agent) || runtime.isHostReadOnly(invocation.agent))) return fail('workspace-readonly');
+    const workspace = sharing ? await workspaceNotes(runtime, pctx, { create: true }) : undefined;
+    if (sharing && !workspace) return fail('This session has no eligible local DSH workspace. Nothing was saved.');
+    const user = !sharing && type === 'user' ? await runtime.userContext?.(pctx) : undefined;
+    const target = workspace ?? user ?? pctx;
+    const prefix = workspace ? 'workspace/' : user ? 'user/' : '';
     const originRoot = pctx.paths?.canonicalRoot ?? pctx.paths?.projectRoot ?? '';
     const name = deriveName(text);
     const description = firstLine(text);
     let related = [];
     if (flags.force !== true) {
       try {
-        const allow = await memorySourcePolicy(runtime, pctx);
+        const allow = workspace?.allowEntry ?? await memorySourcePolicy(runtime, pctx);
         const entries = [];
         for (const entry of await target.store.listEntries('project', { currentOnly: true })) {
           if (await allow(entry)) entries.push(entry);
@@ -370,7 +391,7 @@ export function registerCommands(ctx, runtime) {
         for (const entry of entries.filter(item => item.type === type && item.name === name)) {
           const existing = await target.store.readEntry(entry.file);
           if (existing.body.trim() === text.trim()) {
-            return ok((user ? 'user/' : '') + entry.file + ' already covers this. Use --force for a separate copy.');
+            return ok(prefix + entry.file + ' already covers this. Use --force for a separate copy.');
           }
         }
         related = entries
@@ -383,6 +404,7 @@ export function registerCommands(ctx, runtime) {
         return fail(`remember: could not check existing memory (${errorText(error)}); nothing saved`);
       }
     }
+    if (workspace && !workspace.current()) return fail('workspace-changed');
     const saved = await target.store.saveEntry({
       separate: true,
       name,
@@ -397,8 +419,8 @@ export function registerCommands(ctx, runtime) {
     });
     await runtime.invalidateMemory?.(pctx, 'memory-write', user ? 'user' : 'project');
     const lines = [
-      `saved memory: ${user ? 'user/' : ''}${saved?.file || name}   type: ${saved?.type || type}`,
-      user
+      `saved memory: ${prefix}${saved?.file || name}   type: ${saved?.type || type}`,
+      workspace ? `scope: this DSH workspace — ${target.paths.memoryDir}` : user
         ? `scope: global user memory (shared across all projects) — ${target.paths.memoryDir}`
         : `scope: project memory — ${target.paths.memoryDir}`,
     ];
@@ -453,12 +475,36 @@ export function registerCommands(ctx, runtime) {
     return ok((verb === 'pin' ? 'Pinned this version' : 'Unpinned') + ' for this project: ' + file);
   }
 
+  async function workspaceCommand(invocation, args) {
+    const pctx = await requireProject(invocation);
+    const flags = await runtime.sessionFlags(pctx, invocation.agent.id, invocation.agent);
+    if (!runtime.effectiveEnabled() || flags.isolate || isDelegated(invocation.agent)) return fail('workspace-unavailable');
+    const layer = await workspaceNotes(runtime, pctx);
+    if (!layer) return fail('No shared notes here. Use /remember --workspace <text> in a local DSH workspace.');
+    if (!args.length || (args.length === 1 && args[0] === 'list')) {
+      const lines = [];
+      for (const entry of await layer.store.listEntries('project')) {
+        if (await layer.allowEntry(entry)) lines.push('workspace/' + entry.file + '  ' + entry.description);
+      }
+      return ok(lines.join('\n') || 'No shared notes.');
+    }
+    if (args.length !== 2 || args[0] !== 'remove') return fail('usage: /memory workspace [list | remove <file.md>]');
+    if (!flags.learn || runtime.isHostReadOnly(invocation.agent)) return fail('workspace-readonly');
+    const file = args[1].replace(/^workspace\//u, '');
+    const entry = await layer.store.readEntry(file);
+    if (!await layer.allowEntry(entry)) return fail('source-unavailable');
+    await layer.store.trashEntry(entry.file, { reason: 'workspace remove', expectedHash: memoryHash(entry.raw) });
+    return ok('Removed workspace/' + entry.file);
+  }
+
   async function handleMemory(invocation) {
     try {
       const { positional, flags } = parseArgs(invocation?.rawInput);
       const [head = '', ...args] = positional;
       const verb = head.toLowerCase();
       switch (verb) {
+        case 'workspace':
+          return await workspaceCommand(invocation, args);
         case '':
         case 'status':
           return await memoryStatus(invocation);

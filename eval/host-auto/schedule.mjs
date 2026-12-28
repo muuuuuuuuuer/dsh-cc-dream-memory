@@ -5,18 +5,19 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { scheduleStatus } from '../../src/dream-schedule.js';
 import { listRunManifests } from '../../src/dream-run.js';
 
-export async function checkSchedule({ ctx, runtime, session, command, turn, events, scripted, report, save, cwd }) {
+export async function checkSchedule({ ctx, runtime, session, command, turn, events, scripted, report, save, cwd, submitOnly, expectedDream }) {
   const service = ctx.get('schedule');
   const jobs = [];
   let current;
   ctx.on('llm/stream', options => {
     if (!current) return scripted();
-    assert.ok(options.tools?.some(tool => tool.name === 'dream_submit'), 'unexpected ordinary reply');
+    assert.deepEqual(options.tools?.map(tool => tool.name).sort(), expectedDream, 'unexpected scheduled tools');
     current.requests++;
     current.outputLimit = options.maxTokens;
     // Keep requesting another step to exercise the host's refusal at the limit.
-    return current.exhaust && current.requests < 11 ? scripted([['dream_list_notes', {}]])
-      : scripted([['structured_output', { finished: true }]]);
+    if (current.exhaust && current.requests < 11) return scripted([['dream_list_notes', {}]]);
+    if (submitOnly) return current.requests === 1 ? scripted([['dream_submit', { changes: [], done: true }]]) : scripted();
+    return scripted([['structured_output', { finished: true }]]);
   });
   report.deliveries = [];
   try {
@@ -55,7 +56,8 @@ export async function checkSchedule({ ctx, runtime, session, command, turn, even
         report.deliveries.push(current);
         await save();
         console.log('[host-auto] ' + JSON.stringify(current));
-        assert.equal(current.requests, (exhaust ? [8, 8, 0] : [1, 0, 1])[round]);
+        const normal = submitOnly ? [2, 0, 2] : [1, 0, 1];
+        assert.equal(current.requests, (exhaust ? [8, 8, 0] : normal)[round]);
         if (current.requests) {
           assert.equal(current.budget.used, current.requests);
           assert.equal(current.outputLimit, 8192);

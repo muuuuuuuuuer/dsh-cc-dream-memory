@@ -47,7 +47,7 @@ export class NoteRepository {
       return undefined;
     }
     const parsed = parseFrontmatter(raw);
-    const meta = this._entryMeta(name, parsed, raw);
+    const meta = this.entryMeta(name, parsed, raw);
     meta.bytes = info.size;
     meta.revision = revision;
     if (memoryStatusOf(parsed.data) === 'historical') meta.historical = true;
@@ -109,7 +109,7 @@ export class NoteRepository {
     return mapNoteFiles(wikiOnly ? noteNames.filter(isWikiFile) : noteNames, name => this.loadMeta(name, path.join(dir, name), currentOnly));
   }
 
-  _entryMeta(file, parsed, raw) {
+  entryMeta(file, parsed, raw) {
     const data = parsed.data;
     const type = noteTypeOf(data.type, file);
     const wiki = type === WIKI_TYPE ? wikiFieldsOf(data) : undefined;
@@ -178,7 +178,7 @@ export class NoteRepository {
       raw = stringifyFrontmatter(parseFrontmatter(raw).data, wikiIndexBody(pages));
     }
     const parsed = parseFrontmatter(raw);
-    const meta = this._entryMeta(name, parsed, raw);
+    const meta = this.entryMeta(name, parsed, raw);
     return {
       file: name,
       scope: normalized,
@@ -319,19 +319,18 @@ export class NoteRepository {
       const dir = path.join(this.backend.historyRoot, file);
       await this.backend.mkdir(dir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/gu, '-');
-      const digest = createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 8);
-      await this.backend.writeFile(path.join(dir, `${stamp}-${digest}.md`), raw, {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      await this._pruneHistory(dir);
+      const hash = createHash('sha256').update(raw, 'utf8').digest('hex');
+      const name = `${stamp}-${hash.slice(0, 8)}.md`;
+      await this.backend.atomicWrite(path.join(dir, name), raw);
+      await this._pruneHistory(dir, name);
+      return { name, hash };
     } catch (error) {
       warn('memory history', error);
     }
   }
 
   // Delete the oldest snapshots of one history directory down to the configured maximum.
-  async _pruneHistory(dir) {
+  async _pruneHistory(dir, newest) {
     const max = this.backend.historyMaxPerFile;
     let names;
     try {
@@ -341,13 +340,27 @@ export class NoteRepository {
     }
     const snapshots = names.filter((name) => name.endsWith('.md')).sort();
     const excess = snapshots.length - max;
-    for (const name of snapshots.slice(0, Math.max(0, excess))) {
+    for (const name of snapshots.filter(item => item !== newest).slice(0, Math.max(0, excess))) {
       try {
         await this.backend.unlink(path.join(dir, name));
       } catch {
         /* best-effort pruning */
       }
     }
+  }
+
+  async readHistory(file, history) {
+    const dir = path.join(this.backend.historyRoot, file);
+    // Only receipts written before snapshots were pinned may use the latest file.
+    const name = history === undefined
+      ? (await this.backend.readdir(dir).catch(() => [])).filter(item => item.endsWith('.md')).sort().at(-1)
+      : history?.name;
+    if (typeof name !== 'string' || !/^[0-9TZ-]+-[a-f0-9]{8}\.md$/u.test(name)) return undefined;
+    const raw = await this.backend.readSafeText(path.join(dir, name));
+    if (raw === undefined) return undefined;
+    const hash = createHash('sha256').update(raw, 'utf8').digest('hex');
+    if (!name.endsWith(`-${hash.slice(0, 8)}.md`) || (history !== undefined && history.hash !== hash)) return undefined;
+    return raw;
   }
 
   async chooseSaveFile(scope, type, name, separate = false) {
@@ -392,7 +405,8 @@ export class NoteRepository {
   }
 
   async writeNote(target, raw, file, previous) {
-    if (previous !== undefined) await this.recordHistory(file, previous);
+    const history = previous === undefined ? undefined : await this.recordHistory(file, previous);
     await this.backend.atomicWrite(target, raw);
+    return history;
   }
 }

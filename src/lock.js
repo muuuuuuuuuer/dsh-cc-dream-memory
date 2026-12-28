@@ -3,8 +3,8 @@
  *
  * The lock is advisory: callers wrap a mutation with `withFileLock(lockFile, fn)`.
  * A held lock gets a small retry window; stale locks (older than `ttlMs`) are
- * reclaimed. If contention cannot be resolved the operation still runs
- * best-effort so a dead process can never wedge memory writes forever.
+ * reclaimed when the owner is gone. Strict callers fail closed on contention.
+ * Only best-effort data such as metrics may proceed without the lock.
  */
 import { retryFile } from './atomic-file.js';
 import fs from 'node:fs/promises';
@@ -180,9 +180,13 @@ export async function readLock(file) {
 
 const queues = new Map();
 
+export function queueKey(key) {
+  return process.platform === 'win32' || process.platform === 'darwin' ? String(key).toLowerCase() : key;
+}
+
 /** Run `task` after every earlier task of the same file key in this process. */
 export function serialized(key, task) {
-  const mapKey = process.platform === 'win32' || process.platform === 'darwin' ? String(key).toLowerCase() : key;
+  const mapKey = queueKey(key);
   const next = (queues.get(mapKey) ?? Promise.resolve()).then(task, task);
   const tail = next.then(() => undefined, () => undefined);
   queues.set(mapKey, tail);

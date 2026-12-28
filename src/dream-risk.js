@@ -49,10 +49,11 @@ function addition(before, after) {
   return null;
 }
 
-export function reviewRisk({ action, page, previous, evidence, linked = false, anchorsVerified = false }) {
+export function reviewRisk({ action, page, previous, evidence, linked = false, anchorsVerified = false, constraintWarnings = [] }) {
   const high = kind => ({ highImpact: true, impactKinds: [kind], requiresExplicitReview: true });
   const standard = { highImpact: false };
   if (action === 'removed') return high('rule-delete');
+  if (constraintWarnings.length > 0) return high('constraint-omission');
   const meta = page.frontmatter;
   const old = previous?.frontmatter;
   if (evidence.some(item => item.memoryFile && isUserLayerFile(item.memoryFile))) return high('user-layer');

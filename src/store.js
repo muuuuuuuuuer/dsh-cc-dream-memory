@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { memoryHash } from './memory-version.js';
 import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.js';
-import { lifecycleOf, normalizeLifecycle } from './memory-body.js';
+import { normalizeLifecycle } from './memory-body.js';
 import { normalizeUse, useOf } from './memory-applicability.js';
 import { parseWikiCitation } from './wiki-reference.js';
 import { wikiNoteSources, wikiSourceVersion } from './wiki-citations.js';
@@ -12,8 +12,8 @@ import {
   MAX_CHANGELOG_BYTES, isReservedName, assertExpectedHash, WIKI_TYPE, WIKI_PREFIX, WIKI_INDEX_FILE,
   isWikiFile, isMemoryNoteFile, DEFAULT_TYPE, trashStamp, TRASH_KEEP_DAYS,
   trashBatchTime, memoryError, wikiReadonlyError, isMissing, byteLength, cleanInline, slugify,
-  normalizeDescription, normalizeName, normalizeBody, sourcesOf, useText,
-  sourceVersionsOf, wikiFieldsOf, stripExtension, entryVersion, normalizeScope, normalizeType,
+  normalizeDescription, normalizeName, normalizeBody, useText,
+  wikiFieldsOf, stripExtension, entryVersion, normalizeScope, normalizeType,
 } from './store-format.js';
 import { StorageBackend } from './store-files.js';
 import { NoteRepository } from './store-notes.js';
@@ -67,24 +67,37 @@ export class MemoryStore {
   status(...args) { return this.catalog.status(...args); }
   countTrash(...args) { return this.catalog.countTrash(...args); }
 
-  // Put a note back to the newest snapshot in its history, when its bytes are still the ones `expectedHash` names (the result of the write being undone).
-  async restoreFromHistory(file, { scope = 'project', expectedHash } = {}) {
-    const dir = path.join(this.backend.historyRoot, file);
-    const names = (await this.backend.readdir(dir).catch(() => [])).filter((name) => name.endsWith('.md')).sort();
-    const raw = names.length > 0 ? await this.backend.readFile(path.join(dir, names.at(-1)), 'utf8').catch(() => undefined) : undefined;
-    if (raw === undefined) return false;
-    const { data, body } = parseFrontmatter(raw);
-    await this.writeRawEntry(file, {
-      scope, replaceMetadata: true, name: data.name, type: data.type, description: data.description, body,
-      created: data.created, modified: data.modified, sources: sourcesOf(data), sourceVersions: sourceVersionsOf(data),
-      use: useOf(data), lifecycle: lifecycleOf(data), expectedHash,
+  // Restore the precise bytes, including provenance used by the source withdrawal policy.
+  restoreFromHistory(file, { scope = 'project', expectedHash, history } = {}) {
+    return this.backend.run(async () => {
+      const normalized = normalizeScope(scope);
+      const { name, target } = await this.backend.canonicalTarget(file, normalized);
+      if (!isMemoryNoteFile(name) || isWikiFile(name) || isReservedName(name)) return false;
+      const current = await this.backend.readSafeText(target, name);
+      assertExpectedHash(current, expectedHash, name);
+      const raw = await this.notes.readHistory(name, history);
+      if (raw === undefined) return false;
+      const { data, body } = parseFrontmatter(raw);
+      const meta = this.notes.frontmatterOf(data, name);
+      if (meta.type === WIKI_TYPE) return false;
+      this._checkBodySize(body);
+      this.notes.scanContent(`${meta.name}\n${meta.description}\n${body}${useText(useOf(data))}`);
+      await this.notes.writeNote(target, raw, name, current);
+      await this.catalog.upsertIndexLine(normalized, { file: name, name: meta.name, description: meta.description });
+      return true;
     });
-    return true;
   }
 
   // ---------------------------------------------------------------------------
   // Writes
   // ---------------------------------------------------------------------------
+
+  _checkBodySize(body) {
+    const bytes = byteLength(body);
+    if (bytes > this.backend.maxContentBytes) {
+      throw memoryError('CONTENT_TOO_LARGE', `memory content is ${bytes} bytes, limit is ${this.backend.maxContentBytes} bytes`);
+    }
+  }
 
   // Create or update one memory from a name/type/description/content.
   saveEntry(input = {}) {
@@ -97,12 +110,7 @@ export class MemoryStore {
       const type = normalizeType(input.type ?? DEFAULT_TYPE);
       const description = normalizeDescription(input.description);
       const body = normalizeBody(input.content);
-      if (byteLength(body) > this.backend.maxContentBytes) {
-        throw memoryError(
-          'CONTENT_TOO_LARGE',
-          `memory content is ${byteLength(body)} bytes, limit is ${this.backend.maxContentBytes} bytes`,
-        );
-      }
+      this._checkBodySize(body);
       const use = normalizeUse(input.use);
       const lifecycle = normalizeLifecycle(input.lifecycle);
       const scan = this.notes.scanContent(`${name}\n${description}\n${body}${useText(use)}`);
@@ -164,12 +172,7 @@ export class MemoryStore {
       const existing = this.notes.frontmatterOf(parsed.data, name);
       if (existing.type === WIKI_TYPE) throw wikiReadonlyError();
       const body = changes.content === undefined ? parsed.body : normalizeBody(changes.content);
-      if (byteLength(body) > this.backend.maxContentBytes) {
-        throw memoryError(
-          'CONTENT_TOO_LARGE',
-          `memory content is ${byteLength(body)} bytes, limit is ${this.backend.maxContentBytes} bytes`,
-        );
-      }
+      this._checkBodySize(body);
       const description =
         changes.description === undefined ? existing.description : normalizeDescription(changes.description);
       const use = normalizeUse(changes.use);
@@ -190,7 +193,7 @@ export class MemoryStore {
         lifecycle,
       });
       // v12: keep the previous version before it is replaced.
-      await this.notes.writeNote(target, next, name, raw);
+      const history = await this.notes.writeNote(target, next, name, raw);
       const index = await this.catalog.upsertIndexLine(scope, {
         file: name,
         name: existing.name,
@@ -204,6 +207,7 @@ export class MemoryStore {
         created: false,
         description,
         hash: memoryHash(next),
+        ...(changes.captureHistory && history ? { history } : {}),
         version: entryVersion({ name: existing.name, description, body }),
         index,
         ...(scan.warnings.length > 0 ? { warnings: scan.warnings } : {}),
@@ -258,12 +262,7 @@ export class MemoryStore {
       // Validate body/description BEFORE touching disk so a rejected rename
       // cannot leave a renamed file with stale content.
       const body = options.content === undefined ? parsed.body : normalizeBody(options.content);
-      if (byteLength(body) > this.backend.maxContentBytes) {
-        throw memoryError(
-          'CONTENT_TOO_LARGE',
-          `memory content is ${byteLength(body)} bytes, limit is ${this.backend.maxContentBytes} bytes`,
-        );
-      }
+      this._checkBodySize(body);
       const description =
         options.description === undefined ? existing.description : normalizeDescription(options.description);
       const use = normalizeUse(options.use);
@@ -283,7 +282,7 @@ export class MemoryStore {
         lifecycle,
       });
       if (!sameFile) await options.beforeRelink?.(oldFile, newFile);
-      await this.notes.writeNote(newTarget, next, oldFile, raw);
+      const history = await this.notes.writeNote(newTarget, next, oldFile, raw);
       if (!sameFile) {
         // Inline the trash move: calling trashEntry() would re-enter this.backend.run()
         // and deadlock on the store's write lock.
@@ -319,6 +318,7 @@ export class MemoryStore {
         type: existing.type,
         description,
         hash: memoryHash(next),
+        ...(sameFile && options.captureHistory && history ? { history } : {}),
         version: entryVersion({ name: cleanName, description, body }),
         renamed: true,
         index,
@@ -422,12 +422,7 @@ export class MemoryStore {
       const description =
         input.description === undefined ? existing.description : normalizeDescription(input.description);
       const body = normalizeBody(input.body !== undefined ? input.body : input.content);
-      if (byteLength(body) > this.backend.maxContentBytes) {
-        throw memoryError(
-          'CONTENT_TOO_LARGE',
-          `memory content is ${byteLength(body)} bytes, limit is ${this.backend.maxContentBytes} bytes`,
-        );
-      }
+      this._checkBodySize(body);
       const created = existingRaw === undefined;
       const use = normalizeUse(input.use);
       const lifecycle = normalizeLifecycle(input.lifecycle);

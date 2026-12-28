@@ -1,6 +1,6 @@
 /**
  * LongMemEval-S harness pieces: the dataset as host sessions, a DeepSeek
- * Messages adapter in the plugin's `llm.stream` chunk protocol, a Dream child
+ * Chat Completions adapter in the plugin's `llm.stream` chunk protocol, a Dream child
  * played by the same model through the plugin's own scoped worker tools, and
  * the official answer-check prompts.
  *
@@ -10,9 +10,9 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { endpoint, headers, chatRequest, blockReply } from '../deepseek-chat.mjs';
 
 export const MODEL = { provider: 'deepseek', model: 'deepseek-flash' };
-const API = 'https://api.deepseek.com/anthropic/v1/messages';
 const SAMPLE_SALT = 'longmemeval-s-cleaned:cc-memory-0.25.0';
 
 export function loadDataset(file) {
@@ -82,30 +82,33 @@ export function sessionsOf(question, cwd) {
 const usageTotals = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, requests: 0 };
 export const apiUsage = () => ({ ...usageTotals });
 
-/** One Messages request with retries for transport failures, 429 and 5xx. */
+/** One native chat request with retries for transport failures, 429 and 5xx. */
 export async function messages(body, { signal, attempts = 6 } = {}) {
+  const payload = JSON.stringify(chatRequest({ model: MODEL.model, ...body }));
   let last;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     signal?.throwIfAborted();
+    let response;
     try {
-      const res = await fetch(API, {
+      response = await fetch(endpoint, {
         method: 'POST',
         signal,
-        headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': process.env.DEEPSEEK_API_KEY },
-        body: JSON.stringify({ model: MODEL.model, ...body }),
+        headers: headers(process.env.DEEPSEEK_API_KEY), redirect: 'error',
+        body: payload,
       });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok) {
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        const json = blockReply(data);
         usageTotals.requests += 1;
         usageTotals.inputTokens += Number(json.usage?.input_tokens) || 0;
         usageTotals.outputTokens += Number(json.usage?.output_tokens) || 0;
         usageTotals.cacheReadTokens += Number(json.usage?.cache_read_input_tokens) || 0;
         return json;
       }
-      last = new Error(`HTTP ${res.status}: ${json.error?.message ?? ''}`);
-      if (res.status !== 429 && res.status < 500) throw last;
+      last = new Error(`HTTP ${response.status}: ${data.error?.message ?? ''}`);
+      if (response.status !== 429 && response.status < 500) throw last;
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || response?.ok) throw error;
       last = error;
       if (/^HTTP 4\d\d/u.test(String(error.message)) && !/^HTTP 429/u.test(String(error.message))) throw error;
     }
@@ -114,7 +117,7 @@ export async function messages(body, { signal, attempts = 6 } = {}) {
   throw last;
 }
 
-/** Plugin message list -> Messages API message list. */
+/** Convert plugin history to the benchmark block format. */
 function toApiMessages(list) {
   const out = [];
   const push = (role, blocks) => {
@@ -130,7 +133,8 @@ function toApiMessages(list) {
     }
     const blocks = [];
     for (const block of message.content ?? []) {
-      if (block.type === 'text' && block.text) blocks.push({ type: 'text', text: block.text });
+      if (block.type === 'thinking') blocks.push(block);
+      else if (block.type === 'text' && block.text) blocks.push({ type: 'text', text: block.text });
       else if (block.type === 'tool-call') {
         const input = typeof block.arguments === 'string' ? JSON.parse(block.arguments || '{}') : block.arguments ?? {};
         blocks.push({ type: 'tool_use', id: block.id, name: block.name, input });
@@ -145,7 +149,7 @@ const apiTools = (tools) => tools.map(({ name, description, parameters }) => ({
   name, description: description ?? name, input_schema: parameters ?? { type: 'object', properties: {} },
 }));
 
-/** The plugin's `llm` service over the DeepSeek Messages API (one non-streamed response per turn). */
+/** The plugin's `llm` service over the DeepSeek Chat Completions API (one non-streamed response per turn). */
 export const llmService = {
   stream(request, thinkingEffort, requestModel = messages) {
     const effort = thinkingEffort ?? request?.reasoningEffort;
@@ -262,7 +266,8 @@ async function playChild(spec, definitions, childUsage, host, requestModel = mes
       childUsage.set(spec.childId, { ...usage });
       const blocks = json.content ?? [];
       const calls = blocks.filter((block) => block.type === 'tool_use');
-      list.push({ role: 'assistant', content: blocks.flatMap((block) => (block.type === 'text' ? [{ type: 'text', text: block.text }]
+      list.push({ role: 'assistant', content: blocks.flatMap((block) => (block.type === 'thinking' ? [block]
+        : block.type === 'text' ? [{ type: 'text', text: block.text }]
         : block.type === 'tool_use' ? [{ type: 'tool-call', id: block.id, name: block.name, arguments: block.input ?? {} }] : [])) });
       if (calls.length === 0) {
         list.push({ role: 'user', content: [{ type: 'text', text: 'Continue with the tools. Finish with structured_output.' }] });

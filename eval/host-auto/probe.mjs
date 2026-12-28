@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createMemoryPlugin } from '../../index.js';
 import { createStatusService } from '../../src/status.js';
@@ -14,6 +15,7 @@ import { contentToText, parseToolArguments } from '../../src/session-events.js';
 export const inject = ['tools', 'systemPrompt', 'sessionController', 'sessionQuery', 'commands', 'agents', 'subagents', 'llm'];
 const once = Symbol.for('dsh-cc-dream-memory.host-auto-probe');
 const live = process.env.CC_HOST_LIVE === '1';
+const semanticOnly = !live && process.env.CC_HOST_TEST_SEMANTIC === '1';
 const root = process.env.CC_HOST_AUTO_ROOT;
 const out = process.env.CC_HOST_AUTO_OUT;
 const pin = '青岬的交接单以 QJ-73 开头。';
@@ -29,21 +31,144 @@ const write = async (file, data) => {
   await fs.rename(dest + '.tmp', dest);
 };
 
-async function* scripted(batch = [], finish) {
+async function* scripted(batch = [], finish, reply) {
   const blocks = batch.length ? batch.map(([name, args]) =>
-    ({ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) })) : [{ type: 'text', text: '收到' }];
+    ({ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) })) : [{ type: 'text', text: reply ?? '收到' }];
   for (const [index, block] of blocks.entries()) {
     yield { type: 'block-start', index, blockType: block.type };
+    if (reply !== undefined) yield { type: 'text-delta', index, text: reply };
     yield { type: 'block-end', index, block };
   }
   yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 15, cacheReadTokens: 300, cacheWriteTokens: 5 } };
   yield { type: 'finish', reason: { kind: finish ?? (batch.length ? 'tool-calls' : 'stop') } };
 }
 
-export function apply(ctx) {
+// Intercept both the ordinary agent loop and the plugin's auxiliary call.
+// This profile never delegates to an actual model adapter.
+async function checkSemantic(ctx, session, call, primary) {
+  const missingQuery = 'Who approves the dispatch cutoff?';
+  const supportedQuery = 'What time is the dispatch cutoff?';
+  const reviews = [];
+  let route;
+  ctx.on('llm/stream', options => {
+    if (options.purpose === undefined) return primary();
+    assert.equal(options.purpose, 'cc-memory-search');
+    assert.equal(options.provider, route.provider);
+    assert.equal(options.model, route.model);
+    assert.equal(options.maxTokens, 512);
+    assert.ok(options.signal && !options.signal.aborted);
+    assert.ok(options.system?.trim());
+    assert.equal(options.tools?.length ?? 0, 0);
+    assert.deepEqual(options.messages.map(message => message.role), ['user']);
+    const { query, candidates } = JSON.parse(contentToText(options.messages[0].content));
+    const hit = candidates.find(candidate => candidate.text.includes('18:00'));
+    assert.ok(Number.isSafeInteger(hit?.id), 'Review needs a candidate containing the original time');
+    reviews.push({ query, candidateCount: candidates.length });
+    const matches = query === supportedQuery ? [{ id: hit.id, quote: '18:00' }] : [];
+    return scripted([], 'stop', JSON.stringify({ matches }));
+  });
+  const writer = await session();
+  const saved = await call(writer, 'memory_save', { name: 'shipping', type: 'project', content: 'Dispatch cutoff is 18:00.' });
+  assert.equal(saved.written, true, JSON.stringify(saved));
+  const reader = await session();
+  route = reader.model.current();
+  assert.ok(route?.provider && route?.model, 'Missing active agent model');
+  const missing = await call(reader, 'memory_search', { query: missingQuery });
+  const supported = await call(reader, 'memory_search', { query: supportedQuery });
+  assert.deepEqual(reviews.map(item => item.query), [missingQuery, supportedQuery]);
+  for (const result of [missing, supported]) {
+    assert.equal(result.ok, true);
+    assert.equal(result.review, 'model');
+  }
+  assert.equal(missing.status, 'insufficient');
+  assert.deepEqual(missing.items, []);
+  assert.equal(supported.status, 'supported');
+  assert.deepEqual(supported.items.map(item => item.file), ['project_shipping.md']);
+  // A new session can cross a project spelling boundary in one local
+  // search, even with review enabled. No third model call is needed.
+  for (const [name, content] of [
+    ['terms', '折光台（Prism Bench）'],
+    ['manual', 'Prism Bench 校准使用蓝片。'],
+  ]) {
+    const saved = await call(writer, 'memory_save', { name, type: 'project', content });
+    assert.equal(saved.written, true, JSON.stringify(saved));
+  }
+  const lookup = await call(await session(), 'memory_search', { query: '折光台怎么校准' });
+  assert.equal(lookup.status, 'candidates');
+  assert.equal(lookup.review, undefined);
+  assert.deepEqual(lookup.items.map(item => item.file), ['project_manual.md']);
+  assert.match(lookup.items[0].snippets[0], /蓝片/u);
+  assert.equal(reviews.length, 2);
+  return { provider: route.provider, model: route.model, reviews, missing, supported, lookup };
+}
+
+async function inspectSessionSearch(ctx, history, other) {
+  const service = ctx.get('sessionSearch');
+  if (!service) return { present: false };
+  const { enabled, indexedFields, maxLimit } = service.capabilities();
+  const info = { present: true, enabled, indexedFields, maxLimit };
+  if (!enabled) return info;
+  const signal = AbortSignal.timeout(5000);
+  const find = id => service.search({
+    query: 'queue.drain()', fields: ['prompt'], includeSessionIds: [id], limit: 1,
+  }, { signal });
+  let page = await find(history.id);
+  for (let retry = 0; retry < 4 && !page.complete && !page.items.length; retry++) {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    page = await find(history.id);
+  }
+  assert.deepEqual(page.items.map(item => item.sessionId), [history.id]);
+  assert.equal(page.items[0].match.field, 'prompt');
+  const excluded = await find(other.id);
+  assert.deepEqual(excluded.items, []);
+  return { ...info, complete: page.complete, hits: page.items.length, excludedHits: excluded.items.length };
+}
+
+async function checkRetrieval(cli, ctx, session, call) {
+  const host = createRequire(cli);
+  const { jsonSchemaToTs } = host('@deepseek-ai/dsh-tool-registry-ptc');
+  const { assertSupportedJsonSchema } = host('@deepseek-ai/dsh-tools');
+  const dir = path.join(root, 'retrieval-project');
+  await fs.mkdir(dir);
+  const writer = await session(dir);
+  const names = ['memory_read', 'memory_save', 'memory_search', 'memory_update'];
+  for (const name of names) {
+    const tool = ctx.get('tools').get(name, writer);
+    assert.ok(tool, name);
+    assert.notEqual(jsonSchemaToTs(tool.parameters), 'unknown', name + ' has no usable PTC argument type');
+    assertSupportedJsonSchema(tool.parameters);
+  }
+
+  // Keep the two single-concept distractors visible to the same fresh reader.
+  for (const [name, content] of [
+    ['shipping', 'Dispatch cutoff is 18:00.'],
+    ['directory', 'Dispatch contacts live in the depot directory.'],
+    ['finance', 'Invoice cutoff is 13:00.'],
+  ]) {
+    const saved = await call(writer, 'memory_save', { type: 'project', name, content });
+    assert.equal(saved.written, true, JSON.stringify(saved));
+  }
+  const reader = await session(dir);
+  const search = args => call(reader, 'memory_search', args);
+  const missing = await search({ query: 'Orchid customs cutoff' });
+  assert.equal(missing.ok, true);
+  assert.deepEqual(missing.items, []);
+  assert.ok(['insufficient', 'no_match'].includes(missing.status), JSON.stringify(missing));
+  const found = await search({ query: '货物最晚几点送出', concepts: [['发运', 'dispatch'], ['截止', 'cutoff']] });
+  assert.equal(found.ok, true);
+  assert.deepEqual(found.items.map(item => item.file), ['project_shipping.md']);
+  assert.match(found.items[0].snippets.join(' '), /18:00/u);
+  const invalid = await search({ query: 'dispatch', limit: 101 });
+  assert.equal(invalid.ok, false);
+  assert.equal(invalid.error, 'INVALID_ARGUMENT');
+  return { sdk: host('@deepseek-ai/dsh-tools/package.json').version, typedTools: names, missing, found, invalid };
+}
+
+export function apply(ctx, config) {
   if (globalThis[once]) return;
   globalThis[once] = true;
-  const plugin = createMemoryPlugin(ctx, { memoryRoot: path.join(root, 'memory'), userMemory: 'project', subagentMemory: live ? 'off' : 'propose' });
+  const plugin = createMemoryPlugin(ctx, { memoryRoot: path.join(root, 'memory'), userMemory: 'project',
+    subagentMemory: live ? 'off' : 'propose', semanticReview: config?.semanticReview });
   const timer = setTimeout(() => {
     run(ctx, plugin.runtime).then(() => write('done.json', { complete: true }))
       .catch(error => write('done.json', { error: error.stack }));
@@ -56,7 +181,9 @@ async function run(ctx, runtime) {
   await fs.mkdir(cwd);
   const controller = ctx.get('sessionController');
   const query = ctx.get('sessionQuery');
-  const report = { plugin: VERSION, host: process.env.CC_HOST_AUTO_DSH, live, calls: [] };
+  const report = { plugin: VERSION, host: process.env.CC_HOST_AUTO_DSH, live, calls: [],
+    semanticReview: runtime.config.semanticReview };
+  assert.equal(report.semanticReview, semanticOnly, 'Unexpected review setting in the isolated profile');
   const save = () => write('results.json', report);
   const events = async agent => (await query.readSession(agent.id)).events;
   const session = async (dir = cwd, agentPreset = 'standard') => {
@@ -85,14 +212,36 @@ async function run(ctx, runtime) {
     throw Error('Turn timed out');
   };
 
+  let plan = [];
+  // Exercise the actual native tool pipeline and model-facing projections.
+  const call = async (agent, name, args) => {
+    plan = [[[name, args]]];
+    const rows = await turn(agent, args.content ?? args.query);
+    const results = rows.filter(row => row.type === 'tool/result');
+    assert.equal(results.length, 1, name);
+    const message = results[0].data.message;
+    const text = contentToText(message.content);
+    assert.ok(!message.isError, text);
+    return JSON.parse(text);
+  };
+  if (semanticOnly) {
+    report.semantic = await checkSemantic(ctx, session, call, () => scripted(plan.shift()));
+    return save();
+  }
+
+  // Hosts without outputSchema close the child with a normal assistant reply
+  // after the last successful dream_submit.
+  const capabilities = ctx.get('subagents').getProvider?.('spawn')?.capabilities;
+  const submitOnly = Boolean(capabilities && !('outputSchema' in capabilities));
+  const expectedDream = ['dream_list_notes', 'dream_read_note', 'dream_read_session', 'dream_submit'];
+  if (!submitOnly) expectedDream.push('structured_output');
   if (process.env.CC_SCHEDULE_ONLY) {
     const { checkSchedule } = await import('./schedule.mjs');
-    return checkSchedule({ ctx, runtime, session, command, turn, events, scripted, report, save, cwd });
+    return checkSchedule({ ctx, runtime, session, command, turn, events, scripted, report, save, cwd, submitOnly, expectedDream });
   }
 
   let phase = 'seed';
-  let plan = [];
-  const expectedDream = ['dream_list_notes', 'dream_read_note', 'dream_read_session', 'dream_submit', 'structured_output'];
+  const finishDream = submitOnly ? [] : [['structured_output', { finished: true }]];
   if (!live) ctx.on('agent/created', ({ agent }) => {
     if (!runtime.subagents.isOwn(agent.id)) return;
     // Simulate a plugin registering a late tool in the child's own scope.
@@ -138,6 +287,16 @@ async function run(ctx, runtime) {
     })();
   });
 
+  if (!live && process.env.CC_HOST_TEST_RC1 === '1') {
+    const { checkHost04 } = await import('./host-04.mjs');
+    report.host04 = await checkHost04({ ctx, runtime, controller, command, turn, call, plan: next => { plan = next; }, root });
+    return save();
+  }
+  if (!live && process.env.CC_HOST_RETRIEVAL_CLI) {
+    report.retrieval = await checkRetrieval(process.env.CC_HOST_RETRIEVAL_CLI, ctx, session, call);
+    await save();
+  }
+
   const dispose = ctx.get('tools').register({
     name: 'cape_check', description: 'Read a simulated check receipt.',
     parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
@@ -145,6 +304,39 @@ async function run(ctx, runtime) {
     execute: ({ command }) => receipts.get(command),
   });
   const source = await session();
+  if (!live && (process.env.CC_HOST_TEST_INSPECT === '1' || process.env.CC_HOST_TEST_FTS === '1')) {
+    const inspect = ctx.get('tools').get('cordis_inspect', source);
+    assert.ok(inspect, 'The standard preset does not expose cordis_inspect');
+    const exec = { agent: source, sessionId: source.id, signal: AbortSignal.timeout(5000) };
+    const { providers } = await inspect.execute({}, exec);
+    const host = async (provider, method, input) =>
+      (await inspect.execute({ query: { platform: 'host', provider, method, ...(input ? { input } : {}) } }, exec)).data;
+    const { version } = await host('Runtime', 'getVersion');
+    const { services } = await host('Service', 'listService');
+    const { events } = await host('Event', 'listEvents');
+    const { tools } = await host('Tool', 'listTools');
+    const { entries } = await host('Config', 'listConfigs', { name: 'memory-host-auto-probe' });
+    assert.equal(entries.length, 1);
+    const { schema } = await host('Config', 'listConfigs', { entry: entries[0].id });
+    report.inspect = {
+      version,
+      providers: providers.map(p => p.id),
+      memoryTools: tools.map(t => t.name).filter(name => name.startsWith('memory_')).sort(),
+      recallConfig: JSON.stringify(schema).includes('"recallMode"'),
+      semanticConfig: JSON.stringify(schema).includes('"semanticReview"'),
+      services: Object.fromEntries(services.filter(s => ['tools', 'sessionData', 'sessionQuery', 'sessionSearch', 'systemPrompt', 'schedule'].includes(s.key))
+        .map(s => [s.key, s.methods.map(m => m.signature)])),
+      events: Object.fromEntries(events.filter(e => ['agent/created', 'agent/pre-step', 'session/event', 'agent/disposed'].includes(e.name))
+        .map(e => [e.name, e.mode])),
+    };
+    await save();
+    assert.equal(version, report.host);
+    assert.equal(report.inspect.recallConfig, true);
+    assert.equal(report.inspect.semanticConfig, true);
+    assert.deepEqual(report.inspect.memoryTools, ['memory_read', 'memory_save', 'memory_search', 'memory_update']);
+    assert.ok(report.inspect.services.sessionQuery.some(s => s.includes('searchSessions(')));
+    assert.equal(report.inspect.events['agent/created'], 'serial');
+  }
   report.cuaVisibleOnParent = Boolean(ctx.get('tools').get('cua_run_code', source));
   if (!live && process.env.CC_HOST_TEST_CUA) {
     assert.equal(report.cuaVisibleOnParent, process.env.CC_HOST_TEST_CUA === 'on');
@@ -205,7 +397,7 @@ async function run(ctx, runtime) {
   plan = [[['dream_read_session', { session_id: source.id }]],
     [['dream_submit', { done: true, changes: [{ op: 'write', file: 'project_delivery.md', type: 'project',
       description: '青岬交付及预检', body: correction, citations: [{ session_id: source.id, seq, quote: correction }, ...citations] }] }]],
-    [['structured_output', { finished: true }]]];
+    finishDream];
   const owner = await session();
   const status = await command(owner, '/memory dream run --session ' + source.id + ' --focus "提炼可复用的青岬交付约定和预检经验，保留适用范围与证据。" --wait');
   const project = await runtime.forAgent(owner);
@@ -213,7 +405,7 @@ async function run(ctx, runtime) {
   const [batch] = project.state.snapshot().dreamPending ?? [];
   const drafts = [];
   for (const { file } of batch?.files ?? []) drafts.push({ file, ...await service.dreamDiff(project, batch.runId, file) });
-  report.dream = { status, drafts };
+  report.dream = { status, drafts, completion: submitOnly ? 'dream_submit' : 'structured_output' };
   await save();
   assert.ok(!report.recallError, report.recallError);
   assert.match(status, /^dream run [^\n]+: (?:ready|done)\b/u);
@@ -283,15 +475,37 @@ async function run(ctx, runtime) {
   assert.match((await read(otherReader, source.id, afterSeq)).evidence?.quote, /Indigo/u);
   assert.equal((await read(await session(third), source.id, afterSeq)).error, 'EVIDENCE_UNAVAILABLE');
   report.projectIsolation = true;
+  if (report.inspect) {
+    const history = await session(third);
+    const check = await session(third);
+    await turn(history, 'Cedar build requires queue.drain()');
+    await turn(history, 'Another build running on Cedar');
+    const find = order => runTool(check, 'memory_search', { query: 'Cedar build', history: true, limit: 1, ...(order ? { order } : {}) });
+    const match = await find();
+    report.inspect.sessionSearch = await inspectSessionSearch(ctx, history, check);
+    try {
+      const page = await query.searchSessions({ query: 'Cedar build', limit: 1,
+        sessionFilters: [{ kind: 'id', values: [history.id] }] }, { signal: AbortSignal.timeout(2500) });
+      report.inspect.searchProvider = { hits: page.items.length };
+    } catch (error) {
+      report.inspect.searchProvider = { error: error.code ?? error.name };
+    }
+    await save();
+    if (process.env.CC_HOST_TEST_FTS === '1') assert.deepEqual(report.inspect.searchProvider, { hits: 1 });
+    else if (report.inspect.searchProvider.error) assert.equal(report.inspect.searchProvider.error, 'SESSION_QUERY_SEARCH_DISABLED');
+    assert.match(match.history, /queue\.drain/u);
+    assert.match((await find('newest')).history, /Another build/u);
+    report.inspect.rankedHistory = true;
+  }
   await save();
   const schedule = ctx.get('schedule');
   if (!schedule?.run) return;
   phase = 'scheduled';
   const receipt = report.ptc ? { ...citations[1], session_id: report.ptc.id, seq: report.ptc.seq } : citations[1];
   plan = [[['dream_read_session', { session_id: receipt.session_id }]],
-    [['dream_submit', { changes: [{ op: 'write', file: 'project_receipt.md', type: 'project',
+    [['dream_submit', { done: true, changes: [{ op: 'write', file: 'project_receipt.md', type: 'project',
       body: '青岬预检通过，回执 VQ-852', citations: [receipt] }] }]],
-    [['structured_output', { finished: true }]]];
+    finishDream];
   const created = await command(owner, '/memory dream schedule 24');
   const id = created.match(/schedule-[a-f0-9-]+/u)?.[0];
   assert.ok(id, created);

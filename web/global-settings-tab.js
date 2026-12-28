@@ -88,6 +88,10 @@ function GlobalSettingsTab(props) {
     ? [
         ['enabled', 'settings.enabled', 'settings.enabledHint', config.enabled, false],
         ['autoMemoryEnabled', 'settings.autoMemory', 'settings.autoMemoryHint', config.autoMemoryEnabled, !config.enabled],
+        ['dreamScheduleEnabled', 'settings.dreamSchedule', 'settings.dreamScheduleHint', config.dreamScheduleEnabled !== false, !config.enabled || !config.autoMemoryEnabled],
+        ['dreamAutoApplyLowRisk', 'settings.dreamAutoApply', 'settings.dreamAutoApplyHint', config.dreamAutoApplyLowRisk === true, !config.enabled || !config.autoMemoryEnabled],
+        ...(typeof config.semanticReview === 'boolean' ? [['semanticReview', 'settings.review', 'settings.reviewHint',
+          config.semanticReview, !config.semanticReview && (!config.enabled || !config.autoMemoryEnabled || config.recallMode !== 'agent')]] : []),
       ]
     : [];
 

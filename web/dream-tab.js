@@ -1,4 +1,4 @@
-import { ConfirmButton, Field, icon } from './ui.js';
+import { ConfirmButton, Field, Switch, icon } from './ui.js';
 import { React, h } from './react.js';
 import { asNumber, dreamEvidenceRows } from './normalize.js';
 import { formatTime } from './format.js';
@@ -209,6 +209,14 @@ export function DreamTab(props) {
         shownRun.error === 'unfinished-writes' || shownRun.skipReason === 'unfinished-writes'
           ? h('p', { className: 'ccm-card-text ccm-note-error' }, t('tidy.runUnfinishedWrites'))
               : shownRun.error ? h('p', { className: 'ccm-card-text ccm-note-error' }, String(shownRun.error)) : null,
+        asNumber(shownRun.autoApplied?.count, 0) > 0
+          ? h('p', { className: 'ccm-card-text' }, asNumber(shownRun.autoApplied.remainingCount, 0) > 0
+            ? t('tidy.runAutoAppliedPartial', {
+              n: asNumber(shownRun.autoApplied.count, 0),
+              remaining: asNumber(shownRun.autoApplied.remainingCount, 0),
+            })
+            : t('tidy.runAutoApplied', { n: asNumber(shownRun.autoApplied.count, 0) }))
+          : null,
         asNumber(shownRun.usage?.totalTokens, 0) > 0
           ? h('p', { className: 'ccm-help', style: { margin: '4px 16px' } },
             t('tidy.runUsage', { tokens: asNumber(shownRun.usage.totalTokens, 0).toLocaleString() }))
@@ -388,6 +396,11 @@ export function DreamTab(props) {
                             return h('span', { key: index, className: changed ? (side === 'before' ? 'ccm-pre-removed' : 'ccm-pre-after') : undefined }, line, '\n');
                           })
                           : t('tidy.emptyFile'))))),
+                    Array.isArray(detail.constraintWarnings) && detail.constraintWarnings.length > 0
+                      ? h('div', { className: 'ccm-op-note' },
+                        h('div', { className: 'ccm-diff-label' }, t('tidy.constraintWarnings')),
+                        ...detail.constraintWarnings.map((line, index) => h('div', { key: index, className: 'ccm-note-warn' }, line)))
+                      : null,
                     Array.isArray(detail.evidence) && detail.evidence.length > 0
                       ? h('div', { className: 'ccm-evidence' },
                         h('div', { className: 'ccm-diff-label' }, t('tidy.evidenceTitle')),
@@ -482,27 +495,60 @@ export function DreamTab(props) {
 
   const schedule = status.schedule;
   const [hours, setHours] = React.useState(null);
-  const updateSchedule = value => run('schedule', () => backend.dream('schedule', { hours: value }), {
-    check: result => result?.error || '', success: t('notice.toggled'),
-  });
+  const [minSessions, setMinSessions] = React.useState(null);
+  const scheduleGloballyEnabled = config.dreamScheduleEnabled !== false && schedule?.globallyEnabled !== false;
   const interval = hours ?? String(schedule?.hours || 24);
+  const minSessionText = minSessions ?? String(schedule?.minSessions || 1);
+  const minSessionValid = /^(?:[1-9]|1\d|20)$/u.test(minSessionText);
+  const updateSchedule = (value, minValue) => {
+    const payload = { hours: value };
+    if (value !== 'off' && minValue !== undefined && (Number(minValue) > 1 || Number(schedule?.minSessions || 1) > 1)) {
+      payload.minSessions = Number(minValue);
+    }
+    return run('schedule', () => backend.dream('schedule', payload), {
+      check: result => result?.error || '', success: t('notice.toggled'),
+    });
+  };
+  const resumeGlobalSchedule = () => run('toggle', () => backend.toggle({ dreamScheduleEnabled: true }), {
+    success: t('notice.toggled'),
+  });
+  const scheduleCanEnable = !readOnly && !schedule?.error && config.enabled && config.autoMemoryEnabled && scheduleGloballyEnabled;
   const scheduleCard = schedule ? h('section', { className: 'ccm-card' },
     h('div', { className: 'ccm-card-head' },
       h('span', { className: 'ccm-card-title' }, t('tidy.schedule')),
-      h('span', { className: 'ccm-card-sub' }, schedule.error ? t('tidy.scheduleError')
-        : schedule.active ? t('tidy.scheduleNext', { hours: schedule.hours, next: formatTime(Date.parse(schedule.next)) }) : t('tidy.scheduleOff'))),
+      h('span', { className: 'ccm-spacer' }),
+      h('span', { className: 'ccm-card-sub', style: { marginRight: 10 } }, schedule.error ? t('tidy.scheduleError')
+        : !scheduleGloballyEnabled ? t('tidy.schedulePaused')
+        : schedule.active ? t('tidy.scheduleNext', { hours: schedule.hours, next: formatTime(Date.parse(schedule.next)) }) : t('tidy.scheduleOff')),
+      h(Switch, {
+        checked: Boolean(schedule.active && scheduleGloballyEnabled),
+        label: t('tidy.schedule'),
+        disabled: !idle || readOnly || !!schedule.error || !config.enabled || !config.autoMemoryEnabled
+          || (!schedule.active && (!scheduleGloballyEnabled || !/^[1-9]\d*$/u.test(interval) || !minSessionValid)),
+        onChange: next => updateSchedule(next ? interval : 'off', next ? minSessionText : undefined),
+      })),
+    !scheduleGloballyEnabled
+      ? h('div', { className: 'ccm-notes' },
+          h('p', { className: 'ccm-note-warn' }, t('tidy.scheduleGlobalOff')),
+          h('button', { type: 'button', className: 'ccm-btn ccm-btn-sm', disabled: !idle || readOnly || !config.enabled || !config.autoMemoryEnabled,
+            onClick: resumeGlobalSchedule }, t('btn.turnOn')))
+      : null,
     h('p', { className: 'ccm-card-text' }, t('tidy.scheduleHint')),
     schedule.limits ? h('p', { className: 'ccm-card-sub' }, t('tidy.scheduleLimits', {
       requests: schedule.limits.requests, tokens: schedule.limits.outputTokens, minutes: schedule.limits.timeoutMs / 60000,
     })) : null,
     schedule.retryAt ? h('p', { className: 'ccm-card-text' }, t('tidy.scheduleCooling', {
       count: schedule.failures, time: formatTime(schedule.retryAt),
+    })) : schedule.lastResult === 'too-few-sessions' ? h('p', { className: 'ccm-card-text' }, t('tidy.scheduleWaitingSessions', {
+      count: asNumber(schedule.pendingSessions, 0), min: asNumber(schedule.minSessions, 1),
     })) : schedule.lastResult === 'unchanged' ? h('p', { className: 'ccm-card-text' }, t('tidy.scheduleUnchanged')) : null,
     h('div', { className: 'ccm-foot' },
       h('label', null, t('tidy.hours'), ' ', h('input', { className: 'ccm-input', type: 'number', min: 1, step: 1,
         value: interval, style: { width: '6em' }, disabled: !idle || readOnly, onChange: event => setHours(event.target.value) })),
-      h('button', { className: 'ccm-btn', type: 'button', disabled: !idle || readOnly || !!schedule.error || !config.autoMemoryEnabled
-        || !/^[1-9]\d*$/u.test(interval), onClick: () => updateSchedule(interval) }, t(schedule.active ? 'tidy.periodSave' : 'tidy.periodStart')),
+      h('label', null, t('tidy.minSessions'), ' ', h('input', { className: 'ccm-input', type: 'number', min: 1, max: 20, step: 1,
+        value: minSessionText, style: { width: '5em' }, disabled: !idle || readOnly, onChange: event => setMinSessions(event.target.value) })),
+      h('button', { className: 'ccm-btn', type: 'button', disabled: !idle || !scheduleCanEnable
+        || !/^[1-9]\d*$/u.test(interval) || !minSessionValid, onClick: () => updateSchedule(interval, minSessionText) }, t(schedule.active ? 'tidy.periodSave' : 'tidy.periodStart')),
       schedule.active || schedule.hours ? h('button', { className: 'ccm-btn', type: 'button', disabled: !idle || readOnly,
         onClick: () => updateSchedule('off') }, t('tidy.periodStop')) : null)) : null;
   return h(React.Fragment, null, runCard, resultCard, pending ? null : hero, scheduleCard, historyCard);

@@ -1219,6 +1219,31 @@ test('client: scheduled limits, cooldown and unchanged checks are visible in the
   assert.match(collectText(cooling.render().tree), /2 similar failures/);
 });
 
+test('client: Dream tab schedule switch toggles on/off, shows minSessions wait, global pause, and auto-apply summary', async () => {
+  const offUi = await dreamTabHarness({ schedule: { active: false, globallyEnabled: true, minSessions: 1 } });
+  const offSwitch = findNode(offUi.render().tree, node => typeof node.type === 'function' && node.props.label === 'Scheduled drafts');
+  assert.equal(offSwitch.props.checked, false);
+  await offSwitch.props.onChange(true);
+  assert.equal(offUi.bodies[0].action, 'schedule');
+  assert.equal(offUi.bodies[0].hours, '24');
+
+  const onUi = await dreamTabHarness({ schedule: { active: true, globallyEnabled: true, hours: 12, minSessions: 4, pendingSessions: 2, lastResult: 'too-few-sessions' } });
+  assert.match(collectText(onUi.render().tree), /2 of 4 changed sessions/u);
+  const onSwitch = findNode(onUi.render().tree, node => typeof node.type === 'function' && node.props.label === 'Scheduled drafts');
+  assert.equal(onSwitch.props.checked, true);
+  await onSwitch.props.onChange(false);
+  assert.equal(onUi.bodies[0].action, 'schedule');
+  assert.equal(onUi.bodies[0].hours, 'off');
+
+  const pausedUi = await dreamTabHarness({
+    schedule: { active: true, globallyEnabled: false, hours: 24 },
+    dreamRuns: [{ runId: 'run-auto', status: 'done', decision: 'applied', autoApplied: { count: 2, files: ['a.md', 'b.md'], remainingCount: 0 } }],
+  });
+  const pausedText = collectText(pausedUi.render().tree);
+  assert.match(pausedText, /paused globally/u);
+  assert.match(pausedText, /Automatically applied 2 low-risk maintenance change/u);
+});
+
 test('client: batch button sends only the reviewed run and leaves the risky edit for inspection', async () => {
   const pending = { dir: '/tmp/shadow/B', runId: 'run-9',
     files: [{ file: 'receipt.md', action: 'added' }, { file: 'release.md', action: 'changed' }],

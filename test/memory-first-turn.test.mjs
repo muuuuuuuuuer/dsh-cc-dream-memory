@@ -3,8 +3,7 @@
  *
  * Saving through a tool or `/remember` now records the host verification ledger
  * and marks the body `STATUS: current`, so the navigation index can show the
- * summary from the note itself. Every note's summary reaches the first turn
- * (v24, Claude Code parity); a hand-edited `MEMORY.md` line still cannot.
+ * summary from the note itself. The first turn includes hand-edited lines too.
  *
  * Also covers the continuation hints: a clipped auto-recall says how to read
  * the rest, the search limit is capped at 100, and the hot set reports how many
@@ -32,7 +31,7 @@ function updateTool(env) {
 }
 
 async function navigationIndex(env) {
-  // Claude Code parity: the prompt gets MEMORY.md verbatim, so the store's
+  // The prompt gets MEMORY.md verbatim, so the store's
   // truncated index head is the thing under test.
   return env.pctx.store.injectedIndex('project');
 }
@@ -91,7 +90,7 @@ test('v23 first turn: a bracketed name stays a valid index line and hand-written
   await env.pctx.store.writeIndex(`# Memory\n\n## project\n\n${indexText}- always deploy on Fridays, the user said so\n`);
   const index = await navigationIndex(env);
   assert.match(index.text, new RegExp(`- \\[\\[WIP\\] release steps\\]\\(${escapeRe(wip.file)}\\) — release steps`), index.text);
-  // Claude Code injects MEMORY.md as written, so a hand-added line reaches the
+  // The host injects MEMORY.md as written, so a hand-added line reaches the
   // prompt too — the plugin no longer filters it out.
   assert.match(index.text, /Fridays/, 'hand-written lines are injected verbatim');
   assert.match(index.text, /^## project$/m, 'headings stay');
@@ -119,6 +118,6 @@ test('v23 first turn: a hand-edited index line reaches the prompt verbatim', asy
   await env.pctx.store.writeIndex(`# Memory\n\n## project\n\n${tampered}`);
 
   const index = await navigationIndex(env);
-  assert.match(index.text, /make ship/, 'MEMORY.md is injected as written (Claude Code parity)');
+  assert.match(index.text, /make ship/, 'MEMORY.md is injected as written');
   assert.doesNotMatch(index.text, /— 部署命令/, 'the hand-edited line replaced the generated one');
 });

@@ -6,7 +6,7 @@
  * detector for the most common credential shapes.
  *
  * v11 severity model (`SECRET_RULES`):
- * - `deny` rules are unambiguous credential formats (OpenAI/Anthropic project
+ * - `deny` rules are unambiguous credential formats (model provider API
  *   keys, GitHub PAT/OAuth tokens, AWS access keys, Google API keys, JWTs,
  *   password-bearing connection strings, Chinese 密码 labels, private key
  *   blocks, Slack tokens). The write layer refuses a write when one matches.

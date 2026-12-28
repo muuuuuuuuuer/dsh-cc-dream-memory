@@ -26,7 +26,7 @@ export function createSaveTool(runtime, config) {
           type: 'string',
           enum: ['user', 'feedback', 'project', 'reference'],
         },
-        description: { type: 'string', description: 'Index cue.' },
+        description: { type: 'string', description: 'Index cue with key terms.' },
         content: { type: 'string', description: 'Markdown details.' },
         sources: sourcesSchema('Repo paths or path#symbol.'),
         duration: DURATION,

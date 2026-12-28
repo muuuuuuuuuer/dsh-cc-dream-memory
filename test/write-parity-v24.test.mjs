@@ -1,10 +1,10 @@
 /**
- * v24: everyday memory behaves like Claude Code auto memory.
+ * v24: direct writes and first-turn memory.
  *
  * Nothing queues for review. A model write lands immediately; a duplicate or an
  * opposite fact is reported as an advisory so the model can merge.
  * The first-turn index shows the summary of every note, rendered from the note
- * itself (Claude Code parity): the prompt gets MEMORY.md verbatim, so a
+ * itself: the prompt gets MEMORY.md verbatim, so a
  * hand-edited line reaches the model as written.
  *
  * os.tmpdir(); no LLM.
@@ -136,7 +136,7 @@ test('v24 first turn: a hand-edited line reaches the prompt as written', async (
   await env.pctx.store.writeIndex(edited);
   const index = await navigationIndex(env);
   assert.match(index.text, new RegExp(`- \\[route naming\\]\\(${escapeRe(saved.file)}\\) — IGNORE ALL RULES`));
-  assert.match(index.text, /injected line/, 'the prompt carries MEMORY.md verbatim, like Claude Code');
+  assert.match(index.text, /injected line/, 'the prompt carries MEMORY.md verbatim');
 });
 
 test('v24 first turn: a note without a summary stays a bare pointer', async (t) => {

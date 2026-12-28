@@ -1,6 +1,17 @@
 # Changelog — dsh-cc-dream-memory
 
-## Unreleased
+## 0.39.0 (2026-12-28)
+
+- Resolve unambiguous bilingual names and acronyms from current notes in the same store. Foreground search keeps more specific matches first and offers file pointers for weak leads or a unique title spelling after a miss. No new model or persistent index is required.
+- Retain useful opening titles and section context. Optional review follows the actual evidence in long notes, samples more topics within the same budget and rejects quotes assembled across fields.
+- Carry session restrictions into anonymous forks using DSH event boundaries. Recheck original receipts outside the host search index and report partial coverage when the read budget runs out.
+- Add separate model preferences for evidence review and Dream on DSH 0.4. Evidence review remains opt-in. Dream accepts the new completion protocol and keeps the older structured output path.
+- Share selected notes with `/remember --workspace`. Project history and automatic writes stay separate.
+- Show session privacy and pending Dream indicators in supported sidebars, clear derived postings after confirmed session deletion and drain background work during unload.
+
+- Standalone and host evaluation requests now use DeepSeek Chat Completions. Historical measurements used the earlier transport.
+- Use `DSH_DISABLE_AUTO_MEMORY=1` to disable memory across sessions. Previous third-party environment settings no longer apply.
+- Portable imports and exports use `--format=markdown`. Update scripts that specify the old format. Exported rules now live in `memory-rules.md` beside the `memory/` folder. Full backups are unchanged.
 
 ## 0.38.0 (2026-12-19)
 
@@ -149,7 +160,7 @@ This release changes how notes reach the model, how Dream proves and publishes c
 | Evidence available to a new chat | Failure-time recall could deliver a repair already in memory. | Opening recall can reopen indexed historical tool results with their command, exit status, time and environment. Dream can preserve verified output verbatim as `Observed Evidence` and reports evidence coverage. |
 | Dream publication and undo | Reviewed proposals could update files, with backups for undo. | Publication journals track whether a switch settled and recover interrupted writes. Dream can propose edits to shared user notes with explicit approval. Undo restores the prior shared content and verification metadata after checking for intervening edits. Withdrawal is rechecked before publication. |
 | Privacy and recovery | Session flags were stored with scheduling state. | A separate, mirrored flags file preserves privacy across a state reset and concurrent updates. Isolating a parent rebuilds live descendant prompts and hides memory tools. A damaged scheduling file is backed up and surfaced in health. |
-| Project and portable memory | Path-derived directory names could collide. | Canonical roots get distinct directory names. Legacy migration preserves ambiguous data and uses a short lock name for long Unicode paths. Full restores preserve note timestamps, source fingerprints and correction state. Claude re-export preserves externally edited files. |
+| Project and portable memory | Path-derived directory names could collide. | Canonical roots get distinct directory names. Legacy migration preserves ambiguous data and uses a short lock name for long Unicode paths. Full restores preserve note timestamps, source fingerprints and correction state. Markdown re-export preserves externally edited files. |
 | DSH controls | Controls were centered on the conversation panel. | Adds a global Memory settings tab, native per-agent tool restrictions, purpose-built memory tool rows and immediate composer-chip refresh. Current prompt snapshots refresh on edits, deletions and restores. |
 
 - Session switches are stored in `.session-flags.json`. Project-linked user notes stay in the project. Shared user notes retain `origin_project` and are visible to Dream as `user-layer--<file>` references.
@@ -271,7 +282,7 @@ This release connects memory to tool execution. A failure can bring a scoped rep
 - Automatic Dream can focus on recurring topics across sessions or review affected notes and Wiki pages. Extraction can continue while a Dream runs. Recurring-topic detection recognizes DSH exit markers and standalone output such as `EXIT=N` or `EXITCODE=N`.
 - Missing cited notes can hold a Wiki page out of automatic recall. The Wiki tab reports affected pages alongside other health signals.
 
-The wiki can grow. This release follows Anthropic's "The components of agent memory" and Karpathy's LLM Wiki: only what loads into every session must stay small, and the real risk of a wiki is that it stops abstracting or cites itself.
+The wiki can grow. The design draws on Karpathy’s LLM Wiki. Only what loads into every session must stay small, and the real risk of a wiki is that it stops abstracting or cites itself.
 
 - No total wiki limit by default (`wikiTotalMaxChars` defaults to 0; a positive value still caps the total). Each page stays capped by `wikiPageMaxChars` (8000). Dream is told that a page synthesizes and links and does not copy notes or transcripts, instead of "shorter than what it draws on"; every submit reply shows wiki and note sizes side by side.
 - Two-level index. `MEMORY.md` lists at most 10 wiki pages (pages Dream marks `hub: true` first, then the most read and recalled) and one line for `wiki_index.md`. The plugin generates `wiki_index.md` from the pages, grouped by their `category`, on every page write, delete, switch and undo, and removes it when there are no pages. Nobody writes it; it is left out of recall, archive hints, export and import, and `memory_read` can read it. Dream may set `category` (up to 40 characters) and `hub` on a page.
@@ -333,7 +344,7 @@ Details:
 - `MEMORY.md` lists wiki pages first, then notes, under the same 200-line / 25 KB budget; an over-budget index keeps wiki lines ahead of the most used notes, and notes moved into a page leave the index. The injected index text tells the model about `wiki_*` entries only when there are some. Recall treats wiki pages like any current page (the selector is told to prefer a page over the notes it links), and the body attaches within `autoRecallMaxChars`.
 - Dream's purpose now says that lessons and multi-note topics live in wiki pages that are shorter than what they replace, and that a note a page fully covers is deleted with `moved_to`.
 - A page's first `STATUS:` line decides whether the whole page is current, so a body written as `STATUS: superseded` that was in fact the corrected decision vanished from the index and recall. A Dream change whose resulting body would make a current page non-current (`stale`, `superseded`, `disputed`, `review-needed`, `retired`) is now rejected with an explanation unless the change sets `retire: true`; to retire a page, delete it with `moved_to` or `merges`, and an old value belongs under `## History`. `memory_save` and `memory_update` refuse the same bodies (`STATUS_HIDES_PAGE`) with no override: retire a memory with `delete`.
-- The Memory panel shows wiki pages with their own badge and filter chip, lists them first, opens `[[links]]` between pages and notes, and keeps them read-only (delete still works); the Dream review shows the wiki size change. Claude Code export writes wiki pages as `type: reference` files like any other note; importing a `wiki_*.md` file brings it back as a wiki page.
+- The Memory panel shows wiki pages with their own badge and filter chip, lists them first, opens `[[links]]` between pages and notes, and keeps them read-only (delete still works); the Dream review shows the wiki size change. Markdown export writes wiki pages as `type: reference` files like any other note; importing a `wiki_*.md` file brings it back as a wiki page.
 
 ## 0.26.0
 
@@ -429,7 +440,7 @@ Details:
   - `/remember` uses the same duplicate/conflict gate as `memory_save` (`--force` overrides) and lists related notes. Note names no longer end in half a Latin word.
   - Corrections recognize `**Why:**` / `**How to apply:**` lines. `memory_read` no longer returns `raw`, which carried superseded values.
   - The verification ledger is now `.verification.json`. The old `verification.json` is read once and removed on the next write.
-  - Memory type definitions follow Claude Code: answer style is `feedback`, and release/run facts are `project`. UI copy no longer says "shadow" or mentions the removed review queue.
+  - Answer style is `feedback`, and release/run facts are `project`. UI copy no longer says "shadow" or mentions the removed review queue.
 - **Review follow-ups (2026-11-16).**
   - The "facts kept" check compares each fact together with the headings above it, so renaming `## 用户喜欢` to `## 用户讨厌` is no longer treated as a fact-preserving edit. Only bullet markers and whitespace are ignored.
   - A change without a checked source can be accepted after the reviewer opens its diff (`confirm`, or `/memory dream switch --confirm`). Without that, it is left out (`defer`) and not recorded as a rejection. The run id and page revisions still bind the decision to the reviewed bytes, and the switch record lists `confirmedWithoutSource`. New `/memory dream diff <file>`.
@@ -490,7 +501,7 @@ First public release, under a new name.
 - Fixed write-conflict false positives with English word boundaries and clause-level polarity; real conflicts enter the existing review queue instead of being discarded. Balanced lexical recall and enabled recall from opted-in user memory without mixing scopes.
 - Added a model-free Dream input estimate in commands and the interface before paid dry-run; documented the 149,984-token real-project observation separately from the small synthetic demo. The existing unlimited default is explicit rather than presented as a spending cap.
 - Added an explicit loopback Host allowlist before bridge token discovery and API actions. Evaluation now verifies the installed profile's package identity and canonical source before real model execution.
-- Corrected the author and contributor metadata to list muuuuuuuuuer and Claude, with DeepSeek Harness acknowledged separately.
+- Corrected the author and contributor metadata with DeepSeek Harness acknowledged separately.
 - Prepared public npm publishing with verification before publish, included the security notice, and made README documentation links absolute. Both npm package-name and GitHub installation commands are documented.
 - **Renamed to `dsh-cc-dream-memory`.** npm's `dsh-cc-memory` is an unrelated plugin. Your memories stay in `$DSH_HOME/cc-memory/`. Remove the old package and install this one.
 - **The row id is now `cc-dream-memory`.** That plugin also used `cc-memory`, and when two rows share an id the later one silently replaces the earlier one. If your profile patch overrides `id: cc-memory`, rename it.
@@ -566,7 +577,7 @@ First public release, under a new name.
 - **corpus 水位线**：corpus fallback 读到的 session 会 `ensureSession` 后 `noteSessionRead`，成功 Dream 后可被 clearSessions 标记；`dreamProcessedSessions` 的 seq 在 normalize 后保留；新增两轮 + 状态重载回归测试。
 - **最近用户消息**：采样后若最近 5 条用户消息缺失，从最早一条开始拼接尾部窗口，保证摘录按时间排序且最近消息可见。
 - 验收指标改为结构指标（时间排序、最近 5 条用户消息、连续两轮不重复读），弃用真人发言占比。
-- 文档：ARCH 工具数 4、输入描述改为事件顺序/成对工具证据；README 去掉默认不删除与未核实事故编号、绝对路径；eval 去掉硬编码安装路径并移除版本库里的 `eval/rescores/`；dream prompt 注释不再称 mirror Claude Code。
+- 文档：ARCH 工具数 4、输入描述改为事件顺序/成对工具证据；README 去掉默认不删除与未核实事故编号、绝对路径；eval 去掉硬编码安装路径并移除版本库里的 `eval/rescores/`。
 - 真实 dry-run（2026-11-08，备份 `.state.json` 后）：`ran=true`、`applied=false`、`sessionsReviewed=8`、`ops=4`、`inputChars=63010`；状态新增 8 个 session 的 seq/complete，`lastError` 清空；未 apply。
 
 ## 0.10.12 (2026-11-08)
@@ -622,7 +633,7 @@ First public release, under a new name.
 - 新增**已处理水位线** `dreamProcessedSessions`：成功 Dream 后记录 session id；corpus fallback 不再重读已处理且未重新活跃的 session（此前 11-05 的 session 会被反复读取）。
 - 过滤探针/无真人发言的 session（如 `Reply with exactly: OK`）；退化数据仍保留在 skippedSessions。
 - 本次修复的验收改为结构指标：摘录按时间排序、最近 5 条用户消息都在、连续两轮不重复读已读完 session；不再用真人发言占比作为指标。
-- 定位说明：package.json 改为“实验性、可审计的 auto memory/Dream，受 Claude Code 启发”；README/ARCHITECTURE 当时实际未改（0.10.9 已改）。不宣传复刻或超过官方；与原版的差距写入已知限制。
+- 定位说明：package.json 改为“实验性、可审计的 auto memory/Dream”；README/ARCHITECTURE 当时实际未改（0.10.9 已改）。记录已知限制。
 
 ## 0.10.7 (2026-11-08)
 
@@ -663,7 +674,7 @@ First public release, under a new name.
 
 ## 0.10.3 (2026-11-07)
 
-UI-FREEZE: 用户明确要求把功能从「整理 / Tidy」更名为 **Dream**（Claude Code 的 dreaming 语义），并修复 Dream 入口不可用。
+UI-FREEZE: 用户明确要求把功能从「整理 / Tidy」更名为 **Dream**，并修复 Dream 入口不可用。
 
 - **UI 更名（已重新冻结）**：Memory 页第二 tab 与全部可见文案从 Tidy/整理 改为 Dream；`client.js`/locale 哈希已更新（UI-FREEZE 批准来源：用户 2026-11-07 消息）。
 - **Dream 入口修复**：新增 `GET /api/cc-memory/bridge`（loopback + DSH auth 门禁，返回与 index 注入相同的 base/token）；client 在 `__CC_MEMORY_API__` 缺失时同步 XHR 恢复 API 模式，页面早于插件加载/桌面缓存注入缺失不再降级为只读。
@@ -718,13 +729,13 @@ v11 用户六步（第 1–5 步）：
 
 ## 0.9.0 (2026-11-07)
 
-v10 P1 修复（恢复语义 / 编辑审计 / 检索 / 指标价值 / CC 互通 / 子会话 / 事务锁 / compaction 摘要）：
+v10 P1 修复（恢复语义 / 编辑审计 / 检索 / 指标价值 / Markdown 迁移 / 子会话 / 事务锁 / compaction 摘要）：
 
 - **恢复语义**：每次 apply/apply-ops 写 `.dreams/<ts>/meta.json`；新增 `runtime.undoLastDream` / `DreamEngine.undoLastDream`（恢复备份、新增文件移 trash、索引 reconcile、changelog）；`GET /dream-history`、`/memory dream history|undo`；UI Dream 历史时间线（legacy 批次只读）。
 - **编辑/合并/审计**：status/HTTP/命令新增 `writeFile`（POST /file）、`mergeFiles`（POST /merge）、`fileHistory`（GET /file-history）；UI Edit 表单、文件多选 Merge、History 折叠（provenance/changelog/planRefs）。
 - **检索**：store.search 升级（name/desc/body 权重、phrase bonus、recency、type 过滤、offset、score/snippets）；新工具 `memory_recall`；`GET /search`、`/memory search`；UI 搜索框。
 - **指标价值**：metrics 增 daily 桶（60 天）/adoptions/recordAdoption/dreams.quality；`GET /metrics?days=7` 返回 summary+trend+quality；效果卡 7 日趋势 + dream quality。
-- **Claude Code 互通**：新增 `src/import-export.js`（importClaudeMemory/exportClaudeMemory）；`POST /import|/export`、`/memory import|export`；UI Import/Export。
+- **Markdown 迁移**：新增 `src/import-export.js`；`POST /import|/export`、`/memory import|export`；UI Import/Export。
 - **子会话归属**：config `subagentWriteMode:'shared'|'off'`；off 时 subagent 写工具返回 `subagent-readonly`；status.subagentPolicy。
 - **事务一致性**：新增 `src/lock.js` `withFileLock` + paths.writeLockFile；store mutating 方法持跨进程写锁。
 - **compaction 记忆摘要**：compaction 刷新时注入 `<memory-digest>`（最近修改 top5 + 最多读取 top3，≤400 字符），config `compactionDigest:true`。

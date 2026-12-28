@@ -65,7 +65,7 @@ export async function lockModule() {
 
 export async function importExportModule() {
   return loadModule('../src/import-export.js', {
-    requireExports: ['importClaudeMemory', 'exportClaudeMemory'],
+    requireExports: ['importMarkdownMemory', 'exportMarkdownMemory'],
   });
 }
 

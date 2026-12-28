@@ -1,7 +1,6 @@
 /**
  * The public identity of the package. npm's `dsh-cc-memory` belongs to another
- * publisher, and the Claude Code name may be used in plain text but not as a
- * product or feature name.
+ * publisher. Keep package, catalog and interface labels consistent.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,15 +13,15 @@ const zh = JSON.parse(await read('locale/zh.json'));
 
 test('package.json carries the public identity', async () => {
   assert.equal(pkg.name, 'dsh-cc-dream-memory');
-  assert.equal(pkg.version, '0.38.0');
+  assert.equal(pkg.version, '0.39.0');
   const lock = JSON.parse(await read('package-lock.json'));
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[''].version, pkg.version);
   assert.equal(
     pkg.description,
-    'Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Local Markdown with Claude Code memory import.',
+    'Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Import and export local Markdown notes.',
   );
-  for (const keyword of ['dsh-plugin', 'deepseek-harness', 'claude-code', 'claude-code-memory', 'dream']) {
+  for (const keyword of ['dsh-plugin', 'deepseek-harness', 'markdown', 'long-term-memory', 'dream']) {
     assert.ok(pkg.keywords.includes(keyword), keyword);
   }
   assert.equal(pkg.repository.url, 'git+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory.git');
@@ -59,10 +58,11 @@ test('the client module id and locale namespace follow the package name', async 
   assert.doesNotMatch(client, /dsh-cc-memory/);
 });
 
-test('the Claude name is not the feature name in the interface', () => {
+test('the interface uses Dream and explains custom memory rules', () => {
   assert.equal(en['tidy.reviewReady'], 'A Dream result is ready');
   assert.equal(zh['tidy.reviewReady'], 'Dream 结果已就绪');
-  assert.doesNotMatch(JSON.stringify([en, zh]), /Claude/);
+  assert.equal(en['rules.hint'], 'Your instructions follow the built-in rules below. Leave this field empty to use only the built-in rules.');
+  assert.equal(zh['rules.hint'], '你写的补充说明会附在下方的内置规则之后。留空时只使用内置规则。');
 });
 
 test('the old package name is gone from code', async () => {

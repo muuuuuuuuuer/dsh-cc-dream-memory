@@ -104,6 +104,29 @@ test('v10 lock: a held fresh lock degrades to best-effort instead of hanging', a
   assert.ok(Date.now() - startedAt < 3000, 'the degraded path returns promptly');
 });
 
+test('stores sharing a write lock queue in submission order, even after a failed transaction', async t => {
+  const env = await makeEnv(t);
+  const second = new env.mods.store.MemoryStore({ paths: env.paths, getConfig: () => env.config });
+  const order = [];
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const first = env.store.withWriteTransaction(async () => {
+    order.push('first');
+    started.resolve();
+    await release.promise;
+    throw new Error('rollback');
+  });
+  await started.promise;
+  const middle = second.withWriteTransaction(() => order.push('second'));
+  const last = env.store.withWriteTransaction(() => order.push('last'));
+  release.resolve();
+  await Promise.all([assert.rejects(first, /rollback/), middle, last]);
+  assert.deepEqual(order, ['first', 'second', 'last']);
+  await env.store.withWriteTransaction(async () => {
+    await assert.rejects(second.withWriteTransaction(() => assert.fail('nested lock')), { code: 'LOCK_BUSY' });
+  });
+});
+
 test('v10 lock: paths expose writeLockFile and interleaved store writes keep the index in sync', async (t) => {
   const env = await makeEnv(t);
   assert.equal(typeof env.paths.writeLockFile, 'string', 'paths.writeLockFile is added by v10');

@@ -170,7 +170,12 @@ export function createBackend({ api, sessionId, connection }) {
   /** POST /dream: start, status, cancel, switch, discard, undo. */
   async function dream(action, options = {}) {
     const body = { action };
-    if (action === 'schedule') body.hours = options.hours;
+    if (action === 'schedule') {
+      body.hours = options.hours;
+      if (options.minSessions !== undefined && options.minSessions !== null && options.minSessions !== '') {
+        body.minSessions = options.minSessions;
+      }
+    }
     const focus = typeof options.focus === 'string' ? options.focus.trim() : '';
     if (focus !== '') body.focus = focus;
     if (typeof options.runId === 'string' && options.runId !== '') body.runId = options.runId;
@@ -253,6 +258,7 @@ export function createBackend({ api, sessionId, connection }) {
     history: query => get('/history', query),
     pin: (file, pin, expectedHash) => post('/pin', { file, pin, expectedHash }),
     chipStatus,
+    sidebar: ids => get('/status', { view: 'sidebar', ids: ids.join(',') }),
     openingPreview: async () => (await get('/status', { view: 'opening' })).opening,
     globalStatus,
     fileHistory,

@@ -1,14 +1,20 @@
 import { DreamEngine } from './dream.js';
 import { DreamAgent } from './dream-agent.js';
+import { readRunManifest, runDirOf, writeRunManifest } from './dream-run.js';
 import { warn } from './log.js';
 
 export class BackgroundTasks {
   #dreamEngine;
   #dreamAgent;
+  #wrappedDone = new Map();
 
   constructor(ctx, runtime) {
     this.runtime = runtime;
     this._disposeController = new AbortController();
+    this.fiber = ctx?.fiber;
+    const owner = this.fiber?.signal;
+    this.signal = owner instanceof AbortSignal
+      ? AbortSignal.any([owner, this._disposeController.signal]) : this._disposeController.signal;
     this.#dreamEngine = new DreamEngine({ runtime });
     this.#dreamAgent = new DreamAgent({ ctx, runtime });
     this.pending = new Set();
@@ -17,6 +23,7 @@ export class BackgroundTasks {
   track(promise) {
     const pending = Promise.resolve(promise).catch(() => {}).finally(() => this.pending.delete(pending));
     this.pending.add(pending);
+    if (this.fiber?.task && !this.signal.aborted) this.fiber.task(() => pending);
     return pending;
   }
 
@@ -27,7 +34,7 @@ export class BackgroundTasks {
   }
 
   get disposeSignal() {
-    return this._disposeController.signal;
+    return this.signal;
   }
 
   // Abort in-flight manual Dream runs before unloading.
@@ -38,12 +45,70 @@ export class BackgroundTasks {
     await this.#dreamAgent.abortAll(reason);
   }
 
-  // Start a manual Dream without blocking the conversation.
+  // Start a manual or scheduled Dream without blocking the conversation.
   async startDream(pctx, options = {}) {
     const signal = options.signal
-      ? AbortSignal.any([options.signal, this._disposeController.signal])
-      : this._disposeController.signal;
-    return this.#dreamAgent.start({ pctx, ...options, signal });
+      ? AbortSignal.any([options.signal, this.signal])
+      : this.signal;
+    if (signal.aborted) return { ok: false, started: false, error: 'cancelled' };
+    const result = await this.#dreamAgent.start({ pctx, ...options, signal });
+    if (result.done) {
+      if (result.reused) {
+        const existing = this.#wrappedDone.get(result.runId);
+        return existing ? { ...result, done: existing } : result;
+      }
+      const wrapped = result.done
+        .then((outcome) => this.#maybeAutoApplyLowRisk(pctx, options, signal, outcome))
+        .finally(() => {
+          this.#wrappedDone.delete(result.runId);
+        });
+      this.#wrappedDone.set(result.runId, wrapped);
+      if (this.fiber?.task) this.track(wrapped);
+      return { ...result, done: wrapped };
+    }
+    return result;
+  }
+
+  async #maybeAutoApplyLowRisk(pctx, options, signal, outcome) {
+    if (!outcome?.ready || !outcome.runId || options.mergeId || signal?.aborted) return outcome;
+    if (this.runtime.config.dreamAutoApplyLowRisk !== true) return outcome;
+    const switched = await this.switchDream({
+      pctx,
+      agent: options.agent ?? pctx?.agent,
+      runId: outcome.runId,
+      batchOnly: true,
+    });
+    if (!switched?.ok) return outcome;
+    const deferred = new Set(switched.deferred ?? []);
+    const rejected = new Set(switched.rejected ?? []);
+    const appliedFiles = (outcome.files ?? [])
+      .map((item) => item.file)
+      .filter((file) => !deferred.has(file) && !rejected.has(file));
+    if (appliedFiles.length === 0) return outcome;
+    const remainingCount = deferred.size;
+    const decision = remainingCount > 0 ? 'partially-applied' : 'applied';
+    const status = remainingCount > 0 ? 'ready' : 'done';
+    const autoApplied = { count: appliedFiles.length, files: appliedFiles, remainingCount };
+    const dir = runDirOf(pctx.paths, outcome.runId);
+    const manifest = await readRunManifest(dir);
+    if (manifest) {
+      await writeRunManifest(dir, {
+        ...manifest,
+        status,
+        decision,
+        applied: true,
+        autoApplied,
+        updatedAt: Date.now(),
+      }).catch((error) => warn('record auto-applied Dream manifest', error));
+    }
+    return {
+      ...outcome,
+      ready: remainingCount > 0,
+      status,
+      decision,
+      applied: true,
+      autoApplied,
+    };
   }
 
   liveDreamRunIds() {

@@ -15,12 +15,23 @@ const valid = (value) => typeof value === 'string' && value.trim() !== '';
 // Small DSH-owned routing hints, never an authority for reading evidence.
 // No prompts, commands, results or project identities are persisted here.
 const historyHints = {
-  key: 'cc-memory-history', stateVersion: 1,
-  stateSchema: z.object({ local: z.array(z.string()), ptc: z.boolean() }),
-  init: header => ({ local: valid(header.cwd) ? [header.cwd] : [], ptc: false }),
+  key: 'cc-memory-history', stateVersion: 2,
+  stateSchema: z.object({ local: z.array(z.string()), ptc: z.boolean(), receipts: z.boolean(),
+    inherited: z.array(z.string()), first: z.string() }),
+  init: header => ({ local: valid(header.cwd) ? [header.cwd] : [], ptc: false, receipts: false,
+    inherited: [], first: '' }),
   apply(state, event) {
+    // An ordinary fork retains the event prefix but drops parentSession.
+    // Match only metadata at segment boundaries, never the message text.
+    if (event.type === 'session/end-seed' && event.data?.inherited) {
+      return { ...state, inherited: [...state.inherited, state.first], first: '' };
+    }
+    if (!state.first && Number.isSafeInteger(event.time)) {
+      state = { ...state, first: [event.seq, event.time, event.type].join(':') };
+    }
+    if (!state.receipts && event.type === 'tool/result') return { ...state, receipts: true };
     if (event.type === 'workspace-root/change') {
-      if (event.data.host != null) return { local: [], ptc: false };
+      if (event.data.host != null) return { ...state, local: [], ptc: false, receipts: false };
       const cwd = event.data.cwd;
       if (valid(cwd) && !state.local.includes(cwd)) return { ...state, local: [...state.local, cwd] };
     }
@@ -32,8 +43,7 @@ export function registerHistoryHints(ctx) {
   return ctx.get?.('sessionData')?.register?.(historyHints);
 }
 
-export function sessionHints(ctx, header) {
-  const session = ctx.get?.('agents')?.get?.(header.id)?.session;
+export function sessionHints(ctx, header, session = ctx?.get?.('agents')?.get?.(header.id)?.session) {
   const { key } = historyHints;
   return session?.readonlyView?.().getState?.(key)?.value
     ?? ctx.get?.('sessionData')?.getStatesFromCache?.(header, [key])?.states?.[key];

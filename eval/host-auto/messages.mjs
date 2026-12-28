@@ -3,9 +3,11 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { endpoint, headers, chatRequest, stopReason, usageOf } from '../deepseek-chat.mjs';
 
 export const MAX_REQUESTS = 10;
-const endpoint = 'https://api.deepseek.com/anthropic/v1/messages';
 const readers = ['memory_search', 'memory_read'];
 const dream = ['dream_list_notes', 'dream_read_note', 'dream_read_session', 'dream_submit', 'structured_output'];
 
@@ -89,12 +91,12 @@ export async function startBudget(key, dispatch = fetch) {
       attempts.push(phase);
       console.log('[host-auto] ' + phase + ' request ' + attempts.length + '/' + MAX_REQUESTS);
       const response = await dispatch(endpoint, {
-        method: 'POST', body: payload, redirect: 'error', signal: AbortSignal.timeout(90000),
-        headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+        method: 'POST', body: JSON.stringify(chatRequest(JSON.parse(payload))), redirect: 'error', signal: AbortSignal.timeout(90000),
+        headers: headers(key),
       });
-      res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'text/event-stream' });
+      res.writeHead(response.status, { 'content-type': response.ok ? 'text/event-stream' : (response.headers.get('content-type') ?? 'text/plain') });
       // DSH stops reading on the final SSE message, sometimes before HTTP EOF.
-      await pipeline(response.body, res).catch(error => {
+      await pipeline(response.ok ? hostEvents(response.body) : response.body, res).catch(error => {
         if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
       });
     } catch (error) {
@@ -106,4 +108,52 @@ export async function startBudget(key, dispatch = fetch) {
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   return { attempts, credential, url: 'http://127.0.0.1:' + server.address().port,
     close() { server.close(); server.closeAllConnections(); } };
+}
+
+// Translate the native stream at the loopback boundary. DSH assigns contiguous
+// block indices, while chat completions number only the parallel tool calls.
+const event = (type, fields = {}) => 'event: ' + type + '\ndata: ' + JSON.stringify({ type, ...fields }) + '\n\n';
+
+async function* hostEvents(body) {
+  const blocks = new Map();
+  let finish, usage;
+  function* delta(key, content_block, change) {
+    if (!blocks.has(key)) {
+      const index = blocks.size;
+      blocks.set(key, index);
+      yield event('content_block_start', { index, content_block });
+    }
+    if (change) yield event('content_block_delta', { index: blocks.get(key), delta: change });
+  }
+  const input = Readable.fromWeb(body);
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  try {
+    yield event('message_start', { message: { role: 'assistant', content: [], usage: usageOf() } });
+    for await (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data === '[DONE]') break;
+      const chunk = JSON.parse(data);
+      if (chunk.error) throw Error('DeepSeek stream failed');
+      if (chunk.usage) usage = usageOf(chunk.usage);
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+      const part = choice.delta ?? {};
+      if (part.reasoning_content) yield* delta('thinking', { type: 'thinking', thinking: '' },
+        { type: 'thinking_delta', thinking: part.reasoning_content });
+      if (part.content) yield* delta('text', { type: 'text', text: '' }, { type: 'text_delta', text: part.content });
+      for (const call of part.tool_calls ?? []) {
+        yield* delta(call.index, { type: 'tool_use', id: call.id, name: call.function?.name, input: {} },
+          call.function?.arguments && { type: 'input_json_delta', partial_json: call.function.arguments });
+      }
+      if (choice.finish_reason) finish = stopReason(choice.finish_reason);
+    }
+    if (!finish) throw Error('Incomplete DeepSeek stream');
+    for (const index of blocks.values()) yield event('content_block_stop', { index });
+    yield event('message_delta', { delta: { stop_reason: finish }, usage });
+    yield event('message_stop');
+  } finally {
+    lines.close();
+    input.destroy();
+  }
 }

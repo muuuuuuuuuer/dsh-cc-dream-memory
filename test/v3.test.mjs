@@ -49,8 +49,6 @@ async function exists(file) {
   }
 }
 
-const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
  * Real MemoryRuntime over a throwaway memory root with a no-service fake ctx
  * (`get()` returns undefined), plus the matching paths and one project context.
@@ -237,7 +235,7 @@ test('enabled:false: no memory text is injected, enabled:true injects the index 
   const disabledCalls = [];
   const disabledCtx = withCordis({ agents: { list: () => [fakeAgent(disabledCalls)] } });
   const disposeDisabled = mods.inject.registerInjection(disabledCtx, runtime);
-  await tick(150);
+  await runtime.drain();
   const disabledTexts = disabledCalls.map((options) => String(options?.text?.() ?? '').trim()).filter((text) => text !== '');
   assert.deepEqual(disabledTexts, [], `enabled:false must not inject any memory text, got: ${disabledTexts.join(' | ')}`);
   for (const options of disabledCalls) assert.equal(options.name, 'cc-memory');
@@ -250,7 +248,7 @@ test('enabled:false: no memory text is injected, enabled:true injects the index 
   const enabledCalls = [];
   const enabledCtx = withCordis({ agents: { list: () => [fakeAgent(enabledCalls)] } });
   const disposeEnabled = mods.inject.registerInjection(enabledCtx, enabledRuntime);
-  await tick(250);
+  await enabledRuntime.drain();
   assert.equal(enabledCalls.length, 1, 'enabled:true must register the cc-memory prompt context');
   assert.equal(enabledCalls[0].name, 'cc-memory');
   assert.equal(enabledCalls[0].required, false);

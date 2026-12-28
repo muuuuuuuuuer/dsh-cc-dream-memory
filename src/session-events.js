@@ -106,10 +106,22 @@ export function isErrorResult(event) {
 
 const HOST_EXIT_MARKER = /\[exit code: (-?\d+)\]\s*$/u;
 
+// Native and PTC logs retain the rendered shell text but omit the live value.
+// Only a whole acknowledgement or a terminal marker identifies an unfinished job.
+function incompleteShellOutput(text) {
+  const output = text.trimEnd();
+  if (/^started background job \S+$/u.test(output)) return true;
+  if (/(?:^|\n)\[still running after \d+(?:\.\d+)?(?:e-\d+)?ms; moved to background job [^\s\]]+\]$/u.test(output)) return true;
+  if (/(?:^|\n)\[exit code: null\]$/u.test(output)) return true;
+  // A timeout or stop can precede a numeric process exit code.
+  return /(?:^|\n)\[(?:timed out after \d+(?:\.\d+)?(?:e-\d+)?ms|stopped: [^\r\n]+)\](?:\r?\n\[exit code: -?\d+\])?$/u.test(output);
+}
+
 // The one exit-status reader.
 export function exitCodeOf(result) {
   const value = result?.value;
-  if (value?.kind === 'background' || value?.timedOut || value?.aborted || value?.signal) return undefined;
+  if (value?.kind === 'background' || value?.kind === 'promoted' || value?.timedOut || value?.aborted
+    || value?.stopped != null || value?.signal || value?.sandbox?.denied || value?.sandbox?.runnerFailed) return undefined;
   if (value?.kind === 'foreground') return Number.isSafeInteger(value.exitCode) ? value.exitCode : undefined;
   const marker = contentToText(result?.content).match(HOST_EXIT_MARKER);
   return marker ? Number(marker[1]) : undefined;
@@ -121,8 +133,12 @@ export const isShellTool = name => ['bash', 'pwsh', 'powershell', 'shell'].inclu
 export function toolResultExitCode(event, { commandTool } = {}) {
   if (isErrorResult(event)) return undefined;
   const message = event?.data?.message;
-  if (!message || /\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(contentToText(message.content))) return undefined;
-  return exitCodeOf(message) ?? (message.value == null && message.content != null && isShellTool(commandTool) ? 0 : undefined);
+  if (!message) return undefined;
+  const output = contentToText(message.content);
+  if (/\[killed by signal:|\[sandbox:|\[timed out\]/iu.test(output)) return undefined;
+  const renderedShell = message.value == null && message.content != null && isShellTool(commandTool);
+  if (renderedShell && incompleteShellOutput(output)) return undefined;
+  return exitCodeOf(message) ?? (renderedShell ? 0 : undefined);
 }
 
 // A long, structured message is forwarded material rather than the user's own words.

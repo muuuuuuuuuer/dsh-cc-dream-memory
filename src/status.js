@@ -1,4 +1,5 @@
 import { memorySourcePolicy } from './memory-source-policy.js';
+import { sidebarMarkers } from './status-sidebar.js';
 import { openingPins } from './opening-pins.js';
 
 import fs from 'node:fs/promises';
@@ -8,6 +9,7 @@ import { dreamRunOutcome, listRunManifests, summarizeRun } from './dream-run.js'
 import { openingDirectories } from './opening.js';
 import { checkSources } from './sources.js';
 import { pendingProposalViews } from './dream-run.js';
+import { withDraftOrigins } from './dream-shadow.js';
 import { emptyWikiSummary, wikiOverview } from './wiki.js';
 import { isWikiFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
@@ -30,6 +32,9 @@ export const DEFAULT_LOG_LINES = 40;
 export const CONFIG_FIELDS = Object.freeze([
   'enabled',
   'autoMemoryEnabled',
+  'semanticReview',
+  'dreamScheduleEnabled',
+  'dreamAutoApplyLowRisk',
   'dreamAnalyzerProvider',
   'dreamAnalyzerModel',
   'dreamSubagentProvider',
@@ -206,6 +211,7 @@ export function createStatusService(rt) {
     const stateView = pick(snapshot, STATE_FIELDS);
     let flags;
     if (snapshot.dreamPending?.length) {
+      snapshot.dreamPending = await mapNoteFiles(snapshot.dreamPending, batch => withDraftOrigins(batch, rt, pctx));
       try { flags = await rt.readEvidenceFlags?.(pctx); } catch { /* Hide withdrawn or unavailable sources. */ }
     }
     stateView.dreamProposals = pendingProposalViews(snapshot, flags);
@@ -301,6 +307,7 @@ export function createStatusService(rt) {
 
   return {
     status, chipStatus, openingPreview, globalStatus,
+    sidebar: ids => sidebarMarkers(rt, ids),
     ...settings,
     ...createNoteService(rt),
     ...createBackupService(rt),

@@ -13,6 +13,22 @@ function recordRunDecision(state, runId, decision) {
     applied: decision === 'applied' || decision === 'partially-applied' });
 }
 
+function mergeReviewedSessions(current = {}, incoming = {}) {
+  const next = { ...(current && typeof current === 'object' ? current : {}) };
+  for (const [id, item] of Object.entries(incoming && typeof incoming === 'object' ? incoming : {})) {
+    if (typeof id !== 'string' || id === '' || !item || typeof item !== 'object') continue;
+    const seq = Number(item.seq);
+    const at = Number(item.at);
+    if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(at)) continue;
+    const prior = next[id];
+    next[id] = {
+      seq: prior && Number.isSafeInteger(prior.seq) ? Math.max(prior.seq, seq) : seq,
+      at: prior && Number.isFinite(prior.at) ? Math.max(prior.at, at) : at,
+    };
+  }
+  return Object.fromEntries(Object.entries(next).slice(-500));
+}
+
 export class DreamState {
   constructor(storage) {
     this.storage = storage;
@@ -21,6 +37,11 @@ export class DreamState {
     await this.storage.mutate((state) => {
       if (pendingRunId) state.dreamPending = state.dreamPending.map((item) =>
         item.runId === pendingRunId ? { ...item, appliedSome: false } : item);
+      if (Array.isArray(ids) && ids.length > 0 && state.dreamReviewedSessions) {
+        const next = { ...state.dreamReviewedSessions };
+        for (const id of ids) delete next[id];
+        state.dreamReviewedSessions = next;
+      }
       recordRunDecision(state, runId, 'undone');
     });
   }
@@ -33,23 +54,39 @@ export class DreamState {
     sessions = 0,
     ops = 0,
     summary = '',
+    reviewedSessions,
   } = {}) {
     await this.storage.mutate((state) => {
       state.lastDreamAt = Date.now();
       state.lastDreamSessions = Number(sessions) || 0;
       state.lastDreamOps = Number(ops) || 0;
       state.lastDreamSummary = String(summary ?? '').slice(0, 2000);
+      if (reviewedSessions && typeof reviewedSessions === 'object') {
+        state.dreamReviewedSessions = mergeReviewedSessions(state.dreamReviewedSessions, reviewedSessions);
+      }
       state.lastError = '';
     });
   }
 
-  async enqueueDreamPending(pending = null, outcome) {
+  async enqueueDreamPending(pending = null, outcome, { supersedeRunIds = [] } = {}) {
+    const replaced = [];
+    const targetIds = new Set(Array.isArray(supersedeRunIds) ? supersedeRunIds.filter(Boolean) : []);
     await this.storage.mutate((state) => {
       if (!pending || typeof pending.dir !== 'string' || !pending.dir) {
         state.dreamPending = [];
         return;
       }
-      const next = [...state.dreamPending];
+      const next = [];
+      for (const item of state.dreamPending) {
+        const canReplace = targetIds.has(item.runId) && item.trigger === 'schedule'
+          && !item.author && !item.appliedSome && !item.leftSome && !item.mergedIds?.length;
+        if (canReplace) {
+          replaced.push({ runId: item.runId, dir: item.dir });
+          recordRunDecision(state, item.runId, 'superseded');
+          continue;
+        }
+        next.push(item);
+      }
       const index = next.findIndex((item) => item.runId === pending.runId || item.dir === pending.dir);
       if (index < 0) next.push({ ...pending });
       else next[index] = { ...pending };
@@ -58,6 +95,24 @@ export class DreamState {
         recordRunOutcome(state, outcome);
       }
     });
+    return replaced;
+  }
+
+  async supersedeScheduledPending(runIds = []) {
+    const replaced = [];
+    const targetIds = new Set(Array.isArray(runIds) ? runIds.filter(Boolean) : []);
+    if (targetIds.size === 0) return replaced;
+    await this.storage.mutate((state) => {
+      state.dreamPending = state.dreamPending.filter((item) => {
+        const canReplace = targetIds.has(item.runId) && item.trigger === 'schedule'
+          && !item.author && !item.appliedSome && !item.leftSome && !item.mergedIds?.length;
+        if (!canReplace) return true;
+        replaced.push({ runId: item.runId, dir: item.dir });
+        recordRunDecision(state, item.runId, 'superseded');
+        return false;
+      });
+    });
+    return replaced;
   }
 
   async settleShadowPending(runId, decision, _rejected = [], { appliedFiles, remaining, groupOnly, switchReceipt } = {}) {
@@ -73,6 +128,9 @@ export class DreamState {
           delete state.correctionVersions[file];
           return false;
         });
+        if (!remaining && pending.reviewedSessions && typeof pending.reviewedSessions === 'object') {
+          state.dreamReviewedSessions = mergeReviewedSessions(state.dreamReviewedSessions, pending.reviewedSessions);
+        }
       }
       if (switchReceipt && pending.mergedIds?.length) {
         const inputs = new Set(pending.mergedIds);

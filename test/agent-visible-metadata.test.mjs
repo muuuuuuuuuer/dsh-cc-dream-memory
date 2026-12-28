@@ -7,6 +7,34 @@ import { workspaceFor } from '../src/dream-workspace.js';
 
 const exec = { agent: { id: 'reader' }, sessionId: 'reader', internal: true, prefetch: true };
 
+test('search permissions and snippets come from the same note revision', async t => {
+  const { pctx, definitions } = await toolsEnv(t, { userMemory: 'project' });
+  const file = 'project_deploy.md';
+  const { store } = pctx;
+  await store.writeRawEntry(file, { type: 'project', body: 'Public release.' });
+  const listed = await store.listEntries();
+  await pctx.state.setSessionFlag('withdrawn', 'learn', false);
+  await store.writeRawEntry(file, { type: 'project', body: 'PrivateMarker release.', source: { sessionId: 'withdrawn' } });
+  // A writer replaced the file between directory enumeration and loading the body.
+  t.mock.method(store.notes, 'listEntries', async () => listed);
+  const result = await definitions.get('memory_search').execute({ query: 'PrivateMarker' }, exec);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.items, []);
+});
+
+test('withdrawn content cannot change visible scores or order', async t => {
+  const { pctx, definitions } = await toolsEnv(t, { userMemory: 'project' });
+  const search = async () => (await definitions.get('memory_search').execute({ query: 'Cedar' }, exec)).items;
+  await pctx.store.writeRawEntry('project_route.md', { type: 'project', body: 'Cedar release.' });
+  const visible = await search();
+  assert.equal(visible.length, 1);
+  await pctx.state.setSessionFlag('withdrawn', 'isolate', true);
+  await pctx.store.writeRawEntry('project_private.md', {
+    type: 'project', body: 'Cedar '.repeat(150), source: { sessionId: 'withdrawn' },
+  });
+  assert.deepEqual(await search(), visible);
+});
+
 test('read-only recall explains the boundary without inviting writes or a second lookup', () => {
   const prompt = memoryInstructions({ readOnly: true });
   assert.match(prompt, /read-only/i);

@@ -236,6 +236,7 @@ export function createHttpHandler({ runtime, token }) {
         runId: typeof body.runId === 'string' ? body.runId : '',
         focus: body.focus,
         hours: body.hours,
+        minSessions: body.minSessions,
         sourceSession: body.sourceSession,
         noSessions: body.noSessions === true,
         reject: Array.isArray(body.reject) ? body.reject : [],
@@ -320,6 +321,13 @@ export function createHttpHandler({ runtime, token }) {
     try {
       if (route === '/status' && method === 'GET') {
         const view = url.searchParams.get('view');
+        if (view === 'sidebar') {
+          const ids = [...new Set((url.searchParams.get('ids') ?? '').split(',').filter(Boolean))];
+          if (ids.length > 48 || ids.some(id => !/^[a-z0-9._-]{1,160}$/iu.test(id))) {
+            return sendJson(res, 400, { ok: false, error: 'invalid-id' });
+          }
+          return sendJson(res, 200, { ok: true, markers: await service.sidebar(ids) });
+        }
         if (view === 'global') {
           return sendJson(res, 200, service.globalStatus());
         }

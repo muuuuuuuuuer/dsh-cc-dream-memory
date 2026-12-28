@@ -48,6 +48,6 @@ Within each group the questions are the first ten by `sha256("longmemeval-s-clea
 ## Deviations from the official setup
 
 - **Judge.** The judge is DeepSeek (`deepseek-flash`) with the official `get_anscheck_prompt` templates, copied verbatim from `src/evaluation/evaluate_qa.py`. The official judge is GPT-4o.
-- **Dream child.** Dream's child is the same model driving the plugin's own scoped worker tools and `structured_output`, through the Messages API. In DSH it would be a `standard`-preset host subagent, which adds that preset's persona prompt. The brief, tools, replay, evidence check and switch are the plugin's code.
+- **Dream child.** Dream's child is the same model driving the plugin's own scoped worker tools and `structured_output`, through the DeepSeek Chat Completions API. In DSH it would be a `standard`-preset host subagent, which adds that preset's persona prompt. The brief, tools, replay, evidence check and switch are the plugin's code.
 - **Answering.** Answers come from real headless DSH with `deepseek-flash`. Shell, file, web and subagent tools are off in every line; `todo_write` stays on, because with no tools at all the model writes tool calls as text instead of answering. Every prompt is `Current date: <question_date>`, then the question, then `Answer directly.`
 - **Note types.** `userMemory: project` keeps every note in the project layer, so Dream can consolidate the user facts that LongMemEval is mostly about.

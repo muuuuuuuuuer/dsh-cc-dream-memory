@@ -1,11 +1,12 @@
 {
   "name": "dsh-cc-dream-memory",
-  "version": "0.38.0",
+  "version": "0.39.0",
   "type": "module",
-  "description": "Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Local Markdown with Claude Code memory import.",
+  "description": "Long-term memory for DeepSeek Harness. Recall decisions and verified fixes across chats, trace them to tool results and review Dream’s Wiki drafts. Import and export local Markdown notes.",
   "icon": "icon.svg",
   "exports": {
     ".": "./index.js",
+    "./model-slot": "./src/model-slot.js",
     "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
@@ -41,8 +42,8 @@
     "catalog": {
       "category": "tool",
       "summary": {
-        "en": "Find what fixed a problem last time and check the original tool output. Keep project notes in Markdown, review Dream’s proposed Wiki guides and import Claude Code memory.",
-        "zh": "新会话也能找回上次有效的修法，查到当时的工具回执。项目记忆保存在本地 Markdown，Dream 整理的 Wiki 由你审阅。支持导入 Claude Code 记忆。"
+        "en": "Find what fixed a problem last time and check the original tool output. Keep project notes in Markdown, review Dream’s proposed Wiki guides and import existing notes.",
+        "zh": "新会话也能找回上次有效的修法，查到当时的工具回执。项目记忆保存在本地 Markdown，Dream 整理的 Wiki 由你审阅。支持导入已有笔记。"
       },
       "capabilities": [
         "tools",
@@ -64,8 +65,6 @@
     "auto-memory",
     "dream",
     "dreaming",
-    "claude-code",
-    "claude-code-memory",
     "deepseek",
     "agent-memory",
     "long-term-memory",

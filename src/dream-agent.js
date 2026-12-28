@@ -29,6 +29,7 @@ export class DreamAgent {
     if (!paths) return { ok: false, started: false, error: 'no-project' };
     const skip = reason => ({ ok: false, started: false, ran: false, ready: false, skipped: true, skipReason: reason, error: reason });
     if (!this.config.enabled || !this.config.autoMemoryEnabled) return skip('disabled');
+    if (options.trigger === 'schedule' && !this.config.dreamScheduleEnabled) return skip('schedule-disabled');
     if (options.sessionId && (await this.runtime.sessionFlags(options.pctx, options.sessionId)).isolate) return skip('isolated');
     const delegation = this.#delegation(options.pctx, options);
     if (!delegation) return skip('subagent-unavailable');
@@ -123,9 +124,10 @@ export class DreamAgent {
     const parent = live(agent) ?? live(pctx?.agent) ?? (sessionId ? live(agents.get(sessionId)) : null);
     if (!parent) return null;
     const resolved = resolveDreamProvider(this.ctx, this.config.dreamSubagentProvider, {
-      needsAgentOptions: trigger === 'schedule' || Boolean(this.config.dreamAnalyzerModel || this.config.dreamReasoningEffort),
+      needsAgentOptions: trigger === 'schedule' || Boolean(this.runtime.modelSlots?.dream
+        || this.config.dreamAnalyzerModel || this.config.dreamReasoningEffort),
     });
-    return resolved.error ? { error: resolved.error, detail: resolved.detail } : { subagents, parent, provider: resolved.provider };
+    return resolved.error ? resolved : { subagents, parent, ...resolved };
   }
 
   async #run(options) {
@@ -137,15 +139,19 @@ export class DreamAgent {
       await state.read();
       await reconcileRunOutcomes(paths, state);
       await state.dropStaleShadowPending();
-      if (state.snapshot().dreamPending.some(item => !item.author)) return skip('dream-pending');
+      const blocking = state.snapshot().dreamPending.filter(item => !item.author);
+      const scheduled = options.trigger === 'schedule';
+      const supersedable = scheduled && !options.mergeId && blocking.length > 0
+        && blocking.every(item => item.trigger === 'schedule' && !item.appliedSome && !item.leftSome && !item.mergedIds?.length);
+      if (blocking.length > 0 && !supersedable) return skip('dream-pending');
       const dir = runDirOf(paths, runId);
       if (await readRunManifest(dir)) return skip('run-exists');
       const startedAt = Date.now();
       const manifest = shapeManifest({ runId, startedAt, stage: 'agent', projectId: paths.projectId,
-        trigger: options.trigger === 'schedule' ? 'schedule' : 'manual', reason: options.reason || '' });
-      const scheduled = manifest.trigger === 'schedule';
+        trigger: scheduled ? 'schedule' : 'manual', reason: options.reason || '' });
       const deadline = scheduled ? AbortSignal.timeout(SCHEDULE_LIMITS.timeoutMs) : null;
       const reviewOptions = { ...options, ctx: this.ctx, runtime: this.runtime, config, delegation, manifest,
+        ...(supersedable ? { supersedePending: blocking } : {}),
         signal: deadline ? AbortSignal.any([signal, deadline]) : signal };
       let result;
       try {
@@ -153,15 +159,27 @@ export class DreamAgent {
         if (scheduled) {
           reviewOptions.inputs = await scheduledInputs(reviewOptions);
           if (reviewOptions.inputs.digest === options.checkpoint) return skip('unchanged');
+          const minSessions = Math.max(1, Number(options.minSessions) || config.dreamScheduleMinSessions || 1);
+          const previousDigests = options.sessionDigests && typeof options.sessionDigests === 'object' ? options.sessionDigests : {};
+          const changedSessions = Object.entries(reviewOptions.inputs.sessionDigests ?? {})
+            .filter(([id, hash]) => previousDigests[id] !== hash).length;
+          if (minSessions > 1 && changedSessions < minSessions) {
+            return { ...skip('too-few-sessions'), pendingSessions: changedSessions, minSessions };
+          }
           manifest.budget = { ...SCHEDULE_LIMITS, used: 0,
             outputTokens: Math.min(SCHEDULE_LIMITS.outputTokens, delegation.parent.options?.maxTokens ?? Infinity) };
         }
         await writeRunManifest(dir, manifest);
         const review = await runManualReview(reviewOptions);
         result = { ok: true, ran: true, runId, status: review.ready ? 'ready' : 'done', ...review };
-        if (scheduled) result.checkpoint = reviewOptions.inputs.digest;
-        await state.markDreamDone({ sessions: review.sessionsReviewed, ops: review.files.length, summary: review.summary })
-          .catch(error => logWarn('record review', error));
+        if (scheduled) {
+          result.checkpoint = reviewOptions.inputs.digest;
+          result.sessionDigests = reviewOptions.inputs.sessionDigests;
+        }
+        await state.markDreamDone({
+          sessions: review.sessionsReviewed, ops: review.files.length, summary: review.summary,
+          ...(!review.ready && review.reviewedSessions ? { reviewedSessions: review.reviewedSessions } : {}),
+        }).catch(error => logWarn('record review', error));
       } catch (error) {
         const cancelled = signal.aborted;
         result = { ok: false, ran: true, runId, ready: false, usage: manifest.usage, errorDetail: manifest.errorDetail, status: cancelled ? 'cancelled' : 'failed',

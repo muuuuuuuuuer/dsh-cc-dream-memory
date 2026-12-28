@@ -11,7 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { detectImportFormat, exportClaudeMemory, exportFullBackup, importClaudeMemory, importFullBackup } from '../src/import-export.js';
+import { detectImportFormat, exportMarkdownMemory, exportFullBackup, importMarkdownMemory, importFullBackup } from '../src/import-export.js';
 
 import { checkSources, encodeSourceVersions } from '../src/sources.js';
 import { mountDreamFixture, runtimeEnv, streamOf, toolsEnv } from './v10-helpers.mjs';
@@ -123,12 +123,12 @@ test('imports preserve same-name notes by default and clear absent source metada
   await dst.pctx.store.writeRawEntry(local, { type: 'project', body: 'Local note depends on repo.',
     sources: ['old-reference.js'], sourceVersions: ['old-reference.js=aaaaaaaaaaaaaaaa'] });
   const fullDir = path.join(src.tmp, 'full');
-  const claudeDir = path.join(src.tmp, 'claude');
+  const markdownDir = path.join(src.tmp, 'markdown');
   await exportFullBackup({ ...src.pctx, targetDir: fullDir });
-  const claude = await exportClaudeMemory({ ...src.pctx, targetDir: claudeDir });
+  const markdown = await exportMarkdownMemory({ ...src.pctx, targetDir: markdownDir });
   for (const result of [
     await importFullBackup({ ...dst.pctx, sourceDir: fullDir }),
-    await importClaudeMemory({ ...dst.pctx, sourceDir: claude.targetDir }),
+    await importMarkdownMemory({ ...dst.pctx, sourceDir: markdown.targetDir }),
   ]) {
     assert.deepEqual(result.imported, []);
     assert.ok(result.skipped.some(({ file, reason }) => file === incoming && reason === 'already exists'));

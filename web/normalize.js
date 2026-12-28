@@ -224,8 +224,11 @@ export function normalizeStatus(raw) {
     config: {
       enabled: config.enabled !== false,
       autoMemoryEnabled: config.autoMemoryEnabled !== false,
+      dreamScheduleEnabled: config.dreamScheduleEnabled !== false,
+      dreamAutoApplyLowRisk: config.dreamAutoApplyLowRisk === true,
       dreamModelSettings: typeof config.dreamAnalyzerModel === 'string',
       recallSettings: config.recallSettings === true,
+      semanticReview: typeof config.semanticReview === 'boolean' ? config.semanticReview : undefined,
       dreamAnalyzerProvider: typeof config.dreamAnalyzerProvider === 'string' ? config.dreamAnalyzerProvider : '',
       dreamAnalyzerModel: typeof config.dreamAnalyzerModel === 'string' ? config.dreamAnalyzerModel : '',
       dreamSubagentProvider: typeof config.dreamSubagentProvider === 'string' ? config.dreamSubagentProvider : '',
@@ -260,6 +263,7 @@ export function normalizeStatus(raw) {
             skipReason: typeof run.skipReason === 'string' ? run.skipReason : '',
             sessionsReviewed: asNumber(run.sessionsReviewed, 0),
             usage: run.usage && typeof run.usage === 'object' ? run.usage : {},
+            ...(run.autoApplied && typeof run.autoApplied === 'object' ? { autoApplied: run.autoApplied } : {}),
           }))
       : [],
     injection: (() => {

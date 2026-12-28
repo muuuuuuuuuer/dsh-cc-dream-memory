@@ -1,6 +1,7 @@
 // Wiki pages: the layer only Dream writes.
 import { TUNING } from './config.js';
-import { currentFactsInContext, isCurrentPage } from './memory-body.js';
+import { currentBody, currentFactsInContext, isCurrentPage } from './memory-body.js';
+import { declaredEnvironments, environmentBits, memoryUseRules } from './memory-applicability.js';
 import { wikiCorrectionSources, wikiLinks, wikiNoteSources } from './wiki-citations.js';
 import { WIKI_INDEX_FILE, WIKI_PREFIX, isWikiFile } from './store-format.js';
 import { mapNoteFiles } from './async-io.js';
@@ -57,6 +58,80 @@ export function duplicateWikiBody(body, { bodies, noteBodies, hidden }) {
 export function wikiUsageLine(usage, config) {
   const { page, total } = wikiLimits(config);
   return `Wiki: ${usage.pages} page(s) hold ${usage.chars} chars; the notes hold ${usage.notesChars ?? 0} chars. One page holds at most ${page} chars${total > 0 ? `, and all pages together at most ${total}` : ''}. A page synthesizes and links; it does not copy notes or transcripts.`;
+}
+
+const ENV_MENTION_RE = {
+  staging: /\b(?:staging|pre[- ]?prod(?:uction)?|stage environment)\b|预发布|预生产|預發佈|預生產/iu,
+  production: /\b(?:production|prod)\b|生产|生產|线上|線上/iu,
+  preview: /(?<![\\/])\bpreview\b(?![\\/])|预览环境|預覽環境/iu,
+  local: /(?<![\\/])\blocal(?:host| development| environment)?\b(?![\\/])|本地/iu,
+};
+const EXCLUSION_CUE_RE = /\b(?:not|never|non|no|except|exclude[ds]?|excluding|avoid|forbid(?:den)?|prohibit(?:ed)?|skip|disallowed|unsupported|cannot|can't|must not|do not|don't)\b|非|不(?:要|可|得|能|适用|用于|允许|建议)|禁(?:止|用)|切勿|勿|严禁|排除|除外/iu;
+const CLAUSE_SPLIT_RE = /[\r\n。！？；!?;]+/u;
+const DISTINCTIVE_CONSTRAINT_RE = /\b(?:[A-Z]{2,}[_-]?\d[\w.-]*|[a-z]+\d[\w.-]*|\d+(?:\.\d+)+)\b/gu;
+
+function normalizeInlineSpace(text) {
+  return String(text ?? '').trim().replace(/\s+/gu, ' ').toLowerCase();
+}
+
+function hasExcludedMention(text, matcher) {
+  for (const clause of String(text ?? '').split(CLAUSE_SPLIT_RE)) {
+    if (matcher(clause) && EXCLUSION_CUE_RE.test(clause)) return true;
+  }
+  return false;
+}
+
+// WiCER-style deterministic guardrail check: when a Wiki page synthesizes cited
+// notes that declare structured `env`, `not_env` or `avoid` rules, those
+// constraints must survive into the page instead of being silently dropped.
+export function wikiConstraintProblems(wikiText, citedSources = []) {
+  const text = String(wikiText ?? '');
+  const mentionedEnv = declaredEnvironments(text);
+  const problems = [];
+  for (const source of citedSources) {
+    if (!source) continue;
+    const rules = memoryUseRules(source.body, source.frontmatter);
+    const missing = [];
+    for (const env of rules.env ?? []) {
+      const bit = environmentBits([env]);
+      if (bit && (mentionedEnv & bit) === 0) missing.push(`env ${env}`);
+    }
+    for (const env of rules.notEnv ?? []) {
+      const re = ENV_MENTION_RE[env];
+      if (re && !hasExcludedMention(text, clause => re.test(clause))) {
+        missing.push(`not_env ${env} (state the exclusion explicitly)`);
+      }
+    }
+    for (const cmd of rules.avoid ?? []) {
+      const needle = normalizeInlineSpace(cmd);
+      if (!needle) continue;
+      if (!hasExcludedMention(text, clause => normalizeInlineSpace(clause).includes(needle))) {
+        missing.push(`avoid \`${cmd}\` (keep the prohibition explicitly)`);
+      }
+    }
+    if (missing.length > 0) {
+      problems.push(`dropped source constraint(s) from ${source.file}: ${missing.join(', ')}.`);
+    }
+  }
+  return problems;
+}
+
+// Soft completeness warnings for free-form `Applies when:` clauses whose
+// distinctive identifiers or versions do not appear in the compiled Wiki text.
+export function wikiConstraintWarnings(wikiText, citedSources = []) {
+  const lower = String(wikiText ?? '').toLowerCase();
+  const warnings = [];
+  for (const source of citedSources) {
+    if (!source) continue;
+    const { appliesWhen } = memoryUseRules(source.body, source.frontmatter);
+    if (!appliesWhen) continue;
+    const missing = [...new Set([...appliesWhen.matchAll(DISTINCTIVE_CONSTRAINT_RE)].map(m => m[0]))]
+      .filter(token => !lower.includes(token.toLowerCase()));
+    if (missing.length > 0) {
+      warnings.push(`${source.file}: Applies when condition mentions ${missing.join(', ')} not found in Wiki page.`);
+    }
+  }
+  return warnings;
 }
 
 export function wikiCreationGuidance() {

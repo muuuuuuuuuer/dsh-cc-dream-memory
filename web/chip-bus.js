@@ -20,7 +20,7 @@ function dispatchLocal(sessionId) {
 
 function ensureChannel() {
   if (channel !== null) return channel;
-  if (typeof BroadcastChannel !== 'function') return null;
+  if (typeof window === 'undefined' || typeof BroadcastChannel !== 'function') return null;
   try {
     channel = new BroadcastChannel(CHANNEL_NAME);
     channel.onmessage = (event) => {

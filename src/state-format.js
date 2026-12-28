@@ -9,7 +9,7 @@ export function emptyState() {
     lastDreamOps: 0,
     lastDreamSummary: '',
     lastError: '',
-    // The user's latest explicit correction, for `/memory undo`: files and the hash each had right after it.
+    // Latest user correction, with the committed version and its prior snapshot.
     lastCorrection: null,
     // The pending memory copy a finished dream produced. `null` means no
     // switch is waiting; the human either switches to the copy or discards it.
@@ -20,6 +20,9 @@ export function emptyState() {
     correctionVersions: {},
     // Latest explicit correction of each source, kept after ordinary Dream settlement.
     wikiCorrections: {},
+    // Sessions already reviewed by an applied or confirmed-noop Dream run:
+    // `{ [sessionId]: { seq, at } }`, so subsequent Dream runs focus on new/updated sessions.
+    dreamReviewedSessions: {},
     // Per-session switches; only the off values are kept,
     // `{ [sessionId]: { learn?: false, isolate?: true } }`.
     // In memory only: they persist in `.session-flags.json` (see ProjectState),
@@ -53,7 +56,11 @@ export function normalize(raw) {
   state.lastCorrection = Array.isArray(raw.lastCorrection?.files) && Number.isFinite(raw.lastCorrection.at)
     ? { at: raw.lastCorrection.at, files: raw.lastCorrection.files
       .filter((item) => typeof item?.file === 'string' && /^[a-f0-9]{64}$/u.test(item.hash ?? '')).slice(0, 4)
-      .map(({ file, hash }) => ({ file, hash })) } : null;
+      .map(({ file, hash, history }) => ({
+        file, hash,
+        // Keep malformed snapshot references distinct from a legacy receipt without one.
+        ...(history === undefined ? {} : { history: { name: history?.name, hash: history?.hash } }),
+      })) } : null;
   for (const key of [
     'lastDreamAt',
     'lastDreamSessions',
@@ -76,6 +83,11 @@ export function normalize(raw) {
   }));
   state.wikiCorrections = Object.fromEntries(Object.entries(raw.wikiCorrections ?? {})
     .filter(([file, version]) => file.endsWith('.md') && typeof version === 'string' && /^[a-f0-9-]{36}$/u.test(version))
+    .slice(-500));
+  state.dreamReviewedSessions = Object.fromEntries(Object.entries(raw.dreamReviewedSessions ?? {})
+    .filter(([id, item]) => typeof id === 'string' && id !== '' && item && typeof item === 'object'
+      && Number.isSafeInteger(item.seq) && item.seq >= 0 && Number.isFinite(Number(item.at)))
+    .map(([id, item]) => [id, { seq: item.seq, at: Number(item.at) }])
     .slice(-500));
   state.sessionFlags = normalizeSessionFlags(raw.sessionFlags);
   state.stateRecovery = typeof raw.stateRecovery?.backup === 'string' && Number.isFinite(Number(raw.stateRecovery.at))

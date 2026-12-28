@@ -8,6 +8,7 @@ import { createReadTool, createSearchTool } from './tool-read.js';
 
 export function registerTools(ctx, runtime) {
   const foregroundReads = new Map();
+  const searchSignatures = new Map();
   const readsFor = (exec) => exec?.memoryReadHashes ?? foregroundReads;
   const readHashKey = (exec, project, file) => JSON.stringify([
     exec?.internal === true, sessionIdOf(exec), project.paths?.projectDir, file,
@@ -18,6 +19,19 @@ export function registerTools(ctx, runtime) {
     hashes.delete(key);
     hashes.set(key, hash);
     if (hashes.size > 4096) hashes.delete(hashes.keys().next().value);
+  };
+  const hasReadVersion = (exec, project, file, hash) => {
+    if (!hash) return false;
+    return readsFor(exec).get(readHashKey(exec, project, file)) === hash;
+  };
+  const recordSearchSignature = (exec, project, queryKey, resultKey) => {
+    if (!queryKey || !resultKey) return false;
+    const key = JSON.stringify([exec?.internal === true, sessionIdOf(exec), project.paths?.projectDir, queryKey]);
+    const repeated = searchSignatures.get(key) === resultKey;
+    searchSignatures.delete(key);
+    searchSignatures.set(key, resultKey);
+    if (searchSignatures.size > 256) searchSignatures.delete(searchSignatures.keys().next().value);
+    return repeated;
   };
   // Dynamic view over `runtime.config` (a getter): Web/CLI toggles apply
   // immediately without re-registering the tools.
@@ -132,8 +146,8 @@ export function registerTools(ctx, runtime) {
     });
   }
 
-  register(createReadTool(runtime, config, rememberVersion));
-  register(createSearchTool(runtime, config));
+  register(createReadTool(runtime, config, rememberVersion, hasReadVersion));
+  register(createSearchTool(runtime, config, hasReadVersion, recordSearchSignature));
 
   return function dispose() {
     for (const disposeTool of disposers.splice(0)) {
@@ -146,5 +160,6 @@ export function registerTools(ctx, runtime) {
     if (runtime && runtime.memoryTools === definitions) runtime.memoryTools = undefined;
     definitions.clear();
     foregroundReads.clear();
+    searchSignatures.clear();
   };
 }

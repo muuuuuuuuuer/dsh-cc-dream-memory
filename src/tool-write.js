@@ -17,8 +17,8 @@ export function durationError(duration) {
 
 export const USE_SCHEMA = Object.freeze({
   type: 'object',
-  description: 'run: required <tool> <action>. lookup: trigger + source. verify: checks. edit: paths.',
-  properties: { kind: { type: 'string', enum: USE_KINDS }, env: USE_ENV_LIST, not_env: USE_ENV_LIST, run: USE_LIST, lookup: { ...USE_LIST, maxItems: 3 }, verify: USE_LIST, edit: USE_LIST, avoid: USE_LIST },
+  description: 'run: <tool> <action>. lookup: up to 3 trigger/source pairs. edit: paths.',
+  properties: { kind: { type: 'string', enum: USE_KINDS }, env: USE_ENV_LIST, not_env: USE_ENV_LIST, run: USE_LIST, lookup: USE_LIST, verify: USE_LIST, edit: USE_LIST, avoid: USE_LIST },
 });
 
 export const CITATIONS_SCHEMA = Object.freeze({

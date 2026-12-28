@@ -5,3 +5,9 @@
     - id: cc-dream-memory
       name: dsh-cc-dream-memory
       config: {}
+    - id: auxiliary-model-cc-memory-review
+      name: dsh-cc-dream-memory/model-slot
+      config: {}
+    - id: auxiliary-model-cc-memory-dream
+      name: dsh-cc-dream-memory/model-slot
+      config: {}

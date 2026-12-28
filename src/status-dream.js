@@ -15,11 +15,24 @@ function bodyLineChanges(before, after) {
   };
   return { addedLines: unmatched(newLines, oldLines), removedLines: unmatched(oldLines, newLines) };
 }
-import { shadowPathsOf } from './dream-shadow.js';
+import { shadowConflicts, shadowPathsOf, withDraftOrigins } from './dream-shadow.js';
 import { mergeIndexText } from './store-publication.js';
 import { MemoryStore } from './store.js';
 import { memoryHash } from './memory-version.js';
 import { coded, evidenceForFile, lossless, requireStore } from './status-common.js';
+
+async function indexPreview(store, copy, pending, group) {
+  const files = new Set(group?.files ?? pending.files.map(item => item.file));
+  const [live, draft] = await Promise.all([store.indexText('project'), copy.indexText('project')]);
+  if (pending.base && (await shadowConflicts({ store, base: pending.base, files })).length) {
+    throw coded('stale-dream', 'A live note changed. Refresh the Memory page.');
+  }
+  // Consent only covers the reviewed files. Other index lines can contain withdrawn facts.
+  const before = mergeIndexText('', live, files).replace(/^\n/u, '');
+  // Old desktop drafts may have a plain index without links or a baseline.
+  const after = !pending.base && !draft.includes('](') ? draft : mergeIndexText(before, draft, files).replace(/^\n/u, '');
+  return [before, after];
+}
 
 export function createDreamService(rt) {
   async function dreamDiff(pctx, runId, file) {
@@ -36,15 +49,15 @@ export function createDreamService(rt) {
     }
     const copy = new MemoryStore({ paths: shadowPathsOf(pctx.paths, pending.dir), getConfig: () => rt.config });
     const raw = async (from) => (await from.readEntry(file, 'project')).raw;
-    const [before, draft] = await Promise.all(file === 'MEMORY.md'
-      ? [store.indexText('project'), copy.indexText('project')]
-      : [change.action === 'added' ? '' : raw(store).catch((error) => {
+    const [before, after] = file === 'MEMORY.md'
+      ? await indexPreview(store, copy, pending, group)
+      : await Promise.all([change.action === 'added' ? '' : raw(store).catch((error) => {
         if (error?.code !== 'NOT_FOUND') throw error;
         return '';
       }), change.action === 'removed' ? '' : raw(copy)]);
-    const after = file === 'MEMORY.md' && (pending.groups?.length || pending.analysisFiles)
-      ? mergeIndexText(before, draft, new Set(group?.files ?? pending.files.map(({ file }) => file)))
-      : draft;
+    if (change && change.action !== 'added' && pending.base && pending.base[file] !== memoryHash(before)) {
+      throw coded('stale-dream', 'A live note changed. Refresh the Memory page.');
+    }
     const proof = (pending.proofs ?? []).find((item) => item.file === file);
     if (proof && change?.action !== 'removed' && file !== 'MEMORY.md' && proof?.revision !== memoryHash(after)) {
       throw coded('stale-dream', 'The reviewed draft changed. Refresh the Memory page.');
@@ -54,7 +67,8 @@ export function createDreamService(rt) {
       throw coded('stale-dream', 'The pending Dream changed. Refresh the Memory page.');
     }
     const scope = file === 'MEMORY.md' ? undefined : file;
-    if (withdrawnDraft(pending, scope, null) && withdrawnDraft(pending, scope, await rt.readEvidenceFlags?.(pctx))) {
+    const reviewed = await withDraftOrigins(pending, rt, pctx);
+    if (withdrawnDraft(reviewed, scope, null) && withdrawnDraft(reviewed, scope, await rt.readEvidenceFlags?.(pctx))) {
       throw coded('source-withdrawn', 'A source for this draft is no longer available.');
     }
     return {
@@ -67,6 +81,7 @@ export function createDreamService(rt) {
       claimReviews: proof?.claimReviews ?? [],
       highImpact: proof?.highImpact === true,
       impactKinds: proof?.impactKinds ?? [],
+      ...(proof?.constraintWarnings?.length ? { constraintWarnings: proof.constraintWarnings } : {}),
       ...bodyLineChanges(before, after),
     };
   }
@@ -106,8 +121,8 @@ export function createDreamService(rt) {
     const launched = ({ done, ...info }) => ({ ok: true, result: lossless(info) });
     switch (action) {
       case 'schedule': {
-        if (typeof options.hours !== 'string' || !options.hours) throw coded('invalid-kind', 'Supply an hourly interval or off.');
-        await configureSchedule(rt, pctx, agent, options.hours);
+        if (typeof options.hours !== 'string' || !options.hours) throw coded('invalid-kind', 'Supply an hourly interval, on, or off.');
+        await configureSchedule(rt, pctx, agent, options.hours, { minSessions: options.minSessions });
         return { ok: true, result: { ok: true, schedule: await scheduleStatus(rt, pctx) } };
       }
       case 'merge':
@@ -138,8 +153,8 @@ export function createDreamService(rt) {
         const correction = await pctx.state?.takeUserCorrection?.(latest?.appliedAt ?? -1);
         if (correction) {
           const restored = [];
-          for (const { file, hash } of correction.files) {
-            if (await pctx.store.restoreFromHistory(file, { expectedHash: hash }).catch(() => false)) restored.push(file);
+          for (const { file, hash, history } of correction.files) {
+            if (await pctx.store.restoreFromHistory(file, { expectedHash: hash, history }).catch(() => false)) restored.push(file);
           }
           if (restored.length) await rt.invalidateMemory(pctx, 'correction-undo');
           return { ok: true, result: { ok: restored.length > 0, correction: restored, ...(restored.length === 0 ? { error: 'correction-changed-since' } : {}) } };

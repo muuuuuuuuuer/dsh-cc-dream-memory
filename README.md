@@ -8,9 +8,18 @@
 
 Open a new chat in the same project. Your agent can find the fix, check the original tool output and tell you whether it applies here. The notes are local Markdown you can read, edit and take with you.
 
-**`dsh-cc-dream-memory`** · Claude Code-style auto memory and Dream for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
+**`dsh-cc-dream-memory`** · Long-term memory for DeepSeek Harness. Dream connects evidence across chats and proposes changes for you to review.
 
-**New in 0.38.0** · [Scheduled drafts and usage limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/INTERFACES.md), subagent proposals and PTC subcall receipts. See [host checks and Flash experiments](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/README.md#test-results).
+## What's new in 0.39.0
+
+**Find a procedure under another project name.** If one note defines “折光台（Prism Bench）” and another says “Prism Bench calibration uses a blue filter”, a new chat can search for “折光台” and find the procedure.
+
+- **More precise local search.** Search resolves bilingual names and initials from permitted, current notes and skips ambiguous pairs. It favors specific matches and distinguishes production from preproduction and similar inventory codes. A single typo can produce a file pointer for a unique spelling. No vector database or extra model request is needed by default.
+- **Better evidence in long notes.** Excerpts keep nearby headings and exceptions when space allows. Optional review follows the match into the note and rejects quotes stitched across fields. Large catalogs sample different topics and dates. Review is off by default. See the data and cost limits below before enabling it.
+- **Easier follow-up across chats.** Follow a shipment ID to a locker number and then to its location. Tools flag versions already read, repeated searches and partial history coverage. When the host truncates long tool output, the plugin can check the original receipt.
+- **DSH 0.4 integration.** Choose separate models and reasoning effort for review and Dream. Sidebar indicators show session privacy and pending drafts. Share selected notes across workspace folders while project histories stay separate. Forked sessions inherit source restrictions.
+
+[Retrieval results and limits](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/reports/2026-12-28-vectorless-search.zh.md) · [Configuration and upgrade notes](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/INTERFACES.md) · [Full changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
 
 ## Install
 
@@ -27,7 +36,7 @@ Enable the plugin, restart DSH and open a new chat. Requires DSH ≥ 0.2.2-rc.1.
 In DSH 0.3, open **Plugins → Dream memory** for global settings. You can also open **Memory → Settings** in a conversation.
 
 <details>
-<summary>Using npx, pinning 0.38.0 or upgrading</summary>
+<summary>Using npx, pinning 0.39.0 or upgrading</summary>
 
 If `dsh` is unavailable on your PATH, run
 
@@ -35,12 +44,12 @@ If `dsh` is unavailable on your PATH, run
 npx @deepseek-ai/dsh plugin --profile web add dsh-cc-dream-memory
 ```
 
-The commands above install from npm. The [npm badge](https://www.npmjs.com/package/dsh-cc-dream-memory) shows the published version. This source tree describes **0.38.0**. Check `/memory status` after installing. Back up your memory directory before upgrading. Some older formats are ignored or rebuilt. [Changelog](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/CHANGELOG.md)
+The commands above install the latest [npm version](https://www.npmjs.com/package/dsh-cc-dream-memory). Back up your memory directory and shared workspace notes before upgrading. Restart DSH and check `/memory status`.
 
-To install this exact release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.38.0` or paste its archive URL into Desktop.
+To install this exact release, run `dsh plugin --profile web add dsh-cc-dream-memory@0.39.0` or paste its archive URL into Desktop.
 
 ```text
-https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.38.0/dsh-cc-dream-memory-0.38.0.tgz
+https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/releases/download/v0.39.0/dsh-cc-dream-memory-0.39.0.tgz
 ```
 
 </details>
@@ -73,6 +82,8 @@ Look for `queue.drain()` and `node --test ci-queue.test.mjs`. Compare the cited 
 | **Wiki** | A reusable procedure with conditions and exceptions | Which step applies here and how to verify it |
 | **Dream** | Proposed edits across sessions | The diff, supporting evidence and open questions before adoption |
 
+**Use your project's own terms.** Start a line in a note with `折光台（Prism Bench）` or `Lunar Transit Window (LTW)`. A new chat can search for `LTW` and find a separate note that uses the full name. Search resolves unambiguous pairs within each permitted store without a vector database or an extra model call. Open the note to confirm details when a result is only a title cue.
+
 The memory policy is a system-prompt section. The short directory, pinned facts, project rules and history arrive as a separate `memory-context` runtime block, so a late memory block does not read as an instruction that overrides the current user.
 
 - **Pin a fact for the next chat.** Run `/memory pin <file.md>` using the filename returned by `/remember`. Each project can pin up to three one-line facts, each up to 180 characters. An edit invalidates the pin. Review the new version before pinning it again.
@@ -96,7 +107,13 @@ memory_read({file: "session-id#42", nearby: true})
 
 Replace the example reference with a returned file. A mention proves what was said. A tool result records the execution.
 
-### How 0.38.0 handles evidence
+### DSH 0.4
+
+Under **Plugins → Dream memory → Settings**, choose separate models and reasoning levels for evidence review and Dream. The review switch defaults to off. A fixed Dream override takes priority. An auxiliary task may send excerpts to a different provider. A lock, slashed square or clock at the end of a session row indicates isolation, learning off or a pending project draft.
+
+Use `/remember --workspace Joint tests are required before delivery` to share one note across local folders in one DSH workspace. Use `/memory workspace list` to check it or `/memory workspace remove workspace/file.md` to move it to trash. The model can search and read shared notes. History, project notes, Dream and project backups stay separate. Include the memory root's `workspaces/` directory in your own backup.
+
+### How evidence is checked
 
 - **Project changes.** Move one session from A to B to C and each project can still find its own segment. Moving between subdirectories of one project preserves history. Forks exclude inherited events and respect ancestor privacy settings.
 - **Command outcomes.** In DSH's programmatic tool calling (PTC) mode, one program can call several tools. Look up each command, exit status and receipt by its original event number even if the program printed nothing. A successful outer program cannot establish that every command succeeded.
@@ -121,7 +138,7 @@ Use `/memory dream run --session <id>` for one conversation or `--memory-only` f
 | List pins or remove one | `/memory pin` · `/memory unpin <file.md>` |
 | Check Dream or undo the last applied batch | `/memory dream status` · `/memory undo` |
 | Keep this session out of memory | `/memory session isolate on` |
-| Import Claude Code memory | `/memory import ~/.claude/projects/<project>` |
+| Import Markdown notes | `/memory import <path>` |
 | Back up the project | `/memory export --format=full <path>` |
 
 [All commands and restore instructions](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/commands.md) · [Watch the staging recovery and production comparison](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/assets/execution-recall-demo.mp4)
@@ -130,7 +147,7 @@ Use `/memory dream run --session <id>` for one conversation or `--memory-only` f
 
 Set `subagentMemory` to `propose` to let ordinary subagents propose project or reference notes and submit edits against a version they read. Use `/memory dream merge <runId>` to combine proposals for one file. The originals remain until you approve the merged draft. Dream can cite shared user notes in project notes but cannot edit them or use them as Wiki sources.
 
-| Schedule | Defaults in 0.38.0 |
+| Schedule | Defaults in 0.39.0 |
 |---|---|
 | Controls | Off by default. Use `/memory dream schedule 24` to check every 24 hours, `/memory dream schedule status` to inspect it and `/memory dream schedule off` to stop |
 | Change detection | The first successful run saves an input fingerprint. Later checks cover up to 10 eligible sessions ranked by recent human prompts, project notes, Wiki pages and readable shared notes. Unchanged inputs skip the model. Failure or cancellation preserves the previous checkpoint |
@@ -140,6 +157,12 @@ Set `subagentMemory` to `propose` to let ordinary subagents propose project or r
 On DSH 0.3.0-rc.4, Dream children can call only four Dream tools and `structured_output`. DSH delivers reminders. The plugin checks the task and receipt and consumes a solitary matching reminder before ordinary chat generation. Accounting uses the host total when available, otherwise sums uncached input, cache reads, cache writes and output. Failed and cancelled runs retain reported usage.
 
 ## Test results
+
+### 0.39.0 local retrieval checks
+
+On 201 existing synthetic questions, both versions used identical notes, original queries and no extra review. Compared with the development snapshot just before this search update, first-place hits rose from 132/142 to 134/142. Irrelevant results fell from 163 to 96, down 41.1%. Search still returned candidates on 30 of 59 unanswerable questions. Finding a file does not establish answer accuracy.
+
+Serial and parallel runs each passed 1,012 tests on Windows with Node.js 24. An isolated DSH 0.4.0-rc.1 check exercised real tools with scripted model replies. [Results by suite, review costs and reproduction steps](https://github.com/muuuuuuuuuer/dsh-cc-dream-memory/blob/main/docs/reports/2026-12-28-vectorless-search.zh.md)
 
 ### 0.38.0 release checks
 
@@ -184,22 +207,25 @@ Check source fidelity, pinned agreements, overhead and code size. See [acceptanc
 
 Notes live in `$DSH_HOME/cc-memory/`. User notes are shared across projects by default. Chat and Dream can send selected content to the configured model provider.
 
-- **Scheduled drafts** are off by default. Choose an interval in the Dream tab or use `/memory dream schedule 24`. On local DSH with session creation, the task gets a dedicated project session. Other hosts bind to the current session. Drafting can incur model costs. Check with `/memory dream schedule status` and remove with `/memory dream schedule off`. Only a human can publish.
-- **Quick review** groups exact repeats within the same section, verified source fingerprint refreshes and additions backed by complete tool receipts. Review any short model annotation alongside the original receipt. Rewrites, deletions, user rules, changes of scope and shared-layer references need individual confirmation. Use `/memory undo` to reverse an adoption.
+- **Scheduled drafts** are off by default per project. Toggle the switch in the Dream tab or use `/memory dream schedule on` / `/memory dream schedule 24 [--min-sessions=3]`. Turn off `dreamScheduleEnabled` in Settings to pause all scheduled deliveries globally without deleting project schedules. On local DSH with session creation, the task gets a dedicated project session. Other hosts bind to the current session. Drafting can incur model costs. Check with `/memory dream schedule status` and remove with `/memory dream schedule off`.
+- **Quick review and tiered auto-apply** group exact repeats within the same section, verified source fingerprint refreshes and additions backed by complete tool receipts. Enabling `dreamAutoApplyLowRisk` applies only these host-verified low-risk maintenance items automatically while keeping a full backup for `/memory undo`. Rewrites, deletions, user rules, changes of scope and shared-layer references still require explicit human confirmation.
 - **Remote projects** use separate storage per host and remote directory. Remote anchors use the DSH execution host. Unavailable checks stay unknown. Local shared notes are excluded. Settings show when the host suppresses the optional opening context.
 
 | Setting | Default | Purpose |
 |---|---|---|
 | `enabled` | `true` | Enable the plugin’s memory features |
-| `autoMemoryEnabled` | `true` | Allow startup context, explicit writes and manual or scheduled Dream. `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off |
+| `autoMemoryEnabled` | `true` | Allow startup context, explicit writes and manual or scheduled Dream. `DSH_DISABLE_AUTO_MEMORY=1` turns it off |
 | `memoryRoot` | `''` | Override the storage directory |
 | `projectId` | `''` | Override project discovery by marker, Git root or workspace |
 | `recallMode` | `agent` | On demand. Legacy model profiles use agent. Off keeps tools without injection. |
+| `semanticReview` | `false` | Allow one extra review call per foreground search. Skips identifier lookups and navigation. Sends the question and up to 8 permitted excerpts. Weak or empty matches may add summaries, up to 32 notes total. May include shared notes and incur charges. |
 | `userMemory` | `global` | Share user notes locally or choose `project` to separate them |
 | `subagentMemory` | `off` | Use `propose` for shared reads and reviewable saves and edits. Merge competing proposals in Dream. `shared` permits direct writes |
 | `dreamAnalyzerProvider` | `''` | Dream provider, paired with `dreamAnalyzerModel` |
-| `dreamAnalyzerModel` | `''` | Dream model. Empty follows the conversation model |
+| `dreamAnalyzerModel` | `''` | Empty uses the Dream task preference or the conversation model on older hosts |
 | `dreamSubagentProvider` | `''` | Host subagent provider for Dream. Empty uses the host's compatible `spawn` provider; set this when the host registers the provider under another name |
+| `dreamScheduleEnabled` | `true` | Global switch for scheduled Dream deliveries. Turning it off pauses all project schedules without deleting them |
+| `dreamAutoApplyLowRisk` | `false` | Automatically apply host-verified low-risk Dream maintenance (exact receipts, duplicate cleanups, verified source refreshes) with a backup for `/memory undo`; high-impact changes still wait for human review |
 
 ## Contribute a case
 
@@ -211,4 +237,4 @@ Have an example where the agent trusted a stale fix, missed a correction or sear
 
 - [muuuuuuuuuer](https://github.com/muuuuuuuuuer) — maintainer
 
-This community plugin is not affiliated with Anthropic or DeepSeek. Claude Code is a product of Anthropic.
+This community plugin is not affiliated with DeepSeek.

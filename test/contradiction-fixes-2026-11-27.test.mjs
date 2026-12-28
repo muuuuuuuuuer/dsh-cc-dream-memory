@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { buildInjectionText } from '../src/inject.js';
-import { importClaudeMemory } from '../src/import-export.js';
+import { importMarkdownMemory } from '../src/import-export.js';
 import { saveRulesFile } from '../src/rules.js';
 
 import { replacePassage } from '../src/write-review.js';
@@ -99,13 +99,13 @@ test('HTTP dream cancel/status/discard/undo remain accessible when autoMemoryEna
   assert.equal(status.json().ok, true);
 });
 
-test('importClaudeMemory skips wiki_*.md files instead of bypassing WIKI_READONLY', async (t) => {
+test('importMarkdownMemory skips wiki_*.md files instead of bypassing WIKI_READONLY', async (t) => {
   const env = await toolsEnv(t);
-  const srcDir = path.join(env.tmp, 'claude-import');
+  const srcDir = path.join(env.tmp, 'markdown-import');
   await mkdir(srcDir, { recursive: true });
   await writeFile(path.join(srcDir, 'wiki_guide.md'), '---\nname: Guide\ndescription: Guide\ntype: reference\n---\nWiki content\n', 'utf8');
   await writeFile(path.join(srcDir, 'project_ok.md'), '---\nname: OK\ndescription: OK\ntype: project\n---\nValid note\n', 'utf8');
-  const res = await importClaudeMemory({ paths: env.pctx.paths, sourceDir: srcDir, store: env.pctx.store });
+  const res = await importMarkdownMemory({ paths: env.pctx.paths, sourceDir: srcDir, store: env.pctx.store });
   assert.deepEqual(res.imported, ['project_ok.md']);
   assert.ok(res.skipped.some((item) => item.file === 'wiki_guide.md'));
 });

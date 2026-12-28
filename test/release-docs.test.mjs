@@ -28,7 +28,7 @@ for (const [name, doc] of [['README.md', readme], ['README.zh.md', readmeZh]]) {
     assert.ok(doc.includes(`\ndsh plugin --profile web add ${pkg.name}\n`), 'Web installs from npm');
     assert.ok(doc.includes(`npx @deepseek-ai/dsh plugin --profile web add ${pkg.name}\n`), 'Web users can use npx if dsh is not on PATH');
     assert.ok(doc.includes(`\n${archive}\n`), 'Desktop falls back to the matching release archive');
-    assert.match(doc, /Anthropic/);
+    assert.match(doc, /not affiliated with DeepSeek|与 DeepSeek 无关/);
     assert.match(doc, /DeepSeek/);
   });
 
@@ -83,19 +83,18 @@ test('both READMEs and the package credit the maintainer', () => {
   }
 });
 
-test('the icon label no longer uses the Claude name', async () => {
+test('the icon uses the Memory label', async () => {
   const icon = await read('icon.svg');
-  assert.doesNotMatch(icon, /aria-label="[^"]*Claude/);
   assert.match(icon, /aria-label="Memory"/);
 });
 
 test('the English README opens with the positioning line', () => {
-  assert.match(readme, /Claude Code-style auto memory and Dream for DeepSeek Harness\./);
+  assert.match(readme, /Long-term memory for DeepSeek Harness\./);
   assert.match(readme, /not affiliated/i);
 });
 
 test('the Chinese README says the same', () => {
-  assert.match(readmeZh, /Claude Code/);
+  assert.match(readmeZh, /DeepSeek Harness.*记住项目经验/);
   assert.match(readmeZh, /无关/);
 });
 

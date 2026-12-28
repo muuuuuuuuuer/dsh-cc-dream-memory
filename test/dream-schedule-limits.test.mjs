@@ -41,6 +41,17 @@ async function setup(t) {
   return { ...env, tick, add, file, binding, events, task };
 }
 
+test('new reminders use Dream Memory and existing bound reminders still run', async t => {
+  const { task, tick, host } = await setup(t);
+  assert.match(task.prompt, /^Dream Memory /u);
+  task.prompt = task.prompt.replace(/^Dream Memory /u, 'CC Memory ');
+  assert.equal((await tick()).active, true);
+  assert.equal(host.dreamStarts.length, 1);
+  task.prompt += ' altered';
+  assert.equal((await tick()).error, 'schedule-conflict');
+  assert.equal(host.dreamStarts.length, 1);
+});
+
 test('unchanged scheduled inputs skip the child and manifest, ignoring receipt noise and other projects', async t => {
   const { tick, host, add, events, pctx, binding, runtime } = await setup(t);
   await tick();
@@ -178,4 +189,109 @@ test('scheduled deadline aborts a stalled child, records a failure and leaves pr
   assert.equal(disposed, true);
   assert.equal((await binding()).checkpoint, undefined);
   assert.equal((await listRunManifests(pctx.paths))[0].manifest.error, 'schedule-time-limit');
+});
+
+test('untouched scheduled drafts are superseded when inputs change, while failed runs, manual drafts and partial reviews stay protected', async t => {
+  const { host, tick, runtime, pctx, add, events, binding } = await setup(t);
+  const start = host.services.subagents.startActivation;
+  let draftBody = 'Deploy the reviewed build to staging.';
+  let shouldFail = false;
+  let noEdits = false;
+  host.services.subagents.startActivation = async spec => {
+    const invoke = mountDreamFixture(host, spec);
+    const result = (async () => {
+      if (shouldFail) return { stopReason: 'max-tokens' };
+      await invoke('dream_read_session', { session_id: 'work' });
+      if (noEdits) {
+        await invoke('dream_submit', { changes: [], done: true });
+      } else {
+        const lastSeq = events.length - 1;
+        await invoke('dream_submit', {
+          done: true,
+          changes: [{
+            file: 'project_deploy.md',
+            op: 'write',
+            name: 'Deploy policy',
+            description: 'Staging deploy policy',
+            body: draftBody,
+            citations: [{ session_id: 'work', seq: lastSeq, quote: events[lastSeq].data.content }],
+          }],
+        });
+      }
+      return { stopReason: 'completed', output: [], structured: { finished: true } };
+    })();
+    return { childId: spec.childId, name: spec.name, result, dispose: async () => {} };
+  };
+
+  // 1. First scheduled tick creates an untouched scheduled pending draft.
+  await tick();
+  const firstPending = pctx.state.snapshot().dreamPending;
+  assert.equal(firstPending.length, 1);
+  assert.equal(firstPending[0].trigger, 'schedule');
+  const firstRunId = firstPending[0].runId;
+  const firstDir = firstPending[0].dir;
+  const firstCheckpoint = (await binding()).checkpoint;
+
+  // 2. Unchanged inputs skip cleanly without superseding or running the model.
+  await tick();
+  assert.equal(pctx.state.snapshot().dreamPending[0].runId, firstRunId);
+  assert.equal((await binding()).lastResult, 'unchanged');
+
+  // 3. Inputs change, but the new scheduled run fails -> old draft stays intact on disk & in queue.
+  add('Verify staging canary metrics before promotion.');
+  shouldFail = true;
+  await tick();
+  assert.equal(pctx.state.snapshot().dreamPending.length, 1);
+  assert.equal(pctx.state.snapshot().dreamPending[0].runId, firstRunId);
+  assert.equal((await binding()).checkpoint, firstCheckpoint);
+  assert.ok((await fs.stat(firstDir)).isDirectory());
+
+  // 4. Retry succeeds with updated draft -> atomically supersedes old scheduled draft & deletes old pending dir.
+  shouldFail = false;
+  draftBody = 'Verify staging canary metrics before promotion.';
+  await tick();
+  const secondPending = pctx.state.snapshot().dreamPending;
+  assert.equal(secondPending.length, 1);
+  assert.notEqual(secondPending[0].runId, firstRunId);
+  const secondRunId = secondPending[0].runId;
+  const secondDir = secondPending[0].dir;
+  await assert.rejects(fs.stat(firstDir), { code: 'ENOENT' });
+  const firstOutcome = pctx.state.snapshot().dreamRunOutcomes.find(item => item.runId === firstRunId);
+  assert.equal(firstOutcome?.decision, 'superseded');
+  assert.notEqual((await binding()).checkpoint, firstCheckpoint);
+
+  // 5. User manually edits the target note so the pending scheduled draft is now conflicted,
+  //    and next scheduled run has nothing-new -> conflicted old draft is retired cleanly.
+  await pctx.store.writeRawEntry('project_deploy.md', { type: 'project', body: 'Manual resolution.' });
+  noEdits = true;
+  await tick();
+  assert.equal(pctx.state.snapshot().dreamPending.length, 0);
+  await assert.rejects(fs.stat(secondDir), { code: 'ENOENT' });
+  assert.equal(pctx.state.snapshot().dreamRunOutcomes.find(item => item.runId === secondRunId)?.decision, 'superseded');
+
+  // 6. A partially-reviewed scheduled draft (deferred/partially-applied) STILL blocks scheduled runs.
+  noEdits = false;
+  add('Draft that will be partially reviewed.');
+  draftBody = 'Draft that will be partially reviewed.';
+  await tick();
+  const partialRunId = pctx.state.snapshot().dreamPending[0].runId;
+  await runtime.switchDream({ pctx, runId: partialRunId, defer: ['project_deploy.md'] });
+  assert.equal(pctx.state.snapshot().dreamPending[0].leftSome, true);
+  add('New work while partial scheduled review waits.');
+  await tick();
+  assert.equal((await binding()).lastResult, 'dream-pending');
+  assert.equal(pctx.state.snapshot().dreamPending[0].runId, partialRunId);
+  await runtime.discardDream({ pctx, runId: partialRunId });
+
+  // 7. A manual pending draft STILL blocks scheduled Dream runs.
+  add('Manual draft source statement.');
+  draftBody = 'Manual draft source statement.';
+  const manual = await runtime.dream({ pctx, agent: host.dreamParent });
+  assert.equal(manual.ready, true);
+  assert.equal(pctx.state.snapshot().dreamPending[0].trigger, 'manual');
+  add('New work while manual draft waits.');
+  await tick();
+  assert.equal((await binding()).lastResult, 'dream-pending');
+  assert.equal(pctx.state.snapshot().dreamPending[0].runId, manual.runId);
+  host.services.subagents.startActivation = start;
 });

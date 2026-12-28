@@ -4,12 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MemoryStore } from './store.js';
 import { withFileLock } from './lock.js';
-import { pendingDreamTarget, pendingDreams, RUN_DIR_RE, listSwitches, readRunManifest, validRunId } from './dream-run.js';
+import { pendingDreamTarget, pendingDreams, RUN_DIR_RE, listSwitches, readRunManifest, withdrawnDraft } from './dream-run.js';
 import { checkCitations } from './citation.js';
 import { memorySourcePolicy } from './memory-source-policy.js';
 import { projectSessions } from './project-sessions.js';
 import { isUserLayerFile, withUserLayer } from './user-layer.js';
-import { diffShadow, shadowPathsOf, switchShadow as commitShadow } from './dream-shadow.js';
+import { clearPendingDraft, diffShadow, shadowPathsOf, switchShadow as commitShadow, withDraftOrigins } from './dream-shadow.js';
 import { writeSwitchMeta } from './store-publication.js';
 import { warn } from './log.js';
 import { restoreSwitchFiles, saveUndoMeta } from './store-restore.js';
@@ -19,13 +19,7 @@ function timestampName(ms) {
 }
 
 const DREAM_KEEP = 30;
-
-async function removePendingDraft(paths, pending) {
-  if (!validRunId(pending.runId)) return;
-  const dir = path.join(paths.dreamsDir, pending.runId, 'pending');
-  if (path.resolve(pending.dir) !== path.resolve(dir)) return;
-  await fs.rm(dir, { recursive: true, force: true });
-}
+const removePendingDraft = clearPendingDraft;
 
 export class DreamEngine {
   constructor({ runtime } = {}) {
@@ -157,6 +151,8 @@ export class DreamEngine {
       }
     }
     const passedFiles = new Set(passed.map((item) => item.file));
+    const reviewed = await withDraftOrigins(pending, this.runtime, pctx);
+    const withdrawn = flags => [...passedFiles].filter(file => withdrawnDraft(reviewed, file, flags));
     // A quote taken from another page is a dependency too: editing that page
     // before the switch leaves the approved change without the support the
     // reviewer read it on.
@@ -188,12 +184,9 @@ export class DreamEngine {
       beforePublish: async () => {
         const refs = boundEvidence.filter(({ file, sessionId }) => passedFiles.has(file) && sessionId);
         const noteRefs = boundEvidence.filter(({ file, source }) => passedFiles.has(file) && source === 'memory');
-        if (pending.author || merged.length) {
-          const flags = await this.runtime.readEvidenceFlags(pctx);
-          if ([pending.author, ...(pending.ancestors ?? []), ...(pending.contributors ?? [])].some(id => flags[id]?.isolate || flags[id]?.learn === false)) return [...passedFiles];
-        }
-        if (!refs.length && !noteRefs.length) return [];
         const freshFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
+        const revoked = withdrawn(freshFlags);
+        if (revoked.length || (!refs.length && !noteRefs.length)) return revoked;
         const query = this.runtime.ctx?.get?.('sessionQuery');
         const snapshots = new Map();
         const signal = AbortSignal.timeout(4000);
@@ -210,11 +203,6 @@ export class DreamEngine {
           if (!source || !await allowNote(source)) invalid.add(file);
         }
         for (const { file, sessionId, seq, quote, role, receiptHash } of refs) {
-          const flags = freshFlags[sessionId];
-          if (flags?.isolate || flags?.learn === false) {
-            invalid.add(file);
-            continue;
-          }
           if (!allowed.has(sessionId) || typeof query?.readSession !== 'function') {
             invalid.add(file);
             continue;
@@ -226,9 +214,7 @@ export class DreamEngine {
           if (verified.evidence[0]?.role !== role || (receiptHash && verified.evidence[0]?.receiptHash !== receiptHash)) invalid.add(file);
         }
         const finalFlags = await this.runtime.readEvidenceFlags?.(pctx) ?? await state.readSessionFlags?.() ?? {};
-        for (const { file, sessionId } of refs) {
-          if (finalFlags[sessionId]?.isolate || finalFlags[sessionId]?.learn === false) invalid.add(file);
-        }
+        for (const file of withdrawn(finalFlags)) invalid.add(file);
         return [...invalid];
       },
       recordSwitch: async ({ backupDir, counts, switchReceipt }) => {
@@ -250,7 +236,7 @@ export class DreamEngine {
             ]),
           ].filter(Boolean))];
           const flags = await this.runtime.readEvidenceFlags?.(pctx) ?? {};
-          if (sessionIds.some((id) => flags[id]?.isolate || flags[id]?.learn === false)) {
+          if (withdrawn(flags).length || sessionIds.some((id) => flags[id]?.isolate || flags[id]?.learn === false)) {
             throw new Error('A cited source was withdrawn during publication');
           }
           await state.settleShadowPending(pending.runId,

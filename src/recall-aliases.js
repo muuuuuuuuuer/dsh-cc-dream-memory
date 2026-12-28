@@ -5,8 +5,8 @@ import { CJK_STOP_BIGRAMS, CJK_STOP_PHRASES, retrievalTokens, stemWord } from '.
 export const ALIAS_GROUPS = Object.freeze([
   ['artifact', 'binary', 'build', 'bundle', 'package', '产物', '构建产物', '二进制', '打包'],
   ['digest', 'fingerprint', 'checksum', 'hash', 'sha256', '摘要', '指纹', '校验和', '哈希'],
-  ['staging', 'stage', 'pre-release', 'preprod', '预发布', '预生产', '預發佈', '預生產', '灰度'],
-  ['production', 'prod', 'live', '生产', '线上'],
+  ['staging', 'stage', 'pre-release', 'pre release', 'preprod', 'pre-production', 'pre production', 'preproduction', '预发布', '预生产', '預發佈', '預生產', '灰度'],
+  ['production', 'prod', 'live', '生产', '线上', '生產', '線上'],
   ['testing', 'test', 'qa', 'spec', 'fixture', 'mock', '测试', '用例'],
   ['development', 'dev', 'local', '开发', '本地'],
   ['deploy', 'deployment', 'release', 'rollout', 'ship', 'publish', '发布', '发版', '部署', '上线'],
@@ -20,7 +20,9 @@ export const ALIAS_GROUPS = Object.freeze([
   ['polish', 'tone', 'style', 'wording', 'prose', 'rewrite', '润色', '文风', '语气', '口语', '措辞', '改写'],
   ['region', 'zone', 'cluster', 'endpoint', 'datacenter', '区域', '可用区', '集群'],
   ['auth', 'authentication', 'authorization', 'token', 'credential', 'oauth', 'jwt', '鉴权', '认证', '令牌', '凭证'],
-  ['cache', 'ttl', 'memoize', 'invalidate', '缓存', '过期'],
+  // A cache is one subject, its lifetime is another. TTL belongs to
+  // the expiry group below, including for "cache TTL" / "缓存过期".
+  ['cache', 'memoize', 'invalidate', '缓存'],
   ['timeout', 'latency', 'deadline', 'hang', 'stall', '超时', '延迟', '卡住'],
   ['database', 'db', 'postgres', 'sqlite', 'mysql', 'schema', '数据库'],
   ['migration', 'migrate', '迁移'],
@@ -66,6 +68,7 @@ export const ALIAS_GROUPS = Object.freeze([
   ['login', 'log in', 'signin', 'sign in', 'sign-in', '登录', '登陆'],
   ['session', '会话'],
   ['document', 'docs', 'documentation', 'readme', '文档'],
+  ['description', 'describe', '描述', '说明'],
   ['comment', '注释'],
   ['translation', 'i18n', 'localization', 'locale', '翻译', '多语言', '国际化'],
   ['payment', 'billing', 'invoice', 'checkout', '支付', '付款', '账单', '发票'],
@@ -83,6 +86,7 @@ export const ALIAS_GROUPS = Object.freeze([
 ]);
 
 const GROUP_INDEX = new Map();
+const BY_STEM = new Map();
 for (const group of ALIAS_GROUPS) {
   const tokenSet = new Set();
   for (const term of group) {
@@ -100,6 +104,12 @@ for (const group of ALIAS_GROUPS) {
     const existing = GROUP_INDEX.get(lower) ?? [];
     existing.push({ group, tokens: tokenSet });
     GROUP_INDEX.set(lower, existing);
+    const stem = stemWord(lower);
+    if (stem) {
+      const words = BY_STEM.get(stem) ?? new Set();
+      words.add(lower);
+      BY_STEM.set(stem, words);
+    }
   }
 }
 
@@ -166,12 +176,8 @@ function queryCandidates(query) {
       continue;
     }
     found.set(word, word);
-    if (/^[a-z]+$/u.test(word) && word.length >= 5) {
-      if (word.endsWith('ies')) found.set(word.slice(0, -3) + 'y', word);
-      if (word.endsWith('es')) found.set(word.slice(0, -2), word);
-      if (word.endsWith('s')) found.set(word.slice(0, -1), word);
-      if (word.endsWith('ing')) found.set(word.slice(0, -3), word);
-      if (word.endsWith('ed')) found.set(word.slice(0, -2), word);
+    if (!GROUP_INDEX.has(word)) {
+      for (const alias of BY_STEM.get(stemWord(word)) ?? []) found.set(alias, word);
     }
   }
   return found;
@@ -222,6 +228,10 @@ export function expandQueryTerms(query, { maxExpanded = 40, maxGroups = 12 } = {
   return { exact, expanded, groups, matchedAliases, units: [...units.values()] };
 }
 
+export function isTechnicalAlias(word) {
+  return GROUP_INDEX.has(word) || BY_STEM.has(stemWord(word));
+}
+
 // Concept-grouped alias strings for explicit search.
 export function aliasGroupsForQuery(query) {
   const words = queryCandidates(query);
@@ -230,7 +240,8 @@ export function aliasGroupsForQuery(query) {
   for (const word of words.keys()) {
     const chinese = /\p{Script=Han}/u.test(word);
     for (const { group } of GROUP_INDEX.get(word) ?? []) {
-      if (!groups.has(group)) groups.set(group, { aliases: new Set(), cross: new Set() });
+      if (!groups.has(group)) groups.set(group, { aliases: new Set(), cross: new Set(), sources: new Set() });
+      groups.get(group).sources.add(words.get(word));
       for (const alias of group) {
         const lower = alias.toLowerCase();
         if (words.has(lower) || stems.has(stemWord(lower))) continue;

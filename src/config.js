@@ -11,6 +11,7 @@ export const DEFAULTS = Object.freeze({
   memoryRoot: '',
   projectId: '',
   recallMode: 'agent',
+  semanticReview: false,
   // 'global' keeps type user notes in one directory shared by every project on this machine.
   userMemory: 'global',
   // Subagents: off (no injection, no writes) or shared (project store, read/write).
@@ -19,6 +20,10 @@ export const DEFAULTS = Object.freeze({
   dreamAnalyzerModel: '',
   // Empty means use the host's default `spawn` provider when it supports Dream.
   dreamSubagentProvider: '',
+  // Global master switch for scheduled Dream deliveries; per-project schedules start off.
+  dreamScheduleEnabled: true,
+  // Auto-apply host-verified low-risk Dream maintenance (receipt/duplicate/anchors) with undo backup.
+  dreamAutoApplyLowRisk: false,
 });
 
 // Internal tuning.
@@ -30,6 +35,9 @@ export const TUNING = Object.freeze({
   dreamReasoningEffort: '',
   dreamAllowDelete: true,
   dreamMaxSessions: 10,
+  dreamScheduleMinSessions: 1,
+  // Minimum non-wiki durable notes before scheduled Dream unlocks Wiki creation.
+  wikiMinNotes: 3,
   // Wiki pages (Dream only): most characters in one page, and in all pages together (0 = no total limit).
   wikiPageMaxChars: 8_000,
   wikiTotalMaxChars: 0,
@@ -81,7 +89,7 @@ function choice(value, fallback, allowed) {
 export function isAutoMemoryDisabledByEnv(env) {
   const environment = env && typeof env === 'object' ? env : {};
   return ['1', 'true', 'yes', 'on'].includes(
-    String(environment.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? '').trim().toLowerCase(),
+    String(environment.DSH_DISABLE_AUTO_MEMORY ?? '').trim().toLowerCase(),
   );
 }
 
@@ -106,7 +114,7 @@ export function resolveConfig(raw, { env, tuning } = {}) {
   if (input.recallMode === 'model') warnLegacyMode();
   const evalRun = evalTuning(env);
   const tune = { ...(evalRun ?? {}), ...(tuning && typeof tuning === 'object' ? tuning : {}) };
-  // Claude Code parity: this environment variable turns auto memory off for
+  // This environment variable turns auto memory off for
   // every session, whatever the row config says.
   const offByEnv = isAutoMemoryDisabledByEnv(env);
   // The runtime sees one complete analyzer selection, or uses the host default.
@@ -119,11 +127,14 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     memoryRoot: text(input.memoryRoot, DEFAULTS.memoryRoot).trim(),
     projectId: text(input.projectId, DEFAULTS.projectId).trim().slice(0, 200),
     recallMode: offByEnv ? 'off' : choice(input.recallMode, DEFAULTS.recallMode, RECALL_MODES),
+    semanticReview: bool(input.semanticReview, DEFAULTS.semanticReview),
     userMemory: choice(input.userMemory, DEFAULTS.userMemory, ['global', 'project']),
     subagentMemory: choice(input.subagentMemory, DEFAULTS.subagentMemory, ['off', 'propose', 'shared']),
     dreamAnalyzerProvider: model ? provider : '',
     dreamAnalyzerModel: provider ? model : '',
     dreamSubagentProvider: text(input.dreamSubagentProvider, DEFAULTS.dreamSubagentProvider).trim().slice(0, 200),
+    dreamScheduleEnabled: bool(input.dreamScheduleEnabled, DEFAULTS.dreamScheduleEnabled),
+    dreamAutoApplyLowRisk: bool(input.dreamAutoApplyLowRisk, DEFAULTS.dreamAutoApplyLowRisk),
 
     evalMode: evalRun !== null || tune.evalMode === true,
     indexMaxLines: integer(tune.indexMaxLines, TUNING.indexMaxLines, { min: 1, max: 100_000 }),
@@ -132,6 +143,8 @@ export function resolveConfig(raw, { env, tuning } = {}) {
     dreamReasoningEffort: text(tune.dreamReasoningEffort, TUNING.dreamReasoningEffort).trim(),
     dreamAllowDelete: bool(tune.dreamAllowDelete, TUNING.dreamAllowDelete),
     dreamMaxSessions: integer(tune.dreamMaxSessions, TUNING.dreamMaxSessions, { min: 1, max: 20 }),
+    dreamScheduleMinSessions: integer(tune.dreamScheduleMinSessions, TUNING.dreamScheduleMinSessions, { min: 1, max: 20 }),
+    wikiMinNotes: integer(tune.wikiMinNotes, TUNING.wikiMinNotes, { min: 0, max: 20 }),
     wikiPageMaxChars: integer(tune.wikiPageMaxChars, TUNING.wikiPageMaxChars, { min: 500, max: 100_000 }),
     // 0 means no total limit; a limit below one useful page is raised to 500.
     wikiTotalMaxChars: wikiTotal(tune.wikiTotalMaxChars),

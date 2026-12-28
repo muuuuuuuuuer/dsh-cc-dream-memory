@@ -29,7 +29,7 @@ export async function resolveDreamPreset(ctx) {
 /**
  * Resolve a host subagent provider for Dream without hard-coding the backend.
  * The default `spawn` provider is used only when it actually supports the
- * lifetime and structured-output contract Dream needs. A configured provider
+ * lifetime and tool isolation Dream needs. A configured provider
  * must be present; older hosts without provider discovery keep the legacy
  * fallback.
  */
@@ -50,14 +50,17 @@ export function resolveDreamProvider(ctx, configured = '', { needsAgentOptions =
     const missing = [];
     if (provider.continuable !== true) missing.push('continuable');
     if (provider.inheritsParentContext !== false) missing.push('fresh context');
-    if (!provider.capabilities?.outputSchema) missing.push('outputSchema');
+    // Newer DSH removed the whole structured-output protocol. An explicit
+    // refusal from a host that still declares the capability is different.
+    const finishWithSubmit = !('outputSchema' in (provider.capabilities ?? {}));
+    if (!finishWithSubmit && provider.capabilities.outputSchema !== true) missing.push('outputSchema');
     if (!provider.capabilities?.agentPreset) missing.push('agentPreset');
     if (needsAgentOptions && !provider.capabilities?.agentOptions) missing.push('agentOptions');
     if (missing.length > 0) {
       reasons.push(`${name}: missing ${missing.join(', ')}`);
       continue;
     }
-    return { provider: name };
+    return { provider: name, finishWithSubmit };
   }
   return {
     error: configured ? 'dream-provider-unavailable' : 'subagent-provider-unavailable',
@@ -100,7 +103,7 @@ const submitSchema = {
           hub: { type: 'boolean', description: 'Wiki pages only: true for an entry page that is always listed in MEMORY.md and counts as linked.' },
           body: { type: 'string', description: 'Required for add (new fact only), edit (replacement passage), and write (complete page).' },
           old_text: { type: 'string', description: 'For edit, the exact unique passage to replace.' },
-          version: { type: 'string', description: 'The version dream_read_note returned, required for add, edit and replacing an existing note.' },
+          version: { type: 'string', description: 'The short version dream_read_note returned (16+ hex chars), required for add, edit and replacing an existing note.' },
           citations: { type: 'array', items: citation },
           sources: { type: 'array', items: { type: 'string' }, description: 'Repo-relative paths or path#symbol (max 10) the note depends on: anchors that say where to look, not a copy of the file. Replaces the sources of the note; leave it out to keep them.' },
           use: {
@@ -155,10 +158,11 @@ function sessionArgs(args) {
   return { ...args, from_seq: integer(args.from_seq), limit: integer(args.limit), mode };
 }
 
-export function dreamWorkerTools({ readSession, readNote, noteDelivered, listNotes, submit, scope, allowDelete = true }) {
+export function dreamWorkerTools({ readSession, readNote, noteDelivered, listNotes, submit, scope, allowDelete = true, finishWithSubmit = false }) {
   // Match the advertised operations to this run without mutating other workers.
   const parameters = structuredClone(submitSchema);
   const changes = parameters.properties.changes;
+  if (finishWithSubmit) changes.description += ' For a final submission without edits use changes: [] and done: true.';
   const fields = changes.items.properties;
   if (scope === 'notes') {
     fields.type = { type: 'string', enum: fields.type.enum.filter(type => type !== 'wiki') };
@@ -217,7 +221,8 @@ export function dreamWorkerTools({ readSession, readNote, noteDelivered, listNot
     },
     {
       name: 'dream_submit',
-      description: 'Submit related cited edits together. Each call succeeds or rolls back as a unit. Finish with structured_output.',
+      description: 'Submit related cited edits together. Each call succeeds or rolls back as a unit. ' +
+        (finishWithSubmit ? 'Set done: true on the final submission, then reply briefly.' : 'Finish with structured_output.'),
       parameters, execute: submit,
     },
   ].map((tool) => ({ ...tool, output: textOutput }));
@@ -259,11 +264,16 @@ function limitRequests(agent, worker) {
     if (caller === agent && decision.kind === 'enter') admit();
     return decision;
   }));
-  worker.disposers.push(agent.ctx.on('agent/request-error', async ({ agent: caller }, next) => {
+  // DSH replaced request-error with request-finish. A retry may now discard
+  // even a successful attempt. Only the host's final action admits a resend.
+  const countRetry = async ({ agent: caller }, next) => {
     const action = await next();
     if (caller === agent && action?.kind === 'retry') admit();
     return action;
-  }, { prepend: true }));
+  };
+  for (const event of ['agent/request-error', 'agent/request-finish']) {
+    worker.disposers.push(agent.ctx.on(event, countRetry, { prepend: true }));
+  }
 }
 
 // Live subagent runs, from the host lifecycle events.
@@ -330,7 +340,9 @@ export class SubagentTracker {
       }
       agent.session.append('sandbox/mode', { mode: 'workspace-write' });
       worker.disposers.push(tools.restrict({ allow: [] }));
-      limitAgentTools(tools, [...worker.tools.map(tool => tool.name), 'structured_output'], worker.disposers);
+      const allowed = worker.tools.map(tool => tool.name);
+      if (!worker.finishWithSubmit) allowed.push('structured_output');
+      limitAgentTools(tools, allowed, worker.disposers);
       if (worker.budget) limitRequests(agent, worker);
       for (const definition of worker.tools) worker.disposers.push(tools.register(definition));
       worker.mounted = true;
@@ -396,9 +408,9 @@ function failureOf(result, seen) {
 }
 
 // Start one child and wait for its result.
-export async function runDreamChild({ subagents, tracker, parent, provider = 'spawn', cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, budget, graceMs = RESULT_GRACE_MS }) {
+export async function runDreamChild({ subagents, tracker, parent, provider = 'spawn', finishWithSubmit = false, cwd, prompt, tools, onChildId, agentOptions, agentPreset = DREAM_CHILD_PRESET, signal, budget, graceMs = RESULT_GRACE_MS }) {
   const childId = randomUUID();
-  const worker = tools && { tools, budget, disposers: [] };
+  const worker = tools && { tools, budget, finishWithSubmit, disposers: [] };
   tracker.own.add(childId);
   if (worker) tracker.workers.set(childId, worker);
   try {
@@ -419,7 +431,7 @@ export async function runDreamChild({ subagents, tracker, parent, provider = 'sp
           agentPreset,
           cwd,
           prompt: [{ type: 'text', text: prompt }],
-          outputSchema: finishSchema,
+          ...(finishWithSubmit ? {} : { outputSchema: finishSchema }),
           ...(agentOptions ? { agentOptions } : {}),
         });
         break;
