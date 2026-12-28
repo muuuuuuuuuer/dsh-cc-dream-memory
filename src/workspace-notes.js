@@ -1,6 +1,7 @@
 // Only notes explicitly saved by a human belong here. History, automatic
 // writes, relative sources and Dream all stay in their original repositories.
 import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { isInside, projectLayout } from './paths.js';
@@ -22,7 +23,16 @@ export async function workspaceNotes(runtime, project, { create = false } = {}) 
     const active = registry.resolveBySession(id);
     if (active?.id !== workspace.id || active.defaultEnvironmentId !== workspace.defaultEnvironmentId) return false;
     const env = registry.environments.get(active.defaultEnvironmentId);
-    return env?.resources?.some(r => r.kind === 'dir' && path.isAbsolute(r.path) && isInside(r.path, cwd));
+    // Windows can supply a short directory name while realpath returns
+    // the long form. Re-resolve both at delivery in case a junction moved.
+    try {
+      if (realpathSync.native(project.workspaceDir) !== cwd) return false;
+    } catch { return false; }
+    return env?.resources?.some(r => {
+      if (r.kind !== 'dir' || typeof r.path !== 'string' || !path.isAbsolute(r.path)) return false;
+      try { return isInside(realpathSync.native(r.path), cwd); }
+      catch { return false; }
+    }) ?? false;
   };
   if (!current()) return;
   const key = createHash('sha256').update(workspace.id).digest('hex');

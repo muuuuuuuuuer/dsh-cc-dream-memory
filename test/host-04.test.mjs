@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { toolsEnv, commandEnv } from './v10-helpers.mjs';
 import { workspaceNotes } from '../src/workspace-notes.js';
@@ -124,6 +127,37 @@ test('workspace notes require a local member, explicit human sharing and current
   id = 'orchard';
   assert.equal((await invokeMemory('workspace remove ' + hit.file, agent)).kind, 'success');
   assert.equal((await search()).count, 0);
+});
+
+test('workspace membership resolves both paths and rejects a retargeted directory', async t => {
+  const { runtime, host, workspaceDir } = await commandEnv(t);
+  const project = await runtime.forAgent({ id: 'alias-reader' });
+  const alias = path.join(path.dirname(workspaceDir), 'registered');
+  const other = path.join(path.dirname(workspaceDir), 'different');
+  await fs.mkdir(other);
+  let simulatedTarget;
+  try { await fs.symlink(workspaceDir, alias, 'junction'); }
+  catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    // Restricted Windows profiles disallow junctions. Model just the
+    // filesystem alias, keeping the same membership and withdrawal checks.
+    const native = realpathSync.native;
+    simulatedTarget = native(workspaceDir);
+    t.mock.method(realpathSync, 'native', file => file === alias ? simulatedTarget : native(file));
+  }
+  host.services.workspaceRegistry = {
+    resolveBySession: () => ({ id: 'alias-test', defaultEnvironmentId: 'local' }),
+    environments: { get: () => ({ resources: [{ kind: 'dir', path: alias }] }) },
+  };
+  const layer = await workspaceNotes(runtime, project, { create: true });
+  assert.ok(layer?.current());
+  if (simulatedTarget) simulatedTarget = await fs.realpath(other);
+  else {
+    await fs.unlink(alias);
+    await fs.symlink(other, alias, 'junction');
+  }
+  assert.equal(layer.current(), false);
+  assert.equal(await workspaceNotes(runtime, project), undefined);
 });
 
 test('independent auxiliary routes preserve per-task effort, active cancellation, legacy overrides and the review cap', async () => {
